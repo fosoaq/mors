@@ -8,6 +8,7 @@ pub mod base_guard;
 pub mod esp;
 pub mod fullbright;
 pub mod hud;
+pub mod inventory_move;
 pub mod nametags;
 pub mod plugin_scan;
 pub mod sprint;
@@ -22,6 +23,7 @@ pub fn all() -> Vec<Info> {
     vec![
         auto_totem::info(),
         sprint::info(),
+        inventory_move::info(),
         auto_respawn::info(),
         esp::info(),
         tracers::info(),

@@ -1,6 +1,7 @@
-// Movement modules, the game side: Sprint. Added as `game::mors_movement`.
-use crate::game::Game;
-use ::mors::core::modules::sprint;
+// Movement modules, the game side: Inventory Move, Sprint. Added as `game::mors_movement`.
+use crate::game::{Game, Screen};
+use ::mors::core::modules::{inventory_move, sprint};
+use horizon_client::actions::Action;
 use ::mors::core::runtime;
 use horizon_client::sprint::Keys;
 
@@ -8,6 +9,23 @@ use horizon_client::sprint::Keys;
 pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
     if game.player.is_none() {
         return keys;
+    }
+    // Inventory Move: the game holds the keys behind a screen but gives the player none.
+    let (walk, jump) = runtime::with(|rt| (rt.registry.is_on(inventory_move::ID), rt.registry.bool(inventory_move::ID, "jump")));
+    if walk
+        && matches!(game.screen, Screen::Inventory | Screen::Creative)
+        && game.title.is_none()
+        && !game.dialog_open()
+    {
+        let held = |a: Action| game.keys.held(a);
+        keys.forward = held(Action::Forward);
+        keys.backward = held(Action::Back);
+        keys.left = held(Action::Left);
+        keys.right = held(Action::Right);
+        keys.jump = jump && held(Action::Jump);
+        keys.shift = false;
+        keys.sprint |= held(Action::Sprint) && keys.forward;
+        keys.analog = None;
     }
     let (on, omni) = runtime::with(|rt| (rt.registry.is_on(sprint::ID), rt.registry.bool(sprint::ID, "omni")));
     if on {
