@@ -2,6 +2,7 @@
 //! game side (`mod/src/game/`) reads the game for them and carries out what they decide.
 
 pub mod anti_vanish;
+pub mod auto_eat;
 pub mod auto_respawn;
 pub mod auto_totem;
 pub mod base_guard;
@@ -9,6 +10,7 @@ pub mod esp;
 pub mod fullbright;
 pub mod hud;
 pub mod inventory_move;
+pub mod kill_aura;
 pub mod nametags;
 pub mod plugin_scan;
 pub mod sprint;
@@ -21,10 +23,12 @@ use crate::module::Info;
 /// Every module, in menu order.
 pub fn all() -> Vec<Info> {
     vec![
+        kill_aura::info(),
         auto_totem::info(),
         sprint::info(),
         inventory_move::info(),
         auto_respawn::info(),
+        auto_eat::info(),
         esp::info(),
         tracers::info(),
         nametags::info(),
@@ -43,6 +47,8 @@ pub fn all() -> Vec<Info> {
 pub struct States {
     pub auto_totem: auto_totem::Keeper,
     pub auto_respawn: auto_respawn::Timer,
+    pub auto_eat: auto_eat::Eater,
+    pub kill_aura: kill_aura::State,
     pub anti_vanish: anti_vanish::State,
     /// The server already scanned on joining (On joining).
     pub plugin_scan_done: bool,

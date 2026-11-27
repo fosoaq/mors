@@ -1,0 +1,306 @@
+// Kill Aura and Auto Eat, the game side. Added as `game::remote::mors_combat`, inside the server
+// client's own module, so Kill Aura attacks exactly as the left mouse button does on an entity
+// (`remote_attack_entity`: the Attack packet, the sweep, the charge reset; then the swing) and Auto
+// Eat eats as the right one does (`remote_use_item`). Every window is a server's client, single
+// player too. Friends are never hit.
+use crate::game::shield::OFFHAND_SLOT;
+use crate::game::{Game, Screen};
+use ::mors::core::modules::{auto_eat as ae, kill_aura as ka};
+use ::mors::core::runtime;
+use horizon_client::first_person::Hand;
+use horizon_protocol::packets::{
+    Empty,
+    play::{self, Serverbound as S},
+};
+use std::ops::ControlFlow;
+
+const PLAYER: &str = "minecraft:player";
+
+/// In a running world, whatever is open over it (a chest, the inventory, the chat…). Only the
+/// pause menu and the screens like it ask for AFK.
+pub(in crate::game) fn in_world(game: &Game<'_>, afk: bool) -> bool {
+    game.title.is_none()
+        && !game.pause
+        && !matches!(game.screen, Screen::Dead | Screen::Win)
+        && (afk || !game.screen.is_pause_screen())
+        && !game.remote.as_ref().is_some_and(|r| r.level_load.is_active())
+}
+
+/// `pauses_game`: while Kill Aura hits in AFK mode, single player's world keeps running behind
+/// the pause menu (as a server's does), so mobs come and get hit.
+pub(in crate::game) fn pauses(game: &Game<'_>) -> ControlFlow<bool> {
+    let s = runtime::with(|rt| ka::Settings::from(&rt.registry));
+    if s.enabled && s.afk && game.player.is_some() {
+        ControlFlow::Break(false)
+    } else {
+        ControlFlow::Continue(())
+    }
+}
+
+fn weapon(item: &str) -> bool {
+    item.ends_with("_sword") || item.ends_with("_axe") || item == "minecraft:mace" || item == "minecraft:trident"
+}
+
+fn armed(game: &Game<'_>, s: &ka::Settings) -> bool {
+    let held = game.held().map(|st| st.item.to_string());
+    // A spear jabs along the view instead of hitting one entity.
+    if held.as_deref().is_some_and(|i| horizon_client::spear::Kinetic::of(i).is_some()) {
+        return false;
+    }
+    if s.weapon_only && !held.as_deref().is_some_and(weapon) {
+        return false;
+    }
+    !game.spectator()
+}
+
+fn free(game: &Game<'_>) -> bool {
+    !game.hands_busy() && game.using.is_none() && !game.cannot_attack_with_item(game.hand_strength.ticker, 0)
+}
+
+fn stance(game: &Game<'_>) -> ka::Stance {
+    let Some(p) = game.player.as_ref() else { return ka::Stance::default() };
+    let effect = |id: &str| game.potions.effects.get(id).is_some();
+    ka::Stance {
+        on_ground: p.ground.on_ground,
+        barred: p.fluids.was_touching_water
+            || p.on_climbable
+            || p.flying
+            || game.riding.is_some()
+            || effect("blindness")
+            || effect("levitation")
+            || effect("slow_falling"),
+    }
+}
+
+fn clear(game: &Game<'_>, eye: [f64; 3], to: [f64; 3]) -> bool {
+    let d = [to[0] - eye[0], to[1] - eye[1], to[2] - eye[2]];
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if len < 1e-6 {
+        return true;
+    }
+    if !(len <= 64.0) {
+        return false;
+    }
+    let dir = [d[0] / len, d[1] / len, d[2] / len];
+    game.clip_ray(eye, dir, len).is_none()
+}
+
+/// Any part of the box in sight: its nearest point, then a 3 × 5 × 3 grid a little inside it.
+fn seen(game: &Game<'_>, eye: [f64; 3], min: [f64; 3], max: [f64; 3]) -> bool {
+    let inside = |a: usize, f: f64| {
+        let pad = ((max[a] - min[a]) * 0.1).min(0.05);
+        min[a] + pad + (max[a] - min[a] - 2.0 * pad) * f
+    };
+    let near: [f64; 3] = std::array::from_fn(|a| eye[a].clamp(inside(a, 0.0), inside(a, 1.0)));
+    if clear(game, eye, near) {
+        return true;
+    }
+    const XZ: [f64; 3] = [0.0, 0.5, 1.0];
+    const Y: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+    Y.iter().any(|&fy| XZ.iter().any(|&fx| XZ.iter().any(|&fz| clear(game, eye, [inside(0, fx), inside(1, fy), inside(2, fz)]))))
+}
+
+fn around(game: &Game<'_>, eye: [f64; 3], s: &ka::Settings) -> Vec<(ka::Target, [f64; 3])> {
+    let me = game.player.as_ref().map(|p| p.entity_id);
+    let camera = game.remote_camera_id();
+    let far = f64::from(ka::RANGE_MAX) + 4.0;
+    let mut out = Vec::new();
+    for m in &game.mobs {
+        if m.removed || !m.alive() || m.extra.tame || Some(m.id) == game.riding || Some(m.id) == camera {
+            continue;
+        }
+        if me.is_some_and(|me| me as i64 == m.id as i64) {
+            continue;
+        }
+        let kind = if m.kind.id == PLAYER {
+            ka::Kind::Player
+        } else if m.is_enemy() {
+            ka::Kind::Hostile
+        } else {
+            ka::Kind::Passive
+        };
+        if !s.wants(kind) {
+            continue;
+        }
+        if kind == ka::Kind::Player {
+            let name = game.remote_player_name(m.id).map(str::to_owned);
+            let uuid = game.remote_player_uuid(m.id).map(|u| format!("{u:032x}"));
+            if name.is_some_and(|n| runtime::with(|rt| rt.registry.is_friend(&n, uuid.as_deref()))) {
+                continue;
+            }
+        }
+        let (lo, hi) = (m.bounds().min_position(), m.bounds().max_position());
+        let (min, max) = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
+        let distance = ka::box_distance(eye, min, max);
+        if distance > far {
+            continue;
+        }
+        let middle = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0, (min[2] + max[2]) / 2.0];
+        let visible = distance <= f64::from(s.range) && (s.walls || seen(game, eye, min, max));
+        out.push((ka::Target { id: m.id, kind, distance, visible, hurt: m.hurt_time > 0 }, middle));
+    }
+    out
+}
+
+fn bullets(game: &Game<'_>, eye: [f64; 3], s: &ka::Settings) -> Vec<(ka::Bullet, [f64; 3])> {
+    if !s.bullets {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for p in &game.creatures.projectiles {
+        let shulkers = matches!(p.kind, horizon_client::projectiles::ProjectileKind::ShulkerBullet { .. });
+        if !shulkers || p.id == 0 || p.stuck {
+            continue;
+        }
+        let (lo, hi) = (p.bounds().min_position(), p.bounds().max_position());
+        let (min, max) = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
+        let v = [p.velocity.x, p.velocity.y, p.velocity.z];
+        let distance = ka::bullet_distance(eye, min, max, v);
+        if distance > f64::from(s.range) {
+            continue;
+        }
+        let visible = s.walls || seen(game, eye, min, max);
+        let middle = std::array::from_fn(|a| (min[a] + max[a]) / 2.0);
+        out.push((ka::Bullet { id: p.id, distance, visible }, middle));
+    }
+    out
+}
+
+/// The blow on entity `id`: the look first when aiming, then as the crosshair strikes one.
+fn strike(game: &mut Game<'_>, id: u32, distance: f64, aim: Option<[f64; 3]>) {
+    if let (Some(to), Some(eye)) = (aim, game.eye_position()) {
+        let (yaw, pitch) = ka::look_at(eye, to);
+        game.yaw = ka::unwrap_yaw(game.yaw, yaw);
+        game.pitch = pitch.clamp(-90.0, 90.0);
+        let on_ground = game.player.as_ref().is_some_and(|p| p.ground.on_ground);
+        game.send(S::MovePlayerRot(play::MovePlayerRot { yaw: game.yaw, pitch: game.pitch, flags: u8::from(on_ground) }));
+    }
+    if !game.remote_attack_entity(id as i32, distance) {
+        return;
+    }
+    game.swing_arm();
+    game.send(S::Punch(Empty));
+}
+
+fn aura(game: &mut Game<'_>) {
+    let s = runtime::with(|rt| ka::Settings::from(&rt.registry));
+    let active = s.enabled && in_world(game, s.afk) && game.player.is_some();
+    let eye = game.eye_position().filter(|_| active);
+    let targets = eye.map_or_else(Vec::new, |eye| around(game, eye, &s));
+    let last = runtime::with(|rt| rt.modules.kill_aura.striker.last);
+    let plain: Vec<ka::Target> = targets.iter().map(|(t, _)| *t).collect();
+    let target = runtime::with(|rt| ka::choose_patient(&s, last, &plain, &mut rt.modules.kill_aura.waited));
+    let near = ka::in_reach(&s, &plain);
+    let gathered = runtime::with(|rt| rt.modules.kill_aura.gather.step(s.group, near));
+    let target = target.filter(|_| gathered);
+    let armed = armed(game, &s);
+    let mut struck = false;
+    if let Some(eye) = eye.filter(|_| armed) {
+        let flying = bullets(game, eye, &s);
+        let around: Vec<ka::Bullet> = flying.iter().map(|(b, _)| *b).collect();
+        for id in runtime::with(|rt| rt.modules.kill_aura.bullets.step(&s, &around)) {
+            if let Some((b, middle)) = flying.iter().find(|(b, _)| b.id == id) {
+                strike(game, id, b.distance, s.aim.then_some(*middle));
+                runtime::with(|rt| rt.modules.kill_aura.bullets.hit(id));
+                struck = true;
+            }
+        }
+    }
+    let speed = game.main_hand_attack_speed();
+    let hands = armed && free(game);
+    let critical = !s.crits || game.critical_attack(game.hand_strength.scale(0.5, speed));
+    let ready = hands && critical && target.is_some() && !struck && game.hand_strength.scale(0.0, speed) >= 1.0;
+    let act = runtime::with(|rt| rt.modules.kill_aura.striker.step(ka::Seen { active, ready, now: s.crits, parried: struck, target }));
+    if let ka::Act::Attack(id) = act
+        && let Some((t, middle)) = targets.iter().find(|(t, _)| t.id == id)
+    {
+        strike(game, id, t.distance, s.aim.then_some(*middle));
+        struck = true;
+    }
+    let near = active && armed && gathered && ka::choose(&s, last, &plain, true).is_some();
+    let stance = stance(game);
+    let leap = ka::leap(&s, near && hands, stance, |t| game.hand_strength.scale(t, speed) >= 1.0);
+    runtime::with(|rt| {
+        let st = &mut rt.modules.kill_aura;
+        st.leap = leap;
+        st.fight.step(active, struck, near && !(s.crits && stance.barred));
+    });
+}
+
+/// The keys, last of all: a critical hit's jump, the sprint held off as it falls.
+pub(in crate::game) fn leap(keys: &mut horizon_client::sprint::Keys) {
+    let leap = runtime::with(|rt| rt.modules.kill_aura.leap);
+    keys.jump |= leap.jump;
+    if leap.no_sprint {
+        keys.sprint = false;
+        keys.sprint_suppressed = true;
+    }
+}
+
+/// The foods in the hotbar and the off hand.
+fn foods(game: &Game<'_>) -> Vec<ae::Food> {
+    (0..ae::HOTBAR)
+        .chain([OFFHAND_SLOT])
+        .filter_map(|slot| {
+            let stack = game.stack_in(slot)?;
+            let (nutrition, saturation) =
+                horizon_client::item_sync::food(stack, game.items().get(&stack.item).and_then(|i| i.food))?;
+            let slot = if slot == OFFHAND_SLOT { ae::OFFHAND } else { slot };
+            Some(ae::Food { slot, item: stack.item.to_string(), nutrition, saturation })
+        })
+        .collect()
+}
+
+fn eat(game: &mut Game<'_>) {
+    let (s, fight) = runtime::with(|rt| (ae::Settings::from(&rt.registry), rt.modules.kill_aura.fight.on()));
+    let on = s.enabled
+        && game.player.is_some()
+        && in_world(game, true)
+        && !(s.peace && fight)
+        && !game.creative
+        && !game.spectator();
+    let food = game.remote.as_ref().map_or(ae::FOOD_MAX, |r| r.health.1);
+    let pick = if on && food < ae::FOOD_MAX { ae::pick(&s, food, game.selected, &foods(game)) } else { None };
+    let free = game.using.is_none() && !game.hands_busy() && !game.right;
+    let limit = u32::try_from(game.use_duration).unwrap_or(0) + ae::EAT_SLACK;
+    let using = game.using;
+    if let Some(slot) = runtime::with(|rt| rt.modules.auto_eat.step(on, pick, free, using, limit)) {
+        bite(game, slot);
+    }
+    let (selected, using) = (game.selected, game.using.is_some());
+    if let Some(back) = runtime::with(|rt| rt.modules.auto_eat.back(selected, using)) {
+        game.selected = back;
+    }
+}
+
+fn bite(game: &mut Game<'_>, slot: usize) {
+    let hand = if slot == ae::OFFHAND { Hand::Off } else { Hand::Main };
+    if hand == Hand::Main && slot != game.selected {
+        let from = game.selected;
+        runtime::with(|rt| rt.modules.auto_eat.switched(slot, from));
+        game.selected = slot;
+    }
+    if game.remote_use_item(hand) {
+        game.heights.item_used(hand);
+    }
+    let used = if hand == Hand::Off { OFFHAND_SLOT } else { slot };
+    if game.using.is_some_and(|(s, _)| s == used) {
+        runtime::with(|rt| rt.modules.auto_eat.started(slot));
+    }
+}
+
+/// `release_remote_use`: the use button is up, but the bite Auto Eat started goes on.
+pub(in crate::game) fn release(game: &Game<'_>) -> ControlFlow<()> {
+    let ours = game.using.is_some_and(|(slot, _)| {
+        (slot == OFFHAND_SLOT || slot == game.selected) && runtime::with(|rt| rt.modules.auto_eat.holds(slot))
+    });
+    if ours { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+}
+
+pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    if game.remote.is_none() {
+        return;
+    }
+    aura(game);
+    eat(game);
+}

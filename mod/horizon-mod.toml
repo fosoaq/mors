@@ -170,3 +170,25 @@ id = "server"
 file = "crates/horizon-client/src/game/network/remote/mod.rs"
 name = "mors_server"
 source = "src/game/server.rs"
+
+[[native.module]]
+id = "combat"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_combat"
+source = "src/game/combat.rs"
+
+[[native.mixin]]
+id = "combat_pauses"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::pointer_capture::Game<'_>::pauses_game"
+helper = "src/mixins/pauses.rs"
+bindings = [{ name = "game", ty = "&Game<'_>", value = "&*self" }]
+
+[[native.mixin]]
+id = "combat_release_use"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::remote::Game<'_>::release_remote_use"
+helper = "src/mixins/release_use.rs"
+bindings = [{ name = "game", ty = "&Game<'_>", value = "&*self" }]
