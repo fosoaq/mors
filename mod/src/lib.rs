@@ -3,6 +3,8 @@
 //! The game is reached from the mixin helpers (`mixins/`) and support modules, which the launcher
 //! compiles into the game's function copies; they call this crate as `mors`.
 
+pub use mors_core as core;
+
 /// The mod's id.
 pub const ID: &str = "mors";
 

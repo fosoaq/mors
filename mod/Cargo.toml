@@ -10,3 +10,5 @@ description = "Mors, a utility client for Horizon."
 # function copies, not into this crate; they call it as `mors`.
 [dependencies]
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
+# The core, free of game types (modules, settings, binds, commands, profiles): tested on its own.
+mors-core = { path = "src/core" }

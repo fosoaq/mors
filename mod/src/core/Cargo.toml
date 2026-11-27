@@ -1,0 +1,10 @@
+[package]
+name = "mors-core"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Mors' core, free of game types: modules, settings, binds, commands, profiles, friends."
+
+# No dependencies: the launcher builds the mod from these files alone.
+[dependencies]

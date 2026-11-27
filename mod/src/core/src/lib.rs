@@ -1,0 +1,16 @@
+//! Mors' core, free of game types: what a module is, its settings, binds, the `.` commands,
+//! profiles, friends and notices. The game side reads the game into plain values, hands events
+//! to a [`Registry`] and carries out what comes back; everything here is tested without the game.
+
+pub mod bind;
+pub mod command;
+pub mod matching;
+pub mod module;
+pub mod profile;
+pub mod registry;
+pub mod setting;
+
+pub use bind::{Bind, BindMode};
+pub use module::{Category, Info};
+pub use registry::{Change, Notice, NoticeKind, Registry};
+pub use setting::{Kind, Setting, Value};
