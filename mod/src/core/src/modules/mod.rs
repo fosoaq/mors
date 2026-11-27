@@ -4,6 +4,7 @@
 pub mod anti_afk;
 pub mod anti_vanish;
 pub mod auto_eat;
+pub mod auto_reconnect;
 pub mod auto_fish;
 pub mod auto_respawn;
 pub mod auto_totem;
@@ -50,6 +51,7 @@ pub fn all() -> Vec<Info> {
         staff::info(),
         base_guard::info(),
         plugin_scan::info(),
+        auto_reconnect::info(),
         hud::info(),
     ]
 }
@@ -61,6 +63,7 @@ pub struct States {
     pub auto_respawn: auto_respawn::Timer,
     pub auto_eat: auto_eat::Eater,
     pub auto_fish: auto_fish::Fisher,
+    pub reconnect: auto_reconnect::Tracker,
     pub anti_afk: anti_afk::State,
     pub kill_aura: kill_aura::State,
     pub anti_vanish: anti_vanish::State,

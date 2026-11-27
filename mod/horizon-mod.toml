@@ -297,3 +297,36 @@ cancellable = true
 target = "horizon_client::game::remote::Game<'_>::release_remote_use"
 helper = "src/mixins/release_use.rs"
 bindings = [{ name = "game", ty = "&Game<'_>", value = "&*self" }]
+
+# Auto Reconnect: it decides the game's auto-reconnect's next attempt.
+[[native.module]]
+id = "reconnect"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_reconnect"
+source = "src/game/reconnect.rs"
+
+[[native.mixin]]
+id = "reconnect_after"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::extras::reconnect::Game<'_>::reconnect_after"
+helper = "src/mixins/reconnect_after.rs"
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "reason", ty = "&str", value = "reason" },
+  { name = "key", ty = "Option<&str>", value = "key" },
+]
+
+[[native.mixin]]
+id = "reconnect_joined"
+kind = "HEAD"
+target = "horizon_client::game::extras::reconnect::Game<'_>::extras_joined"
+helper = "src/mixins/reconnect_joined.rs"
+bindings = []
+
+[[native.mixin]]
+id = "reconnect_left"
+kind = "HEAD"
+target = "horizon_client::game::extras::reconnect::Game<'_>::extras_left"
+helper = "src/mixins/reconnect_left.rs"
+bindings = []
