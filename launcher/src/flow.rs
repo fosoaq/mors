@@ -217,11 +217,10 @@ pub fn sign_in(home: &Home, tx: &Tx) {
     let result = (|| {
         let cli = cli(home).ok_or("Install Mors first: it brings the program that signs in.")?;
         say(tx, Event::Status("Waiting for the sign-in in your browser…".into()));
-        let name = cli.sign_in(
+        cli.sign_in(
             &mut |link, code| say(tx, Event::Code(link.to_owned(), code.to_owned())),
             &mut |l| say(tx, Event::Log(l)),
         )?;
-        say(tx, Event::Log(format!("Signed in as {name}.")));
         account(&cli, tx);
         Ok(())
     })();
