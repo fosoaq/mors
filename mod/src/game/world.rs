@@ -1,7 +1,7 @@
 // The world for modules, the game side: entity snapshots, the frame's scene drawn into the view,
 // its labels on the HUD, and ESP's glow. Added as `game::mors_world`.
 use crate::game::Game;
-use ::mors::core::modules::{esp, nametags, storage_esp, tracers};
+use ::mors::core::modules::{block_esp, esp, nametags, storage_esp, tracers};
 use ::mors::core::runtime;
 use ::mors::core::scene::{box_edges, box_faces, Label, Scene, Shape};
 use ::mors::core::world::{Class, Entity, View};
@@ -10,12 +10,16 @@ use horizon_client::world_geometry::WorldGeometry;
 use mod_api::{WorldDepth, WorldLine, WorldQuad};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 thread_local! {
     /// The last view's labels and view, for the HUD.
     static LABELS: RefCell<(Vec<Label>, Option<View>)> = const { RefCell::new((Vec::new(), None)) };
     /// Storage ESP's containers, from the last tick.
     static STORAGE: RefCell<Vec<storage_esp::Storage>> = const { RefCell::new(Vec::new()) };
+    /// Block ESP's chunks scanned so far, and its boxes from the last tick.
+    static BLOCKS: RefCell<Option<BlockScan>> = const { RefCell::new(None) };
+    static FOUND: RefCell<Vec<block_esp::Found>> = const { RefCell::new(Vec::new()) };
     /// Entity id → outline colour (RGB), from the last tick.
     static GLOW: RefCell<HashMap<u32, u32>> = RefCell::new(HashMap::new());
 }
@@ -112,10 +116,85 @@ fn storages(game: &Game<'_>) -> Vec<storage_esp::Storage> {
     out
 }
 
+/// Block ESP's scan: its list, the list's entry by block state, and per chunk the sections'
+/// stamps (identity, write count) when it was read and what it held then.
+struct BlockScan {
+    list: Vec<String>,
+    table: Arc<[u16]>,
+    chunks: HashMap<(i32, i32), (Vec<(u64, u32)>, Vec<block_esp::Hit>)>,
+}
+
+/// Chunks read again at most per tick (nearest first): a new, changed or rescanned list's.
+const SCANS_PER_TICK: usize = 6;
+/// Hits kept per chunk at most: a chunk made of the block isn't drawn whole.
+const PER_CHUNK: usize = 2048;
+
+/// Block ESP's boxes: chunks around the player read as they come or change.
+fn blocks(game: &Game<'_>) -> Vec<block_esp::Found> {
+    let (on, list, range, max, join) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let id = block_esp::ID;
+        (r.is_on(id), r.list(id, "blocks").to_vec(), r.float(id, "range"), r.int(id, "max").max(1) as usize, r.bool(id, "join"))
+    });
+    let Some(p) = game.player.as_ref().filter(|_| on && !list.is_empty()) else {
+        BLOCKS.with_borrow_mut(|b| *b = None);
+        return Vec::new();
+    };
+    BLOCKS.with_borrow_mut(|cache| {
+        if cache.as_ref().is_none_or(|c| c.list != list) {
+            let registry = game.pack.assets.registry;
+            let table = (0..registry.len())
+                .map(|i| registry.state(horizon_world::registry::BlockStateId(i as u32)).map_or(0, |s| block_esp::kind_of(&list, &s.name)))
+                .collect();
+            *cache = Some(BlockScan { list, table, chunks: HashMap::new() });
+        }
+        let Some(c) = cache.as_mut() else { return Vec::new() };
+        let me = [p.position.x, p.position.y, p.position.z];
+        let (px, pz) = ((me[0].floor() as i32) >> 4, (me[2].floor() as i32) >> 4);
+        let reach = (range / 16.0).ceil() as i32 + 1;
+        let chunks = &game.world.chunks;
+        c.chunks.retain(|&(x, z), _| (x - px).abs() <= reach && (z - pz).abs() <= reach && chunks.get_chunk(x, z).is_some());
+        let mut budget = SCANS_PER_TICK;
+        'rings: for ring in 0..=reach {
+            for dx in -ring..=ring {
+                for dz in -ring..=ring {
+                    if dx.abs().max(dz.abs()) != ring {
+                        continue;
+                    }
+                    let (x, z) = (px + dx, pz + dz);
+                    let Some(chunk) = chunks.get_chunk(x, z) else { continue };
+                    let stamps: Vec<(u64, u32)> = chunk.sections.iter().map(|s| s.blocks.stamp()).collect();
+                    if c.chunks.get(&(x, z)).is_some_and(|(s, _)| *s == stamps) {
+                        continue;
+                    }
+                    if budget == 0 {
+                        break 'rings;
+                    }
+                    budget -= 1;
+                    let table = &c.table;
+                    let kind = |s: horizon_world::registry::BlockStateId| table.get(s.0 as usize).copied().unwrap_or(0);
+                    let mut hits: Vec<block_esp::Hit> = chunk
+                        .blocks_where(|s| kind(s) != 0)
+                        .into_iter()
+                        .take(PER_CHUNK)
+                        .map(|b| block_esp::Hit { kind: kind(chunk.block(b.x & 15, b.y, b.z & 15)), pos: [b.x, b.y, b.z] })
+                        .collect();
+                    hits.retain(|h| h.kind != 0);
+                    c.chunks.insert((x, z), (stamps, hits));
+                }
+            }
+        }
+        let all: Vec<block_esp::Hit> = c.chunks.values().flat_map(|(_, h)| h.iter().copied()).collect();
+        block_esp::boxes(&all, me, range, max, join)
+    })
+}
+
 /// Each tick: which entities glow, and in what colour; Storage ESP's containers.
 pub(in crate::game) fn tick(game: &Game<'_>) {
     let found = storages(game);
     STORAGE.with_borrow_mut(|s| *s = found);
+    let found = blocks(game);
+    FOUND.with_borrow_mut(|f| *f = found);
     let Some(eye) = view(game).map(|v| v.camera) else {
         GLOW.with_borrow_mut(HashMap::clear);
         return;
@@ -150,6 +229,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         esp::draw(r, &es, view.camera, &mut scene);
         tracers::draw(r, &es, &view, &mut scene);
         STORAGE.with_borrow(|s| storage_esp::draw(r, s, &view, &mut scene));
+        FOUND.with_borrow(|f| block_esp::draw(r, f, &view, &mut scene));
         nametags::draw(r, &es, view.camera, &mut scene);
     });
     let mut lines = Vec::new();

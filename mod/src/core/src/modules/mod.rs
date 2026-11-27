@@ -10,6 +10,7 @@ pub mod auto_respawn;
 pub mod auto_tool;
 pub mod auto_totem;
 pub mod base_guard;
+pub mod block_esp;
 pub mod esp;
 pub mod free_look;
 pub mod freecam;
@@ -43,6 +44,7 @@ pub fn all() -> Vec<Info> {
         xray::info(),
         esp::info(),
         storage_esp::info(),
+        block_esp::info(),
         tracers::info(),
         nametags::info(),
         fullbright::info(),
