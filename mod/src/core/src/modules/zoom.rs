@@ -1,4 +1,5 @@
-//! Zoom: the game's own zoom (as a spyglass's), held on a key.
+//! Zoom: the game's own zoom (as a spyglass's), held on a key; the wheel zooms further in or out
+//! while it is on.
 
 use crate::{module::{Category, Info}, setting::Setting};
 
@@ -10,6 +11,7 @@ pub fn info() -> Info {
         .safe()
         .setting(Setting::float("factor", "Factor", 4.0, 1.5, 10.0, 0.5).unit("×"))
         .setting(Setting::bool("smooth", "Smooth", true).help("Eases into the zoom."))
+        .setting(Setting::bool("wheel", "Wheel zooms", true).help("The mouse wheel changes the factor while zoomed."))
         .setting(Setting::float("turn", "Mouse speed", 0.5, 0.05, 1.0, 0.05).help("How fast the view turns while zoomed."))
 }
 

@@ -1,4 +1,5 @@
-//! Tracers: lines from the crosshair to the players and mobs ESP would show.
+//! Tracers: lines from the crosshair to the players and mobs ESP would show (the point aimed at:
+//! head, body, feet; a stem through the target; friends left out).
 
 use crate::{
     module::{Category, Info},
@@ -10,6 +11,7 @@ use crate::{
 };
 
 pub const ID: &str = "tracers";
+pub const POINTS: &[&str] = &["head", "body", "feet"];
 
 pub fn info() -> Info {
     Info::new(ID, "Tracers", Category::Render, "Lines from the crosshair to players and mobs.")
@@ -19,6 +21,9 @@ pub fn info() -> Info {
         .setting(Setting::float("width", "Width", 1.5, 0.5, 4.0, 0.5))
         .setting(Setting::int("alpha", "Opacity", 200, 20, 255))
         .setting(Setting::bool("by_distance", "Colour by distance", false).help("Red near, green far."))
+        .setting(Setting::choice("point", "To", POINTS, "body"))
+        .setting(Setting::bool("stem", "Stem", true).help("A line from the target's feet to its head."))
+        .setting(Setting::bool("ignore_friends", "Ignore friends", false))
 }
 
 pub fn draw(r: &Registry, entities: &[Entity], view: &View, scene: &mut Scene) {
@@ -51,7 +56,20 @@ pub fn draw(r: &Registry, entities: &[Entity], view: &View, scene: &mut Scene) {
         } else {
             0xffffffff
         };
-        scene.add(Shape::Line { from: start, to: e.center(), color: argb(rgba, Some(alpha)), width }, true);
+        if r.bool(ID, "ignore_friends") && e.name.as_deref().is_some_and(|n| r.is_friend(n, None)) {
+            continue;
+        }
+        let c = e.center();
+        let to = match r.choice(ID, "point") {
+            "head" => [c[0], e.max[1] - 0.2, c[2]],
+            "feet" => [c[0], e.min[1], c[2]],
+            _ => c,
+        };
+        let color = argb(rgba, Some(alpha));
+        scene.add(Shape::Line { from: start, to, color, width }, true);
+        if r.bool(ID, "stem") {
+            scene.add(Shape::Line { from: [c[0], e.min[1], c[2]], to: [c[0], e.max[1], c[2]], color, width }, true);
+        }
     }
 }
 
@@ -67,7 +85,7 @@ mod tests {
         let mut scene = Scene::default();
         let es = [entity(Class::Player, [3.0, 0.0, 3.0]), entity(Class::Hostile, [1.0, 0.0, 1.0])];
         draw(&r, &es, &view(), &mut scene);
-        assert_eq!(scene.shapes.len(), 1, "players only by default");
+        assert_eq!(scene.shapes.len(), 2, "players only by default: the line and the stem");
         let crate::scene::Shape::Line { from, .. } = scene.shapes[0].shape else { panic!() };
         assert!((from[2] - 1.0).abs() < 1e-9, "one block ahead: {from:?}");
     }

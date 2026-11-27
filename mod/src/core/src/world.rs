@@ -45,6 +45,9 @@ pub struct Entity {
     pub invisible: bool,
     pub spectator: bool,
     pub alive: bool,
+    /// A player's latency in ms and game mode (0 survival .. 3 spectator), from the player list.
+    pub ping: Option<i32>,
+    pub gamemode: Option<i32>,
 }
 
 impl Entity {

@@ -249,7 +249,11 @@ pub(in crate::game) fn packet(packet: &horizon_protocol::packets::play::Clientbo
 /// The wheel while the camera flies sets its speed (up faster), not the hotbar slot.
 pub(in crate::game) fn wheel(scroll: [f64; 2], canceled: &mut bool) {
     let steps = scroll[1];
-    if steps == 0.0 || !flying() {
+    if steps == 0.0 {
+        return;
+    }
+    if !flying() {
+        zoom_wheel(steps, canceled);
         return;
     }
     runtime::with(|rt| {
@@ -285,4 +289,22 @@ pub(in crate::game) fn keys(keys: &mut horizon_client::sprint::Keys) -> bool {
     keys.sprint = false;
     keys.analog = Some([0.0, 0.0]);
     true
+}
+
+/// The wheel while Zoom is on: the factor, up closer.
+fn zoom_wheel(steps: f64, canceled: &mut bool) {
+    use ::mors::core::modules::zoom;
+    runtime::with(|rt| {
+        let r = &mut rt.registry;
+        if !r.is_on(zoom::ID) || !r.bool(zoom::ID, "wheel") {
+            return;
+        }
+        *canceled = true;
+        let factor = (r.float(zoom::ID, "factor") + steps * 0.5).clamp(1.5, 10.0);
+        if let Some(i) = r.index(zoom::ID)
+            && let Some(j) = r.info(i).index_of("factor")
+        {
+            let _ = r.set_value(i, j, Value::Float(factor));
+        }
+    });
 }

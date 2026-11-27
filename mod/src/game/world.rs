@@ -45,6 +45,7 @@ pub(in crate::game) fn entities(game: &Game<'_>, partial: f64) -> Vec<Entity> {
             ];
             let name = game.remote_player_name(m.id).map(str::to_owned);
             let player = name.is_some() || m.kind.id == "minecraft:player";
+            let tab = game.remote_player_uuid(m.id).and_then(|u| crate::game::remote::mors_watch::tab(game, u));
             Entity {
                 id: m.id,
                 class: Class::of(player, &m.kind.category),
@@ -59,6 +60,8 @@ pub(in crate::game) fn entities(game: &Game<'_>, partial: f64) -> Vec<Entity> {
                 invisible: m.invisible || m.has_effect("minecraft:invisibility"),
                 spectator: m.extra.spectator,
                 alive: m.alive(),
+                ping: tab.map(|t| t.0),
+                gamemode: tab.map(|t| t.1),
             }
         })
         .collect()

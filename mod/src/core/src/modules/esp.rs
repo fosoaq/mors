@@ -103,6 +103,8 @@ pub(crate) mod tests {
             invisible: false,
             spectator: false,
             alive: true,
+            ping: None,
+            gamemode: None,
         }
     }
 

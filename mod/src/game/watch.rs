@@ -244,3 +244,9 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut 
         game.native_text(batch, text, [x + 3.0, y + 3.0 + i as f32 * 10.0], 0xFF00_0000 | rgb, true);
     }
 }
+
+/// A listed player's latency (ms) and game mode, for Nametags.
+pub(in crate::game) fn tab(game: &Game<'_>, uuid: u128) -> Option<(i32, i32)> {
+    let t = game.remote.as_ref()?.tab_players.get(&uuid)?;
+    Some((t.latency, t.game_mode))
+}

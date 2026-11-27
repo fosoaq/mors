@@ -1,4 +1,5 @@
-//! Nametags: names over players (and named mobs) with health and distance, through walls.
+//! Nametags: names over players (and named mobs) with health and distance, through walls (ping,
+//! game mode, friends left out).
 
 use crate::{
     module::{Category, Info},
@@ -15,6 +16,9 @@ pub fn info() -> Info {
         .safe()
         .setting(Setting::bool("health", "Health", true))
         .setting(Setting::bool("distance", "Distance", true))
+        .setting(Setting::bool("ping", "Ping", true))
+        .setting(Setting::bool("gamemode", "Game mode", false))
+        .setting(Setting::bool("ignore_friends", "Ignore friends", false))
         .setting(Setting::bool("mobs", "Named mobs", false))
         .setting(Setting::float("range", "Range", 128.0, 8.0, 512.0, 8.0).unit(" m"))
 }
@@ -42,10 +46,24 @@ pub fn draw(r: &Registry, entities: &[Entity], eye: [f64; 3], scene: &mut Scene)
         }
         let Some(name) = e.name.clone() else { continue };
         let friend = r.is_friend(&name, None);
+        if friend && r.bool(ID, "ignore_friends") {
+            continue;
+        }
         let mut line = vec![(name, if friend { 0xff5dffa0 } else { 0xffffffff })];
         if r.bool(ID, "health") && e.max_health > 0.0 {
             let share = (e.health / e.max_health).clamp(0.0, 1.0);
             line.push((format!(" {:.0}", e.health.max(0.0)), 0xff00_0000 | health_color(share)));
+        }
+        if r.bool(ID, "gamemode")
+            && let Some(mode) = e.gamemode
+        {
+            let m = ["S", "C", "A", "Sp"].get(mode as usize).copied().unwrap_or("?");
+            line.insert(0, (format!("[{m}] "), 0xffe8b923));
+        }
+        if r.bool(ID, "ping")
+            && let Some(ping) = e.ping
+        {
+            line.push((format!(" {ping}ms"), 0xff14aaaa));
         }
         if r.bool(ID, "distance") {
             line.push((format!(" {d:.0}m"), 0xffa0a4b4));
