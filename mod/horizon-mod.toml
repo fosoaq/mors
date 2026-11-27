@@ -262,6 +262,12 @@ name = "mors_server"
 source = "src/game/server.rs"
 
 [[native.module]]
+id = "fish"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_fish"
+source = "src/game/fish.rs"
+
+[[native.module]]
 id = "combat"
 file = "crates/horizon-client/src/game/network/remote/mod.rs"
 name = "mors_combat"
