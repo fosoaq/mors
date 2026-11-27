@@ -48,6 +48,14 @@ pub(in crate::game) fn packet(_game: &mut Game<'_>, packet: &Packet) {
     match packet {
         // Another server (a proxy's) sends its own list.
         Packet::Login(_) => reset(),
+        Packet::Unknown(id, data) if *id == horizon_protocol::ids::play::clientbound::COMMAND_SUGGESTIONS && on() => {
+            probe_answer(_game, data);
+        }
+        Packet::Sound(p) if on() && setting("sounds") => {
+            if let Some(name) = _game.remote_sound_name(&p.sound) {
+                heard(_game, &name, [f64::from(p.x) / 8.0, f64::from(p.y) / 8.0, f64::from(p.z) / 8.0]);
+            }
+        }
         Packet::SystemChat(p) if !p.overlay && on() => {
             let text = super::remote_text(&p.content);
             let kind = av::Said::of_key(text.translation_key());
@@ -96,10 +104,104 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         .filter_map(|m| Some((*r.level_players.get(&(m.id as i32))?, [m.position.x, m.position.y, m.position.z])))
         .collect();
     let now = now();
-    let events = runtime::with(|rt| rt.modules.anti_vanish.tracker.look(now, me, &list, &sight));
+    let mut events = runtime::with(|rt| rt.modules.anti_vanish.tracker.look(now, me, &list, &sight));
+    events.extend(invisible(game, me, now));
     for event in events {
         tell(game, event);
     }
+    probe(game, now);
+}
+
+/// The Tab probe's request id: far from the chat screen's own.
+const PROBE_ID: i32 = 31_337;
+/// Seconds between probes.
+const PROBE_EVERY: f64 = 10.0;
+
+/// Every few seconds: the server asked to complete the probe command's player name.
+fn probe(game: &mut Game<'_>, now: f64) {
+    let (on, command) = runtime::with(|rt| (rt.registry.bool(av::ID, "probe"), rt.registry.text(av::ID, "probe_command").trim().to_owned()));
+    if !on || command.is_empty() || runtime::with(|rt| now - rt.modules.anti_vanish.sensors.probed < PROBE_EVERY) {
+        return;
+    }
+    runtime::with(|rt| rt.modules.anti_vanish.sensors.probed = now);
+    let mut w = horizon_protocol::buf::Writer::new();
+    w.varint(PROBE_ID);
+    w.string(&format!("/{} ", command.trim_start_matches('/')));
+    game.send(horizon_protocol::packets::play::Serverbound::Unknown(horizon_protocol::ids::play::serverbound::COMMAND_SUGGESTION, w.data));
+}
+
+/// The server's completions: a name it knows that the player list does not hold is hidden.
+fn probe_answer(game: &mut Game<'_>, data: &[u8]) {
+    let mut r = horizon_protocol::buf::Reader::new(data);
+    let names = (|| {
+        if r.varint()? != PROBE_ID {
+            return horizon_protocol::Result::Ok(None);
+        }
+        let (_start, _len) = (r.varint()?, r.varint()?);
+        let n = r.count(4096)?;
+        let mut out = Vec::new();
+        for _ in 0..n {
+            out.push(r.string(32767)?);
+            if r.bool()? {
+                r.nbt()?;
+            }
+        }
+        horizon_protocol::Result::Ok(Some(out))
+    })();
+    let Ok(Some(names)) = names else { return };
+    let Some(remote) = game.remote.as_ref() else { return };
+    let listed: Vec<String> = remote.tab_players.values().map(|p| p.name.clone()).collect();
+    let me = remote.tab_players.get(&remote.profile).map(|p| p.name.clone()).unwrap_or_default();
+    let now = now();
+    for name in av::hidden_names(&names, &listed, &me) {
+        if runtime::with(|rt| rt.modules.anti_vanish.sensors.fresh(&format!("hidden:{name}"), now, 60.0)) {
+            tell(game, av::Event::Hidden { name });
+        }
+    }
+}
+
+/// A sound from the server: a chest, a door, a lever where nobody is seen.
+fn heard(game: &mut Game<'_>, sound: &str, at: [f64; 3]) {
+    if !av::suspicious_sound(sound) {
+        return;
+    }
+    let Some(p) = game.player.as_ref() else { return };
+    let me = [p.position.x, p.position.y, p.position.z];
+    let others: Vec<[f64; 3]> =
+        game.mobs.iter().filter(|m| !m.removed && m.alive()).map(|m| [m.position.x, m.position.y, m.position.z]).collect();
+    let range = runtime::with(|rt| rt.registry.int(av::ID, "range")) as f64;
+    if !av::unexplained(at, me, &others, range) {
+        return;
+    }
+    let block = at.map(|v| v.floor() as i32);
+    let key = format!("sound:{}:{}:{}", block[0] >> 2, block[1] >> 2, block[2] >> 2);
+    if runtime::with(|rt| rt.modules.anti_vanish.sensors.fresh(&key, now(), 30.0)) {
+        let dist = ((at[0] - me[0]).powi(2) + (at[1] - me[1]).powi(2) + (at[2] - me[2]).powi(2)).sqrt();
+        let what = sound.rsplit(':').next().unwrap_or(sound).replace("block.", "").replace('_', " ");
+        tell(game, av::Event::Sound { what, at: block, dist });
+    }
+}
+
+/// Invisible players within range (the server still sends their bodies).
+fn invisible(game: &Game<'_>, me: [f64; 3], now: f64) -> Vec<av::Event> {
+    let (on, range) = runtime::with(|rt| (rt.registry.bool(av::ID, "invisible"), rt.registry.int(av::ID, "range") as f64));
+    let Some(r) = game.remote.as_ref().filter(|_| on) else { return Vec::new() };
+    let mut out = Vec::new();
+    for m in game.mobs.iter().filter(|m| !m.removed && m.alive() && m.kind.id == "minecraft:player") {
+        if !(m.invisible || m.has_effect("minecraft:invisibility")) {
+            continue;
+        }
+        let dist = ((m.position.x - me[0]).powi(2) + (m.position.y - me[1]).powi(2) + (m.position.z - me[2]).powi(2)).sqrt();
+        let Some(uuid) = r.level_players.get(&(m.id as i32)) else { continue };
+        if dist > range || *uuid == r.profile {
+            continue;
+        }
+        let name = r.tab_players.get(uuid).map_or_else(|| format!("{uuid:032x}"), |p| p.name.clone());
+        if runtime::with(|rt| rt.modules.anti_vanish.sensors.fresh(&format!("invisible:{name}"), now, 60.0)) {
+            out.push(av::Event::Invisible { name, dist });
+        }
+    }
+    out
 }
 
 fn near(text: String, dist: Option<f64>) -> String {
@@ -131,11 +233,17 @@ fn tell(game: &mut Game<'_>, event: av::Event) {
             (text, VANISHED)
         }
         E::Back { name } => (format!("{name} is back on the list without a join message"), VANISHED),
+        E::Hidden { name } => (format!("{name} is online but hidden from the player list (Tab probe)"), COME),
+        E::Sound { what, at, dist } => (
+            format!("{what} at {} {} {} with nobody there, {} blocks away", at[0], at[1], at[2], dist.round() as i64),
+            VANISHED,
+        ),
+        E::Invisible { name, dist } => (format!("{name} is invisible, {} blocks away", dist.round() as i64), COME),
     };
     if matches!(event, E::Vanished { .. } | E::Back { .. }) && !vanished {
         return;
     }
-    let come = matches!(event, E::Entered { .. } | E::Arrived { .. });
+    let come = matches!(event, E::Entered { .. } | E::Arrived { .. } | E::Hidden { .. } | E::Invisible { .. });
     let gone = matches!(event, E::Left { .. } | E::Quit { .. } | E::Vanished { spectator: true, .. });
     if setting("flash") && (come || gone) {
         let new = av::Flash { come, text: text.clone(), at: now() };

@@ -1,7 +1,10 @@
 //! Anti Vanish: who is in spectator mode (the player list names everyone's game mode), told when
 //! they go in and out, and who left the player list without a leave message, as a vanish plugin
 //! (EssentialsX `/vanish`) takes a player off it: the player list compared each look
-//! (`Tracker::look`), and the server's messages that name who left (`Tracker::said`).
+//! (`Tracker::look`), and the server's messages that name who left (`Tracker::said`). Its sensors are ported from Autism's AntiVanish (GPL-3.0):
+//! the Tab probe (a player the server completes in `/msg` but leaves off the list is hidden), and
+//! suspicious sounds (a chest, a door, a lever heard where nobody can be seen), plus invisible
+//! players near.
 
 use crate::{module::{Category, Info}, setting::Setting};
 use std::collections::BTreeMap;
@@ -17,11 +20,76 @@ pub fn info() -> Info {
         .setting(Setting::bool("sound", "Sound", true))
         .setting(Setting::bool("flash", "Screen flash", true))
         .setting(Setting::bool("vanished", "Vanished players", true).help("Players off the list without a leave message."))
+        .setting(Setting::bool("probe", "Tab probe", true).group("Sensors").help("Asks the server to complete a command's player names: one it knows but the list hides is vanished."))
+        .setting(Setting::text("probe_command", "Probe command", "minecraft:msg").group("Sensors").shown_when("probe", &["on"]))
+        .setting(Setting::bool("sounds", "Suspicious sounds", true).group("Sensors").help("Chests, doors, buttons, levers heard where nobody is."))
+        .setting(Setting::bool("invisible", "Invisible players", true).group("Sensors"))
+        .setting(Setting::int("range", "Range", 64, 8, 160).unit(" m").group("Sensors"))
+}
+
+/// Autism's suspicious sounds: containers, doors, gates, buttons, levers (by sound id).
+pub fn suspicious_sound(id: &str) -> bool {
+    let path = id.rsplit(':').next().unwrap_or(id);
+    [
+        "chest.open", "chest.close", "chest.locked", "barrel.open", "barrel.close", "shulker_box.open",
+        "shulker_box.close", "door.open", "door.close", "fence_gate.open", "fence_gate.close", "button.click",
+        "lever.click",
+    ]
+    .iter()
+    .any(|k| path.contains(k))
+}
+
+/// A name a player could have.
+pub fn plausible_name(name: &str) -> bool {
+    (3..=16).contains(&name.len()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The Tab probe's answer: the names the server completes but the player list does not hold
+/// (`listed`: every name on it, shown or not). More than three is a plugin's own list, not players.
+pub fn hidden_names(suggestions: &[String], listed: &[String], me: &str) -> Vec<String> {
+    let hidden: Vec<String> = suggestions
+        .iter()
+        .filter(|n| plausible_name(n) && !n.eq_ignore_ascii_case(me))
+        .filter(|n| !listed.iter().any(|l| l.eq_ignore_ascii_case(n)))
+        .cloned()
+        .collect();
+    if hidden.len() > 3 { Vec::new() } else { hidden }
+}
+
+/// A sound heard at `at`: suspicious when nobody seen (`others`: living entities, players and
+/// mobs, which open doors too) stands within 4 blocks of it, and the player is not that close.
+pub fn unexplained(at: [f64; 3], me: [f64; 3], others: &[[f64; 3]], range: f64) -> bool {
+    let d = |a: [f64; 3], b: [f64; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+    let from_me = d(at, me);
+    from_me <= range && from_me > 4.5 && others.iter().all(|o| d(at, *o) > 4.0)
+}
+
+/// What the sensors told lately: each key (a name, a place) once a minute at most.
+#[derive(Default)]
+pub struct Sensors {
+    told: BTreeMap<String, f64>,
+    /// Seconds of the last probe sent.
+    pub probed: f64,
+}
+
+impl Sensors {
+    /// Whether `key` may be told now (and marks it told).
+    pub fn fresh(&mut self, key: &str, now: f64, every: f64) -> bool {
+        self.told.retain(|_, at| now - *at < 600.0);
+        match self.told.get(key) {
+            Some(at) if now - at < every => false,
+            _ => {
+                self.told.insert(key.to_owned(), now);
+                true
+            }
+        }
+    }
 }
 
 /// What the module keeps between ticks.
 #[derive(Default)]
 pub struct State {
+    pub sensors: Sensors,
     pub tracker: Tracker,
     /// Client ticks to the next look at the list.
     pub wait: u32,
@@ -56,6 +124,12 @@ pub enum Event {
     Quit { name: String },
     /// Off the player list without a leave message; of the `of` others who left, `told` had one.
     Vanished { name: String, dist: Option<f64>, spectator: bool, told: u32, of: u32 },
+    /// Completed by the server's Tab probe but off the player list.
+    Hidden { name: String },
+    /// A suspicious sound where nobody is.
+    Sound { what: String, at: [i32; 3], dist: f64 },
+    /// An invisible player near.
+    Invisible { name: String, dist: f64 },
     /// On the list again without a join message.
     Back { name: String },
 }
@@ -433,6 +507,22 @@ pub fn clock(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sensors_find_hidden_names_and_unexplained_sounds() {
+        let sug: Vec<String> = ["Notch", "Steve", "Admin_1", "me", "@a"].iter().map(|s| s.to_string()).collect();
+        let listed: Vec<String> = ["notch", "Steve"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(hidden_names(&sug, &listed, "Me"), vec!["Admin_1".to_string()]);
+        let many: Vec<String> = (0..5).map(|i| format!("Player{i}")).collect();
+        assert!(hidden_names(&many, &listed, "Me").is_empty(), "a plugin's list, not players");
+        assert!(suspicious_sound("minecraft:block.chest.open") && !suspicious_sound("minecraft:entity.cow.ambient"));
+        assert!(unexplained([10.0, 0.0, 0.0], [0.0; 3], &[], 64.0));
+        assert!(!unexplained([10.0, 0.0, 0.0], [0.0; 3], &[[11.0, 0.0, 0.0]], 64.0), "a villager there");
+        assert!(!unexplained([2.0, 0.0, 0.0], [0.0; 3], &[], 64.0), "the player's own");
+        let mut s = Sensors::default();
+        assert!(s.fresh("x", 0.0, 60.0) && !s.fresh("x", 30.0, 60.0) && s.fresh("x", 61.0, 60.0));
+    }
+
 
     const ME: [f64; 3] = [0.0, 64.0, 0.0];
 
