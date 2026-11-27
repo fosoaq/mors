@@ -16,6 +16,8 @@ use std::borrow::Cow;
 actions!(mors, [Quit]);
 
 const LOGO_FONT: &[u8] = include_bytes!("../assets/fonts/Unbounded-Bold.ttf");
+const UI_FONT: &[u8] = include_bytes!("../assets/fonts/Manrope-regular.ttf");
+const UI_FONT_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Manrope-semibold.ttf");
 const TOKEN_LINK: &str = "https://github.com/settings/personal-access-tokens/new";
 
 // OLED: true black, one cold accent.
@@ -480,7 +482,7 @@ impl Render for Launcher {
             .size_full()
             .bg(rgb(BG))
             .text_color(rgb(INK))
-            .font_family(".SystemUIFont")
+            .font_family("Manrope")
             .pt(px(40.))
             .px(px(24.))
             .pb(px(20.))
@@ -491,8 +493,8 @@ impl Render for Launcher {
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
         cx.text_system()
-            .add_fonts(vec![Cow::Borrowed(LOGO_FONT)])
-            .expect("the logo font loads");
+            .add_fonts(vec![Cow::Borrowed(LOGO_FONT), Cow::Borrowed(UI_FONT), Cow::Borrowed(UI_FONT_SEMIBOLD)])
+            .expect("the fonts load");
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
         cx.on_window_closed(|cx: &mut App, _| cx.quit()).detach();
