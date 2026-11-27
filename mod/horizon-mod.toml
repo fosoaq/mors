@@ -16,13 +16,49 @@ game = "26.3"
 horizon = "ae632edf48f6cae3ba52a5c81523ec712488c9cc"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
-# ---- The watermark: proof that the client is in the game.
+# ---- The event bus: one row per game hook; the core dispatches inside the crate.
+[[native.module]]
+id = "bus"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_bus"
+source = "src/game/bus.rs"
+
 [[native.mixin]]
-id = "watermark"
+id = "bus_tick"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::client_tick_post::Game<'_>::native_client_tick_post"
+helper = "src/mixins/tick.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+
+[[native.mixin]]
+id = "bus_hud"
 kind = "HEAD"
 target = "horizon_client::game::native_hooks::render_gui_post::Game<'_>::native_render_gui_post"
-helper = "src/mixins/watermark.rs"
+helper = "src/mixins/hud.rs"
 bindings = [
   { name = "game", ty = "&Game<'_>", value = "self" },
   { name = "batch", ty = "&mut HudBatch", value = "&mut *draw" },
+  { name = "corners", ty = "&mut horizon_client::extras_hud::Corners", value = "&mut *corners" },
+]
+
+[[native.mixin]]
+id = "bus_key"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::input_key::Game<'_>::native_input_key"
+helper = "src/mixins/key.rs"
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "key", ty = "&str", value = "key" },
+  { name = "action", ty = "mod_api::KeyAction", value = "action" },
+]
+
+[[native.mixin]]
+id = "bus_chat"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::chat::Game<'_>::handle_chat_input"
+helper = "src/mixins/chat.rs"
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "message", ty = "&str", value = "message" },
 ]

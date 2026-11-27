@@ -8,6 +8,7 @@ pub mod matching;
 pub mod module;
 pub mod profile;
 pub mod registry;
+pub mod runtime;
 pub mod setting;
 
 pub use bind::{Bind, BindMode};

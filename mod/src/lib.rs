@@ -8,12 +8,8 @@ pub use mors_core as core;
 /// The mod's id.
 pub const ID: &str = "mors";
 
-/// The client's version; keep it equal to `version` in horizon-mod.toml. The launcher compiles the
-/// crate with rustc alone, so Cargo's `CARGO_PKG_VERSION` is not there.
-pub const VERSION: &str = "0.1.0";
-
-/// What the HUD shows while the client runs.
-pub const WATERMARK: &str = concat!("Mors ", "0.1.0");
+/// The client's version; keep it equal to `version` in horizon-mod.toml (and the core's).
+pub const VERSION: &str = mors_core::runtime::VERSION;
 
 #[derive(Default)]
 struct Mod;
@@ -21,10 +17,3 @@ struct Mod;
 #[mod_api::horizon_mod]
 impl mod_api::Hooks for Mod {}
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn watermark_names_the_version() {
-        assert_eq!(super::WATERMARK, format!("Mors {}", super::VERSION));
-    }
-}

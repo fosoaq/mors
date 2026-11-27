@@ -216,13 +216,15 @@ fn profile_cmd(r: &mut Registry, store: &mut dyn Store, rest: &[&str]) -> Result
         Some("save") => {
             let n = named(name)?;
             store.write(&n, &profile::save(r))?;
-            Ok(vec![format!("Saved profile {n}.")])
+            crate::runtime::set_current(store, &n);
+            Ok(vec![format!("Saved profile {n}; changes now go to it.")])
         }
         Some("load") => {
             let n = named(name)?;
             let text = store.read(&n).ok_or_else(|| format!("No profile {n}."))?;
-            let mut out = vec![format!("Loaded profile {n}.")];
+            let mut out = vec![format!("Loaded profile {n}; changes now go to it.")];
             out.extend(profile::load(r, &text));
+            crate::runtime::set_current(store, &n);
             Ok(out)
         }
         Some("delete" | "del") => {
@@ -259,7 +261,7 @@ mod tests {
             self.0.remove(name).map(drop).ok_or_else(|| format!("No profile {name}."))
         }
         fn list(&self) -> Vec<String> {
-            self.0.keys().cloned().collect()
+            self.0.keys().filter(|k| !k.starts_with('.')).cloned().collect()
         }
     }
 
@@ -294,11 +296,11 @@ mod tests {
         let mut s = Memory::default();
         run(&mut r, &mut s, "t ka");
         run(&mut r, &mut s, "friend add Notch");
-        assert_eq!(run(&mut r, &mut s, "profile save pvp"), vec!["Saved profile pvp."]);
+        assert_eq!(run(&mut r, &mut s, "profile save pvp"), vec!["Saved profile pvp; changes now go to it."]);
         run(&mut r, &mut s, "t ka");
         run(&mut r, &mut s, "friend remove notch");
         assert!(!r.is_on("kill_aura"));
-        assert_eq!(run(&mut r, &mut s, "profile load pvp"), vec!["Loaded profile pvp."]);
+        assert_eq!(run(&mut r, &mut s, "profile load pvp"), vec!["Loaded profile pvp; changes now go to it."]);
         assert!(r.is_on("kill_aura"));
         assert!(r.is_friend("Notch", None));
         assert_eq!(run(&mut r, &mut s, "profile list"), vec!["pvp"]);
