@@ -1,0 +1,154 @@
+# Builds Mors for Linux x64 and attaches it to a release: the fork's game at the pin (the base),
+# its prebuilt SDK, Mors' native build against it, then the package with Horizon's own signed
+# launcher program (launcher@0.2.108, from the `deps` release, checked by its checksum).
+#
+# The base needs no Minecraft files and no Java: the exporters and the wasm std are platform
+# independent and come built on a Mac (`deps`), as Horizon's own CI builds them once.
+name: linux
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release to attach the Linux build to (mors-vX.Y.Z); empty for a trial build"
+        required: false
+        default: ""
+      sign:
+        description: "Sign the manifest (needs the MORS_SIGN_KEY and MORS_SIGN_PASSWORD secrets)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  RUST: "1.99.1"
+  LAUNCHER: "0.2.108"
+  LAUNCHER_SHA256: "a97f787bfbce69bf56f37a69bf449e0d9a7ef74dfbcb907865a913b22691a365"
+  EXPORTERS_SHA256: "6f9a4cc4104204d74121c8a727ec75890af081c5339b6fdcb41b7f3680498c35"
+  WASM_SHA256: "3c647d91c7c943ffb65a31ec406392de328daa7a6d2779e44e71c3561068b7dc"
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - name: Room on the disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          sudo mkdir -p /mnt/work && sudo chown "$USER" /mnt/work
+          df -h / /mnt
+          nproc; free -g
+
+      - uses: actions/checkout@v4
+
+      - name: The pin
+        id: pin
+        run: |
+          horizon=$(sed -n 's/^horizon = "\(.*\)"/\1/p' mod/horizon-mod.toml)
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' mod/horizon-mod.toml | head -1)
+          echo "horizon=$horizon" >> "$GITHUB_OUTPUT"
+          echo "short=${horizon:0:7}" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Horizon $horizon, Mors $version"
+
+      - name: Horizon at the pin (the public mirror of horizon-rust/horizon)
+        run: |
+          git init -q /mnt/work/horizon
+          cd /mnt/work/horizon
+          git fetch -q --depth 1 https://github.com/rdbtCVS/horizon "${{ steps.pin.outputs.horizon }}"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='%H %s'
+
+      - name: Build inputs from the deps release
+        run: |
+          mkdir -p /mnt/work/deps && cd /mnt/work/deps
+          gh release download deps -R "$GITHUB_REPOSITORY" \
+            -p "horizon-launcher-$LAUNCHER-linux-x86_64.tar.gz" \
+            -p "exporters-${{ steps.pin.outputs.short }}.tar.gz" \
+            -p "horizon-wasm-std-${{ steps.pin.outputs.short }}.wasm"
+          printf '%s  %s\n' \
+            "$LAUNCHER_SHA256" "horizon-launcher-$LAUNCHER-linux-x86_64.tar.gz" \
+            "$EXPORTERS_SHA256" "exporters-${{ steps.pin.outputs.short }}.tar.gz" \
+            "$WASM_SHA256" "horizon-wasm-std-${{ steps.pin.outputs.short }}.wasm" | sha256sum -c -
+          mkdir -p horizon-launcher
+          tar -xzf "horizon-launcher-$LAUNCHER-linux-x86_64.tar.gz" -C horizon-launcher
+          ls -la horizon-launcher
+          tar -xzf "exporters-${{ steps.pin.outputs.short }}.tar.gz" -C /mnt/work/horizon
+
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
+
+      - name: The game and its programs
+        working-directory: /mnt/work/horizon
+        env:
+          CARGO_TARGET_DIR: /mnt/work/target
+          CARGO_PROFILE_RELEASE_LTO: "false"
+        run: |
+          cargo build --locked --release -p horizon-official --bin horizon-official \
+            -p horizon-client-lib --bin horizon-ctl -p horizon-prepare --bin horizon-prepare -p horizon-server --bin horizon-server
+          BIN=/mnt/work/target/release
+          cp "$BIN/horizon-official" "$BIN/horizon-client"
+          cp "/mnt/work/deps/horizon-wasm-std-${{ steps.pin.outputs.short }}.wasm" "$BIN/horizon-wasm-std.wasm"
+          df -h /mnt
+
+      - name: The prebuilt SDK
+        working-directory: /mnt/work/horizon
+        env:
+          CARGO_TARGET_DIR: /mnt/work/target
+          CARGO_PROFILE_RELEASE_LTO: "false"
+        run: |
+          python3 tools/prebuilt_game.py build /mnt/work/sdk
+          df -h /mnt
+
+      - name: The developer base, and Mors built on it
+        env:
+          HORIZON_LAUNCHER_DEVELOPER_SDK: /mnt/work/sdk
+        run: |
+          L=/mnt/work/deps/horizon-launcher/horizon-launcher
+          "$L" --version || true
+          "$L" developer-install /mnt/work/horizon --program /mnt/work/target/release/horizon-client --trust-unsigned 2>&1 | tee /mnt/work/install.log
+          base=$(grep -o 'developer-[0-9a-f]*' /mnt/work/install.log | tail -1)
+          echo "base=$base"
+          mkdir -p /mnt/work/stage/mors
+          (cd mod && cp -R horizon-mod.toml Cargo.toml src README.md LICENSE /mnt/work/stage/mors/)
+          "$L" native-build /mnt/work/stage --version "$base" --trust-native-code 2>&1 | tee /mnt/work/build.log || {
+            echo "== native build failed; its log:"; find ~ -name build.log -path '*native*' -exec tail -80 {} \; ; exit 1; }
+          build=$(grep -o 'native-[0-9a-f]\{7\}-[0-9a-f]*' /mnt/work/build.log | tail -1)
+          versions=$(dirname "$(find ~ -maxdepth 6 -type d -name "$build" | head -1)")
+          echo "build=$build versions=$versions"
+          echo "BUILD=$build" >> "$GITHUB_ENV"
+          echo "VERSIONS=$versions" >> "$GITHUB_ENV"
+
+      - name: The package
+        env:
+          MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY }}
+          MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
+          SIGN: ${{ inputs.sign }}
+        run: |
+          (cd launcher && CARGO_TARGET_DIR=/mnt/work/target-launcher cargo build --release --no-default-features --bin mors-release)
+          mkdir -p /mnt/work/dist
+          sign=$([ "$SIGN" = "true" ] || echo "--no-sign yes")
+          /mnt/work/target-launcher/release/mors-release package --versions "$VERSIONS" --build "$BUILD" \
+            --base-name "nightly-2026-11-24-${{ steps.pin.outputs.short }}" \
+            --cli-app /mnt/work/deps/horizon-launcher --cli-version "$LAUNCHER" \
+            --version "${{ steps.pin.outputs.version }}" --out /mnt/work/dist $sign
+          ls -la /mnt/work/dist
+
+      - name: Attach to the release
+        if: inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber /mnt/work/dist/*
+
+      - name: Keep a trial build for a day
+        if: inputs.tag == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: mors-linux-x64
+          path: /mnt/work/dist/manifest-*.json
+          retention-days: 1

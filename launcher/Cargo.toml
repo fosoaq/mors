@@ -13,6 +13,7 @@ path = "src/lib.rs"
 [[bin]]
 name = "mors-launcher"
 path = "src/main.rs"
+required-features = ["ui"]
 
 # The launcher's steps without a window.
 [[bin]]
@@ -26,9 +27,9 @@ path = "src/bin/mors-release.rs"
 
 [dependencies]
 # GPUI Fast, the UI toolkit Horizon's own launcher uses.
-gpui = { package = "gpui-fast", version = "0.1.15" }
+gpui = { package = "gpui-fast", version = "0.1.15", optional = true }
 # font-kit: on macOS GPUI has no text system without it.
-gpui_platform = { package = "gpui-fast-platform", version = "0.1.15", features = ["font-kit"] }
+gpui_platform = { package = "gpui-fast-platform", version = "0.1.15", features = ["font-kit"], optional = true }
 async-channel = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -39,6 +40,11 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 minisign-verify = "0.2"
 # Signing, for mors-release only.
 minisign = "0.7"
+
+[features]
+# The window (GPUI). mors-check and mors-release build without it: `--no-default-features`.
+default = ["ui"]
+ui = ["dep:gpui", "dep:gpui_platform"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"

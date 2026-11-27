@@ -4,7 +4,7 @@
 //!       A new release key: the secret in ~/.config/mors/minisign.key (never in the repository),
 //!       the public one written to launcher/mors.pub, which the launcher is built with.
 //!   mors-release package --versions DIR --build TAG --base-name NAME --cli-app PATH
-//!                        --cli-version VER --version VER --out DIR
+//!                        --cli-version VER --version VER --out DIR [--no-sign yes]
 //!       From a Horizon launcher's versions folder: the native build TAG (Mors in it) and its
 //!       developer base, the base renamed NAME (a Nightly-style tag). Writes the package, the
 //!       archive of Horizon's own signed launcher program, the manifest and its signature.
@@ -104,9 +104,11 @@ fn set_password(_: &str) -> Result<(), String> {
     Err("releases are signed on macOS".into())
 }
 
+/// Elsewhere (CI): the password from MORS_SIGN_PASSWORD, a secret of the release job.
 #[cfg(not(target_os = "macos"))]
 fn password() -> Result<String, minisign::PError> {
-    Err(minisign::PError::new(minisign::ErrorKind::Io, "releases are signed on macOS"))
+    std::env::var("MORS_SIGN_PASSWORD")
+        .map_err(|_| minisign::PError::new(minisign::ErrorKind::Io, "MORS_SIGN_PASSWORD is not set"))
 }
 
 fn file_ref(path: &Path) -> Result<FileRef, String> {
@@ -175,6 +177,8 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
     )?;
     let program = if cfg!(target_os = "macos") {
         format!("{app_name}/Contents/MacOS/horizon-launcher")
+    } else if cfg!(windows) {
+        format!("{app_name}/horizon-launcher.exe")
     } else {
         format!("{app_name}/horizon-launcher")
     };
@@ -193,7 +197,16 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
     let manifest_path = out.join(manifest::name(platform));
     fs::write(&manifest_path, &bytes).map_err(|e| e.to_string())?;
 
-    let secret = fs::read_to_string(secret_path()).map_err(|e| format!("{}: {e}", secret_path().display()))?;
+    // `--no-sign yes`: a trial build, the manifest left unsigned (the launcher refuses it).
+    if flags.get("no-sign").is_some() {
+        println!("not signed: {}", manifest_path.display());
+        return Ok(());
+    }
+    // The secret key: MORS_SIGN_KEY (CI's secret) or the key file.
+    let secret = match std::env::var("MORS_SIGN_KEY") {
+        Ok(key) if !key.trim().is_empty() => key,
+        _ => fs::read_to_string(secret_path()).map_err(|e| format!("{}: {e}", secret_path().display()))?,
+    };
     let sk = minisign::SecretKeyBox::from_string(&secret)
         .and_then(|b| b.into_secret_key(Some(password()?)))
         .map_err(|e| e.to_string())?;
