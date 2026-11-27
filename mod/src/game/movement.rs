@@ -46,6 +46,8 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
             keys.sprint_suppressed = false;
         }
     }
+    // Anti AFK: the player's own keys end it; else its keys for this tick.
+    crate::game::mors_afk::keys(&mut keys);
     // Kill Aura's critical hits: the jump, and the sprint held off as it falls (last of all).
     crate::game::remote::mors_combat::leap(&mut keys);
     keys

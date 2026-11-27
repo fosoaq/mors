@@ -1,6 +1,7 @@
 //! Every module: its description (settings, bind) and its decisions, free of game types. The
 //! game side (`mod/src/game/`) reads the game for them and carries out what they decide.
 
+pub mod anti_afk;
 pub mod anti_vanish;
 pub mod auto_eat;
 pub mod auto_fish;
@@ -35,6 +36,7 @@ pub fn all() -> Vec<Info> {
         auto_respawn::info(),
         auto_eat::info(),
         auto_fish::info(),
+        anti_afk::info(),
         xray::info(),
         esp::info(),
         storage_esp::info(),
@@ -59,6 +61,7 @@ pub struct States {
     pub auto_respawn: auto_respawn::Timer,
     pub auto_eat: auto_eat::Eater,
     pub auto_fish: auto_fish::Fisher,
+    pub anti_afk: anti_afk::State,
     pub kill_aura: kill_aura::State,
     pub anti_vanish: anti_vanish::State,
     /// The server already scanned on joining (On joining).

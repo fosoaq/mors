@@ -165,7 +165,10 @@ id = "camera_frame"
 kind = "HEAD"
 target = "horizon_client::game::extras::Game<'_>::extras_frame"
 helper = "src/mixins/camera_frame.rs"
-bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "elapsed", ty = "std::time::Duration", value = "elapsed" },
+]
 
 [[native.mixin]]
 id = "camera_turn"
@@ -210,6 +213,12 @@ bindings = [
   { name = "scroll", ty = "[f64; 2]", value = "scroll" },
   { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
 ]
+
+[[native.module]]
+id = "afk"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_afk"
+source = "src/game/afk.rs"
 
 [[native.module]]
 id = "world"
