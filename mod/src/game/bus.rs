@@ -82,8 +82,13 @@ pub(in crate::game) fn chat(game: &mut Game<'_>, message: &str) -> ControlFlow<(
         Typed::Chat => ControlFlow::Continue(()),
         Typed::Command(line) => {
             game.ui.chat.add_recent(message.trim());
-            let mut store = store(game);
-            let lines = runtime::with(|rt| rt.command(&mut store, line));
+            let mut words = line.split_whitespace();
+            let lines = if matches!(words.next().map(str::to_ascii_lowercase).as_deref(), Some("wp" | "waypoint" | "waypoints")) {
+                crate::game::mors_world::waypoint_command(game, &words.collect::<Vec<_>>())
+            } else {
+                let mut store = store(game);
+                runtime::with(|rt| rt.command(&mut store, line))
+            };
             for text in lines {
                 say(game, &text, GRAY);
             }

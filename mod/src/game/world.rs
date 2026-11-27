@@ -1,7 +1,7 @@
 // The world for modules, the game side: entity snapshots, the frame's scene drawn into the view,
 // its labels on the HUD, and ESP's glow. Added as `game::mors_world`.
 use crate::game::Game;
-use ::mors::core::modules::{block_esp, esp, nametags, storage_esp, tracers};
+use ::mors::core::modules::{block_esp, esp, nametags, storage_esp, tracers, waypoints};
 use ::mors::core::runtime;
 use ::mors::core::scene::{box_edges, box_faces, Label, Scene, Shape};
 use ::mors::core::world::{Class, Entity, View};
@@ -189,12 +189,89 @@ fn blocks(game: &Game<'_>) -> Vec<block_esp::Found> {
     })
 }
 
+/// Waypoints' file for this world: a single player save by its folder, a server by its address.
+fn world_key(game: &Game<'_>) -> Option<String> {
+    let raw = match (&game.integrated, game.remote.as_ref()) {
+        (Some(server), _) => format!("sp-{}", server.save_folder),
+        (None, Some(r)) => format!("mp-{}", r.session.address),
+        _ => return None,
+    };
+    Some(raw.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect())
+}
+
+fn waypoints_file(game: &Game<'_>, key: &str) -> std::path::PathBuf {
+    game.native_data_dir(::mors::ID).join("waypoints").join(format!("{key}.txt"))
+}
+
+fn save_waypoints(game: &Game<'_>, key: &str, text: &str) {
+    let path = waypoints_file(game, key);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let partial = path.with_extension("partial");
+    if std::fs::write(&partial, text).and_then(|()| std::fs::rename(&partial, &path)).is_err() {
+        log::warn!("Mors: waypoints not saved to {}", path.display());
+    }
+}
+
+/// Each tick: the book of this world (saved and swapped on a change of world), a death point.
+fn waypoints_tick(game: &Game<'_>) {
+    let key = world_key(game);
+    let changed = runtime::with(|rt| rt.modules.waypoints.world != key);
+    if changed {
+        let old = runtime::with(|rt| {
+            let w = &mut rt.modules.waypoints;
+            w.world.take().filter(|_| w.book.dirty).map(|k| (k, w.book.format()))
+        });
+        if let Some((k, text)) = old {
+            save_waypoints(game, &k, &text);
+        }
+        let book = key.as_ref().and_then(|k| std::fs::read_to_string(waypoints_file(game, k)).ok()).map_or_else(Default::default, |t| waypoints::Book::parse(&t));
+        runtime::with(|rt| {
+            let w = &mut rt.modules.waypoints;
+            w.world = key.clone();
+            w.book = book;
+            w.was_dead = false;
+        });
+    }
+    let Some(key) = key else { return };
+    let dead = game.screen == crate::game::Screen::Dead;
+    let at = game.player.as_ref().map(|p| [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32]);
+    let dim = game.dim.id().to_owned();
+    let text = runtime::with(|rt| {
+        let keep = rt.registry.int(waypoints::ID, "deaths").max(0) as usize;
+        let on = rt.registry.is_on(waypoints::ID);
+        let w = &mut rt.modules.waypoints;
+        if dead && !w.was_dead && on && let Some(at) = at {
+            w.book.died(at, &dim, keep, 0xff4040ff);
+        }
+        w.was_dead = dead;
+        std::mem::take(&mut w.book.dirty).then(|| w.book.format())
+    });
+    if let Some(text) = text {
+        save_waypoints(game, &key, &text);
+    }
+}
+
+/// `.wp ...`: the lines for chat.
+pub(in crate::game) fn waypoint_command(game: &Game<'_>, rest: &[&str]) -> Vec<String> {
+    let Some(p) = game.player.as_ref().filter(|_| world_key(game).is_some()) else { return vec!["Not in a world.".into()] };
+    let pos = [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32];
+    let dim = game.dim.id().to_owned();
+    runtime::with(|rt| {
+        let color = rt.registry.color(waypoints::ID, "color");
+        let here = waypoints::Here { pos, dim: &dim };
+        rt.modules.waypoints.book.command(rest, &here, color).unwrap_or_else(|e| vec![e])
+    })
+}
+
 /// Each tick: which entities glow, and in what colour; Storage ESP's containers.
 pub(in crate::game) fn tick(game: &Game<'_>) {
     let found = storages(game);
     STORAGE.with_borrow_mut(|s| *s = found);
     let found = blocks(game);
     FOUND.with_borrow_mut(|f| *f = found);
+    waypoints_tick(game);
     let Some(eye) = view(game).map(|v| v.camera) else {
         GLOW.with_borrow_mut(HashMap::clear);
         return;
@@ -230,6 +307,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         tracers::draw(r, &es, &view, &mut scene);
         STORAGE.with_borrow(|s| storage_esp::draw(r, s, &view, &mut scene));
         FOUND.with_borrow(|f| block_esp::draw(r, f, &view, &mut scene));
+        waypoints::draw(r, &rt.modules.waypoints.book, game.dim.id(), &view, &mut scene);
         nametags::draw(r, &es, view.camera, &mut scene);
     });
     let mut lines = Vec::new();

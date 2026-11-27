@@ -24,6 +24,7 @@ pub mod sprint;
 pub mod staff;
 pub mod storage_esp;
 pub mod tracers;
+pub mod waypoints;
 pub mod xray;
 pub mod zoom;
 
@@ -45,6 +46,7 @@ pub fn all() -> Vec<Info> {
         esp::info(),
         storage_esp::info(),
         block_esp::info(),
+        waypoints::info(),
         tracers::info(),
         nametags::info(),
         fullbright::info(),
@@ -81,6 +83,7 @@ pub struct States {
     pub freecam: freecam::State,
     pub free_look: free_look::Look,
     pub xray: xray::State,
+    pub waypoints: waypoints::State,
     /// Ticks counted by the server modules' game side.
     pub server_ticks: u64,
 }

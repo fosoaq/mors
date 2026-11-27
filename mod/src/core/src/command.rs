@@ -44,6 +44,7 @@ const HELP: &[(&str, &str)] = &[
     (".reset <module>", "a module's settings back to defaults"),
     (".hide / .show <module>", "keep a module out of the menu or put it back"),
     (".friend add|remove|list [name]", "friends are never targeted"),
+    (".wp add|remove|show|hide|list [name] [x y z]", "waypoints of this world"),
     (".profile save|load|list|delete [name]", "saved states, settings and binds"),
     (".panic", "Mors off until the game restarts"),
     ("..text", "send .text to chat"),
