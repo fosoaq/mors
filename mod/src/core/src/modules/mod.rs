@@ -58,6 +58,8 @@ pub struct States {
     pub anti_vanish: anti_vanish::State,
     /// The server already scanned on joining (On joining).
     pub plugin_scan_done: bool,
+    /// Plugin Scan's active probe under way.
+    pub plugin_probe: Option<plugin_scan::Probe>,
     pub staff: staff::Tracker,
     pub base_guard: base_guard::Guard,
     pub freecam: freecam::State,

@@ -39,8 +39,7 @@ fn say(game: &mut Game<'_>, text: &str, color: u32) {
     game.add_chat_line(Text::literal(format!("Mors › {text}")).with_color(color), ChatSource::Client);
 }
 
-fn report(game: &mut Game<'_>, roots: &[String]) {
-    let r = plugin_scan::scan(roots);
+fn report(game: &mut Game<'_>, r: &plugin_scan::Report) {
     for (i, line) in r.lines().into_iter().enumerate() {
         let color = match i {
             1 if !r.anticheats.is_empty() => RED,
@@ -51,10 +50,45 @@ fn report(game: &mut Game<'_>, roots: &[String]) {
     }
 }
 
+/// The completions a suggestions answer carries: its id and the texts.
+pub(in crate::game) fn suggestions(data: &[u8]) -> Option<(i32, Vec<String>)> {
+    let mut r = horizon_protocol::buf::Reader::new(data);
+    (|| {
+        let id = r.varint()?;
+        let (_start, _len) = (r.varint()?, r.varint()?);
+        let n = r.count(4096)?;
+        let mut out = Vec::new();
+        for _ in 0..n {
+            out.push(r.string(32767)?);
+            if r.bool()? {
+                r.nbt()?;
+            }
+        }
+        horizon_protocol::Result::Ok((id, out))
+    })()
+    .ok()
+}
+
+fn now() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+
 pub(in crate::game) fn packet(_game: &mut Game<'_>, packet: &Packet) {
+    if let Packet::Unknown(id, data) = packet
+        && *id == horizon_protocol::ids::play::clientbound::COMMAND_SUGGESTIONS
+        && let Some((id, names)) = suggestions(data)
+    {
+        runtime::with(|rt| {
+            if let Some(p) = rt.modules.plugin_probe.as_mut() {
+                p.answer(id, &names);
+            }
+        });
+    }
     if let Packet::Login(_) = packet {
         runtime::with(|rt| {
             rt.modules.plugin_scan_done = false;
+            rt.modules.plugin_probe = None;
             rt.modules.staff = staff::Tracker::default();
             rt.modules.base_guard = base_guard::Guard::default();
         });
@@ -189,7 +223,33 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         }
         return;
     };
-    report(game, &roots);
+    // Active: the probe's requests one each other tick, the report once they are answered.
+    let active = runtime::with(|rt| rt.registry.bool(plugin_scan::ID, "active"));
+    let probe = if active {
+        let now = now();
+        let ask = runtime::with(|rt| {
+            let p = rt.modules.plugin_probe.get_or_insert_with(|| plugin_scan::Probe::new(now));
+            let tick = (now * 10.0) as u64 % 2 == 0;
+            (if tick { p.next() } else { None }, p.done(now))
+        });
+        if let (Some((id, text)), _) = &ask {
+            let mut w = horizon_protocol::buf::Writer::new();
+            w.varint(*id);
+            w.string(text);
+            game.send(horizon_protocol::packets::play::Serverbound::Unknown(horizon_protocol::ids::play::serverbound::COMMAND_SUGGESTION, w.data));
+        }
+        if !ask.1 {
+            return;
+        }
+        runtime::with(|rt| rt.modules.plugin_probe.take())
+    } else {
+        None
+    };
+    let r = match &probe {
+        Some(p) => plugin_scan::scan_with(&roots, p),
+        None => plugin_scan::scan(&roots),
+    };
+    report(game, &r);
     runtime::with(|rt| {
         rt.modules.plugin_scan_done = true;
         let i = rt.registry.index(plugin_scan::ID).unwrap();

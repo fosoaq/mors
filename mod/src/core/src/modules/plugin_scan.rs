@@ -1,6 +1,9 @@
 //! Plugin Scan: the server's plugins from the commands it lets the client see (the command tree
 //! sent on joining): their namespaces (`essentials:home`) and commands only a plugin adds.
-//! Anticheats and staff tools are named apart. Reads what the server sent; sends nothing.
+//! Anticheats and staff tools are named apart. With Active (Autism's plugin probe, GPL-3.0) it
+//! also asks the server to complete `/version `, `/plugins `, `/help ` and every letter, as
+//! typing would: Bukkit completes `/version` with the plugins' names even when the tree hides
+//! their commands.
 
 use crate::module::{Category, Info};
 use crate::setting::Setting;
@@ -11,6 +14,7 @@ pub const ID: &str = "plugin_scan";
 pub fn info() -> Info {
     Info::new(ID, "Plugin Scan", Category::Server, "Names the server's plugins from the commands it shows; turns itself off.")
         .setting(Setting::bool("on_join", "On joining", false).help("Scans each server once its commands arrive."))
+        .setting(Setting::bool("active", "Active", true).help("Asks the server to complete /version, /plugins, /help and each letter (as typing does)."))
 }
 
 /// What a plugin is to the player.
@@ -104,6 +108,87 @@ const NAMESPACE_ROLES: &[(&str, Role)] = &[
     ("prism", Role::Staff),
 ];
 
+/// What a probe asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asks {
+    /// Plugin names (`/version `).
+    Plugins,
+    /// Command names (`/a`, `/help `).
+    Commands,
+}
+
+/// Autism's probes: plugin lists and versions, help, and each first letter.
+pub fn probes() -> Vec<(String, Asks)> {
+    let mut out: Vec<(String, Asks)> = [
+        "/version ", "/ver ", "/about ", "/icanhasbukkit ", "/bukkit:version ", "/bukkit:ver ", "/plugins ", "/pl ",
+        "/bukkit:plugins ", "/bukkit:pl ",
+    ]
+    .iter()
+    .map(|q| (q.to_string(), Asks::Plugins))
+    .collect();
+    out.extend(["/help ", "/? ", "/"].iter().map(|q| (q.to_string(), Asks::Commands)));
+    out.extend(('a'..='z').map(|c| (format!("/{c}"), Asks::Commands)));
+    out
+}
+
+/// The first probe's request id: far from the chat screen's own.
+pub const PROBE_BASE: i32 = 31_400;
+/// Seconds an unanswered scan waits before reporting what it has.
+pub const PROBE_WAIT: f64 = 6.0;
+
+/// An active scan under way.
+#[derive(Clone, Debug, Default)]
+pub struct Probe {
+    queue: Vec<(i32, String, Asks)>,
+    asked: Vec<(i32, Asks)>,
+    pub plugins: BTreeSet<String>,
+    pub commands: BTreeSet<String>,
+    pub started: f64,
+}
+
+impl Probe {
+    pub fn new(now: f64) -> Probe {
+        let queue = probes().into_iter().enumerate().map(|(i, (q, a))| (PROBE_BASE + i as i32, q, a)).collect();
+        Probe { queue, started: now, ..Probe::default() }
+    }
+
+    /// The next request to send (id, text).
+    pub fn next(&mut self) -> Option<(i32, String)> {
+        if self.queue.is_empty() {
+            return None;
+        }
+        let (id, q, a) = self.queue.remove(0);
+        self.asked.push((id, a));
+        Some((id, q))
+    }
+
+    /// An answer: true when it was one of ours.
+    pub fn answer(&mut self, id: i32, names: &[String]) -> bool {
+        let Some(i) = self.asked.iter().position(|(a, _)| *a == id) else { return false };
+        let (_, asks) = self.asked.remove(i);
+        for n in names {
+            let n = n.trim_start_matches('/').to_lowercase();
+            if n.is_empty() || n.contains(' ') {
+                continue;
+            }
+            match asks {
+                Asks::Plugins => {
+                    self.plugins.insert(n);
+                }
+                Asks::Commands => {
+                    self.commands.insert(n);
+                }
+            }
+        }
+        true
+    }
+
+    /// Everything sent and answered, or waited long enough.
+    pub fn done(&self, now: f64) -> bool {
+        self.queue.is_empty() && (self.asked.is_empty() || now - self.started > PROBE_WAIT)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
     pub anticheats: BTreeSet<String>,
@@ -111,6 +196,8 @@ pub struct Report {
     pub others: BTreeSet<String>,
     /// Commands the server shows in all.
     pub commands: usize,
+    /// Plugins the server named itself (the active probe's `/version`).
+    pub named: BTreeSet<String>,
 }
 
 impl Report {
@@ -137,11 +224,35 @@ impl Report {
         if !self.others.is_empty() {
             out.push(format!("Plugins: {}", list(&self.others)));
         }
+        if !self.named.is_empty() {
+            out.push(format!("Plugins the server names ({}): {}", self.named.len(), list(&self.named)));
+        }
         out
     }
 }
 
 /// The report for the root commands the server shows.
+pub fn scan_with(roots: &[String], probe: &Probe) -> Report {
+    let mut all: Vec<String> = roots.to_vec();
+    all.extend(probe.commands.iter().filter(|c| !roots.iter().any(|r| r.eq_ignore_ascii_case(c))).cloned());
+    let mut report = scan(&all);
+    report.commands = all.len();
+    for p in &probe.plugins {
+        let role = COMMANDS
+            .iter()
+            .find(|(c, ..)| *c == p.as_str())
+            .map(|(_, _, r)| *r)
+            .or_else(|| NAMESPACE_ROLES.iter().find(|(n, _)| *n == p.as_str()).map(|(_, r)| *r))
+            .unwrap_or(Role::Other);
+        match role {
+            Role::Anticheat => report.anticheats.insert(p.clone()),
+            Role::Staff => report.staff.insert(p.clone()),
+            Role::Other => report.named.insert(p.clone()),
+        };
+    }
+    report
+}
+
 pub fn scan(roots: &[String]) -> Report {
     let mut report = Report { commands: roots.len(), ..Report::default() };
     for root in roots {
@@ -182,6 +293,27 @@ mod tests {
         assert!(r.others.contains("essentials") && r.others.contains("Coinflip") && r.others.contains("luckperms"));
         assert!(!r.others.iter().any(|p| p == "minecraft"));
         assert!(r.lines()[1].starts_with("Anticheat: grimac"));
+    }
+
+    #[test]
+    fn the_active_probe_adds_named_plugins_and_hidden_commands() {
+        let mut p = Probe::new(0.0);
+        let mut sent = Vec::new();
+        while let Some((id, q)) = p.next() {
+            sent.push((id, q));
+        }
+        assert_eq!(sent[0].1, "/version ");
+        assert!(sent.iter().any(|(_, q)| q == "/z"));
+        assert!(!p.done(1.0), "answers still to come");
+        let ver = sent[0].0;
+        assert!(p.answer(ver, &["EssentialsX".into(), "GrimAC".into(), "CoreProtect".into()]));
+        let a = sent.iter().find(|(_, q)| q == "/a").unwrap().0;
+        assert!(p.answer(a, &["/ah".into(), "/afk".into()]));
+        assert!(!p.answer(1, &[]), "not ours");
+        assert!(p.done(7.0));
+        let r = scan_with(&["help".into()], &p);
+        assert!(r.anticheats.contains("grimac") && r.staff.contains("coreprotect"));
+        assert!(r.named.contains("essentialsx") && r.others.contains("an auction house"));
     }
 
     #[test]

@@ -132,23 +132,7 @@ fn probe(game: &mut Game<'_>, now: f64) {
 
 /// The server's completions: a name it knows that the player list does not hold is hidden.
 fn probe_answer(game: &mut Game<'_>, data: &[u8]) {
-    let mut r = horizon_protocol::buf::Reader::new(data);
-    let names = (|| {
-        if r.varint()? != PROBE_ID {
-            return horizon_protocol::Result::Ok(None);
-        }
-        let (_start, _len) = (r.varint()?, r.varint()?);
-        let n = r.count(4096)?;
-        let mut out = Vec::new();
-        for _ in 0..n {
-            out.push(r.string(32767)?);
-            if r.bool()? {
-                r.nbt()?;
-            }
-        }
-        horizon_protocol::Result::Ok(Some(out))
-    })();
-    let Ok(Some(names)) = names else { return };
+    let Some((PROBE_ID, names)) = super::mors_server::suggestions(data) else { return };
     let Some(remote) = game.remote.as_ref() else { return };
     let listed: Vec<String> = remote.tab_players.values().map(|p| p.name.clone()).collect();
     let me = remote.tab_players.get(&remote.profile).map(|p| p.name.clone()).unwrap_or_default();
