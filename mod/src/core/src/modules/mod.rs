@@ -1,6 +1,7 @@
 //! Every module: its description (settings, bind) and its decisions, free of game types. The
 //! game side (`mod/src/game/`) reads the game for them and carries out what they decide.
 
+pub mod anti_vanish;
 pub mod auto_respawn;
 pub mod auto_totem;
 pub mod esp;
@@ -24,6 +25,7 @@ pub fn all() -> Vec<Info> {
         nametags::info(),
         fullbright::info(),
         zoom::info(),
+        anti_vanish::info(),
         hud::info(),
     ]
 }
@@ -33,4 +35,5 @@ pub fn all() -> Vec<Info> {
 pub struct States {
     pub auto_totem: auto_totem::Keeper,
     pub auto_respawn: auto_respawn::Timer,
+    pub anti_vanish: anti_vanish::State,
 }

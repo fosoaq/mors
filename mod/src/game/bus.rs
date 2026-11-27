@@ -39,6 +39,15 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     crate::game::mors_player::tick(game);
     crate::game::mors_world::tick(game);
+    crate::game::remote::mors_watch::tick(game);
+}
+
+/// A play packet from the server, before the game handles it.
+pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &horizon_protocol::packets::play::Clientbound) {
+    if runtime::with(|rt| rt.registry.panicked()) {
+        return;
+    }
+    crate::game::remote::mors_watch::packet(game, packet);
 }
 
 /// A key went down or up (before any screen handles it).
@@ -96,6 +105,7 @@ fn say(game: &mut Game<'_>, text: &str, color: u32) {
 pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut Corners) {
     if !runtime::with(|rt| rt.registry.panicked()) {
         crate::game::mors_world::labels(game, batch);
+        crate::game::remote::mors_watch::hud(game, batch, corners);
     }
     let hud = runtime::with(|rt| rt.hud(now_ms()));
     let accent = 0xFF00_0000 | (hud.accent >> 8);

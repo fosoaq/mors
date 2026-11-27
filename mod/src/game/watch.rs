@@ -1,0 +1,246 @@
+// Anti Vanish, the game side: the player list looked at four times a second, the server's
+// messages heard (read only), the news told on this screen alone, the HUD's list and flash.
+// Added as `game::remote::mors_watch`, inside the server client's own module, for the list's
+// private fields. Nothing goes to the server.
+use crate::game::Game;
+use ::mors::core::modules::anti_vanish as av;
+use ::mors::core::runtime;
+use ::mors::core::NoticeKind;
+use horizon_client::chat::ChatSource;
+use horizon_client::extras::Corner;
+use horizon_client::extras_hud::Corners;
+use horizon_client::hud::HudBatch;
+use horizon_client::scoreboard::comp_text;
+use horizon_client::text::Text;
+use horizon_protocol::packets::play::Clientbound as Packet;
+
+/// Client ticks between looks at the list.
+const EVERY: u32 = 5;
+/// The HUD's lines at most.
+const LINES: usize = 8;
+/// Fewer others who left are no measure.
+const EVIDENCE: u32 = 3;
+const SPECTATOR: u32 = 0x8FD3FF;
+const VANISHED: u32 = 0xFFB347;
+const COME: u32 = 0xFF4040;
+const GONE: u32 = 0x50E070;
+
+/// Seconds since the first look.
+fn now() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+
+fn on() -> bool {
+    runtime::with(|rt| rt.registry.is_on(av::ID))
+}
+
+fn setting(name: &str) -> bool {
+    runtime::with(|rt| rt.registry.bool(av::ID, name))
+}
+
+fn reset() {
+    runtime::with(|rt| rt.modules.anti_vanish = av::State::default());
+}
+
+/// A play packet from the server, before the game handles it.
+pub(in crate::game) fn packet(_game: &mut Game<'_>, packet: &Packet) {
+    match packet {
+        // Another server (a proxy's) sends its own list.
+        Packet::Login(_) => reset(),
+        Packet::SystemChat(p) if !p.overlay && on() => {
+            let text = super::remote_text(&p.content);
+            let kind = av::Said::of_key(text.translation_key());
+            let now = now();
+            runtime::with(|rt| rt.modules.anti_vanish.tracker.said(kind, text.plain(), now));
+        }
+        _ => {}
+    }
+}
+
+/// The end of a client tick: the list looked at, the news told.
+pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    if !on() {
+        reset();
+        return;
+    }
+    if runtime::with(|rt| av::ring(&mut rt.modules.anti_vanish.rings)) {
+        alarm(game);
+    }
+    let (Some(r), Some(player)) = (game.remote.as_ref(), game.player.as_ref()) else { return };
+    let due = runtime::with(|rt| {
+        let s = &mut rt.modules.anti_vanish;
+        s.wait = s.wait.checked_sub(1).unwrap_or(EVERY - 1);
+        s.wait == 0
+    });
+    if !due {
+        return;
+    }
+    let me = [player.position.x, player.position.y, player.position.z];
+    let list: Vec<av::Listed> = r
+        .tab_players
+        .values()
+        .filter(|p| p.uuid != r.profile)
+        .map(|p| av::Listed {
+            uuid: p.uuid,
+            name: p.name.clone(),
+            shown: p.display_name.as_ref().map(|c| comp_text(c).plain()),
+            mode: p.game_mode,
+            listed: r.listed.contains(&p.uuid),
+        })
+        .collect();
+    let sight: Vec<(u128, [f64; 3])> = game
+        .mobs
+        .iter()
+        .filter(|m| !m.removed && m.kind.id == "minecraft:player")
+        .filter_map(|m| Some((*r.level_players.get(&(m.id as i32))?, [m.position.x, m.position.y, m.position.z])))
+        .collect();
+    let now = now();
+    let events = runtime::with(|rt| rt.modules.anti_vanish.tracker.look(now, me, &list, &sight));
+    for event in events {
+        tell(game, event);
+    }
+}
+
+fn near(text: String, dist: Option<f64>) -> String {
+    match dist {
+        Some(d) => format!("{text}, {} blocks away", d.round() as i64),
+        None => text,
+    }
+}
+
+fn tell(game: &mut Game<'_>, event: av::Event) {
+    use av::Event as E;
+    let vanished = setting("vanished");
+    // Without the list's news, a spectator off it has just left.
+    let event = match event {
+        E::Vanished { name, spectator: true, .. } if !vanished => E::Quit { name },
+        event => event,
+    };
+    let (text, color) = match &event {
+        E::Entered { name, dist } => (near(format!("{name} went into spectator mode"), *dist), SPECTATOR),
+        E::Arrived { name, silent: false } => (format!("{name} joined in spectator mode"), SPECTATOR),
+        E::Arrived { name, silent: true } => (format!("{name} joined in spectator mode without a join message"), VANISHED),
+        E::Left { name } => (format!("{name} left spectator mode"), SPECTATOR),
+        E::Quit { name } => (format!("{name}, a spectator, left the game"), SPECTATOR),
+        E::Vanished { name, dist, told, of, .. } => {
+            let mut text = near(format!("{name} vanished from the player list without a leave message"), *dist);
+            if *of >= EVIDENCE {
+                text = format!("{text} ({told} of {of} others who left had one)");
+            }
+            (text, VANISHED)
+        }
+        E::Back { name } => (format!("{name} is back on the list without a join message"), VANISHED),
+    };
+    if matches!(event, E::Vanished { .. } | E::Back { .. }) && !vanished {
+        return;
+    }
+    let come = matches!(event, E::Entered { .. } | E::Arrived { .. });
+    let gone = matches!(event, E::Left { .. } | E::Quit { .. } | E::Vanished { spectator: true, .. });
+    if setting("flash") && (come || gone) {
+        let new = av::Flash { come, text: text.clone(), at: now() };
+        runtime::with(|rt| {
+            let s = &mut rt.modules.anti_vanish;
+            s.flash = Some(av::flash_after(s.flash.take(), new));
+        });
+    }
+    if setting("sound") {
+        if come {
+            runtime::with(|rt| rt.modules.anti_vanish.rings = av::RINGS.to_vec());
+        } else {
+            loud(game, "minecraft:block.note_block.bass", 0.8);
+            loud(game, "minecraft:block.note_block.bell", 0.6);
+        }
+    }
+    if setting("chat") {
+        game.add_chat_line(Text::literal(format!("Mors › {text}")).with_color(color), ChatSource::Client);
+    } else {
+        let kind = if come { NoticeKind::Bad } else { NoticeKind::Warn };
+        runtime::with(|rt| rt.registry.notify(kind, text));
+    }
+}
+
+/// A sound at full volume, whatever the sliders of its own category: only the master one counts.
+fn loud(game: &mut Game<'_>, sound: &str, pitch: f32) {
+    let seed = game.audio.next_sound_seed();
+    game.audio.play_on_seeded(horizon_client::sound_engine::MASTER, sound, None, 1.0, pitch, seed);
+}
+
+/// One ring of the alarm: a volume past 1 counts as 1, so it is several sounds at once.
+fn alarm(game: &mut Game<'_>) {
+    for (sound, pitch) in [
+        ("minecraft:block.bell.use", 1.0),
+        ("minecraft:block.bell.use", 1.5),
+        ("minecraft:block.note_block.pling", 1.4),
+        ("minecraft:block.note_block.pling", 2.0),
+        ("minecraft:block.note_block.bit", 1.4),
+    ] {
+        loud(game, sound, pitch);
+    }
+}
+
+/// The screen's edges light up red (a spectator came) or green (one is gone) and fade.
+fn flash(game: &Game<'_>, batch: &mut HudBatch) {
+    let Some(f) = runtime::with(|rt| rt.modules.anti_vanish.flash.as_ref().map(|f| av::Flash { come: f.come, text: f.text.clone(), at: f.at })) else {
+        return;
+    };
+    let Some(strength) = f.strength(now()) else {
+        runtime::with(|rt| rt.modules.anti_vanish.flash = None);
+        return;
+    };
+    let rgb = if f.come { COME } else { GONE };
+    let alpha = (176.0 * strength) as u32;
+    let (edge, soft) = (rgb | alpha << 24, rgb | (alpha / 3) << 24);
+    let (w, h) = (batch.width, batch.height);
+    let t = 10.0;
+    for (r, c) in [
+        ([0.0, 0.0, w, t], edge),
+        ([0.0, h - t, w, t], edge),
+        ([0.0, t, t, h - 2.0 * t], edge),
+        ([w - t, t, t, h - 2.0 * t], edge),
+        ([t, t, w - 2.0 * t, h - 2.0 * t], soft),
+    ] {
+        game.native_fill(batch, r, c);
+    }
+    let tw = game.native_text_width(batch, &f.text);
+    let (x, y) = (((w - tw) / 2.0).floor(), (h / 2.0).floor() - 66.0);
+    game.native_fill(batch, [x - 4.0, y - 3.0, tw + 8.0, 14.0], 0xC000_0000);
+    game.native_text(batch, &f.text, [x, y], 0xFF00_0000 | rgb, true);
+}
+
+/// The HUD: the flash, and the list in the top left corner.
+pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut Corners) {
+    if !on() || game.remote.is_none() || game.player.is_none() {
+        return;
+    }
+    if setting("flash") {
+        flash(game, batch);
+    }
+    if !setting("list") {
+        return;
+    }
+    let now = now();
+    let tab = setting("vanished");
+    let lines = runtime::with(|rt| rt.modules.anti_vanish.tracker.lines(now, tab));
+    if lines.is_empty() || !game.native_corner_shown(Corner::TopLeft) {
+        return;
+    }
+    let mut rows = vec![("Watching".to_string(), 0xFFFFFF)];
+    for l in lines.iter().take(LINES) {
+        let mut text = if l.vanished { format!("{} (vanished)", l.name) } else { l.name.clone() };
+        if let Some(secs) = l.secs {
+            text = format!("{text}  {}", av::clock(secs));
+        }
+        rows.push((text, if l.vanished { VANISHED } else { SPECTATOR }));
+    }
+    if lines.len() > LINES {
+        rows.push((format!("+{}", lines.len() - LINES), 0xB0B0B8));
+    }
+    let w = rows.iter().map(|(t, _)| game.native_text_width(batch, t)).fold(0.0, f32::max) + 6.0;
+    let h = rows.len() as f32 * 10.0 + 4.0;
+    let (x, y) = corners.place(Corner::TopLeft, w, h);
+    game.native_fill(batch, [x, y, w, h], 0x8000_0000);
+    for (i, (text, rgb)) in rows.iter().enumerate() {
+        game.native_text(batch, text, [x + 3.0, y + 3.0 + i as f32 * 10.0], 0xFF00_0000 | rgb, true);
+    }
+}

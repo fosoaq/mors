@@ -147,3 +147,20 @@ bindings = [
   { name = "entity_id", ty = "u32", value = "entity_id" },
   { name = "outline", ty = "&mut Option<u32>", value = "&mut *outline" },
 ]
+
+# Anti Vanish reads the player list's private fields: a child of the server client's module.
+[[native.module]]
+id = "watch"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_watch"
+source = "src/game/watch.rs"
+
+[[native.mixin]]
+id = "bus_packet"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::Game<'_>::observe_client_packet"
+helper = "src/mixins/packet.rs"
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "packet", ty = "&horizon_protocol::packets::play::Clientbound", value = "packet" },
+]
