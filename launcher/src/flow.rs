@@ -228,22 +228,34 @@ pub fn sign_in(home: &Home, tx: &Tx) {
     say(tx, Event::Done(result));
 }
 
+/// Minecraft's files prepared (once) and the Mors instance on the installed build.
+fn ready(home: &Home, tx: &Tx) -> Result<Cli, String> {
+    let cli = cli(home).ok_or("Install Mors first.")?;
+    let mut state = home.load();
+    let client = state.client.clone().filter(|c| c.present(home)).ok_or("Install Mors first.")?;
+    let log = &mut |l: String| say(tx, Event::Log(l));
+    if !client.prepared {
+        say(tx, Event::Status("Preparing Minecraft's files (once)…".into()));
+        cli.prepare(&client.build, log)?;
+        if let Some(c) = state.client.as_mut() {
+            c.prepared = true;
+        }
+        home.save(&state).map_err(|e| e.to_string())?;
+    }
+    cli.instance(&client.build, log)?;
+    Ok(cli)
+}
+
+/// Everything Play does before it starts the game.
+pub fn get_ready(home: &Home, tx: &Tx) {
+    let result = ready(home, tx).map(drop);
+    say(tx, Event::Done(result));
+}
+
 /// Prepares what is missing, then starts the game and reports until it ends.
 pub fn play(home: &Home, tx: &Tx) {
     let result = (|| {
-        let cli = cli(home).ok_or("Install Mors first.")?;
-        let mut state = home.load();
-        let client = state.client.clone().filter(|c| c.present(home)).ok_or("Install Mors first.")?;
-        let log = &mut |l: String| say(tx, Event::Log(l));
-        if !client.prepared {
-            say(tx, Event::Status("Preparing Minecraft's files (once)…".into()));
-            cli.prepare(&client.build, log)?;
-            if let Some(c) = state.client.as_mut() {
-                c.prepared = true;
-            }
-            home.save(&state).map_err(|e| e.to_string())?;
-        }
-        cli.instance(&client.build, log)?;
+        let cli = ready(home, tx)?;
         say(tx, Event::Status("Starting Mors…".into()));
         let (lines, rx) = std::sync::mpsc::channel();
         let mut child = cli.play(lines)?;

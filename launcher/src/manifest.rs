@@ -84,3 +84,38 @@ pub fn verify(bytes: &[u8], signature: &str, key: &str) -> Result<Manifest, Stri
     }
     Ok(manifest)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn sample() -> Vec<u8> {
+        let file = FileRef { file: "p.tar.gz".into(), size: 1, sha256: "00".into() };
+        serde_json::to_vec(&Manifest {
+            format: FORMAT,
+            version: "0.1.0".into(),
+            horizon: "ae632ed".into(),
+            platform: "macos-arm64".into(),
+            base: "nightly-2026-11-24-ae632ed".into(),
+            build: "native-ae632ed-x".into(),
+            package: file.clone(),
+            cli: Cli { version: "0.2.107".into(), archive: file, program: "Horizon.app/x".into() },
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn only_the_signed_bytes_and_the_right_key_pass() {
+        let minisign::KeyPair { pk, sk } = minisign::KeyPair::generate_encrypted_keypair(Some(String::new())).unwrap();
+        let key = pk.to_box().unwrap().to_string();
+        let bytes = sample();
+        let sig = minisign::sign(None, &sk, Cursor::new(&bytes), None, None).unwrap().to_string();
+        assert!(verify(&bytes, &sig, &key).is_ok());
+        // A changed manifest, or Mors' real key against a test signature, is refused.
+        let mut changed = bytes.clone();
+        changed[10] ^= 1;
+        assert!(verify(&changed, &sig, &key).is_err());
+        assert!(verify(&bytes, &sig, PUBLIC_KEY).is_err());
+    }
+}

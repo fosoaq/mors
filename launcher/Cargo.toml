@@ -14,6 +14,11 @@ path = "src/lib.rs"
 name = "mors-launcher"
 path = "src/main.rs"
 
+# The launcher's steps without a window.
+[[bin]]
+name = "mors-check"
+path = "src/bin/mors-check.rs"
+
 # Packs and signs a release (run locally; never shipped).
 [[bin]]
 name = "mors-release"
