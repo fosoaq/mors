@@ -1,0 +1,28 @@
+id = "mors"
+name = "Mors"
+version = "0.1.0"
+description = "Mors, a utility client for Horizon."
+authors = ["fosoaq"]
+license = "GPL-3.0-or-later"
+homepage = "https://github.com/fosoaq/mors"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+# Mors reaches the game's private state and the fork's own hooks: it builds only on the fork's
+# commit (fosoaq/mors-horizon, branch mors-hooks/ae632ed).
+[native]
+game = "26.3"
+horizon = "ae632edf48f6cae3ba52a5c81523ec712488c9cc"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+
+# ---- The watermark: proof that the client is in the game.
+[[native.mixin]]
+id = "watermark"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::render_gui_post::Game<'_>::native_render_gui_post"
+helper = "src/mixins/watermark.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "self" },
+  { name = "batch", ty = "&mut HudBatch", value = "&mut *draw" },
+]

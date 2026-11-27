@@ -1,0 +1,12 @@
+[package]
+name = "mors"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Mors, a utility client for Horizon."
+
+# The mod's crate. The `[[native.mixin]]` helpers (`src/mixins/`) are compiled into the game's
+# function copies, not into this crate; they call it as `mors`.
+[dependencies]
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
