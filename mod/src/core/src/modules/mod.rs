@@ -3,9 +3,12 @@
 
 pub mod auto_respawn;
 pub mod auto_totem;
+pub mod esp;
 pub mod fullbright;
 pub mod hud;
+pub mod nametags;
 pub mod sprint;
+pub mod tracers;
 pub mod zoom;
 
 use crate::module::Info;
@@ -16,6 +19,9 @@ pub fn all() -> Vec<Info> {
         auto_totem::info(),
         sprint::info(),
         auto_respawn::info(),
+        esp::info(),
+        tracers::info(),
+        nametags::info(),
         fullbright::info(),
         zoom::info(),
         hud::info(),

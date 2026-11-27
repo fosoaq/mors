@@ -120,3 +120,30 @@ kind = "HEAD"
 target = "horizon_client::game::native_hooks::base::Game<'_>::native_zoom"
 helper = "src/mixins/zoom.rs"
 bindings = [{ name = "zoom", ty = "&mut Option<mod_api::Zoom>", value = "&mut *zoom" }]
+
+[[native.module]]
+id = "world"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_world"
+source = "src/game/world.rs"
+
+[[native.mixin]]
+id = "world_stage"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::render_level_stage::Game<'_>::native_render_level_stage"
+helper = "src/mixins/stage.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "self" },
+  { name = "stage", ty = "mod_api::RenderLevelStage", value = "stage" },
+  { name = "draw", ty = "&mut horizon_client::world_geometry::WorldGeometry", value = "&mut *draw" },
+]
+
+[[native.mixin]]
+id = "world_outline"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::entity_outline::Game<'_>::native_entity_outline"
+helper = "src/mixins/outline.rs"
+bindings = [
+  { name = "entity_id", ty = "u32", value = "entity_id" },
+  { name = "outline", ty = "&mut Option<u32>", value = "&mut *outline" },
+]

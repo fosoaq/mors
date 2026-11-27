@@ -1,0 +1,177 @@
+// The world for modules, the game side: entity snapshots, the frame's scene drawn into the view,
+// its labels on the HUD, and ESP's glow. Added as `game::mors_world`.
+use crate::game::Game;
+use ::mors::core::modules::{esp, nametags, tracers};
+use ::mors::core::runtime;
+use ::mors::core::scene::{box_edges, box_faces, Label, Scene, Shape};
+use ::mors::core::world::{Class, Entity, View};
+use horizon_client::hud::HudBatch;
+use horizon_client::world_geometry::WorldGeometry;
+use mod_api::{WorldDepth, WorldLine, WorldQuad};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+thread_local! {
+    /// The last view's labels and view, for the HUD.
+    static LABELS: RefCell<(Vec<Label>, Option<View>)> = const { RefCell::new((Vec::new(), None)) };
+    /// Entity id → outline colour (RGB), from the last tick.
+    static GLOW: RefCell<HashMap<u32, u32>> = RefCell::new(HashMap::new());
+}
+
+/// A beam's core and glow half-widths, in blocks.
+const CORE: f64 = 0.1;
+const GLOW_WIDTH: f64 = 0.25;
+
+fn lerp(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+/// Every living entity the client knows but the player, `partial` ticks past the last tick.
+pub(in crate::game) fn entities(game: &Game<'_>, partial: f64) -> Vec<Entity> {
+    if game.player.is_none() {
+        return Vec::new();
+    }
+    let own = game.player.as_ref().map(|p| p.entity_id);
+    game.mobs
+        .iter()
+        .filter(|m| !m.removed && Some(m.id as i32) != own.map(|o| o as i32))
+        .map(|m| {
+            let b = m.bounds();
+            let (lo, hi) = (b.min_position(), b.max_position());
+            let d = [
+                lerp(m.previous.x, m.position.x, partial) - m.position.x,
+                lerp(m.previous.y, m.position.y, partial) - m.position.y,
+                lerp(m.previous.z, m.position.z, partial) - m.position.z,
+            ];
+            let name = game.remote_player_name(m.id).map(str::to_owned);
+            let player = name.is_some() || m.kind.id == "minecraft:player";
+            Entity {
+                id: m.id,
+                class: Class::of(player, &m.kind.category),
+                kind: m.kind.id.to_string(),
+                name,
+                uuid: game.remote_player_uuid(m.id),
+                position: [m.position.x + d[0], m.position.y + d[1], m.position.z + d[2]],
+                min: [lo.x + d[0], lo.y + d[1], lo.z + d[2]],
+                max: [hi.x + d[0], hi.y + d[1], hi.z + d[2]],
+                health: m.health,
+                max_health: m.kind.max_health,
+                invisible: m.invisible || m.has_effect("minecraft:invisibility"),
+                spectator: m.extra.spectator,
+                alive: m.alive(),
+            }
+        })
+        .collect()
+}
+
+fn view(game: &Game<'_>) -> Option<View> {
+    let c = game.native_camera_frame.as_ref()?;
+    Some(View { camera: c.position, yaw: c.yaw, pitch: c.pitch, view: c.view, projection: c.projection })
+}
+
+/// Each tick: which entities glow, and in what colour.
+pub(in crate::game) fn tick(game: &Game<'_>) {
+    let Some(eye) = view(game).map(|v| v.camera) else {
+        GLOW.with_borrow_mut(HashMap::clear);
+        return;
+    };
+    let es = entities(game, 1.0);
+    let glow: HashMap<u32, u32> =
+        runtime::with(|rt| es.iter().filter_map(|e| esp::outline(&rt.registry, e, eye).map(|c| (e.id, c))).collect());
+    GLOW.with_borrow_mut(|g| *g = glow);
+}
+
+/// The game asks an entity's outline colour: ESP's glow wins over none.
+pub(in crate::game) fn outline(entity_id: u32, outline: &mut Option<u32>) {
+    if outline.is_none() {
+        *outline = GLOW.with_borrow(|g| g.get(&entity_id).copied());
+    }
+}
+
+/// One stage of a world view: at `AfterLevel`, the modules' scene.
+pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, draw: &mut WorldGeometry) {
+    if stage != mod_api::RenderLevelStage::AfterLevel {
+        return;
+    }
+    let Some(view) = view(game) else { return };
+    let partial = game.native_camera_frame.as_ref().map_or(1.0, |c| f64::from(c.partial_tick));
+    let es = entities(game, partial);
+    let mut scene = Scene::default();
+    runtime::with(|rt| {
+        let r = &rt.registry;
+        if r.panicked() {
+            return;
+        }
+        esp::draw(r, &es, view.camera, &mut scene);
+        tracers::draw(r, &es, &view, &mut scene);
+        nametags::draw(r, &es, view.camera, &mut scene);
+    });
+    let mut lines = Vec::new();
+    let mut quads = Vec::new();
+    for d in &scene.shapes {
+        let depth = if d.through_walls { WorldDepth::ThroughWalls } else { WorldDepth::Tested };
+        match &d.shape {
+            Shape::Line { from, to, color, width } => lines.push(WorldLine::new(*from, *to, *color, *width, depth)),
+            Shape::Outline { min, max, color, width } => {
+                for (a, b) in box_edges(*min, *max) {
+                    lines.push(WorldLine::new(a, b, *color, *width, depth));
+                }
+            }
+            Shape::Fill { min, max, color } => {
+                for corners in box_faces(*min, *max) {
+                    quads.push(WorldQuad::new(corners, *color, depth));
+                }
+            }
+            Shape::Beam { base, height, color } => {
+                let alpha = (color >> 24) & 0xFF;
+                let core = (color & 0x00FF_FFFF) | (alpha.max(1) << 24);
+                let glow = (color & 0x00FF_FFFF) | ((alpha / 4).max(1) << 24);
+                for (half, c) in [(CORE, core), (GLOW_WIDTH, glow)] {
+                    let min = [base[0] - half, base[1], base[2] - half];
+                    let max = [base[0] + half, base[1] + height, base[2] + half];
+                    for corners in box_faces(min, max).into_iter().take(4) {
+                        quads.push(WorldQuad::new(corners, c, depth));
+                    }
+                }
+            }
+        }
+    }
+    submit(&lines, &mut |part| draw.lines(part).is_ok());
+    submit(&quads, &mut |part| draw.quads(part).is_ok());
+    LABELS.with_borrow_mut(|l| *l = (scene.labels, Some(view)));
+}
+
+/// A batch over the view's room is refused whole: halves are tried before giving up.
+fn submit<T>(items: &[T], put: &mut dyn FnMut(&[T]) -> bool) {
+    if items.is_empty() || put(items) || items.len() == 1 {
+        return;
+    }
+    let (a, b) = items.split_at(items.len() / 2);
+    submit(a, put);
+    submit(b, put);
+}
+
+/// The last view's labels at their points on the screen.
+pub(in crate::game) fn labels(game: &Game<'_>, batch: &mut HudBatch) {
+    LABELS.with_borrow(|(labels, view)| {
+        let Some(view) = view else { return };
+        for l in labels {
+            let Some([x, y]) = view.project(l.at) else { continue };
+            if !(-1.0..=1.0).contains(&x) || !(-1.0..=1.0).contains(&y) {
+                continue;
+            }
+            let widths: Vec<f32> = l.lines.iter().map(|(t, _)| game.native_text_width(batch, t)).collect();
+            let w: f32 = widths.iter().sum();
+            let sx = ((x as f32 + 1.0) / 2.0 * batch.width - w / 2.0).round();
+            let sy = ((1.0 - y as f32) / 2.0 * batch.height - 4.0).round();
+            if l.background {
+                game.native_fill(batch, [sx - 2.0, sy - 1.0, w + 4.0, 10.0], 0x6000_0000);
+            }
+            let mut cx = sx;
+            for ((text, color), tw) in l.lines.iter().zip(&widths) {
+                game.native_text(batch, text, [cx, sy], *color, true);
+                cx += tw;
+            }
+        }
+    });
+}

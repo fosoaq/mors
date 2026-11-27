@@ -10,7 +10,9 @@ pub mod modules;
 pub mod profile;
 pub mod registry;
 pub mod runtime;
+pub mod scene;
 pub mod setting;
+pub mod world;
 
 pub use bind::{Bind, BindMode};
 pub use module::{Category, Info};

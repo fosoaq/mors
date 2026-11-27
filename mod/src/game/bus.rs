@@ -38,6 +38,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         return;
     }
     crate::game::mors_player::tick(game);
+    crate::game::mors_world::tick(game);
 }
 
 /// A key went down or up (before any screen handles it).
@@ -93,6 +94,9 @@ fn say(game: &mut Game<'_>, text: &str, color: u32) {
 
 /// The HUD: the watermark top left, the module list top right, notices bottom right.
 pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut Corners) {
+    if !runtime::with(|rt| rt.registry.panicked()) {
+        crate::game::mors_world::labels(game, batch);
+    }
     let hud = runtime::with(|rt| rt.hud(now_ms()));
     let accent = 0xFF00_0000 | (hud.accent >> 8);
 
