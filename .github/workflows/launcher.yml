@@ -1,0 +1,93 @@
+name: launcher
+
+# The Mors launcher app (the window) for Linux x64 and Windows x64, attached to a Mors release.
+# Never a release of its own: the launcher reads `releases/latest` for Mors builds.
+# macOS: built locally on a Mac.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release to attach the launcher apps to (mors-vX.Y.Z); empty for a trial build"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-24.04
+            binary: mors-launcher
+          # MSVC with a static CRT, as Horizon's own launcher: no runtime DLLs to install.
+          - name: windows-x64
+            os: windows-2022
+            binary: mors-launcher.exe
+            rustflags: -C target-feature=+crt-static
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    defaults:
+      run:
+        working-directory: launcher
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -vV
+
+      - name: Linux libraries GPUI links to
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
+            libfontconfig-dev libvulkan-dev libasound2-dev
+
+      - name: Tests
+        run: cargo test --release --locked --lib
+
+      - name: The app
+        run: |
+          cargo build --release --locked --bin mors-launcher
+          ls -la target/release/${{ matrix.binary }}
+
+      - name: The archive
+        id: archive
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir -p dist
+          name="mors-launcher-$version-${{ matrix.name }}"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a -tzip "dist/$name.zip" "./target/release/${{ matrix.binary }}" > /dev/null
+          else
+            tar -czf "dist/$name.tar.gz" -C target/release "${{ matrix.binary }}"
+          fi
+          (cd dist && sha256sum * | tee "$name.sha256")
+          ls -la dist
+
+      - name: Attach to the release
+        if: inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber dist/*
+
+      - name: Keep a trial build for a day
+        if: inputs.tag == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: mors-launcher-${{ matrix.name }}
+          path: launcher/dist/
+          retention-days: 1
