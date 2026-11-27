@@ -3,6 +3,8 @@
 //! player faced. Let go, and the view swings back in front of the player. The server sees the
 //! body's yaw and pitch only.
 //!
+//! The view goes third person while looking (back by default) and has a sensitivity of its own; the
+//! turn is limited and eases back.
 
 use crate::{
     module::{Category, Info},
@@ -19,13 +21,16 @@ const SNAP: f32 = 0.05;
 
 pub const LIMITS: &[&str] = &["90", "135", "180"];
 pub const BACKS: &[&str] = &["instant", "fast", "smooth"];
+pub const PERSPECTIVES: &[&str] = &["unchanged", "back", "front"];
 
 pub fn info() -> Info {
     Info::new(ID, "Free Look", Category::Render, "The mouse turns the camera, not the player, while its key is held.")
         .bind("lalt")
         .hold()
         .safe()
-        .setting(Setting::choice("limit", "Turn limit", LIMITS, "135").help("How far the view turns left or right of the body, in degrees."))
+        .setting(Setting::choice("perspective", "Perspective", PERSPECTIVES, "back").help("The view while looking around; it comes back after."))
+        .setting(Setting::float("sensitivity", "Sensitivity", 1.0, 0.1, 2.0, 0.05).help("How fast the view turns."))
+        .setting(Setting::choice("limit", "Turn limit", LIMITS, "180").help("How far the view turns left or right of the body, in degrees."))
         .setting(Setting::choice("back", "Return", BACKS, "fast").help("How the view comes back in front when the key is let go."))
 }
 
@@ -39,12 +44,20 @@ fn per_second(back: &str) -> f32 {
 }
 
 /// The head's turn from the body, in degrees.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub held: bool,
     pub yaw: f32,
     pub pitch: f32,
+    /// Multiplies the mouse's turn.
+    pub sensitivity: f32,
     last: Option<Instant>,
+}
+
+impl Default for Look {
+    fn default() -> Look {
+        Look { held: false, yaw: 0.0, pitch: 0.0, sensitivity: 1.0, last: None }
+    }
 }
 
 impl Look {
@@ -55,6 +68,7 @@ impl Look {
         if !self.held {
             return false;
         }
+        let (x, y) = (x * f64::from(self.sensitivity), y * f64::from(self.sensitivity));
         self.yaw = (self.yaw + (x * DEGREES_PER_UNIT) as f32).clamp(-limit, limit);
         let pitch = (body_pitch + self.pitch + (y * DEGREES_PER_UNIT) as f32).clamp(-90.0, 90.0);
         self.pitch = pitch - body_pitch;
@@ -126,7 +140,7 @@ mod tests {
 
     #[test]
     fn let_go_it_swings_back() {
-        let mut l = Look { held: true, yaw: 90.0, pitch: 20.0, last: None };
+        let mut l = Look { held: true, yaw: 90.0, pitch: 20.0, last: None, sensitivity: 1.0 };
         l.settle(0.5, "fast");
         assert_eq!((l.yaw, l.pitch), (90.0, 20.0), "held, it stays");
         l.held = false;
@@ -134,18 +148,18 @@ mod tests {
         assert!(l.yaw < 90.0 && l.yaw > 0.0);
         l.settle(0.3, "fast");
         assert!(!l.turned());
-        let mut i = Look { held: false, yaw: 90.0, pitch: 20.0, last: None };
+        let mut i = Look { held: false, yaw: 90.0, pitch: 20.0, last: None, sensitivity: 1.0 };
         i.settle(0.0001, "instant");
         assert!(!i.turned());
     }
 
     #[test]
     fn first_person_turns_and_third_person_circles() {
-        let look = Look { held: true, yaw: 30.0, pitch: -10.0, last: None };
+        let look = Look { held: true, yaw: 30.0, pitch: -10.0, last: None, sensitivity: 1.0 };
         assert_eq!(posed([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], 10.0, 5.0, &look), ([1.0, 2.0, 3.0], 40.0, -5.0));
         let eye = [0.0, 64.0, 0.0];
         let behind = [0.0, 64.0, -4.0];
-        let look = Look { held: true, yaw: 90.0, pitch: 0.0, last: None };
+        let look = Look { held: true, yaw: 90.0, pitch: 0.0, last: None, sensitivity: 1.0 };
         let (p, y, _) = posed(eye, behind, 0.0, 0.0, &look);
         assert_eq!(y, 90.0);
         assert!((p[0] - 4.0).abs() < 1e-9 && (p[1] - 64.0).abs() < 1e-9 && p[2].abs() < 1e-9, "{p:?}");

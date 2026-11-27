@@ -51,6 +51,7 @@ pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &horizon_protocol::pa
     if runtime::with(|rt| rt.registry.panicked()) {
         return;
     }
+    crate::game::mors_camera::packet(packet);
     crate::game::remote::mors_watch::packet(game, packet);
     crate::game::remote::mors_server::packet(game, packet);
 }

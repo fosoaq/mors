@@ -1,5 +1,6 @@
 // Camera modules, the game side: Freecam, Free Look. Added as `game::mors_camera`. They move only
-// this client's picture: the player's position, yaw and pitch, which the server sees, stay.
+// this client's picture; Freecam's Interact also turns the player so what the camera looks at can
+// be reached.
 use crate::game::{Game, Screen};
 use ::mors::core::modules::{free_look, freecam};
 use ::mors::core::runtime;
@@ -8,7 +9,7 @@ use horizon_client::actions::Action;
 use horizon_client::camera::CameraType;
 use std::sync::Mutex;
 
-/// The camera type the player had before the camera flew: it comes back after.
+/// The camera type the player had before Freecam or Free Look changed it: it comes back after.
 static CAMERA: Mutex<Option<CameraType>> = Mutex::new(None);
 
 fn flying() -> bool {
@@ -23,47 +24,141 @@ fn turn_off(id: &str) {
     });
 }
 
-/// Each frame, before the game's: the flight starts when Freecam goes on and ends when it goes
-/// off, the player dies, leaves the world or changes dimension.
+fn health(game: &Game<'_>) -> f32 {
+    game.player.as_ref().map_or(0.0, |p| p.health.health())
+}
+
+fn position(game: &Game<'_>) -> [f64; 3] {
+    game.player.as_ref().map_or([0.0; 3], |p| [p.position.x, p.position.y, p.position.z])
+}
+
+/// Sets the camera type, keeping the player's own to give back (once).
+fn take_camera(game: &mut Game<'_>, camera: CameraType) {
+    let mut kept = CAMERA.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.is_none() {
+        *kept = Some(game.camera_type);
+    }
+    drop(kept);
+    game.apply_camera_type(camera);
+}
+
+fn give_camera_back(game: &mut Game<'_>) {
+    if let Some(camera) = CAMERA.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        game.apply_camera_type(camera);
+    }
+}
+
+/// Each frame, before the game's: Freecam's flight starts and ends, Free Look's perspective
+/// comes and goes, and the player turns to what the flying camera looks at.
 pub(in crate::game) fn frame(game: &mut Game<'_>) {
-    let (on, cam, dimension) = runtime::with(|rt| {
+    freecam_frame(game);
+    if !flying() {
+        free_look_frame(game);
+    }
+}
+
+fn freecam_frame(game: &mut Game<'_>) {
+    let (on, cam, dimension, was, origin, teleported, cancel_on, interact, look_at) = runtime::with(|rt| {
+        let r = &rt.registry;
         let f = &rt.modules.freecam;
-        (rt.registry.is_on(freecam::ID), f.cam.is_some(), f.dimension.clone())
+        let cancel_on: Vec<&'static str> =
+            freecam::CANCEL_ON.iter().copied().filter(|o| r.has(freecam::ID, "cancel_on", o)).collect();
+        (
+            r.is_on(freecam::ID),
+            f.cam,
+            f.dimension.clone(),
+            f.health,
+            f.origin,
+            f.teleported,
+            cancel_on,
+            r.bool(freecam::ID, "interact"),
+            r.bool(freecam::ID, "look_at"),
+        )
     });
     let here = game.dim.id();
-    if cam {
-        let gone = !on || game.player.is_none() || game.screen == Screen::Dead || dimension != here;
-        if gone {
-            stop(game);
-            if on {
-                turn_off(freecam::ID);
-            }
-        }
-    } else if on {
-        if game.player.is_none() || game.screen == Screen::Dead {
-            turn_off(freecam::ID);
-        } else {
+    let dead = game.player.is_none() || game.screen == Screen::Dead;
+    let Some(cam) = cam else {
+        if on && !dead {
             start(game);
         }
+        return;
+    };
+    if !on || dimension != here {
+        stop(game);
+        return;
     }
+    let now = position(game);
+    let moved = ((now[0] - origin[0]).powi(2) + (now[2] - origin[2]).powi(2)).sqrt();
+    if let Some(why) = freecam::leave(&cancel_on, health(game), was, dead, teleported, moved) {
+        stop(game);
+        // Death ends the flight; Freecam stays on for the next life unless "death" is chosen.
+        if why != "death" || cancel_on.contains(&"death") {
+            turn_off(freecam::ID);
+        }
+        return;
+    }
+    if interact && look_at && game.playing() {
+        aim(game, &cam);
+    }
+}
+
+/// The player turns to the block the camera looks at, when it is within reach.
+fn aim(game: &mut Game<'_>, cam: &freecam::Cam) {
+    let dir = freecam::forward(cam.yaw, cam.pitch);
+    let Some(hit) = game.clip_ray(cam.position, dir, 64.0) else {
+        return;
+    };
+    let at = freecam::aim_point(hit.point, dir);
+    let eye = game.view.eye;
+    let reach = game.block_reach;
+    let d2: f64 = (0..3).map(|i| (at[i] - eye[i]).powi(2)).sum();
+    if d2 > reach * reach {
+        return;
+    }
+    let (yaw, pitch) = freecam::look_at(eye, at);
+    game.yaw = yaw;
+    game.pitch = pitch.clamp(-90.0, 90.0);
 }
 
 /// The camera flies from the eye, the way the player looks; the player is seen from outside.
 fn start(game: &mut Game<'_>) {
     let cam = freecam::Cam::new(game.view.eye, game.yaw, game.pitch);
     let here = game.dim.id();
-    runtime::with(|rt| rt.modules.freecam.start(cam, here));
-    *CAMERA.lock().unwrap_or_else(|e| e.into_inner()) = Some(game.camera_type);
-    game.apply_camera_type(CameraType::ThirdPersonBack);
+    let (hp, origin) = (health(game), position(game));
+    let sneaking = game.keys.held(Action::Sneak);
+    runtime::with(|rt| {
+        let f = &mut rt.modules.freecam;
+        f.start(cam, here);
+        f.health = hp;
+        f.origin = origin;
+        f.sneaking = sneaking;
+    });
+    take_camera(game, CameraType::ThirdPersonBack);
 }
 
 /// The camera comes back to the player, as it was.
 fn stop(game: &mut Game<'_>) {
-    if !runtime::with(|rt| rt.modules.freecam.stop()) {
-        return;
+    if runtime::with(|rt| rt.modules.freecam.stop()) {
+        give_camera_back(game);
     }
-    if let Some(camera) = CAMERA.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        game.apply_camera_type(camera);
+}
+
+/// Free Look's perspective: taken while the head is turned or held, given back after.
+fn free_look_frame(game: &mut Game<'_>) {
+    let (active, perspective) = runtime::with(|rt| {
+        let look = &rt.modules.free_look;
+        (look.held || look.turned(), rt.registry.choice(free_look::ID, "perspective"))
+    });
+    let wanted = match perspective {
+        "back" => Some(CameraType::ThirdPersonBack),
+        "front" => Some(CameraType::ThirdPersonFront),
+        _ => None,
+    };
+    let kept = CAMERA.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    match (active, wanted) {
+        (true, Some(camera)) if game.camera_type != camera => take_camera(game, camera),
+        (false, _) if kept => give_camera_back(game),
+        _ => {}
     }
 }
 
@@ -77,9 +172,11 @@ pub(in crate::game) fn turn(game: &Game<'_>, x: f64, y: f64) -> bool {
             return true;
         }
         let on = playing && rt.registry.is_on(free_look::ID);
-        let limit: f32 = rt.registry.choice(free_look::ID, "limit").parse().unwrap_or(135.0);
+        let limit: f32 = rt.registry.choice(free_look::ID, "limit").parse().unwrap_or(180.0);
+        let sensitivity = rt.registry.float(free_look::ID, "sensitivity") as f32;
         let look = &mut rt.modules.free_look;
         look.held = on;
+        look.sensitivity = sensitivity;
         look.turn(x, y, game.pitch, limit)
     })
 }
@@ -103,14 +200,14 @@ pub(in crate::game) fn pose(game: &Game<'_>, position: &mut [f64; 3], yaw: &mut 
     let eye = game.view.eye;
     runtime::with(|rt| {
         let r = &rt.registry;
-        let (speed, fast) = (r.float(freecam::ID, "speed"), r.float(freecam::ID, "fast"));
+        let (speed, vspeed, fast) = (r.float(freecam::ID, "speed"), r.float(freecam::ID, "vspeed"), r.float(freecam::ID, "fast"));
         let look_on = playing && r.is_on(free_look::ID);
         let back = r.choice(free_look::ID, "back");
         let f = &mut rt.modules.freecam;
         if f.cam.is_some() {
             let seconds = f.frame();
             if let Some(cam) = f.cam.as_mut() {
-                cam.step(input, speed, fast, seconds);
+                cam.step(input, speed, vspeed, fast, seconds);
                 *position = cam.position;
                 *yaw = cam.yaw;
                 *pitch = cam.pitch;
@@ -129,12 +226,23 @@ pub(in crate::game) fn pose(game: &Game<'_>, position: &mut [f64; 3], yaw: &mut 
     });
 }
 
-/// Attack, use and pick block: none while the camera flies (the player would hit what they
-/// face, not what the camera sees).
+/// Attack, use and pick block while the camera flies: with Interact they go on (the player
+/// faces what the camera looks at); without, none.
 pub(in crate::game) fn interaction(swing_hand: &mut bool, canceled: &mut bool) {
-    if flying() {
+    if flying() && !runtime::with(|rt| rt.registry.bool(freecam::ID, "interact")) {
         *canceled = true;
         *swing_hand = false;
+    }
+}
+
+/// A teleport from the server (for Freecam's Leave on).
+pub(in crate::game) fn packet(packet: &horizon_protocol::packets::play::Clientbound) {
+    if matches!(packet, horizon_protocol::packets::play::Clientbound::PlayerPosition(_)) {
+        runtime::with(|rt| {
+            if rt.modules.freecam.cam.is_some() {
+                rt.modules.freecam.teleported = true;
+            }
+        });
     }
 }
 
@@ -150,27 +258,30 @@ pub(in crate::game) fn wheel(scroll: [f64; 2], canceled: &mut bool) {
             return;
         }
         *canceled = true;
-        let speed = freecam::wheel(r.float(freecam::ID, "speed"), steps);
+        let speed = (freecam::wheel(r.float(freecam::ID, "speed"), steps) * 2.0).round() / 2.0;
         if let Some(i) = r.index(freecam::ID)
             && let Some(j) = r.info(i).index_of("speed")
         {
-            let _ = r.set_value(i, j, Value::Float((speed * 2.0).round() / 2.0));
+            let _ = r.set_value(i, j, Value::Float(speed));
             r.notify(NoticeKind::Info, format!("Freecam speed {speed:.1}"));
         }
     });
 }
 
-/// The player's movement keys: none while the camera flies (the keys move the camera).
+/// The player's movement keys: none while the camera flies (the keys move the camera); a player
+/// who sneaked before stays sneaking with Keep sneaking.
 pub(in crate::game) fn keys(keys: &mut horizon_client::sprint::Keys) -> bool {
-    if !flying() {
+    let Some(sneak) = runtime::with(|rt| {
+        rt.modules.freecam.cam.is_some().then(|| rt.modules.freecam.sneaking && rt.registry.bool(freecam::ID, "keep_sneak"))
+    }) else {
         return false;
-    }
+    };
     keys.forward = false;
     keys.backward = false;
     keys.left = false;
     keys.right = false;
     keys.jump = false;
-    keys.shift = false;
+    keys.shift = sneak;
     keys.sprint = false;
     keys.analog = Some([0.0, 0.0]);
     true
