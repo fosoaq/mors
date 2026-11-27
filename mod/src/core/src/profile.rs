@@ -38,7 +38,7 @@ pub fn save(r: &Registry) -> String {
             out.push(format!("{} {}", if s.on { "on" } else { "off" }, m.id));
         }
         let default_key = m.default_bind.and_then(crate::bind::key);
-        if s.bind.key != default_key || s.bind.mode != BindMode::Toggle {
+        if s.bind.key != default_key || s.bind.mode != m.default_mode() {
             let key = s.bind.key.as_deref().unwrap_or("none");
             let mode = match s.bind.mode {
                 BindMode::Toggle => "toggle",
@@ -155,6 +155,16 @@ mod tests {
         assert_eq!(warnings.len(), 3, "{warnings:?}");
         assert_eq!(r.float("kill_aura", "range"), 5.0);
         assert_eq!(load(&mut r, "garbage"), vec!["Not a Mors profile.".to_string()]);
+    }
+
+    #[test]
+    fn a_held_default_bind_writes_nothing_until_changed() {
+        let mut r = Registry::new(crate::modules::all());
+        assert_eq!(save(&r), format!("{HEADER}\n"));
+        let fl = r.index("free_look").unwrap();
+        assert_eq!(r.state(fl).bind.mode, BindMode::Hold);
+        r.set_bind(fl, Bind { key: crate::bind::key("lalt"), mode: BindMode::Toggle });
+        assert!(save(&r).contains("bind free_look key.keyboard.left.alt toggle"));
     }
 
     #[test]

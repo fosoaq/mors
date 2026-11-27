@@ -375,7 +375,7 @@ impl Registry {
 fn default_state(m: &Info) -> State {
     State {
         on: m.default_on,
-        bind: Bind { key: m.default_bind.and_then(bind::key), mode: BindMode::Toggle },
+        bind: Bind { key: m.default_bind.and_then(bind::key), mode: m.default_mode() },
         values: m.settings.iter().map(|s| s.default.clone()).collect(),
         hidden: m.hidden,
     }

@@ -10,6 +10,10 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
     if game.player.is_none() {
         return keys;
     }
+    // Freecam: the keys move the camera, not the player.
+    if crate::game::mors_camera::keys(&mut keys) {
+        return keys;
+    }
     // Inventory Move: the game holds the keys behind a screen but gives the player none.
     let (walk, jump) = runtime::with(|rt| (rt.registry.is_on(inventory_move::ID), rt.registry.bool(inventory_move::ID, "jump")));
     if walk

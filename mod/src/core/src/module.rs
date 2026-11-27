@@ -49,6 +49,8 @@ pub struct Info {
     pub default_on: bool,
     /// A key name as binds take it (`r`, `rshift`, `mouse4`).
     pub default_bind: Option<&'static str>,
+    /// The default bind holds the module on while its key is down.
+    pub default_hold: bool,
     /// Left out of the menu at first (still bindable, still a command).
     pub hidden: bool,
     /// Never on after Panic or a restart unless the profile says so (`false` for modules that
@@ -66,6 +68,7 @@ impl Info {
             settings: Vec::new(),
             default_on: false,
             default_bind: None,
+            default_hold: false,
             hidden: false,
             risky: true,
         }
@@ -90,6 +93,16 @@ impl Info {
     pub fn bind(mut self, key: &'static str) -> Info {
         self.default_bind = Some(key);
         self
+    }
+
+    /// The default bind is held, not toggled.
+    pub fn hold(mut self) -> Info {
+        self.default_hold = true;
+        self
+    }
+
+    pub fn default_mode(&self) -> crate::bind::BindMode {
+        if self.default_hold { crate::bind::BindMode::Hold } else { crate::bind::BindMode::Toggle }
     }
 
     pub fn hidden(mut self) -> Info {

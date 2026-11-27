@@ -121,6 +121,64 @@ target = "horizon_client::game::native_hooks::base::Game<'_>::native_zoom"
 helper = "src/mixins/zoom.rs"
 bindings = [{ name = "zoom", ty = "&mut Option<mod_api::Zoom>", value = "&mut *zoom" }]
 
+# ---- Freecam and Free Look: the camera, the look, the clicks and the wheel.
+[[native.module]]
+id = "camera"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_camera"
+source = "src/game/camera.rs"
+
+[[native.mixin]]
+id = "camera_frame"
+kind = "HEAD"
+target = "horizon_client::game::extras::Game<'_>::extras_frame"
+helper = "src/mixins/camera_frame.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+
+[[native.mixin]]
+id = "camera_turn"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::pointer_capture::Game<'_>::look_turn"
+helper = "src/mixins/camera_turn.rs"
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "x", ty = "f64", value = "x" },
+  { name = "y", ty = "f64", value = "y" },
+]
+
+[[native.mixin]]
+id = "camera_pose"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::camera_pose::Game<'_>::native_camera_pose"
+helper = "src/mixins/camera_pose.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "self" },
+  { name = "position", ty = "&mut [f64; 3]", value = "&mut *position" },
+  { name = "yaw", ty = "&mut f32", value = "&mut *yaw" },
+  { name = "pitch", ty = "&mut f32", value = "&mut *pitch" },
+]
+
+[[native.mixin]]
+id = "camera_interaction"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::interaction::Game<'_>::native_interaction_key_mapping_triggered"
+helper = "src/mixins/camera_interaction.rs"
+bindings = [
+  { name = "swing_hand", ty = "&mut bool", value = "&mut *swing_hand" },
+  { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
+]
+
+[[native.mixin]]
+id = "camera_wheel"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_mouse_scrolling"
+helper = "src/mixins/camera_wheel.rs"
+bindings = [
+  { name = "scroll", ty = "[f64; 2]", value = "scroll" },
+  { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
+]
+
 [[native.module]]
 id = "world"
 file = "crates/horizon-client/src/game.rs"

@@ -7,6 +7,8 @@ pub mod auto_respawn;
 pub mod auto_totem;
 pub mod base_guard;
 pub mod esp;
+pub mod free_look;
+pub mod freecam;
 pub mod fullbright;
 pub mod hud;
 pub mod inventory_move;
@@ -34,6 +36,8 @@ pub fn all() -> Vec<Info> {
         nametags::info(),
         fullbright::info(),
         zoom::info(),
+        freecam::info(),
+        free_look::info(),
         anti_vanish::info(),
         staff::info(),
         base_guard::info(),
@@ -54,6 +58,8 @@ pub struct States {
     pub plugin_scan_done: bool,
     pub staff: staff::Tracker,
     pub base_guard: base_guard::Guard,
+    pub freecam: freecam::State,
+    pub free_look: free_look::Look,
     /// Ticks counted by the server modules' game side.
     pub server_ticks: u64,
 }
