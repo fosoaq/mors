@@ -89,7 +89,7 @@ jobs:
           # windows-gnu, as Horizon's own nightlies (tools/ci/nightly.py, prebuilt-game-build.yml).
           rustup toolchain install "$RUST-x86_64-pc-windows-gnu" --profile minimal
           rustup default "$RUST-x86_64-pc-windows-gnu"
-          rustc -vV | tee /dev/stderr | grep -Fx 'host: x86_64-pc-windows-gnu'
+          rustc -vV && rustc -vV | grep -Fx 'host: x86_64-pc-windows-gnu'
 
       - name: The game and its programs
         working-directory: D:/w/horizon
