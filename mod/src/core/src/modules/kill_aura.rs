@@ -1,6 +1,11 @@
 //! Kill Aura: the nearest mob or player within reach attacked each time the attack charge is full,
 //! as the left mouse button would on an entity under the crosshair (the Attack packet, the swing).
-//! Friends are never hit.
+//! Friends are never hit. Options: priority, walls range, max targets, auto switch and swap back,
+//! only on click / on look, pause on use, ignore named, babies and tamed, rotate never / on hit /
+//! always, ignore open inventory, ignore shields.
+
+pub const PRIORITIES: &[&str] = &["angle", "distance", "health"];
+pub const ROTATIONS: &[&str] = &["none", "hit", "always"];
 
 use crate::{module::{Category, Info}, registry::Registry, setting::Setting};
 
@@ -10,13 +15,26 @@ pub fn info() -> Info {
     Info::new(ID, "Kill Aura", Category::Combat, "Hits the nearest target in reach at full charge.")
         .bind("r")
         .setting(Setting::float("range", "Range", f64::from(RANGE_DEFAULT), f64::from(RANGE_MIN), f64::from(RANGE_MAX), 0.1).unit(" m"))
+        .setting(Setting::float("walls_range", "Walls range", 3.5, 0.0, f64::from(RANGE_MAX), 0.1).unit(" m").help("Reach for targets behind blocks.").shown_when("walls", &["on"]))
+        .setting(Setting::choice("priority", "Priority", PRIORITIES, "angle").help("Which target first: nearest to the crosshair, nearest, or weakest."))
+        .setting(Setting::int("max_targets", "Max targets", 1, 1, 5).help("Targets hit at each full charge (the others at a weaker charge)."))
         .setting(Setting::bool("players", "Players", true).group("Targets"))
         .setting(Setting::bool("hostile", "Hostile", true).group("Targets"))
-        .setting(Setting::bool("passive", "Passive", false).group("Targets").help("Animals, villagers, golems; tamed ones never."))
+        .setting(Setting::bool("passive", "Passive", false).group("Targets").help("Animals, villagers, golems."))
         .setting(Setting::bool("bullets", "Shulker bullets", true).group("Targets"))
+        .setting(Setting::bool("ignore_named", "Ignore named", false).group("Targets").help("Mobs with a name tag."))
+        .setting(Setting::bool("ignore_babies", "Ignore babies", true).group("Targets"))
+        .setting(Setting::bool("ignore_tamed", "Ignore tamed", true).group("Targets"))
+        .setting(Setting::bool("ignore_shield", "Ignore shields", true).group("Targets").help("Not a player blocking with a shield, unless an axe is held."))
         .setting(Setting::bool("walls", "Through walls", false))
         .setting(Setting::bool("weapon_only", "Weapon only", false).help("Only with a sword, an axe, a mace or a trident."))
-        .setting(Setting::bool("aim", "Aim", false).help("Turns the view to the target before each blow."))
+        .setting(Setting::bool("auto_switch", "Auto switch", false).help("Takes the hotbar's best weapon for the fight."))
+        .setting(Setting::bool("swap_back", "Swap back", true).help("The slot held before comes back after the fight.").shown_when("auto_switch", &["on"]))
+        .setting(Setting::choice("rotate", "Rotate", ROTATIONS, "none").help("Turn the view to the target: never, for each blow, or all the fight."))
+        .setting(Setting::bool("only_click", "Only on click", false).help("Only while the attack button is held."))
+        .setting(Setting::bool("only_look", "Only on look", false).help("Only the target under the crosshair."))
+        .setting(Setting::bool("pause_use", "Pause on use", false).help("Not while eating, drinking or blocking."))
+        .setting(Setting::bool("pause_inventory", "Pause in inventory", true).help("Not while a container or the inventory is open."))
         .setting(Setting::bool("crits", "Only critical hits", false).help("Jumps and strikes on the way down."))
         .setting(Setting::bool("afk", "Behind the pause menu", true))
         .setting(Setting::int("group", "Wait for a pile", i64::from(GROUP_MIN), i64::from(GROUP_MIN), i64::from(GROUP_MAX)).help("Blows start once this many targets are in reach."))
@@ -31,8 +49,29 @@ impl Settings {
             passive: r.bool(ID, "passive"),
             bullets: r.bool(ID, "bullets"),
             walls: r.bool(ID, "walls"),
+            walls_range: r.float(ID, "walls_range") as f32,
+            priority: match r.choice(ID, "priority") {
+                "distance" => Priority::Distance,
+                "health" => Priority::Health,
+                _ => Priority::Angle,
+            },
+            max_targets: r.int(ID, "max_targets").clamp(1, 5) as u32,
+            ignore_named: r.bool(ID, "ignore_named"),
+            ignore_babies: r.bool(ID, "ignore_babies"),
+            ignore_tamed: r.bool(ID, "ignore_tamed"),
+            ignore_shield: r.bool(ID, "ignore_shield"),
+            auto_switch: r.bool(ID, "auto_switch"),
+            swap_back: r.bool(ID, "swap_back"),
+            rotate: match r.choice(ID, "rotate") {
+                "hit" => Rotate::Hit,
+                "always" => Rotate::Always,
+                _ => Rotate::None,
+            },
+            only_click: r.bool(ID, "only_click"),
+            only_look: r.bool(ID, "only_look"),
+            pause_use: r.bool(ID, "pause_use"),
+            pause_inventory: r.bool(ID, "pause_inventory"),
             weapon_only: r.bool(ID, "weapon_only"),
-            aim: r.bool(ID, "aim"),
             afk: r.bool(ID, "afk"),
             crits: r.bool(ID, "crits"),
             range: r.float(ID, "range") as f32,
@@ -71,8 +110,23 @@ pub struct Settings {
     pub walls: bool,
     /// Only with a sword, an axe, a mace or a trident in the main hand.
     pub weapon_only: bool,
-    /// The view turns to the target before each blow.
-    pub aim: bool,
+    /// Reach for a target behind blocks (with `walls`).
+    pub walls_range: f32,
+    pub priority: Priority,
+    /// Targets struck at each full charge.
+    pub max_targets: u32,
+    pub ignore_named: bool,
+    pub ignore_babies: bool,
+    pub ignore_tamed: bool,
+    /// A player blocking with a shield is left alone unless the hand holds an axe.
+    pub ignore_shield: bool,
+    pub auto_switch: bool,
+    pub swap_back: bool,
+    pub rotate: Rotate,
+    pub only_click: bool,
+    pub only_look: bool,
+    pub pause_use: bool,
+    pub pause_inventory: bool,
     /// Keeps hitting behind the pause menu and with the window in the
     /// background; in single player the world then does not pause either.
     pub afk: bool,
@@ -98,8 +152,21 @@ impl Default for Settings {
             passive: false,
             bullets: true,
             walls: false,
+            walls_range: 3.5,
+            priority: Priority::Distance,
+            max_targets: 1,
+            ignore_named: false,
+            ignore_babies: false,
+            ignore_tamed: true,
+            ignore_shield: false,
+            auto_switch: false,
+            swap_back: true,
+            rotate: Rotate::None,
+            only_click: false,
+            only_look: false,
+            pause_use: false,
+            pause_inventory: false,
             weapon_only: false,
-            aim: false,
             afk: true,
             crits: false,
             range: RANGE_DEFAULT,
@@ -142,6 +209,24 @@ pub fn range_slider(r: f32) -> f32 {
     (r - RANGE_MIN) / (RANGE_MAX - RANGE_MIN)
 }
 
+/// Which target comes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priority {
+    /// Nearest to the crosshair (the smallest angle).
+    Angle,
+    Distance,
+    /// The least health left.
+    Health,
+}
+
+/// When the view turns to the target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rotate {
+    None,
+    Hit,
+    Always,
+}
+
 /// What an entity is to the mod.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -163,6 +248,37 @@ pub struct Target {
     /// Hurt in the last 10 ticks (its `hurt_time`): still invulnerable on the
     /// server, so a blow now would be wasted.
     pub hurt: bool,
+    /// Degrees between the view and the direction to it.
+    pub angle: f32,
+    pub health: f32,
+    /// Has a custom name (a name tag).
+    pub named: bool,
+    pub baby: bool,
+    pub tamed: bool,
+    /// Blocking with a shield while the hand holds no axe.
+    pub shielded: bool,
+    /// Under the crosshair.
+    pub looked_at: bool,
+}
+
+impl Target {
+    /// A plain target: seen, unhurt, straight ahead.
+    pub fn new(id: u32, kind: Kind, distance: f64) -> Target {
+        Target {
+            id,
+            kind,
+            distance,
+            visible: true,
+            hurt: false,
+            angle: 0.0,
+            health: 20.0,
+            named: false,
+            baby: false,
+            tamed: false,
+            shielded: false,
+            looked_at: true,
+        }
+    }
 }
 
 /// The entity to hit: the one hit last while it still counts (a fight is not
@@ -170,22 +286,73 @@ pub struct Target {
 /// A target still invulnerable from its last hurt (a fall, say) does not count
 /// unless `hurt_too`: a blow weaker than that hurt would deal nothing.
 pub fn choose(s: &Settings, last: Option<u32>, targets: &[Target], hurt_too: bool) -> Option<u32> {
-    let counts = |t: &&Target| {
-        s.wants(t.kind) && t.distance <= f64::from(s.range) && (t.visible || s.walls) && (hurt_too || !t.hurt)
-    };
-    let mut fit = targets.iter().filter(counts);
+    let counts = |t: &&Target| counts(s, t) && (hurt_too || !t.hurt);
     if let Some(id) = last
         && targets.iter().filter(counts).any(|t| t.id == id)
     {
         return Some(id);
     }
-    let first = fit.next()?;
-    let best = fit.fold(first, |best, t| {
-        let nearer = t.distance < best.distance
-            || (t.distance == best.distance && t.kind == Kind::Player && best.kind != Kind::Player);
-        if nearer { t } else { best }
-    });
-    Some(best.id)
+    targets.iter().filter(counts).min_by(|a, b| rank(s, a, b)).map(|t| t.id)
+}
+
+/// Whether target `t` may be hit at all (hurt or not).
+pub fn counts(s: &Settings, t: &Target) -> bool {
+    let reach = if t.visible { s.range } else { s.range.min(s.walls_range) };
+    s.wants(t.kind)
+        && t.distance <= f64::from(reach)
+        && (t.visible || s.walls)
+        && !(s.ignore_named && t.named && t.kind != Kind::Player)
+        && !(s.ignore_babies && t.baby)
+        && !(s.ignore_tamed && t.tamed)
+        && !(s.ignore_shield && t.shielded)
+        && (!s.only_look || t.looked_at)
+}
+
+/// The order targets are taken in: by the priority, then players first, then nearer.
+fn rank(s: &Settings, a: &Target, b: &Target) -> std::cmp::Ordering {
+    let key = |t: &Target| match s.priority {
+        Priority::Angle => f64::from(t.angle),
+        Priority::Distance => t.distance,
+        Priority::Health => f64::from(t.health),
+    };
+    key(a)
+        .total_cmp(&key(b))
+        .then_with(|| (b.kind == Kind::Player).cmp(&(a.kind == Kind::Player)))
+        .then_with(|| a.distance.total_cmp(&b.distance))
+}
+
+/// Besides `main`, the targets also struck this charge (up to `max_targets` in all), in order.
+pub fn others(s: &Settings, main: u32, targets: &[Target]) -> Vec<u32> {
+    let mut rest: Vec<&Target> = targets.iter().filter(|t| t.id != main && counts(s, t)).collect();
+    rest.sort_by(|a, b| rank(s, a, b));
+    rest.into_iter().take(s.max_targets.saturating_sub(1) as usize).map(|t| t.id).collect()
+}
+
+/// The hotbar slot of the best weapon (`items`: the hotbar's item ids), if one beats what is held.
+pub fn best_weapon(items: &[Option<String>]) -> Option<usize> {
+    let score = |i: &str| {
+        let tier = ["wooden", "golden", "stone", "copper", "iron", "diamond", "netherite"]
+            .iter()
+            .position(|t| i.starts_with(&format!("minecraft:{t}_")))
+            .map_or(0, |p| p + 1);
+        if i.ends_with("_sword") {
+            Some(20 + tier)
+        } else if i == "minecraft:mace" {
+            Some(19)
+        } else if i.ends_with("_axe") {
+            Some(10 + tier)
+        } else if i == "minecraft:trident" {
+            Some(9)
+        } else {
+            None
+        }
+    };
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, i)| i.as_deref().and_then(score).map(|sc| (sc, std::cmp::Reverse(slot), slot)))
+        .max()
+        .map(|(_, _, slot)| slot)
 }
 
 /// A shulker's bullet around the player.
@@ -255,11 +422,7 @@ impl Bullets {
 
 /// How many targets could be hit now (hurt ones too: they are in the pile).
 pub fn in_reach(s: &Settings, targets: &[Target]) -> u32 {
-    let n = targets
-        .iter()
-        .filter(|t| s.wants(t.kind) && t.distance <= f64::from(s.range) && (t.visible || s.walls))
-        .count();
-    n as u32
+    targets.iter().filter(|t| counts(s, t)).count() as u32
 }
 
 /// Waiting for a pile: blows go once `group` targets are within reach, and on
@@ -469,6 +632,8 @@ pub struct State {
     pub bullets: Bullets,
     /// Ticks the charge has waited for a hurt target (`choose_patient`).
     pub waited: u32,
+    /// Auto switch took the weapon from this hotbar slot.
+    pub switched_from: Option<usize>,
 }
 
 #[cfg(test)]
@@ -476,11 +641,46 @@ mod tests {
     use super::*;
 
     fn target(id: u32, kind: Kind, distance: f64) -> Target {
-        Target { id, kind, distance, visible: true, hurt: false }
+        Target::new(id, kind, distance)
     }
 
     fn seen(target: Option<u32>, ready: bool) -> Seen {
         Seen { active: true, ready, now: false, parried: false, target }
+    }
+
+    #[test]
+    fn priority_ignores_and_more_targets() {
+        let mut a = target(1, Kind::Hostile, 1.0);
+        a.angle = 40.0;
+        a.health = 5.0;
+        let mut b = target(2, Kind::Hostile, 2.5);
+        b.angle = 3.0;
+        b.health = 18.0;
+        let around = [a, b];
+        let s = Settings { priority: Priority::Angle, ..Settings::default() };
+        assert_eq!(choose(&s, None, &around, false), Some(2));
+        assert_eq!(choose(&Settings { priority: Priority::Distance, ..s.clone() }, None, &around, false), Some(1));
+        assert_eq!(choose(&Settings { priority: Priority::Health, ..s.clone() }, None, &around, false), Some(1));
+        let shielded = Target { shielded: true, ..target(3, Kind::Player, 1.0) };
+        let baby = Target { baby: true, ..target(4, Kind::Hostile, 1.0) };
+        let named = Target { named: true, ..target(5, Kind::Hostile, 1.0) };
+        let s = Settings { ignore_shield: true, ignore_babies: true, ignore_named: true, ..s };
+        assert_eq!(choose(&s, None, &[shielded, baby, named], false), None);
+        let s = Settings { max_targets: 2, ..s };
+        assert_eq!(others(&s, 2, &[a, b, target(6, Kind::Hostile, 2.0)]), vec![6], "by angle: 6 is straight ahead");
+        let behind = Target { visible: false, ..target(7, Kind::Hostile, 3.8) };
+        let s = Settings { walls: true, range: 4.5, walls_range: 3.5, ..s };
+        assert_eq!(choose(&s, None, &[behind], false), None, "past the walls range");
+    }
+
+    #[test]
+    fn the_best_weapon_in_the_hotbar() {
+        let bar: Vec<Option<String>> = [None, Some("minecraft:iron_axe"), Some("minecraft:stone_sword"), Some("minecraft:diamond_sword"), Some("minecraft:bread")]
+            .into_iter()
+            .map(|i| i.map(String::from))
+            .collect();
+        assert_eq!(best_weapon(&bar), Some(3));
+        assert_eq!(best_weapon(&[Some("minecraft:dirt".into())]), None);
     }
 
     #[test]
