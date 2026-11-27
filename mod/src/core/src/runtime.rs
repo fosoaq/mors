@@ -3,10 +3,10 @@
 
 use crate::{
     command,
-    module::{Category, Info},
+    module::Info,
+    modules::States,
     profile::{self, Store},
     registry::{NoticeKind, Registry},
-    setting::Setting,
 };
 use std::{
     fs,
@@ -29,13 +29,7 @@ const NOTICES: usize = 5;
 
 /// Every module Mors has, in menu order.
 pub fn modules() -> Vec<Info> {
-    vec![Info::new("hud", "HUD", Category::Client, "The watermark, the module list and notices.")
-        .on()
-        .safe()
-        .setting(Setting::bool("watermark", "Watermark", true))
-        .setting(Setting::bool("module_list", "Module list", true))
-        .setting(Setting::bool("notices", "Notices", true))
-        .setting(Setting::color("accent", "Accent", 0x9aa8ffff))]
+    crate::modules::all()
 }
 
 /// Profiles as files in the mod's data folder: `profiles/<name>.txt`.
@@ -117,6 +111,8 @@ pub struct Hud {
 
 pub struct Runtime {
     pub registry: Registry,
+    /// What the modules remember between ticks.
+    pub modules: States,
     notices: Vec<(String, NoticeKind, u64)>,
     loaded: bool,
     unsaved: Option<u32>,
@@ -143,7 +139,7 @@ impl Runtime {
     }
 
     pub fn with_modules(infos: Vec<Info>) -> Runtime {
-        Runtime { registry: Registry::new(infos), notices: Vec::new(), loaded: false, unsaved: None, passthrough: false }
+        Runtime { registry: Registry::new(infos), modules: States::default(), notices: Vec::new(), loaded: false, unsaved: None, passthrough: false }
     }
 
     /// Once a tick: loads the profile the first time, writes it a second after changes, turns
@@ -254,8 +250,8 @@ mod tests {
     #[test]
     fn the_hud_shows_notices_fading_and_nothing_after_panic() {
         let mut rt = Runtime::with_modules(vec![
-            modules().remove(0),
-            Info::new("zoom", "Zoom", Category::Render, "").bind("c"),
+            crate::modules::hud::info(),
+            Info::new("zoom", "Zoom", crate::Category::Render, "").bind("c"),
         ]);
         let dir = std::env::temp_dir().join(format!("mors-rt2-{}", std::process::id()));
         let mut store = FsStore::new(&dir);

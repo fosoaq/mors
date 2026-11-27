@@ -34,6 +34,10 @@ fn now_ms() -> u64 {
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
     let mut store = store(game);
     runtime::with(|rt| rt.tick(&mut store, now_ms()));
+    if runtime::with(|rt| rt.registry.panicked()) {
+        return;
+    }
+    crate::game::mors_player::tick(game);
 }
 
 /// A key went down or up (before any screen handles it).

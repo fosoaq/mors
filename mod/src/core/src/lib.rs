@@ -6,6 +6,7 @@ pub mod bind;
 pub mod command;
 pub mod matching;
 pub mod module;
+pub mod modules;
 pub mod profile;
 pub mod registry;
 pub mod runtime;

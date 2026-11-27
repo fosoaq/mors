@@ -62,3 +62,61 @@ bindings = [
   { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
   { name = "message", ty = "&str", value = "message" },
 ]
+
+# ---- Module groups' game sides, and the hooks only one module needs.
+[[native.module]]
+id = "player"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_player"
+source = "src/game/player.rs"
+
+[[native.module]]
+id = "movement"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_movement"
+source = "src/game/movement.rs"
+
+[[native.module]]
+id = "render"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_render"
+source = "src/game/render.rs"
+
+[[native.mixin]]
+id = "totem_used"
+kind = "RETURN"
+target = "horizon_client::game::totem::Game<'_>::remote_totem"
+helper = "src/mixins/totem.rs"
+bindings = [
+  { name = "_done", ty = "()", value = "$value" },
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "id", ty = "i32", value = "id" },
+]
+
+# RETURN rows on the movement keys chain by priority, high first; none = the last word.
+[[native.mixin]]
+id = "movement_keys"
+kind = "RETURN"
+target = "horizon_client::game::native_hooks::movement_input::Game<'_>::mod_movement_keys"
+helper = "src/mixins/movement.rs"
+bindings = [
+  { name = "keys", ty = "horizon_client::sprint::Keys", value = "$value" },
+  { name = "game", ty = "&Game<'_>", value = "self" },
+]
+
+[[native.mixin]]
+id = "fullbright"
+kind = "RETURN"
+target = "horizon_client::game::options::Game<'_>::hold_fullbright"
+helper = "src/mixins/fullbright.rs"
+bindings = [
+  { name = "_done", ty = "()", value = "$value" },
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+]
+
+[[native.mixin]]
+id = "zoom"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_zoom"
+helper = "src/mixins/zoom.rs"
+bindings = [{ name = "zoom", ty = "&mut Option<mod_api::Zoom>", value = "&mut *zoom" }]

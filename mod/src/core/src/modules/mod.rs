@@ -1,0 +1,30 @@
+//! Every module: its description (settings, bind) and its decisions, free of game types. The
+//! game side (`mod/src/game/`) reads the game for them and carries out what they decide.
+
+pub mod auto_respawn;
+pub mod auto_totem;
+pub mod fullbright;
+pub mod hud;
+pub mod sprint;
+pub mod zoom;
+
+use crate::module::Info;
+
+/// Every module, in menu order.
+pub fn all() -> Vec<Info> {
+    vec![
+        auto_totem::info(),
+        sprint::info(),
+        auto_respawn::info(),
+        fullbright::info(),
+        zoom::info(),
+        hud::info(),
+    ]
+}
+
+/// What modules remember between ticks.
+#[derive(Default)]
+pub struct States {
+    pub auto_totem: auto_totem::Keeper,
+    pub auto_respawn: auto_respawn::Timer,
+}
