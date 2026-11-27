@@ -7,6 +7,7 @@ pub mod auto_eat;
 pub mod auto_reconnect;
 pub mod auto_fish;
 pub mod auto_respawn;
+pub mod auto_tool;
 pub mod auto_totem;
 pub mod base_guard;
 pub mod esp;
@@ -38,6 +39,7 @@ pub fn all() -> Vec<Info> {
         auto_eat::info(),
         auto_fish::info(),
         anti_afk::info(),
+        auto_tool::info(),
         xray::info(),
         esp::info(),
         storage_esp::info(),
@@ -65,6 +67,7 @@ pub struct States {
     pub auto_fish: auto_fish::Fisher,
     pub reconnect: auto_reconnect::Tracker,
     pub anti_afk: anti_afk::State,
+    pub auto_tool: auto_tool::State,
     pub kill_aura: kill_aura::State,
     pub anti_vanish: anti_vanish::State,
     /// The server already scanned on joining (On joining).

@@ -1,6 +1,6 @@
-// Player and combat modules, the game side: Auto Totem, Auto Respawn. Added as `game::mors_player`.
+// Player and combat modules, the game side: Auto Totem, Auto Respawn, Auto Tool. Added as `game::mors_player`.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{auto_respawn, auto_totem as at};
+use ::mors::core::modules::{auto_respawn, auto_tool, auto_totem as at};
 use ::mors::core::runtime;
 use ::mors::core::NoticeKind;
 use horizon_client::items::ItemStack;
@@ -90,6 +90,7 @@ pub(in crate::game) fn popped(game: &mut Game<'_>, id: i32) {
 }
 
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    auto_tool(game);
     // Auto Totem: a swap the server took back is done again; Always keeps the hand filled.
     let totems = totems(game);
     let seen = seen(game, &totems);
@@ -116,5 +117,66 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     if respawn {
         let _ = game.respawn_player();
+    }
+}
+
+/// Auto Tool: while the attack key digs a block, the hotbar's fastest tool for it.
+pub(in crate::game) fn auto_tool(game: &mut Game<'_>) {
+    let (on, o, back, sneak_only) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let prefer = match r.choice(auto_tool::ID, "prefer") {
+            "silk_touch" => "silk_touch",
+            "none" => "none",
+            _ => "fortune",
+        };
+        let anti = if r.bool(auto_tool::ID, "anti_break") { r.int(auto_tool::ID, "anti_break_pct") as f32 / 100.0 } else { 0.0 };
+        (
+            r.is_on(auto_tool::ID),
+            auto_tool::Options { prefer, silk_ender: r.bool(auto_tool::ID, "silk_ender"), anti_break: anti },
+            r.bool(auto_tool::ID, "switch_back"),
+            r.bool(auto_tool::ID, "sneak_only"),
+        )
+    });
+    let digging = on
+        && game.player.is_some()
+        && game.playing()
+        && !game.creative
+        && (game.agent_mouse_holds[0] || game.input_holds("key.attack"))
+        && (!sneak_only || game.keys.held(horizon_client::actions::Action::Sneak));
+    let target = if digging { game.pick() } else { None };
+    let Some(hit) = target else {
+        if let Some(slot) = runtime::with(|rt| rt.modules.auto_tool.switched_from.take())
+            && back
+            && on
+        {
+            game.selected = slot;
+        }
+        return;
+    };
+    let registry = game.pack.assets.registry;
+    let Some(block) = registry.state(game.world.block(hit.pos[0], hit.pos[1], hit.pos[2])).map(|s| s.name.clone()) else { return };
+    let tools: Vec<auto_tool::Tool> = (0..9)
+        .map(|slot| {
+            let stack = game.stack_in(slot);
+            let speed = game.items().mining_speed(stack, &block);
+            let left = stack.map_or(1.0, |s| {
+                let max = horizon_items::durability::stack_max_damage(game.items(), s);
+                if max == 0 { 1.0 } else { max.saturating_sub(s.damage) as f32 / max as f32 }
+            });
+            auto_tool::Tool {
+                slot,
+                speed,
+                silk: stack.is_some_and(|s| s.enchantment_level("minecraft:silk_touch") > 0),
+                fortune: stack.map_or(0, |s| s.enchantment_level("minecraft:fortune")),
+                left,
+            }
+        })
+        .collect();
+    if let Some(slot) = auto_tool::choose(&o, &block, game.selected, &tools) {
+        let from = game.selected;
+        runtime::with(|rt| {
+            rt.modules.auto_tool.switched_from.get_or_insert(from);
+        });
+        game.selected = slot;
     }
 }
