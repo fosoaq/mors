@@ -63,6 +63,10 @@ jobs:
           git fetch -q --depth 1 https://github.com/rdbtCVS/horizon "${{ steps.pin.outputs.horizon }}"
           git checkout -q FETCH_HEAD
           git log -1 --format='%H %s'
+          # prebuilt_game.py builds with -D warnings; the vendored dx12 backend (Windows only) trips unused_qualifications.
+          sed -i 's/core::mem::take(&mut self.intermediate_copy_bufs)/mem::take(\&mut self.intermediate_copy_bufs)/' \
+            third_party/wgpu-hal/src/dx12/command.rs
+          ! grep -n 'core::mem::take(&mut self.intermediate_copy_bufs)' third_party/wgpu-hal/src/dx12/command.rs
 
       - name: Build inputs from the deps release
         run: |
@@ -82,9 +86,10 @@ jobs:
 
       - name: Rust
         run: |
-          rustup toolchain install "$RUST" --profile minimal
-          rustup default "$RUST"
-          rustc -vV
+          # windows-gnu, as Horizon's own nightlies (tools/ci/nightly.py, prebuilt-game-build.yml).
+          rustup toolchain install "$RUST-x86_64-pc-windows-gnu" --profile minimal
+          rustup default "$RUST-x86_64-pc-windows-gnu"
+          rustc -vV | tee /dev/stderr | grep -Fx 'host: x86_64-pc-windows-gnu'
 
       - name: The game and its programs
         working-directory: D:/w/horizon
