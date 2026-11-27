@@ -1,16 +1,35 @@
 //! Auto Eat: the food in the off hand or the hotbar eaten once as much hunger is gone as it
-//! restores; a hotbar food is selected, eaten, and the slot held before comes back.
+//! restores; a hotbar food is selected, eaten, and the slot held before comes back. When to eat:
+//! hunger and health thresholds (any of them, both, or one), saturation or hunger first, a
+//! blacklist.
 
 use crate::{module::{Category, Info}, registry::Registry, setting::Setting};
 
 pub const ID: &str = "auto_eat";
+pub const WHEN: &[&str] = &["smart", "any", "both", "hunger", "health"];
+pub const PRIORITY: &[&str] = &["saturation", "hunger"];
+/// The default blacklist: golden apples kept for fights, foods with a bad effect or a jump.
+pub const BLACKLIST: &[&str] = &[
+    "golden_apple",
+    "enchanted_golden_apple",
+    "chorus_fruit",
+    "poisonous_potato",
+    "pufferfish",
+    "chicken",
+    "rotten_flesh",
+    "spider_eye",
+    "suspicious_stew",
+];
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Eat", Category::Player, "Eats when hungry: the off hand's food, else the best of the hotbar.")
         .setting(Setting::bool("hotbar", "Hotbar", true).help("Also the hotbar's foods, not only the off hand's."))
         .setting(Setting::bool("peace", "Not in fights", true).help("Waits while Kill Aura fights."))
-        .setting(Setting::bool("golden", "Golden apples", false))
-        .setting(Setting::bool("harmful", "Harmful food", false).help("Rotten flesh, spider eyes, chorus fruit…"))
+        .setting(Setting::choice("when", "When", WHEN, "any").help("Smart: once as much hunger is gone as the food gives. Any / both / hunger / health: by the thresholds."))
+        .setting(Setting::int("hunger", "Hunger at", 16, 1, 19).help("Eat at or below this hunger (20 = full).").shown_when("when", &["any", "both", "hunger"]))
+        .setting(Setting::int("health", "Health at", 10, 1, 19).help("Eat at or below this health.").shown_when("when", &["any", "both", "health"]))
+        .setting(Setting::choice("priority", "Priority", PRIORITY, "saturation").help("Which food first."))
+        .setting(Setting::list("blacklist", "Never eat", BLACKLIST))
 }
 
 impl Settings {
@@ -20,8 +39,11 @@ impl Settings {
             enabled: r.is_on(ID),
             hotbar: r.bool(ID, "hotbar"),
             peace: r.bool(ID, "peace"),
-            golden: r.bool(ID, "golden"),
-            harmful: r.bool(ID, "harmful"),
+            when: r.choice(ID, "when").to_owned(),
+            hunger: r.int(ID, "hunger") as i32,
+            health: r.int(ID, "health") as f32,
+            saturation_first: r.choice(ID, "priority") == "saturation",
+            blacklist: r.list(ID, "blacklist").iter().map(|b| crate::modules::xray::full_id(b)).collect(),
         }
     }
 }
@@ -42,10 +64,16 @@ pub struct Settings {
     pub hotbar: bool,
     /// Not while Kill Aura fights.
     pub peace: bool,
-    /// Golden apples, plain and enchanted: kept for a fight unless on.
-    pub golden: bool,
-    /// Foods that harm or may (`HARMFUL`).
-    pub harmful: bool,
+    /// `WHEN`: what makes the player hungry enough.
+    pub when: String,
+    /// Hunger threshold (at or below).
+    pub hunger: i32,
+    /// Health threshold (at or below).
+    pub health: f32,
+    /// Saturation first, else hunger (nutrition) first.
+    pub saturation_first: bool,
+    /// Full item ids never eaten.
+    pub blacklist: Vec<String>,
 }
 
 impl Default for Settings {
@@ -54,8 +82,11 @@ impl Default for Settings {
             enabled: false,
             hotbar: true,
             peace: true,
-            golden: false,
-            harmful: false,
+            when: "smart".into(),
+            hunger: 16,
+            health: 10.0,
+            saturation_first: false,
+            blacklist: BLACKLIST.iter().map(|b| format!("minecraft:{b}")).collect(),
         }
     }
 }
@@ -63,21 +94,24 @@ impl Default for Settings {
 impl Settings {
     /// Whether a food by this id is one the mod may eat.
     pub fn allows(&self, item: &str) -> bool {
-        (self.golden || !GOLDEN.contains(&item)) && (self.harmful || !HARMFUL.contains(&item))
+        !self.blacklist.iter().any(|b| b == item)
+    }
+
+    /// Whether hunger `food` and `health` call for a food restoring `nutrition`.
+    pub fn hungry(&self, food: i32, health: f32, nutrition: u32) -> bool {
+        if nutrition == 0 || food >= FOOD_MAX {
+            return false;
+        }
+        let (h, l) = (food <= self.hunger, health <= self.health);
+        match self.when.as_str() {
+            "any" => h || l,
+            "both" => h && l,
+            "hunger" => h,
+            "health" => l,
+            _ => wants_food(food, nutrition),
+        }
     }
 }
-
-const GOLDEN: [&str; 2] = ["minecraft:golden_apple", "minecraft:enchanted_golden_apple"];
-/// Foods with a bad effect, or an unknown one, or that move the player.
-const HARMFUL: [&str; 7] = [
-    "minecraft:rotten_flesh",
-    "minecraft:spider_eye",
-    "minecraft:poisonous_potato",
-    "minecraft:pufferfish",
-    "minecraft:chicken",
-    "minecraft:suspicious_stew",
-    "minecraft:chorus_fruit",
-];
 
 /// A full hunger bar.
 pub const FOOD_MAX: i32 = 20;
@@ -103,12 +137,12 @@ pub struct Food {
 /// The slot of the food to eat with the hunger bar at `food`: the off hand's
 /// if it is wanted (no slot changes for it), else the most filling wanted one
 /// of the hotbar, the held slot first on a tie.
-pub fn pick(s: &Settings, food: i32, held: usize, foods: &[Food]) -> Option<usize> {
-    let wanted = |f: &&Food| s.allows(&f.item) && wants_food(food, f.nutrition) && (f.slot == OFFHAND || s.hotbar);
+pub fn pick(s: &Settings, food: i32, health: f32, held: usize, foods: &[Food]) -> Option<usize> {
+    let wanted = |f: &&Food| s.allows(&f.item) && s.hungry(food, health, f.nutrition) && (f.slot == OFFHAND || s.hotbar);
     if foods.iter().filter(wanted).any(|f| f.slot == OFFHAND) {
         return Some(OFFHAND);
     }
-    let worth = |f: &Food| f.nutrition as f32 + f.saturation;
+    let worth = |f: &Food| if s.saturation_first { f.saturation } else { f.nutrition as f32 };
     foods
         .iter()
         .filter(wanted)
@@ -201,25 +235,39 @@ mod tests {
     fn the_off_hand_goes_first_then_the_most_filling() {
         let s = Settings::default();
         let foods = [food(2, "bread", 5, 6.0), food(5, "cooked_beef", 8, 12.8), food(OFFHAND, "cookie", 2, 0.4)];
-        assert_eq!(pick(&s, 10, 0, &foods), Some(OFFHAND));
-        assert_eq!(pick(&s, 10, 0, &foods[..2]), Some(5));
-        assert_eq!(pick(&s, 15, 0, &foods[..2]), Some(2), "a steak would be wasted");
-        assert_eq!(pick(&s, 16, 0, &foods[..2]), None);
+        assert_eq!(pick(&s, 10, 20.0, 0, &foods), Some(OFFHAND));
+        assert_eq!(pick(&s, 10, 20.0, 0, &foods[..2]), Some(5));
+        assert_eq!(pick(&s, 15, 20.0, 0, &foods[..2]), Some(2), "a steak would be wasted");
+        assert_eq!(pick(&s, 16, 20.0, 0, &foods[..2]), None);
         let two = [food(1, "bread", 5, 6.0), food(7, "bread", 5, 6.0)];
-        assert_eq!(pick(&s, 10, 7, &two), Some(7));
-        assert_eq!(pick(&s, 10, 1, &two), Some(1), "the held one");
+        assert_eq!(pick(&s, 10, 20.0, 7, &two), Some(7));
+        assert_eq!(pick(&s, 10, 20.0, 1, &two), Some(1), "the held one");
         let off_only = Settings { hotbar: false, ..s };
-        assert_eq!(pick(&off_only, 10, 0, &foods[..2]), None);
-        assert_eq!(pick(&off_only, 10, 0, &foods), Some(OFFHAND));
+        assert_eq!(pick(&off_only, 10, 20.0, 0, &foods[..2]), None);
+        assert_eq!(pick(&off_only, 10, 20.0, 0, &foods), Some(OFFHAND));
     }
 
     #[test]
-    fn golden_apples_and_bad_food_only_when_asked() {
+    fn the_blacklist_is_never_eaten() {
         let s = Settings::default();
         let foods = [food(0, "rotten_flesh", 4, 0.8), food(OFFHAND, "golden_apple", 4, 9.6)];
-        assert_eq!(pick(&s, 3, 0, &foods), None);
-        assert_eq!(pick(&Settings { golden: true, ..s.clone() }, 3, 0, &foods), Some(OFFHAND));
-        assert_eq!(pick(&Settings { harmful: true, ..s }, 3, 0, &foods), Some(0));
+        assert_eq!(pick(&s, 3, 20.0, 0, &foods), None);
+        let golden = Settings { blacklist: vec!["minecraft:rotten_flesh".into()], ..s.clone() };
+        assert_eq!(pick(&golden, 3, 20.0, 0, &foods), Some(OFFHAND));
+        let flesh = Settings { blacklist: vec![], ..s };
+        assert_eq!(pick(&flesh, 3, 20.0, 0, &foods), Some(OFFHAND), "the off hand first");
+    }
+
+    #[test]
+    fn thresholds_and_priority() {
+        let foods = [food(1, "bread", 5, 6.0), food(2, "cooked_beef", 8, 12.8), food(3, "melon_slice", 2, 1.2)];
+        let s = Settings { when: "any".into(), ..Settings::default() };
+        assert_eq!(pick(&s, 17, 20.0, 0, &foods), None, "not hungry, healthy");
+        assert_eq!(pick(&s, 17, 8.0, 0, &foods), Some(2), "hurt: eat anyway");
+        assert_eq!(pick(&Settings { when: "both".into(), ..s.clone() }, 17, 8.0, 0, &foods), None);
+        assert_eq!(pick(&s, 16, 20.0, 0, &foods), Some(2));
+        let sat = Settings { saturation_first: true, ..s };
+        assert_eq!(pick(&sat, 16, 20.0, 0, &foods), Some(2));
     }
 
     #[test]

@@ -16,7 +16,17 @@ fn totems(game: &Game<'_>) -> Vec<bool> {
 }
 
 fn seen(game: &Game<'_>, totems: &[bool]) -> at::Seen {
-    let (on, always) = runtime::with(|rt| (rt.registry.is_on(at::ID), rt.registry.bool(at::ID, "always")));
+    let (on, mode, limit, elytra, fall) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(at::ID), r.choice(at::ID, "mode"), r.int(at::ID, "health") as f32, r.bool(at::ID, "elytra"), r.bool(at::ID, "fall"))
+    });
+    let always = match mode {
+        "strict" => true,
+        "smart" => game.player.as_ref().is_some_and(|p| {
+            at::danger(p.health.health(), limit, p.fall_flying, elytra, p.fall_distance, fall)
+        }),
+        _ => false,
+    };
     at::Seen {
         on: on
             && game.player.is_some()

@@ -1,4 +1,5 @@
-//! Sprint: always sprints when the player walks (forward, or any way with Omni).
+//! Sprint: always sprints when the player walks (forward, or any way with Omni). It stops in water
+//! unless asked.
 
 use crate::{module::{Category, Info}, setting::Setting};
 
@@ -7,6 +8,7 @@ pub const ID: &str = "sprint";
 pub fn info() -> Info {
     Info::new(ID, "Sprint", Category::Movement, "Sprints whenever you walk.")
         .setting(Setting::bool("omni", "Omni", false).help("Also sideways and backwards (servers may see it)."))
+        .setting(Setting::bool("water", "In water", false).help("Also in water (swimming)."))
 }
 
 /// The movement keys this tick, as far as sprinting cares.

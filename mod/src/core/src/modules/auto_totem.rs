@@ -1,14 +1,24 @@
 //! Auto Totem: a totem back in the off hand as soon as one is used, or always. The server tells of
 //! a used totem by entity event 35 and only later (with a container open, never) of the off hand
-//! now empty, so the swap goes out with the event.
+//! now empty, so the swap goes out with the event. Modes: Smart puts a totem in the off hand only
+//! in danger (low health, gliding, a deadly fall), Strict always, Used only replaces a used one.
 
 use crate::{module::{Category, Info}, setting::Setting};
 
 pub const ID: &str = "auto_totem";
+pub const MODES: &[&str] = &["used", "smart", "strict"];
+
+/// Smart mode's danger: health at or under `limit`, gliding, or a fall that would kill.
+pub fn danger(health: f32, limit: f32, gliding: bool, elytra: bool, fall_distance: f64, fall: bool) -> bool {
+    health <= limit || (elytra && gliding) || (fall && fall_distance - 3.0 >= f64::from(health))
+}
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Totem", Category::Combat, "Keeps a totem in the off hand.")
-        .setting(Setting::bool("always", "Always", false).help("Puts a totem there even over another item."))
+        .setting(Setting::choice("mode", "Mode", MODES, "smart").help("Used: only a used totem is replaced. Smart: a totem goes there in danger. Strict: always."))
+        .setting(Setting::int("health", "Health", 10, 1, 36).help("Smart: at or below this health (2 = a heart).").shown_when("mode", &["smart"]))
+        .setting(Setting::bool("elytra", "Gliding", true).help("Smart: while gliding with an elytra.").shown_when("mode", &["smart"]))
+        .setting(Setting::bool("fall", "Deadly fall", true).help("Smart: when the fall so far would kill.").shown_when("mode", &["smart"]))
         .setting(Setting::bool("report", "Report", true).help("Says how many totems are left after one is used."))
 }
 
@@ -125,6 +135,15 @@ mod tests {
         assert!(!k.step(EMPTY));
         k.popped();
         assert!(!k.step(SHIELD) && !k.step(EMPTY));
+    }
+
+    #[test]
+    fn danger_is_low_health_gliding_or_a_deadly_fall() {
+        assert!(danger(8.0, 10.0, false, true, 0.0, true));
+        assert!(!danger(20.0, 10.0, false, true, 5.0, true));
+        assert!(danger(20.0, 10.0, true, true, 0.0, true));
+        assert!(!danger(20.0, 10.0, true, false, 0.0, true));
+        assert!(danger(12.0, 10.0, false, true, 16.0, true));
     }
 
     #[test]

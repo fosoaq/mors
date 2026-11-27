@@ -330,7 +330,7 @@ fn eat(game: &mut Game<'_>) {
         && !game.creative
         && !game.spectator();
     let food = game.remote.as_ref().map_or(ae::FOOD_MAX, |r| r.health.1);
-    let pick = if on && food < ae::FOOD_MAX { ae::pick(&s, food, game.selected, &foods(game)) } else { None };
+    let pick = if on && food < ae::FOOD_MAX { ae::pick(&s, food, game.player.as_ref().map_or(20.0, |p| p.health.health()), game.selected, &foods(game)) } else { None };
     let free = game.using.is_none() && !game.hands_busy() && !game.right;
     let limit = u32::try_from(game.use_duration).unwrap_or(0) + ae::EAT_SLACK;
     let using = game.using;
