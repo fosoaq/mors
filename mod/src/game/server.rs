@@ -1,7 +1,12 @@
-// Server modules, the game side: Plugin Scan. Added as `game::remote::mors_server`, inside the
+// Server modules, the game side: Plugin Scan, Staff Alert, Base Guard. Added as `game::remote::mors_server`, inside the
 // server client's own module, for its private fields. Reads only what the server sent.
 use crate::game::Game;
-use ::mors::core::modules::plugin_scan;
+use ::mors::core::modules::{base_guard, plugin_scan, staff};
+use ::mors::core::NoticeKind;
+use horizon_client::extras::Corner;
+use horizon_client::extras_hud::Corners;
+use horizon_client::hud::HudBatch;
+use horizon_client::scoreboard::comp_text;
 use ::mors::core::runtime;
 use horizon_client::chat::ChatSource;
 use horizon_client::text::Text;
@@ -48,11 +53,126 @@ fn report(game: &mut Game<'_>, roots: &[String]) {
 
 pub(in crate::game) fn packet(_game: &mut Game<'_>, packet: &Packet) {
     if let Packet::Login(_) = packet {
-        runtime::with(|rt| rt.modules.plugin_scan_done = false);
+        runtime::with(|rt| {
+            rt.modules.plugin_scan_done = false;
+            rt.modules.staff = staff::Tracker::default();
+            rt.modules.base_guard = base_guard::Guard::default();
+        });
+    }
+}
+
+/// Client ticks between looks at the list.
+const EVERY: u64 = 10;
+const STAFF: u32 = 0xFF8A65;
+
+fn ping(game: &mut Game<'_>, pitch: f32) {
+    let seed = game.audio.next_sound_seed();
+    game.audio.play_on_seeded(horizon_client::sound_engine::MASTER, "minecraft:block.note_block.pling", None, 1.0, pitch, seed);
+}
+
+/// Staff Alert and Base Guard: the list and who is in sight, every half second.
+fn watch(game: &mut Game<'_>) {
+    let tick = runtime::with(|rt| {
+        rt.modules.server_ticks += 1;
+        rt.modules.server_ticks
+    });
+    if tick % EVERY != 0 {
+        return;
+    }
+    let (staff_on, guard_on) = runtime::with(|rt| (rt.registry.is_on(staff::ID), rt.registry.is_on(base_guard::ID)));
+    if !staff_on && !guard_on {
+        return;
+    }
+    let (Some(r), Some(me)) = (game.remote.as_ref(), game.player.as_ref()) else { return };
+    let me = [me.position.x, me.position.y, me.position.z];
+    let dist = |p: [f64; 3]| ((p[0] - me[0]).powi(2) + (p[1] - me[1]).powi(2) + (p[2] - me[2]).powi(2)).sqrt();
+    // Players in sight: UUID, name, distance.
+    let sight: Vec<(u128, String, f64)> = game
+        .mobs
+        .iter()
+        .filter(|m| !m.removed && m.kind.id == "minecraft:player")
+        .filter_map(|m| {
+            let uuid = *r.level_players.get(&(m.id as i32))?;
+            let name = r.tab_players.get(&uuid).map(|p| p.name.clone())?;
+            Some((uuid, name, dist([m.position.x, m.position.y, m.position.z])))
+        })
+        .filter(|(uuid, ..)| *uuid != r.profile)
+        .collect();
+    let players: Vec<staff::Player> = r
+        .tab_players
+        .values()
+        .filter(|p| p.uuid != r.profile)
+        .map(|p| staff::Player { uuid: p.uuid, name: p.name.clone(), shown: p.display_name.as_ref().map(|c| comp_text(c).plain()) })
+        .collect();
+
+    let mut lines: Vec<(String, u32)> = Vec::new();
+    let mut sound = false;
+    let mut leave = None;
+    runtime::with(|rt| {
+        let reg = &rt.registry;
+        if staff_on {
+            let names = reg.list(staff::ID, "names").to_vec();
+            let ranks = reg.list(staff::ID, "ranks").to_vec();
+            let near = reg.float(staff::ID, "near");
+            let crew: Vec<staff::Player> = players.iter().filter(|p| staff::is_staff(p, &names, &ranks)).cloned().collect();
+            let seen: Vec<(u128, f64)> = sight.iter().map(|(u, _, d)| (*u, *d)).collect();
+            for e in rt.modules.staff.look(&crew, &seen, near) {
+                lines.push(match e {
+                    staff::Event::Joined(n) => (format!("Staff online: {n}"), STAFF),
+                    staff::Event::Left(n) => (format!("Staff left: {n}"), GRAY),
+                    staff::Event::Near { name, dist } => (format!("Staff near: {name}, {} blocks", dist.round() as i64), RED),
+                });
+                sound |= reg.bool(staff::ID, "sound");
+            }
+        }
+        if guard_on {
+            let strangers: Vec<(String, f64)> =
+                sight.iter().filter(|(u, n, _)| !reg.is_friend(n, Some(&format!("{u:032x}")))).map(|(_, n, d)| (n.clone(), *d)).collect();
+            let range = reg.float(base_guard::ID, "range");
+            for (name, d) in rt.modules.base_guard.look(&strangers, range) {
+                lines.push((format!("Base Guard: {name} is {} blocks away", d.round() as i64), RED));
+                sound |= reg.bool(base_guard::ID, "sound");
+                if reg.bool(base_guard::ID, "leave") {
+                    leave = Some(name);
+                }
+            }
+        }
+    });
+    for (text, color) in &lines {
+        say(game, text, *color);
+    }
+    if sound {
+        ping(game, 0.7);
+        ping(game, 1.4);
+    }
+    if let Some(name) = leave {
+        runtime::with(|rt| rt.registry.notify(NoticeKind::Bad, format!("Left: {name} came near")));
+        let _ = game.leave_server(Some(Text::literal(format!("Mors Base Guard: {name} came near"))));
+    }
+}
+
+/// The staff online, under Anti Vanish's list.
+pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut Corners) {
+    let names = runtime::with(|rt| {
+        (rt.registry.is_on(staff::ID) && rt.registry.bool(staff::ID, "list")).then(|| rt.modules.staff.online())
+    });
+    let Some(names) = names.filter(|n| !n.is_empty()) else { return };
+    if game.remote.is_none() || !game.native_corner_shown(Corner::TopLeft) {
+        return;
+    }
+    let mut rows = vec![(format!("Staff online: {}", names.len()), 0xFFFFFF)];
+    rows.extend(names.into_iter().take(8).map(|n| (n, STAFF)));
+    let w = rows.iter().map(|(t, _)| game.native_text_width(batch, t)).fold(0.0, f32::max) + 6.0;
+    let h = rows.len() as f32 * 10.0 + 4.0;
+    let (x, y) = corners.place(Corner::TopLeft, w, h);
+    game.native_fill(batch, [x, y, w, h], 0x8000_0000);
+    for (i, (text, rgb)) in rows.iter().enumerate() {
+        game.native_text(batch, text, [x + 3.0, y + 3.0 + i as f32 * 10.0], 0xFF00_0000 | rgb, true);
     }
 }
 
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    watch(game);
     let (on, on_join, done) = runtime::with(|rt| {
         (rt.registry.is_on(plugin_scan::ID), rt.registry.bool(plugin_scan::ID, "on_join"), rt.modules.plugin_scan_done)
     });

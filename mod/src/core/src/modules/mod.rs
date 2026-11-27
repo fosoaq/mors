@@ -4,12 +4,14 @@
 pub mod anti_vanish;
 pub mod auto_respawn;
 pub mod auto_totem;
+pub mod base_guard;
 pub mod esp;
 pub mod fullbright;
 pub mod hud;
 pub mod nametags;
 pub mod plugin_scan;
 pub mod sprint;
+pub mod staff;
 pub mod tracers;
 pub mod zoom;
 
@@ -27,6 +29,8 @@ pub fn all() -> Vec<Info> {
         fullbright::info(),
         zoom::info(),
         anti_vanish::info(),
+        staff::info(),
+        base_guard::info(),
         plugin_scan::info(),
         hud::info(),
     ]
@@ -40,4 +44,8 @@ pub struct States {
     pub anti_vanish: anti_vanish::State,
     /// The server already scanned on joining (On joining).
     pub plugin_scan_done: bool,
+    pub staff: staff::Tracker,
+    pub base_guard: base_guard::Guard,
+    /// Ticks counted by the server modules' game side.
+    pub server_ticks: u64,
 }

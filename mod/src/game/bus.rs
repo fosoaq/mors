@@ -108,6 +108,7 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut 
     if !runtime::with(|rt| rt.registry.panicked()) {
         crate::game::mors_world::labels(game, batch);
         crate::game::remote::mors_watch::hud(game, batch, corners);
+        crate::game::remote::mors_server::hud(game, batch, corners);
     }
     let hud = runtime::with(|rt| rt.hud(now_ms()));
     let accent = 0xFF00_0000 | (hud.accent >> 8);
