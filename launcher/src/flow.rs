@@ -1,0 +1,266 @@
+//! What the window's buttons do, step by step, on a worker thread. Each step reports through
+//! `Event`s; the window only shows them.
+
+use crate::{
+    archive,
+    cli::{self, Cli},
+    github,
+    home::{remove_inside, ClientInstalled, CliInstalled, Home},
+    keychain, manifest,
+};
+use std::{fs, path::Path};
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// One line for the log.
+    Log(String),
+    /// What is happening now.
+    Status(String),
+    /// A download: what, bytes done, bytes in all.
+    Progress(String, u64, u64),
+    /// Sign in at `link` with `code`.
+    Code(String, String),
+    /// The account that plays, if any.
+    Account(Option<String>),
+    /// The newest release's Mors version, and whether it is installed.
+    Release { version: String, installed: bool },
+    /// Mors as installed now.
+    Installed(Option<String>),
+    /// The game started (true) or ended (false).
+    Playing(bool),
+    /// The step is over.
+    Done(Result<(), String>),
+}
+
+pub type Tx = async_channel::Sender<Event>;
+
+fn say(tx: &Tx, event: Event) {
+    let _ = tx.send_blocking(event);
+}
+
+fn cli(home: &Home) -> Option<Cli> {
+    let cli = home.load().cli.filter(CliInstalled::present)?;
+    Some(Cli::new(cli.program, home))
+}
+
+/// What the window shows on start: account, installed Mors, and the newest release.
+pub fn look(home: &Home, tx: &Tx) {
+    let state = home.load();
+    say(tx, Event::Installed(state.client.filter(|c| c.present(home)).map(|c| c.version)));
+    if let Some(cli) = cli(home) {
+        account(&cli, tx);
+    }
+    let result = keychain::get(home)
+        .ok_or_else(|| "No GitHub token.".to_string())
+        .and_then(|token| newest(home, &token, tx).map(drop));
+    say(tx, Event::Done(result));
+}
+
+fn account(cli: &Cli, tx: &Tx) {
+    match cli.accounts() {
+        Ok(accounts) => say(
+            tx,
+            Event::Account(
+                accounts
+                    .iter()
+                    .find(|a| a.selected)
+                    .or(accounts.first())
+                    .map(|a| a.name.clone()),
+            ),
+        ),
+        Err(e) => say(tx, Event::Log(e)),
+    }
+}
+
+/// The newest release's verified manifest, and the release.
+fn newest(home: &Home, token: &str, tx: &Tx) -> Result<(github::Release, manifest::Manifest), String> {
+    say(tx, Event::Status("Looking for the newest Mors…".into()));
+    let release = github::latest(token)?;
+    let name = manifest::name(manifest::platform());
+    let bytes = github::fetch(token, release.asset(&name)?)?;
+    let signature = github::fetch(token, release.asset(&format!("{name}.minisig"))?)?;
+    let signature = String::from_utf8(signature).map_err(|_| "The release's signature is not text.".to_string())?;
+    let manifest = manifest::verify(&bytes, &signature, manifest::PUBLIC_KEY)?;
+    if manifest.platform != manifest::platform() {
+        return Err(format!("The release is for {}, not {}.", manifest.platform, manifest::platform()));
+    }
+    let installed = home
+        .load()
+        .client
+        .is_some_and(|c| c.sha256 == manifest.package.sha256 && c.present(home));
+    say(tx, Event::Release { version: manifest.version.clone(), installed });
+    Ok((release, manifest))
+}
+
+/// Saves a token once GitHub accepts it.
+pub fn save_token(home: &Home, token: &str, tx: &Tx) {
+    let result = github::check(token.trim()).and_then(|()| keychain::set(home, token));
+    if result.is_ok() {
+        say(tx, Event::Log("GitHub accepted the token; it is kept in the keychain.".into()));
+    }
+    say(tx, Event::Done(result));
+}
+
+/// Installs or updates Mors and the program that plays it.
+pub fn install(home: &Home, tx: &Tx) {
+    let result = install_steps(home, tx);
+    say(tx, Event::Done(result));
+}
+
+fn download(token: &str, release: &github::Release, file: &manifest::FileRef, dest: &Path, tx: &Tx) -> Result<(), String> {
+    let asset = release.asset(&file.file)?;
+    if asset.size != file.size {
+        return Err(format!("{} on GitHub is not the size the manifest names.", file.file));
+    }
+    let label = file.file.clone();
+    let mut last = 0u64;
+    let sha = github::download(token, asset, dest, &mut |done, total| {
+        if done - last >= 1 << 20 || done == total {
+            last = done;
+            say(tx, Event::Progress(label.clone(), done, total));
+        }
+    })?;
+    if sha != file.sha256 {
+        let _ = fs::remove_file(dest);
+        return Err(format!("{} does not match the signed manifest: not installed.", file.file));
+    }
+    Ok(())
+}
+
+fn install_steps(home: &Home, tx: &Tx) -> Result<(), String> {
+    let token = keychain::get(home).ok_or("No GitHub token.")?;
+    let (release, manifest) = newest(home, &token, tx)?;
+    let mut state = home.load();
+    fs::create_dir_all(home.downloads()).map_err(|e| e.to_string())?;
+
+    // Horizon's launcher program.
+    let cli_ok = state
+        .cli
+        .as_ref()
+        .is_some_and(|c| c.sha256 == manifest.cli.archive.sha256 && c.present());
+    if !cli_ok {
+        say(tx, Event::Status(format!("Downloading Horizon's launcher {}…", manifest.cli.version)));
+        let file = home.downloads().join(&manifest.cli.archive.file);
+        download(&token, &release, &manifest.cli.archive, &file, tx)?;
+        let dir = home.cli_root().join(&manifest.cli.version);
+        remove_inside(&home.root, &dir).map_err(|e| e.to_string())?;
+        archive::unpack(&file, &dir)?;
+        let _ = fs::remove_file(&file);
+        let program = dir.join(&manifest.cli.program);
+        if !program.is_file() {
+            return Err(format!("{} is not in the program's archive.", manifest.cli.program));
+        }
+        state.cli = Some(CliInstalled {
+            version: manifest.cli.version.clone(),
+            sha256: manifest.cli.archive.sha256.clone(),
+            program,
+        });
+        home.save(&state).map_err(|e| e.to_string())?;
+    }
+    let cli = cli(home).ok_or("Horizon's launcher program is missing after its install.")?;
+
+    // Mors: the base and the native build.
+    let client_ok = state
+        .client
+        .as_ref()
+        .is_some_and(|c| c.sha256 == manifest.package.sha256 && c.present(home));
+    if !client_ok {
+        say(tx, Event::Status(format!("Downloading Mors {}…", manifest.version)));
+        let file = home.downloads().join(&manifest.package.file);
+        download(&token, &release, &manifest.package, &file, tx)?;
+        say(tx, Event::Status("Unpacking…".into()));
+        let incoming = home.launcher().join(".mors-incoming");
+        remove_inside(&home.root, &incoming).map_err(|e| e.to_string())?;
+        archive::unpack(&file, &incoming)?;
+        let versions = home.versions();
+        fs::create_dir_all(&versions).map_err(|e| e.to_string())?;
+        for tag in [&manifest.base, &manifest.build] {
+            let from = incoming.join("versions").join(tag);
+            if !from.join(".installed").is_file() {
+                return Err(format!("The package holds no complete {tag}."));
+            }
+            let to = versions.join(tag);
+            remove_inside(&home.root, &to).map_err(|e| e.to_string())?;
+            fs::rename(&from, &to).map_err(|e| e.to_string())?;
+        }
+        remove_inside(&home.root, &incoming).map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(&file);
+        // The previous Mors, once nothing points at it.
+        if let Some(old) = state.client.take() {
+            for tag in [&old.build, &old.base] {
+                if tag != &manifest.base && tag != &manifest.build && versions.join(tag).exists() {
+                    if cli.remove(tag, &mut |l| say(tx, Event::Log(l))).is_err() {
+                        let _ = remove_inside(&home.root, &versions.join(tag));
+                    }
+                }
+            }
+        }
+        state.client = Some(ClientInstalled {
+            release: release.tag_name.clone(),
+            version: manifest.version.clone(),
+            horizon: manifest.horizon.clone(),
+            base: manifest.base.clone(),
+            build: manifest.build.clone(),
+            sha256: manifest.package.sha256.clone(),
+            prepared: false,
+        });
+        home.save(&state).map_err(|e| e.to_string())?;
+    }
+    say(tx, Event::Installed(Some(manifest.version.clone())));
+    say(tx, Event::Release { version: manifest.version, installed: true });
+    say(tx, Event::Status("Mors is installed.".into()));
+    Ok(())
+}
+
+/// Signs a Microsoft account in through Horizon's program.
+pub fn sign_in(home: &Home, tx: &Tx) {
+    let result = (|| {
+        let cli = cli(home).ok_or("Install Mors first: it brings the program that signs in.")?;
+        say(tx, Event::Status("Waiting for the sign-in in your browser…".into()));
+        let name = cli.sign_in(
+            &mut |link, code| say(tx, Event::Code(link.to_owned(), code.to_owned())),
+            &mut |l| say(tx, Event::Log(l)),
+        )?;
+        say(tx, Event::Log(format!("Signed in as {name}.")));
+        account(&cli, tx);
+        Ok(())
+    })();
+    say(tx, Event::Done(result));
+}
+
+/// Prepares what is missing, then starts the game and reports until it ends.
+pub fn play(home: &Home, tx: &Tx) {
+    let result = (|| {
+        let cli = cli(home).ok_or("Install Mors first.")?;
+        let mut state = home.load();
+        let client = state.client.clone().filter(|c| c.present(home)).ok_or("Install Mors first.")?;
+        let log = &mut |l: String| say(tx, Event::Log(l));
+        if !client.prepared {
+            say(tx, Event::Status("Preparing Minecraft's files (once)…".into()));
+            cli.prepare(&client.build, log)?;
+            if let Some(c) = state.client.as_mut() {
+                c.prepared = true;
+            }
+            home.save(&state).map_err(|e| e.to_string())?;
+        }
+        cli.instance(&client.build, log)?;
+        say(tx, Event::Status("Starting Mors…".into()));
+        let (lines, rx) = std::sync::mpsc::channel();
+        let mut child = cli.play(lines)?;
+        say(tx, Event::Playing(true));
+        for line in rx {
+            match line {
+                cli::Line::Out(s) | cli::Line::Err(s) => say(tx, Event::Log(s)),
+            }
+        }
+        let status = child.wait().map_err(|e| e.to_string())?;
+        say(tx, Event::Playing(false));
+        if status.success() {
+            say(tx, Event::Status("The game ended.".into()));
+            Ok(())
+        } else {
+            Err("The game ended with an error; the log above says why.".into())
+        }
+    })();
+    say(tx, Event::Done(result));
+}

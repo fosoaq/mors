@@ -12,6 +12,13 @@ only where it is allowed.
   the commits of the fork's branch `mors-hooks/<pin>` (repository `fosoaq/mors-horizon`) and are LGPL-3.0-or-later
   like Horizon.
 
+## The launcher
+
+`launcher/` is the Mors launcher: it installs Mors from this repository's releases and plays it through Horizon's own
+signed launcher program, which signs in with Microsoft and starts the game. While the repository is private it asks for
+a GitHub token that can read it (fine-grained, Contents: read-only), kept in the macOS keychain. Releases are signed
+with Mors' minisign key (`launcher/mors.pub`); `mors-release` packs and signs them.
+
 ## Building
 
 Mors builds against a Horizon developer base made from the fork, never against a stock Nightly: the fork's hooks

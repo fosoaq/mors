@@ -1,0 +1,216 @@
+//! Packs and signs a Mors release (run locally, never in CI).
+//!
+//!   mors-release keygen
+//!       A new release key: the secret in ~/.config/mors/minisign.key (never in the repository),
+//!       the public one written to launcher/mors.pub, which the launcher is built with.
+//!   mors-release package --versions DIR --build TAG --base-name NAME --cli-app PATH
+//!                        --cli-version VER --version VER --out DIR
+//!       From a Horizon launcher's versions folder: the native build TAG (Mors in it) and its
+//!       developer base, the base renamed NAME (a Nightly-style tag). Writes the package, the
+//!       archive of Horizon's own signed launcher program, the manifest and its signature.
+
+use mors_launcher::{
+    archive::{self, Folder},
+    github::sha256_file,
+    manifest::{self, Cli, FileRef, Manifest},
+};
+use std::{
+    collections::HashMap,
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+};
+
+/// What a build folder holds that is not shipped: Mojang's files prepared on this machine, the
+/// developer install's provenance and source, and the launcher's own bookkeeping.
+const LEAVE_OUT: &[&str] = &[".local", "developer.json", "developer-source.tar", ".last-used"];
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("keygen") => keygen(args.iter().any(|a| a == "--force")),
+        Some("package") => package(&flags(&args[1..])),
+        _ => Err("usage: mors-release keygen [--force] | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
+    };
+    if let Err(e) = result {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn flags(args: &[String]) -> HashMap<String, String> {
+    args.chunks(2)
+        .filter_map(|pair| Some((pair[0].trim_start_matches("--").to_owned(), pair.get(1)?.clone())))
+        .collect()
+}
+
+fn need<'a>(flags: &'a HashMap<String, String>, name: &str) -> Result<&'a str, String> {
+    flags.get(name).map(String::as_str).ok_or_else(|| format!("--{name} is required"))
+}
+
+fn secret_path() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config/mors/minisign.key")
+}
+
+fn keygen(force: bool) -> Result<(), String> {
+    let secret = secret_path();
+    if secret.exists() && !force {
+        return Err(format!("{} exists; --force replaces it (old releases then stop verifying)", secret.display()));
+    }
+    // The secret key is encrypted with a random password kept in the keychain, so the file alone
+    // signs nothing.
+    let mut seed = [0u8; 24];
+    fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut seed))
+        .map_err(|e| e.to_string())?;
+    let password: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+    set_password(&password)?;
+    let minisign::KeyPair { pk, sk } =
+        minisign::KeyPair::generate_encrypted_keypair(Some(password)).map_err(|e| e.to_string())?;
+    fs::create_dir_all(secret.parent().unwrap()).map_err(|e| e.to_string())?;
+    let sk_box = sk.to_box(None).map_err(|e| e.to_string())?;
+    fs::write(&secret, sk_box.to_string()).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    }
+    let public = pk.to_box().map_err(|e| e.to_string())?.to_string();
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("mors.pub");
+    fs::write(&out, &public).map_err(|e| e.to_string())?;
+    println!("secret key: {}\npublic key: {}", secret.display(), out.display());
+    Ok(())
+}
+
+const KEYCHAIN_SERVICE: &str = "mors-release";
+const KEYCHAIN_ACCOUNT: &str = "minisign-password";
+
+#[cfg(target_os = "macos")]
+fn set_password(password: &str) -> Result<(), String> {
+    security_framework::passwords::set_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, password.as_bytes())
+        .map_err(|e| format!("The keychain did not keep the key's password: {e}"))
+}
+
+#[cfg(target_os = "macos")]
+fn password() -> Result<String, minisign::PError> {
+    security_framework::passwords::get_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
+        .ok_or_else(|| minisign::PError::new(minisign::ErrorKind::Io, "the key's password is not in the keychain"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_password(_: &str) -> Result<(), String> {
+    Err("releases are signed on macOS".into())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn password() -> Result<String, minisign::PError> {
+    Err(minisign::PError::new(minisign::ErrorKind::Io, "releases are signed on macOS"))
+}
+
+fn file_ref(path: &Path) -> Result<FileRef, String> {
+    Ok(FileRef {
+        file: path.file_name().unwrap().to_string_lossy().into_owned(),
+        size: fs::metadata(path).map_err(|e| e.to_string())?.len(),
+        sha256: sha256_file(path)?,
+    })
+}
+
+fn package(flags: &HashMap<String, String>) -> Result<(), String> {
+    let versions = PathBuf::from(need(flags, "versions")?);
+    let build = need(flags, "build")?;
+    let base_name = need(flags, "base-name")?;
+    let cli_app = PathBuf::from(need(flags, "cli-app")?);
+    let cli_version = need(flags, "cli-version")?;
+    let version = need(flags, "version")?;
+    let out = PathBuf::from(need(flags, "out")?);
+    let platform = manifest::platform();
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+
+    // The build's record names its developer base and Horizon commit.
+    let build_dir = versions.join(build);
+    let record_path = build_dir.join("native-mods.json");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&fs::read(&record_path).map_err(|e| format!("{}: {e}", record_path.display()))?)
+            .map_err(|e| e.to_string())?;
+    let developer_base = record["base"].as_str().ok_or("native-mods.json names no base")?.to_owned();
+    let horizon = record["horizon"].as_str().ok_or("native-mods.json names no horizon")?.to_owned();
+    record["base"] = serde_json::Value::String(base_name.to_owned());
+    let record = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
+    let base_dir = versions.join(&developer_base);
+    for dir in [&build_dir, &base_dir] {
+        if !dir.join(".installed").is_file() {
+            return Err(format!("{} is not a complete installed version", dir.display()));
+        }
+    }
+
+    let short = &horizon[..7.min(horizon.len())];
+    let package = out.join(format!("mors-{version}-{short}-{platform}.tar.gz"));
+    println!("packing {} …", package.display());
+    archive::pack(
+        &package,
+        &[
+            Folder {
+                source: &base_dir,
+                name: &format!("versions/{base_name}"),
+                skip: LEAVE_OUT,
+                replace: &[],
+            },
+            Folder {
+                source: &build_dir,
+                name: &format!("versions/{build}"),
+                skip: LEAVE_OUT,
+                replace: &[("native-mods.json", record)],
+            },
+        ],
+    )?;
+
+    let app_name = cli_app.file_name().ok_or("--cli-app has no name")?.to_string_lossy().into_owned();
+    let cli_archive = out.join(format!("horizon-launcher-{cli_version}-{platform}.tar.gz"));
+    println!("packing {} …", cli_archive.display());
+    archive::pack(
+        &cli_archive,
+        &[Folder { source: &cli_app, name: &app_name, skip: &[], replace: &[] }],
+    )?;
+    let program = if cfg!(target_os = "macos") {
+        format!("{app_name}/Contents/MacOS/horizon-launcher")
+    } else {
+        format!("{app_name}/horizon-launcher")
+    };
+
+    let manifest = Manifest {
+        format: manifest::FORMAT,
+        version: version.to_owned(),
+        horizon,
+        platform: platform.to_owned(),
+        base: base_name.to_owned(),
+        build: build.to_owned(),
+        package: file_ref(&package)?,
+        cli: Cli { version: cli_version.to_owned(), archive: file_ref(&cli_archive)?, program },
+    };
+    let bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+    let manifest_path = out.join(manifest::name(platform));
+    fs::write(&manifest_path, &bytes).map_err(|e| e.to_string())?;
+
+    let secret = fs::read_to_string(secret_path()).map_err(|e| format!("{}: {e}", secret_path().display()))?;
+    let sk = minisign::SecretKeyBox::from_string(&secret)
+        .and_then(|b| b.into_secret_key(Some(password()?)))
+        .map_err(|e| e.to_string())?;
+    let signature = minisign::sign(
+        None,
+        &sk,
+        Cursor::new(&bytes),
+        Some(&format!("mors {version} {platform}")),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    let signature_path = out.join(format!("{}.minisig", manifest::name(platform)));
+    fs::write(&signature_path, signature.to_string()).map_err(|e| e.to_string())?;
+    // Checked as the launcher will check it.
+    manifest::verify(&bytes, &signature.to_string(), manifest::PUBLIC_KEY)?;
+    for path in [&package, &cli_archive, &manifest_path, &signature_path] {
+        println!("{}  {}", fs::metadata(path).map(|m| m.len()).unwrap_or(0), path.display());
+    }
+    Ok(())
+}

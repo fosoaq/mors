@@ -1,0 +1,86 @@
+//! A release's manifest: what it holds, signed with Mors' release key (minisign).
+
+use serde::{Deserialize, Serialize};
+
+/// Mors' release public key (`mors-release keygen` wrote it).
+pub const PUBLIC_KEY: &str = include_str!("../mors.pub");
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct FileRef {
+    pub file: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// Horizon's own signed launcher program, as Horizon released it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Cli {
+    pub version: String,
+    pub archive: FileRef,
+    /// The program inside the archive.
+    pub program: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Manifest {
+    pub format: u32,
+    /// Mors' version.
+    pub version: String,
+    /// The Horizon commit the game is built from (the fork's).
+    pub horizon: String,
+    pub platform: String,
+    /// The base version folder in the package.
+    pub base: String,
+    /// The native build folder with Mors in the package.
+    pub build: String,
+    pub package: FileRef,
+    pub cli: Cli,
+}
+
+pub const FORMAT: u32 = 1;
+
+/// The manifest's file name for a platform; its signature adds `.minisig`.
+pub fn name(platform: &str) -> String {
+    format!("manifest-{platform}.json")
+}
+
+pub fn platform() -> &'static str {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "macos-arm64"
+    } else if cfg!(target_os = "macos") {
+        "macos-x64"
+    } else if cfg!(windows) {
+        "windows-x64"
+    } else {
+        "linux-x64"
+    }
+}
+
+/// The key's base64 line (the file's last line; its first is a comment).
+fn key_line(text: &str) -> &str {
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("")
+}
+
+/// The manifest, when `signature` is Mors' over exactly `bytes`.
+pub fn verify(bytes: &[u8], signature: &str, key: &str) -> Result<Manifest, String> {
+    let key = minisign_verify::PublicKey::from_base64(key_line(key))
+        .map_err(|e| format!("The launcher's release key does not read: {e}"))?;
+    let signature = minisign_verify::Signature::decode(signature)
+        .map_err(|e| format!("The release's signature does not read: {e}"))?;
+    key.verify(bytes, &signature, false)
+        .map_err(|_| "The release is not signed by Mors' key: it was not installed.".to_string())?;
+    let manifest: Manifest =
+        serde_json::from_slice(bytes).map_err(|e| format!("The release's manifest does not read: {e}"))?;
+    if manifest.format != FORMAT {
+        return Err(format!(
+            "The release has manifest format {}; this launcher reads {FORMAT}. Update the launcher.",
+            manifest.format
+        ));
+    }
+    for name in [&manifest.base, &manifest.build] {
+        if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+            return Err(format!("The manifest names a bad version folder: {name:?}"));
+        }
+    }
+    Ok(manifest)
+}

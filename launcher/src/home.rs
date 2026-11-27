@@ -1,0 +1,180 @@
+//! Where the launcher keeps everything, and what it installed.
+
+use serde::{Deserialize, Serialize};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+/// The launcher's folder: its state, the CLI, downloads, and the CLI's own data (`horizon/`).
+#[derive(Clone, Debug)]
+pub struct Home {
+    pub root: PathBuf,
+}
+
+impl Home {
+    /// `MORS_LAUNCHER_HOME` when set, else the platform's application data folder.
+    pub fn locate() -> Home {
+        if let Some(path) = std::env::var_os("MORS_LAUNCHER_HOME").filter(|p| !p.is_empty()) {
+            return Home { root: PathBuf::from(path) };
+        }
+        Home { root: default_root() }
+    }
+
+    pub fn at(root: impl Into<PathBuf>) -> Home {
+        Home { root: root.into() }
+    }
+
+    /// The CLI's launcher data (`HORIZON_LAUNCHER_HOME`): versions, accounts, settings.
+    pub fn launcher(&self) -> PathBuf {
+        self.root.join("horizon").join("launcher")
+    }
+
+    /// The CLI's game data (`HORIZON_HOME`): instances, worlds, sessions.
+    pub fn game(&self) -> PathBuf {
+        self.root.join("horizon").join("game")
+    }
+
+    pub fn versions(&self) -> PathBuf {
+        self.launcher().join("versions")
+    }
+
+    pub fn cli_root(&self) -> PathBuf {
+        self.root.join("cli")
+    }
+
+    pub fn downloads(&self) -> PathBuf {
+        self.root.join("downloads")
+    }
+
+    fn state_path(&self) -> PathBuf {
+        self.root.join("state.json")
+    }
+
+    /// What is installed; empty when nothing is yet or the file does not read.
+    pub fn load(&self) -> State {
+        fs::read(self.state_path())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, state: &State) -> io::Result<()> {
+        fs::create_dir_all(&self.root)?;
+        let path = self.state_path();
+        let partial = path.with_extension("json.partial");
+        fs::write(&partial, serde_json::to_vec_pretty(state)?)?;
+        fs::rename(partial, path)
+    }
+}
+
+fn default_root() -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/mors-launcher")
+    } else if cfg!(windows) {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or(home)
+            .join("mors-launcher")
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".local/share"))
+            .join("mors-launcher")
+    }
+}
+
+/// What the launcher installed, so it knows what an update replaces.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct State {
+    pub cli: Option<CliInstalled>,
+    pub client: Option<ClientInstalled>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CliInstalled {
+    pub version: String,
+    pub sha256: String,
+    /// The program, absolute.
+    pub program: PathBuf,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ClientInstalled {
+    /// The GitHub release it came from (`mors-v0.1.0`).
+    pub release: String,
+    /// Mors' version.
+    pub version: String,
+    /// The Horizon commit it was built on.
+    pub horizon: String,
+    /// The base version folder (`nightly-2026-11-24-ae632ed`).
+    pub base: String,
+    /// The native build folder with Mors (`native-ae632ed-…`), the version the instance plays.
+    pub build: String,
+    pub sha256: String,
+    /// Whether the CLI prepared Minecraft's files for it.
+    #[serde(default)]
+    pub prepared: bool,
+}
+
+impl CliInstalled {
+    pub fn present(&self) -> bool {
+        self.program.is_file()
+    }
+}
+
+impl ClientInstalled {
+    pub fn present(&self, home: &Home) -> bool {
+        [&self.base, &self.build]
+            .iter()
+            .all(|tag| home.versions().join(tag).join(".installed").is_file())
+    }
+}
+
+/// Removes `path` when it lies inside `root` (a guard against a bad name in a manifest).
+pub fn remove_inside(root: &Path, path: &Path) -> io::Result<()> {
+    if !path.starts_with(root) || path == root {
+        return Err(io::Error::other(format!(
+            "refusing to remove {} outside {}",
+            path.display(),
+            root.display()
+        )));
+    }
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_round_trips_and_a_missing_file_is_empty() {
+        let dir = std::env::temp_dir().join(format!("mors-home-{}", std::process::id()));
+        let home = Home::at(&dir);
+        assert_eq!(home.load(), State::default());
+        let state = State {
+            cli: Some(CliInstalled {
+                version: "0.2.107".into(),
+                sha256: "ab".into(),
+                program: dir.join("cli/x"),
+            }),
+            client: None,
+        };
+        home.save(&state).unwrap();
+        assert_eq!(home.load(), state);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn removal_stays_inside_the_root() {
+        let root = Path::new("/tmp/mors-root");
+        assert!(remove_inside(root, Path::new("/tmp/other")).is_err());
+        assert!(remove_inside(root, root).is_err());
+    }
+}

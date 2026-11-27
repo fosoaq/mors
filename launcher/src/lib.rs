@@ -1,0 +1,15 @@
+//! The Mors launcher's core, free of UI: where it keeps its files, the GitHub token, the signed
+//! release manifest, the archives, and Horizon's own launcher program (the CLI) it drives.
+//!
+//! Horizon's signed `horizon-launcher` does everything that touches the account and the game:
+//! Microsoft sign-in (only its signed build carries Horizon's client ID), preparing Minecraft's
+//! files, instances and Play. Mors brings the game build (a base named as a Nightly plus the
+//! native build with Mors in it) and puts it in the CLI's own data folder inside Mors' home.
+
+pub mod archive;
+pub mod cli;
+pub mod flow;
+pub mod github;
+pub mod home;
+pub mod keychain;
+pub mod manifest;
