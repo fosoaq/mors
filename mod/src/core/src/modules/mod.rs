@@ -8,6 +8,7 @@ pub mod esp;
 pub mod fullbright;
 pub mod hud;
 pub mod nametags;
+pub mod plugin_scan;
 pub mod sprint;
 pub mod tracers;
 pub mod zoom;
@@ -26,6 +27,7 @@ pub fn all() -> Vec<Info> {
         fullbright::info(),
         zoom::info(),
         anti_vanish::info(),
+        plugin_scan::info(),
         hud::info(),
     ]
 }
@@ -36,4 +38,6 @@ pub struct States {
     pub auto_totem: auto_totem::Keeper,
     pub auto_respawn: auto_respawn::Timer,
     pub anti_vanish: anti_vanish::State,
+    /// The server already scanned on joining (On joining).
+    pub plugin_scan_done: bool,
 }

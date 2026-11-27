@@ -40,6 +40,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     crate::game::mors_player::tick(game);
     crate::game::mors_world::tick(game);
     crate::game::remote::mors_watch::tick(game);
+    crate::game::remote::mors_server::tick(game);
 }
 
 /// A play packet from the server, before the game handles it.
@@ -48,6 +49,7 @@ pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &horizon_protocol::pa
         return;
     }
     crate::game::remote::mors_watch::packet(game, packet);
+    crate::game::remote::mors_server::packet(game, packet);
 }
 
 /// A key went down or up (before any screen handles it).

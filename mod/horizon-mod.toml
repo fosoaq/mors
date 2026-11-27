@@ -164,3 +164,9 @@ bindings = [
   { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
   { name = "packet", ty = "&horizon_protocol::packets::play::Clientbound", value = "packet" },
 ]
+
+[[native.module]]
+id = "server"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_server"
+source = "src/game/server.rs"
