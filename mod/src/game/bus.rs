@@ -34,6 +34,8 @@ fn now_ms() -> u64 {
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
     let mut store = store(game);
     runtime::with(|rt| rt.tick(&mut store, now_ms()));
+    // Also after Panic: X-Ray gives the terrain back.
+    crate::game::mors_render::xray_tick(game);
     if runtime::with(|rt| rt.registry.panicked()) {
         return;
     }

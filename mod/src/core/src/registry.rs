@@ -242,7 +242,22 @@ impl Registry {
     /// Sets a setting from text; the value as now shown.
     pub fn set_text(&mut self, i: usize, setting: &str, text: &str) -> Result<String, String> {
         let j = self.find_setting(i, setting)?;
-        let value = self.infos[i].settings[j].parse(text)?;
+        let value = match (&self.infos[i].settings[j].kind, &self.states[i].values[j]) {
+            // `+a,b` adds to a list, `-a,b` takes out of it.
+            (crate::setting::Kind::List, Value::List(now)) if text.trim_start().starts_with(['+', '-']) => {
+                let t = text.trim_start();
+                let items: Vec<String> =
+                    t[1..].split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect();
+                let mut list = now.clone();
+                if t.starts_with('+') {
+                    list.extend(items.into_iter().filter(|x| !now.contains(x)));
+                } else {
+                    list.retain(|x| !items.contains(x));
+                }
+                Value::List(list)
+            }
+            _ => self.infos[i].settings[j].parse(text)?,
+        };
         let shown = self.infos[i].settings[j].show(&value);
         self.set_value(i, j, value)?;
         Ok(shown)
@@ -428,6 +443,17 @@ pub(crate) mod tests {
         assert!(!r.visible(ka, delay));
         r.set_text(ka, "mode", "switch").unwrap();
         assert!(r.visible(ka, delay));
+    }
+
+    #[test]
+    fn lists_take_plus_and_minus() {
+        let mut r = Registry::new(crate::modules::all());
+        let x = r.index("xray").unwrap();
+        r.set_text(x, "blocks", "stone,dirt").unwrap();
+        r.set_text(x, "blocks", "+granite,stone").unwrap();
+        assert_eq!(r.list("xray", "blocks"), ["stone", "dirt", "granite"]);
+        r.set_text(x, "blocks", "-dirt").unwrap();
+        assert_eq!(r.list("xray", "blocks"), ["stone", "granite"]);
     }
 
     #[test]

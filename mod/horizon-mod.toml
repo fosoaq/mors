@@ -114,6 +114,38 @@ bindings = [
   { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
 ]
 
+# X-Ray: the game rebuilds its table of hidden states (asking every state) only while some
+# part answers; X-Ray answers too, and hides what it doesn't keep.
+[[native.mixin]]
+id = "xray_asked"
+kind = "MODIFY_EXPRESSION_VALUE"
+target = "horizon_client::game::native_render_visibility::Game<'_>::refresh_render_visibility"
+selector = "mod_api::__private::has_scoped_hook(mod_api::HookId::BlockRenderVisibility,)"
+require = 1
+ordinal = 0
+helper = "src/mixins/xray_asked.rs"
+bindings = [{ name = "asked", ty = "bool", value = "$value" }]
+
+[[native.mixin]]
+id = "xray_hidden"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::block_render_visibility::Game<'_>::native_block_render_visibility"
+helper = "src/mixins/xray_hidden.rs"
+bindings = [
+  { name = "state", ty = "BlockStateId", value = "state" },
+  { name = "hidden", ty = "&mut bool", value = "&mut *hidden" },
+]
+
+# While X-Ray hides the terrain nothing may be culled behind it: the entity culler runs only
+# while the packs keep vanilla's block models, so X-Ray answers that they don't.
+[[native.mixin]]
+id = "xray_occlusion"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::packs::Game<'_>::model_packs_are_vanilla"
+helper = "src/mixins/xray_occlusion.rs"
+bindings = [{ name = "game", ty = "&Game<'_>", value = "&*self" }]
+
 [[native.mixin]]
 id = "zoom"
 kind = "HEAD"

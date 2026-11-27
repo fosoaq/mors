@@ -18,6 +18,7 @@ pub mod plugin_scan;
 pub mod sprint;
 pub mod staff;
 pub mod tracers;
+pub mod xray;
 pub mod zoom;
 
 use crate::module::Info;
@@ -31,6 +32,7 @@ pub fn all() -> Vec<Info> {
         inventory_move::info(),
         auto_respawn::info(),
         auto_eat::info(),
+        xray::info(),
         esp::info(),
         tracers::info(),
         nametags::info(),
@@ -60,6 +62,7 @@ pub struct States {
     pub base_guard: base_guard::Guard,
     pub freecam: freecam::State,
     pub free_look: free_look::Look,
+    pub xray: xray::State,
     /// Ticks counted by the server modules' game side.
     pub server_ticks: u64,
 }

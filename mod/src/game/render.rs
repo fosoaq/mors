@@ -1,11 +1,17 @@
-// Render modules, the game side: Fullbright, Zoom. Added as `game::mors_render`.
+// Render modules, the game side: Fullbright, Zoom, X-Ray. Added as `game::mors_render`.
 use crate::game::Game;
-use ::mors::core::modules::{fullbright, zoom};
+use ::mors::core::modules::{fullbright, xray, zoom};
+use horizon_world::registry::BlockStateId;
+use std::sync::{Arc, RwLock};
 use ::mors::core::runtime;
 
 /// After the game set the renderer's fullbright (each tick): held on while the module is.
 pub(in crate::game) fn fullbright(game: &mut Game<'_>) {
-    if runtime::with(|rt| rt.registry.is_on(fullbright::ID))
+    let lit = runtime::with(|rt| {
+        let r = &rt.registry;
+        r.is_on(fullbright::ID) || (r.is_on(xray::ID) && r.bool(xray::ID, "fullbright"))
+    });
+    if lit
         && let Some(r) = game.renderer.as_mut()
     {
         r.fullbright = true;
@@ -24,4 +30,39 @@ pub(in crate::game) fn zoom(zoom: &mut Option<mod_api::Zoom>) {
     if let Some((factor, smooth, turn)) = ask {
         *zoom = Some(mod_api::Zoom { factor, smooth, turn });
     }
+}
+
+/// X-Ray's table, by block state id: whether that state is hidden (none while X-Ray is off). The
+/// game asks it state by state while it rebuilds its own table of hidden states.
+static HIDDEN: RwLock<Option<Arc<[bool]>>> = RwLock::new(None);
+
+/// Once a tick: when X-Ray's view changes (on, off, blocks, fluids), the game's table of hidden
+/// states is built again and every section meshed again.
+pub(in crate::game) fn xray_tick(game: &mut Game<'_>) {
+    let (wanted, built) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let wanted = r.is_on(xray::ID).then(|| xray::View::new(r.list(xray::ID, "blocks"), r.choice(xray::ID, "fluids")));
+        (wanted, rt.modules.xray.built.clone())
+    });
+    if wanted == built {
+        return;
+    }
+    let table = wanted.as_ref().map(|view| {
+        let registry = game.pack.assets.registry;
+        let names = (0..registry.len()).map(|i| registry.state(BlockStateId(i as u32)).map_or("", |s| s.name.as_str()));
+        Arc::<[bool]>::from(view.hidden(names))
+    });
+    *HIDDEN.write().unwrap_or_else(|e| e.into_inner()) = table;
+    game.refresh_render_visibility();
+    runtime::with(|rt| rt.modules.xray.built = wanted);
+}
+
+/// Whether the game asks every state now: while X-Ray hides any.
+pub(in crate::game) fn xray_asked() -> bool {
+    HIDDEN.read().map(|t| t.is_some()).unwrap_or(false)
+}
+
+/// Whether X-Ray hides `state`.
+pub(in crate::game) fn xray_hides(state: BlockStateId) -> bool {
+    HIDDEN.read().ok().and_then(|t| t.as_ref().map(|t| t.get(state.0 as usize).copied().unwrap_or(true))).unwrap_or(false)
 }
