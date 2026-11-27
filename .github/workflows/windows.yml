@@ -87,7 +87,7 @@ jobs:
           rustc -vV
 
       - name: The game and its programs
-        working-directory: /d/w/horizon
+        working-directory: D:/w/horizon
         env:
           CARGO_TARGET_DIR: D:/w/target
           CARGO_PROFILE_RELEASE_LTO: "false"
@@ -100,7 +100,7 @@ jobs:
           df -h /d || true
 
       - name: The prebuilt SDK
-        working-directory: /d/w/horizon
+        working-directory: D:/w/horizon
         env:
           CARGO_TARGET_DIR: D:/w/target
           CARGO_PROFILE_RELEASE_LTO: "false"
