@@ -1,7 +1,7 @@
 // The world for modules, the game side: entity snapshots, the frame's scene drawn into the view,
 // its labels on the HUD, and ESP's glow. Added as `game::mors_world`.
 use crate::game::Game;
-use ::mors::core::modules::{esp, nametags, tracers};
+use ::mors::core::modules::{esp, nametags, storage_esp, tracers};
 use ::mors::core::runtime;
 use ::mors::core::scene::{box_edges, box_faces, Label, Scene, Shape};
 use ::mors::core::world::{Class, Entity, View};
@@ -14,6 +14,8 @@ use std::collections::HashMap;
 thread_local! {
     /// The last view's labels and view, for the HUD.
     static LABELS: RefCell<(Vec<Label>, Option<View>)> = const { RefCell::new((Vec::new(), None)) };
+    /// Storage ESP's containers, from the last tick.
+    static STORAGE: RefCell<Vec<storage_esp::Storage>> = const { RefCell::new(Vec::new()) };
     /// Entity id → outline colour (RGB), from the last tick.
     static GLOW: RefCell<HashMap<u32, u32>> = RefCell::new(HashMap::new());
 }
@@ -72,8 +74,48 @@ fn view(game: &Game<'_>) -> Option<View> {
     Some(View { camera: c.position, yaw: c.yaw, pitch: c.pitch, view: c.view, projection: c.projection })
 }
 
-/// Each tick: which entities glow, and in what colour.
+/// Storage ESP's containers in loaded chunks within range, and chest and hopper minecarts.
+fn storages(game: &Game<'_>) -> Vec<storage_esp::Storage> {
+    let (on, carts, range) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(storage_esp::ID), r.bool(storage_esp::ID, "carts"), r.float(storage_esp::ID, "range"))
+    });
+    let Some(p) = game.player.as_ref().filter(|_| on) else { return Vec::new() };
+    let me = [p.position.x, p.position.y, p.position.z];
+    let near = |c: [f64; 3]| (c[0] - me[0]).powi(2) + (c[1] - me[1]).powi(2) + (c[2] - me[2]).powi(2) <= range * range;
+    let registry = game.pack.assets.registry;
+    let mut out = Vec::new();
+    runtime::with(|rt| {
+        for (&(x, y, z), _) in game.world.block_entities.iter() {
+            if !near([f64::from(x), f64::from(y), f64::from(z)]) {
+                continue;
+            }
+            let Some(state) = registry.state(game.world.block(x, y, z)) else { continue };
+            if storage_esp::wanted(&rt.registry, &state.name) {
+                out.push(storage_esp::Storage::block(&state.name, [x, y, z]));
+            }
+        }
+    });
+    if carts {
+        for c in game.carts.iter() {
+            let id = match c.kind {
+                crate::game::minecarts::CartKind::Chest => "minecraft:chest_minecart",
+                crate::game::minecarts::CartKind::Hopper => "minecraft:hopper_minecart",
+                _ => continue,
+            };
+            let at = [c.position.x, c.position.y, c.position.z];
+            if near(at) {
+                out.push(storage_esp::Storage { id: id.into(), min: [at[0] - 0.49, at[1], at[2] - 0.49], max: [at[0] + 0.49, at[1] + 0.7, at[2] + 0.49] });
+            }
+        }
+    }
+    out
+}
+
+/// Each tick: which entities glow, and in what colour; Storage ESP's containers.
 pub(in crate::game) fn tick(game: &Game<'_>) {
+    let found = storages(game);
+    STORAGE.with_borrow_mut(|s| *s = found);
     let Some(eye) = view(game).map(|v| v.camera) else {
         GLOW.with_borrow_mut(HashMap::clear);
         return;
@@ -107,6 +149,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         }
         esp::draw(r, &es, view.camera, &mut scene);
         tracers::draw(r, &es, &view, &mut scene);
+        STORAGE.with_borrow(|s| storage_esp::draw(r, s, &view, &mut scene));
         nametags::draw(r, &es, view.camera, &mut scene);
     });
     let mut lines = Vec::new();

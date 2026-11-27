@@ -17,6 +17,7 @@ pub mod nametags;
 pub mod plugin_scan;
 pub mod sprint;
 pub mod staff;
+pub mod storage_esp;
 pub mod tracers;
 pub mod xray;
 pub mod zoom;
@@ -34,6 +35,7 @@ pub fn all() -> Vec<Info> {
         auto_eat::info(),
         xray::info(),
         esp::info(),
+        storage_esp::info(),
         tracers::info(),
         nametags::info(),
         fullbright::info(),
