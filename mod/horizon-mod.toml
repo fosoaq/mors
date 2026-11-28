@@ -330,3 +330,99 @@ kind = "HEAD"
 target = "horizon_client::game::extras::reconnect::Game<'_>::extras_left"
 helper = "src/mixins/reconnect_left.rs"
 bindings = []
+
+# ---- The click GUI: Mors' own screen, its drawing and input, the menu blur behind it.
+[[native.module]]
+id = "gui"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_gui"
+source = "src/game/gui.rs"
+
+[[native.mixin]]
+id = "gui_render"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_render_post"
+helper = "src/mixins/gui_render.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "self" },
+  { name = "batch", ty = "&mut HudBatch", value = "&mut *draw" },
+  { name = "screen", ty = "&ScreenView<'_>", value = "screen" },
+]
+
+[[native.mixin]]
+id = "gui_press"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_button_pressed_pre"
+helper = "src/mixins/gui_press.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "self" },
+  { name = "screen", ty = "&ScreenView<'_>", value = "screen" },
+  { name = "button", ty = "i32", value = "button" },
+  { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
+]
+
+[[native.mixin]]
+id = "gui_release"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_button_released_pre"
+helper = "src/mixins/gui_release.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "self" },
+  { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
+]
+
+[[native.mixin]]
+id = "gui_drag"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_dragged_pre"
+helper = "src/mixins/gui_drag.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "self" },
+  { name = "screen", ty = "&ScreenView<'_>", value = "screen" },
+  { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
+]
+
+[[native.mixin]]
+id = "gui_scroll"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_scrolled_pre"
+helper = "src/mixins/gui_scroll.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "self" },
+  { name = "screen", ty = "&ScreenView<'_>", value = "screen" },
+  { name = "scroll", ty = "[f64; 2]", value = "scroll" },
+  { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
+]
+
+[[native.mixin]]
+id = "gui_key"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_key_pressed_pre"
+helper = "src/mixins/gui_key.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "self" },
+  { name = "key", ty = "&str", value = "key" },
+  { name = "repeat", ty = "bool", value = "repeat" },
+  { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
+]
+
+[[native.mixin]]
+id = "gui_char"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_char_typed_pre"
+helper = "src/mixins/gui_char.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "self" },
+  { name = "c", ty = "char", value = "c" },
+  { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
+]
+
+[[native.mixin]]
+id = "gui_blur"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::client_services::Game<'_>::native_menu_background"
+helper = "src/mixins/gui_blur.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "self" },
+  { name = "radius", ty = "&mut Option<f32>", value = "&mut *radius" },
+]

@@ -4,6 +4,7 @@
 
 pub mod bind;
 pub mod command;
+pub mod gui;
 pub mod matching;
 pub mod module;
 pub mod modules;

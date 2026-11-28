@@ -45,6 +45,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     crate::game::remote::mors_fish::tick(game);
     crate::game::mors_afk::tick(game);
     crate::game::mors_world::tick(game);
+    crate::game::mors_gui::tick(game);
     crate::game::remote::mors_watch::tick(game);
     crate::game::remote::mors_server::tick(game);
 }

@@ -11,6 +11,7 @@ pub mod auto_tool;
 pub mod auto_totem;
 pub mod base_guard;
 pub mod block_esp;
+pub mod click_gui;
 pub mod esp;
 pub mod free_look;
 pub mod freecam;
@@ -59,6 +60,7 @@ pub fn all() -> Vec<Info> {
         plugin_scan::info(),
         auto_reconnect::info(),
         hud::info(),
+        click_gui::info(),
     ]
 }
 
@@ -84,6 +86,8 @@ pub struct States {
     pub free_look: free_look::Look,
     pub xray: xray::State,
     pub waypoints: waypoints::State,
+    /// The click GUI's panels and what is under way in it.
+    pub gui: crate::gui::ClickGui,
     /// Ticks counted by the server modules' game side.
     pub server_ticks: u64,
 }
