@@ -2,7 +2,7 @@
 // `game::remote::mors_hands`, inside the server client's module, so the clicks are the mouse
 // buttons' own (`remote_start_attack`, `remote_use`) and the dig's private state is in reach.
 use crate::game::Game;
-use ::mors::core::modules::{auto_clicker as ac, auto_weapon as aw, fast_break as fb, fast_use as fu, trigger_bot as tb};
+use ::mors::core::modules::{auto_bow, auto_clicker as ac, auto_weapon as aw, fast_break as fb, fast_use as fu, trigger_bot as tb};
 use ::mors::core::runtime;
 
 const PLAYER: &str = "minecraft:player";
@@ -21,6 +21,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     fast_use(game);
     fast_break(game);
+    bow(game);
     weapon(game);
     trigger(game);
     clicker(game);
@@ -56,6 +57,17 @@ fn fast_break(game: &mut Game<'_>) {
         && let Some((pos, face, done)) = r.destroying
     {
         r.destroying = Some((pos, face, fb::progress(done, at)));
+    }
+}
+
+/// Auto Bow: a drawn bow let go at the set draw.
+fn bow(game: &mut Game<'_>) {
+    let charge = runtime::with(|rt| rt.registry.is_on(auto_bow::ID).then(|| rt.registry.int(auto_bow::ID, "charge") as u32));
+    let Some(charge) = charge else { return };
+    let Some((slot, ticks)) = game.using else { return };
+    let bow = game.stack_in(slot).is_some_and(|s| s.item.to_string() == "minecraft:bow");
+    if bow && ticks >= charge {
+        game.release_remote_use();
     }
 }
 

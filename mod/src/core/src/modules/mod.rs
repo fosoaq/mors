@@ -2,15 +2,20 @@
 //! game side (`mod/src/game/`) reads the game for them and carries out what they decide.
 
 pub mod air_jump;
+pub mod ambience;
 pub mod anti_afk;
 pub mod anti_bot;
 pub mod anti_hunger;
+pub mod anti_levitation;
 pub mod anti_vanish;
+pub mod anti_void;
 pub mod auto_armor;
+pub mod auto_bow;
 pub mod auto_clicker;
 pub mod auto_eat;
 pub mod auto_fish;
 pub mod auto_gap;
+pub mod auto_jump;
 pub mod auto_mend;
 pub mod auto_reconnect;
 pub mod auto_replenish;
@@ -30,6 +35,7 @@ pub mod click_gui;
 pub mod elytra_fly;
 pub mod esp;
 pub mod fast_break;
+pub mod fast_climb;
 pub mod fast_use;
 pub mod flight;
 pub mod free_look;
@@ -43,9 +49,11 @@ pub mod item_esp;
 pub mod jesus;
 pub mod kill_aura;
 pub mod logout_spots;
+pub mod long_jump;
 pub mod nametags;
 pub mod new_chunks;
 pub mod no_fall;
+pub mod no_jump_delay;
 pub mod no_render;
 pub mod no_slow;
 pub mod notifier;
@@ -53,14 +61,19 @@ pub mod offhand;
 pub mod parkour;
 pub mod plugin_scan;
 pub mod reach;
+pub mod reverse_step;
 pub mod safe_walk;
+pub mod snap_tap;
 pub mod sneak;
+pub mod spammer;
 pub mod speed;
 pub mod spider;
 pub mod sprint;
 pub mod staff;
 pub mod step;
 pub mod storage_esp;
+pub mod strafe;
+pub mod timer;
 pub mod tracers;
 pub mod trajectories;
 pub mod trigger_bot;
@@ -82,6 +95,7 @@ pub fn all() -> Vec<Info> {
         anti_bot::info(),
         trigger_bot::info(),
         auto_clicker::info(),
+        auto_bow::info(),
         sprint::info(),
         inventory_move::info(),
         speed::info(),
@@ -89,6 +103,15 @@ pub fn all() -> Vec<Info> {
         no_slow::info(),
         jesus::info(),
         elytra_fly::info(),
+        long_jump::info(),
+        reverse_step::info(),
+        anti_void::info(),
+        auto_jump::info(),
+        fast_climb::info(),
+        no_jump_delay::info(),
+        anti_levitation::info(),
+        strafe::info(),
+        snap_tap::info(),
         blink::info(),
         flight::info(),
         step::info(),
@@ -114,6 +137,7 @@ pub fn all() -> Vec<Info> {
         auto_tool::info(),
         fast_break::info(),
         auto_sign::info(),
+        timer::info(),
         xray::info(),
         esp::info(),
         storage_esp::info(),
@@ -129,6 +153,7 @@ pub fn all() -> Vec<Info> {
         nametags::info(),
         fullbright::info(),
         no_render::info(),
+        ambience::info(),
         zoom::info(),
         freecam::info(),
         free_look::info(),
@@ -139,6 +164,7 @@ pub fn all() -> Vec<Info> {
         auto_reconnect::info(),
         notifier::info(),
         better_tab::info(),
+        spammer::info(),
         hud::info(),
         click_gui::info(),
     ]
@@ -157,6 +183,11 @@ pub struct States {
     pub kill_aura: kill_aura::State,
     pub moves: crate::moves::Memory,
     pub clicker: auto_clicker::Clicker,
+    pub snap: (snap_tap::Pair, snap_tap::Pair),
+    /// Spammer: ticks since the last line, lines sent.
+    pub spam: (u32, u64),
+    /// Long Jump: a jump just boosted (Turn off after a jump).
+    pub long_jumped: bool,
     pub stealer: chest_stealer::Stealer,
     pub trail: breadcrumbs::Trail,
     pub logouts: logout_spots::Spots,

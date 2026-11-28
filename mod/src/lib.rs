@@ -69,9 +69,31 @@ impl mod_api::Hooks for Mod {
         }
     }
     fn sky_environment(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::SkyEnvironmentEvent) {
+        use mors_core::modules::ambience as am;
+        let (on, time, at, weather) = mors_core::runtime::with(|rt| {
+            let r = &rt.registry;
+            (r.is_on(am::ID), r.bool(am::ID, "time"), r.int(am::ID, "time_of_day"), r.choice(am::ID, "weather"))
+        });
+        if on && time {
+            event.day_time = event.day_time - event.day_time.rem_euclid(24000) + at;
+        }
+        match (on, weather) {
+            (true, "clear") => (event.rain, event.thunder) = (0.0, 0.0),
+            (true, "rain") => (event.rain, event.thunder) = (1.0, 0.0),
+            (true, "thunder") => (event.rain, event.thunder) = (1.0, 1.0),
+            _ => {}
+        }
         if hides("weather") {
             event.rain = 0.0;
             event.thunder = 0.0;
+        }
+    }
+    // Timer: the client's tick length.
+    fn tick_target_millis(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::TickTargetMillisEvent) {
+        use mors_core::modules::timer;
+        let speed = mors_core::runtime::with(|rt| rt.registry.is_on(timer::ID).then(|| rt.registry.float(timer::ID, "speed")));
+        if let Some(s) = speed.filter(|s| *s > 0.0) {
+            event.millis /= s as f32;
         }
     }
     fn camera_shake(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::CameraShakeEvent<'_>) {

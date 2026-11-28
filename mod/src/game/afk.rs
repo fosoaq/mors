@@ -12,6 +12,7 @@ use horizon_protocol::packets::{Empty, play::Serverbound as S};
 
 /// The end of each client tick.
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    spammer(game);
     let (s, fight) = runtime::with(|rt| (afk::Settings::from(&rt.registry), rt.modules.kill_aura.fight.on()));
     let loading = game.remote.as_ref().is_some_and(|r| r.level_load.is_active());
     let alive = game.player.is_some() && game.title.is_none() && !matches!(game.screen, Screen::Dead | Screen::Win);
@@ -122,4 +123,40 @@ pub(in crate::game) fn keys(keys: &mut horizon_client::sprint::Keys) {
     }
     keys.jump |= p.jump;
     keys.shift |= p.sneak;
+}
+
+/// Spammer: a line to chat every so often.
+fn spammer(game: &mut Game<'_>) {
+    use ::mors::core::modules::spammer as sp;
+    let line = runtime::with(|rt| {
+        let r = &rt.registry;
+        if !r.is_on(sp::ID) {
+            rt.modules.spam.0 = 0;
+            return None;
+        }
+        let (since, sent) = &mut rt.modules.spam;
+        *since += 1;
+        if i64::from(*since) < r.int(sp::ID, "delay") * 20 {
+            return None;
+        }
+        *since = 0;
+        let lines = r.list(sp::ID, "lines");
+        if lines.is_empty() {
+            return None;
+        }
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+        let i = sp::next(lines.len(), *sent, r.bool(sp::ID, "random"), seed);
+        *sent += 1;
+        let mut line = lines[i].clone();
+        if r.bool(sp::ID, "suffix") {
+            let tag: String = (0..4).map(|k| (b'a' + ((seed >> (k * 5)) % 26) as u8) as char).collect();
+            line = format!("{line} {tag}");
+        }
+        Some(line)
+    });
+    if let Some(line) = line.filter(|_| game.player.is_some())
+        && let Err(e) = game.send_chat(&line)
+    {
+        log::warn!("Spammer: the line was not sent: {e}");
+    }
 }

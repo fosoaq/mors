@@ -2,7 +2,7 @@
 // (keys); Air Jump, High Jump, Spider, Step, Speed, Flight (speeds and attributes, each tick).
 // Added as `game::mors_movement`.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{air_jump, auto_walk, elytra_fly, reach, flight, high_jump, inventory_move, jesus, no_slow, parkour, safe_walk, sneak, speed, spider, sprint, step};
+use ::mors::core::modules::{air_jump, anti_levitation, anti_void, auto_jump, auto_walk, elytra_fly, fast_climb, long_jump, no_jump_delay, reach, reverse_step, snap_tap, strafe, flight, high_jump, inventory_move, jesus, no_slow, parkour, safe_walk, sneak, speed, spider, sprint, step};
 use ::mors::core::moves::{self, Footprint};
 use horizon_client::actions::Action;
 use ::mors::core::runtime;
@@ -33,6 +33,7 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
         keys.sprint |= sprint && held(Action::Sprint) && keys.forward;
         keys.analog = None;
     }
+    snap(&mut keys);
     auto_walk(game, &mut keys);
     let (on, omni, water) =
         runtime::with(|rt| (rt.registry.is_on(sprint::ID), rt.registry.bool(sprint::ID, "omni"), rt.registry.bool(sprint::ID, "water")));
@@ -75,6 +76,13 @@ fn behind_screen(game: &Game<'_>) -> bool {
 
 /// Each tick behind a screen Inventory Move walks behind: the arrow keys turn the view.
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    runtime::with(|rt| {
+        if std::mem::take(&mut rt.modules.long_jumped)
+            && let Some(i) = rt.registry.index(long_jump::ID)
+        {
+            rt.registry.set_on(i, false);
+        }
+    });
     if game.player.is_none() || !behind_screen(game) {
         return;
     }
@@ -119,6 +127,19 @@ fn auto_walk(game: &Game<'_>, keys: &mut Keys) {
     keys.analog = None;
 }
 
+/// Snap Tap: of two opposite keys held, the last pressed.
+fn snap(keys: &mut Keys) {
+    if !runtime::with(|rt| rt.registry.is_on(snap_tap::ID)) {
+        return;
+    }
+    runtime::with(|rt| {
+        let (fb, lr) = &mut rt.modules.snap;
+        (keys.forward, keys.backward) = fb.step(keys.forward, keys.backward);
+        (keys.left, keys.right) = lr.step(keys.left, keys.right);
+    });
+    keys.analog = None;
+}
+
 /// Whether a block at `(x, y, z)` has any collision box (holds a player standing on it).
 fn solid(game: &Game<'_>, x: i32, y: i32, z: i32) -> bool {
     !game.mob_world_base(&[]).block_collision_boxes(x, y, z).is_empty()
@@ -142,6 +163,9 @@ fn edges(game: &Game<'_>, keys: &mut Keys) {
         keys.shift = true;
     }
     let moving = keys.forward || keys.backward || keys.left || keys.right;
+    if grounded && runtime::with(|rt| rt.registry.is_on(auto_jump::ID) && rt.registry.choice(auto_jump::ID, "when") == "always") && !keys.shift {
+        keys.jump = true;
+    }
     if !grounded || !moving {
         return;
     }
@@ -161,6 +185,9 @@ fn edges(game: &Game<'_>, keys: &mut Keys) {
     if step_jump && step::active(step_when, keys.shift) && p.ground.horizontal_collision && keys.forward {
         keys.jump = true;
     }
+    if runtime::with(|rt| rt.registry.is_on(auto_jump::ID)) && !keys.shift {
+        keys.jump = true;
+    }
 }
 
 /// After the client's tick, also after Panic (it takes back what the modules gave): Air Jump,
@@ -175,6 +202,14 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     ];
     let privileged = game.creative || game.spectator();
     let yaw = game.yaw;
+    let bottom = f64::from(game.world.bottom_y());
+    let levitating = game.potions.effects.get("levitation").is_some();
+    // Reverse Step: how far below the feet the ground is (up to 6 blocks).
+    let drop_to = game.player.as_ref().and_then(|p| {
+        let foot = Footprint::around(p.position.x, p.position.z, 0.3);
+        let top = (p.position.y - 1e-3).floor() as i32;
+        (0..6).find(|d| foot.columns().any(|(x, z)| solid(game, x, top - d, z))).map(|d| p.position.y - f64::from(top - d + 1))
+    });
     let feet_fluid = game.player.as_ref().map_or(String::new(), |p| {
         let at = (p.position.x.floor() as i32, (p.position.y + 0.1).floor() as i32, p.position.z.floor() as i32);
         game.pack.assets.registry.state(game.world.block(at.0, at.1, at.2)).map(|s| s.name.to_string()).unwrap_or_default()
@@ -209,6 +244,15 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
                 r.int(flight::ID, "kick_every"),
             ),
             sneak_fast: r.is_on(no_slow::ID) && r.bool(no_slow::ID, "sneaking"),
+            extra: Extra {
+                void: (r.is_on(anti_void::ID), r.choice(anti_void::ID, "mode"), r.int(anti_void::ID, "margin") as f64),
+                long: (r.is_on(long_jump::ID), r.float(long_jump::ID, "boost"), r.bool(long_jump::ID, "once")),
+                reverse: (r.is_on(reverse_step::ID), r.float(reverse_step::ID, "speed"), r.float(reverse_step::ID, "height")),
+                climb: (r.is_on(fast_climb::ID), r.float(fast_climb::ID, "speed")),
+                no_delay: r.is_on(no_jump_delay::ID),
+                levitation: (r.is_on(anti_levitation::ID), r.bool(anti_levitation::ID, "fall")),
+                strafe: (r.is_on(strafe::ID), r.bool(strafe::ID, "ground")),
+            },
             reach: (r.is_on(reach::ID), r.float(reach::ID, "entity"), r.float(reach::ID, "block")),
             jesus: (
                 r.is_on(jesus::ID),
@@ -344,6 +388,44 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
         m.sneak_modifier = o.sneak_fast;
     }
 
+    // Anti Void, Long Jump, Reverse Step, Fast Climb, No Jump Delay, Anti Levitation, Strafe.
+    let x = o.extra;
+    if x.void.0 && free && p.position.y < bottom - x.void.2 && !p.flying {
+        if x.void.1 == "hover" {
+            p.velocity.y = 0.0;
+        } else {
+            p.velocity.y = 1.0;
+        }
+        p.fall_distance = 0.0;
+    }
+    if x.long.0 && free && !flying_now && jump_held && m.was_on_ground && !on_ground && p.velocity.y > 0.3 {
+        p.velocity.x *= x.long.1;
+        p.velocity.z *= x.long.1;
+        if x.long.2 {
+            runtime::with(|rt| rt.modules.long_jumped = true);
+        }
+    }
+    if x.reverse.0 && free && !flying_now && !p.flying && !wet && m.was_on_ground && !on_ground && p.velocity.y <= 0.0 && !jump_held
+        && drop_to.is_some_and(|d| d > 0.0 && d <= x.reverse.2)
+    {
+        p.velocity.y = -x.reverse.1;
+    }
+    if x.climb.0 && p.on_climbable && (p.ground.horizontal_collision || jump_held) && p.velocity.y < x.climb.1 && !sneak_held {
+        p.velocity.y = x.climb.1;
+    }
+    if x.no_delay {
+        p.no_jump_delay = 0;
+    }
+    if x.levitation.0 && levitating && !jump_held {
+        p.velocity.y = if x.levitation.1 { (p.velocity.y.min(0.0) - 0.08) * 0.98 } else { 0.0 };
+    }
+    if x.strafe.0 && free && !flying_now && !p.flying && (!on_ground || x.strafe.1) && dir != (0.0, 0.0) {
+        let len = (dir.0 * dir.0 + dir.1 * dir.1).sqrt();
+        let (vx, vz) = strafe::turn((p.velocity.x, p.velocity.z), (dir.0 / len, dir.1 / len));
+        p.velocity.x = vx;
+        p.velocity.z = vz;
+    }
+
     // Reach: the interaction ranges raised.
     let (reach_on, extra_entity, extra_block) = o.reach;
     if reach_on || m.reach_modifier {
@@ -365,10 +447,22 @@ struct Opts {
     speed: (bool, &'static str, f64, f64, bool, bool, bool),
     flight: (bool, &'static str, f64, f64, f64, bool, i64),
     sneak_fast: bool,
+    extra: Extra,
     reach: (bool, f64, f64),
     jesus: (bool, bool, bool, bool, f64),
     elytra: (bool, f64, f64, f64, bool),
     memory: moves::Memory,
+}
+
+#[derive(Clone, Copy)]
+struct Extra {
+    void: (bool, &'static str, f64),
+    long: (bool, f64, bool),
+    reverse: (bool, f64, f64),
+    climb: (bool, f64),
+    no_delay: bool,
+    levitation: (bool, bool),
+    strafe: (bool, bool),
 }
 
 /// No Slow: right after the game set the body's item-use slowdown for this tick, it is lifted.
