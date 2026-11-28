@@ -88,6 +88,8 @@ pub struct Panel {
     scroll: f32,
     /// Put there by the player (dragged, or loaded): kept. Otherwise laid out with the others.
     pub placed: bool,
+    /// Its body's height when the layout had to shorten it to fit below another panel (it scrolls).
+    limit: Option<f32>,
 }
 
 /// What the game does after an input.
@@ -287,7 +289,7 @@ impl ClickGui {
         let panels = Category::ALL
             .iter()
             .enumerate()
-            .map(|(n, &category)| Panel { category, x: 10.0 + n as f32 * (W + GAP), y: 30.0, open: true, scroll: 0.0, placed: false })
+            .map(|(n, &category)| Panel { category, x: 10.0 + n as f32 * (W + GAP), y: 30.0, open: true, scroll: 0.0, placed: false, limit: None })
             .collect();
         ClickGui {
             panels,
@@ -445,6 +447,7 @@ impl ClickGui {
                 h += ROW + full * e;
             }
             let room = (screen[1] - GAP - y - HEADER).max(ROW * 3.0);
+            let room = if self.panels[p].placed { room } else { self.panels[p].limit.map_or(room, |l| room.min(l)) };
             let visible_h = (h.min(room) * t).max(0.0);
             let max_scroll = (h - room).max(0.0);
             let scroll = self.panels[p].scroll.clamp(0.0, max_scroll);
@@ -550,13 +553,27 @@ impl ClickGui {
             .iter()
             .map(|&i| ROW + if self.expanded.contains(&i) { self.settings_rows(r, i, measure).iter().map(Row::height).sum() } else { 0.0 })
             .sum();
-        Some(HEADER + if open { body.min(max_body) } else { 0.0 })
+        let cap = self.panels[p].limit.map_or(max_body, |l| l.min(max_body));
+        Some(HEADER + if open { body.min(cap) } else { 0.0 })
     }
 
     /// Panels the player hasn't placed, each in the leftmost column with room for it (under
     /// what is already there, around the panels the player placed); with room nowhere, where it
     /// overflows least.
     fn flow(&mut self, r: &Registry, screen: [f32; 2], max_body: f32, searching: bool, measure: &dyn Fn(&str) -> f32) {
+        // Too many panels for the screen at full height: their bodies are shortened (they
+        // scroll), a row at a time, until each one fits beside the others.
+        let mut cap = max_body;
+        loop {
+            if self.flow_at(r, screen, max_body, cap, searching, measure) || cap <= ROW * 3.0 {
+                return;
+            }
+            cap = (cap - ROW).max(ROW * 3.0);
+        }
+    }
+
+    /// `flow` with unplaced bodies at most `cap` high; whether every panel fit.
+    fn flow_at(&mut self, r: &Registry, screen: [f32; 2], max_body: f32, cap: f32, searching: bool, measure: &dyn Fn(&str) -> f32) -> bool {
         let mut taken: Vec<[f32; 4]> = (0..self.panels.len())
             .filter(|&p| self.panels[p].placed)
             .filter_map(|p| self.panel_height(r, p, max_body, searching, measure).map(|h| [self.panels[p].x, self.panels[p].y, W, h]))
@@ -564,12 +581,15 @@ impl ClickGui {
         let overlaps = |a: [f32; 4], b: &[f32; 4]| a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
         let columns = (((screen[0] - GAP) / (W + GAP)).floor() as usize).max(1);
         let bottom = screen[1] - GAP;
+        let mut all = true;
         for p in 0..self.panels.len() {
             if self.panels[p].placed {
                 continue;
             }
+            self.panels[p].limit = (cap < max_body).then_some(cap);
             let Some(h) = self.panel_height(r, p, max_body, searching, measure) else { continue };
             let mut best: Option<[f32; 2]> = None;
+            let mut fits = false;
             for c in 0..columns {
                 let x = GAP + c as f32 * (W + GAP);
                 let mut y = TOP;
@@ -578,17 +598,20 @@ impl ClickGui {
                 }
                 if y + h <= bottom {
                     best = Some([x, y]);
+                    fits = true;
                     break;
                 }
                 if best.is_none_or(|b| y < b[1]) {
                     best = Some([x, y]);
                 }
             }
+            all &= fits;
             let [x, y] = best.unwrap_or([GAP, TOP]);
             self.panels[p].x = x;
             self.panels[p].y = y;
             taken.push([x, y, W, h]);
         }
+        all
     }
 
     fn cut(&self, r: [f32; 4], clip: [f32; 4]) -> [f32; 4] {
@@ -958,6 +981,7 @@ impl ClickGui {
                 panel.x = p[0] - dx;
                 panel.y = p[1] - dy;
                 panel.placed = true;
+                panel.limit = None;
                 self.moved = true;
             }
             return USED;
