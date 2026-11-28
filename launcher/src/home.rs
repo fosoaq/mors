@@ -15,10 +15,10 @@ pub struct Home {
 impl Home {
     /// `MORS_LAUNCHER_HOME` when set, else the platform's application data folder.
     pub fn locate() -> Home {
-        if let Some(path) = std::env::var_os("MORS_LAUNCHER_HOME").filter(|p| !p.is_empty()) {
-            return Home { root: PathBuf::from(path) };
-        }
-        Home { root: default_root() }
+        let root = std::env::var_os("MORS_LAUNCHER_HOME").filter(|p| !p.is_empty()).map_or_else(default_root, PathBuf::from);
+        // The real path, no links in it: Horizon's launcher program refuses a home reached through a link
+        // ("Not a directory" while checking the game's assets), and a home on another disk is often reached by one.
+        Home { root: fs::canonicalize(&root).unwrap_or(root) }
     }
 
     pub fn at(root: impl Into<PathBuf>) -> Home {
