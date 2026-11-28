@@ -130,6 +130,7 @@ pub mod no_push;
 pub mod freeze;
 pub mod twerk;
 pub mod tnt_timer;
+pub mod vein_miner;
 
 use crate::module::Info;
 
@@ -210,6 +211,7 @@ pub fn all() -> Vec<Info> {
         fast_break::info(),
         speed_mine::info(),
         nuker::info(),
+        vein_miner::info(),
         scaffold::info(),
         air_place::info(),
         liquid_filler::info(),
@@ -278,6 +280,7 @@ pub struct States {
     pub anti_afk: anti_afk::State,
     pub auto_tool: auto_tool::State,
     pub nuker: nuker::State,
+    pub vein_miner: vein_miner::State,
     pub scaffold: scaffold::State,
     pub spawn_proofer: spawn_proofer::State,
     pub message_aura: message_aura::State,

@@ -3,7 +3,7 @@
 // change sequence, the client's break prediction) and the dig's progress is the server's
 // (`destroy_progress`).
 use crate::game::Game;
-use ::mors::core::modules::{auto_farm as af, nuker as nk};
+use ::mors::core::modules::{auto_farm as af, nuker as nk, vein_miner as vm};
 use ::mors::core::runtime;
 use horizon_protocol::packets::play::{self, Serverbound as S};
 use horizon_protocol::packets::Empty;
@@ -19,6 +19,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     nuker(game);
     farm(game);
+    vein(game);
 }
 
 fn block_name(game: &Game<'_>, p: [i32; 3]) -> Option<String> {
@@ -369,4 +370,71 @@ fn farm(game: &mut Game<'_>) {
     } else if back && let Some(slot) = runtime::with(|rt| rt.modules.auto_farm.switched_from.take()) {
         game.selected = slot;
     }
+}
+
+/// Vein Miner: after the player breaks a listed block, the connected ones of its kind.
+fn vein(game: &mut Game<'_>) {
+    let (on, list, max, range, diagonal) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(vm::ID), r.list(vm::ID, "blocks").to_vec(), r.int(vm::ID, "max") as usize, r.float(vm::ID, "range"), r.bool(vm::ID, "diagonal"))
+    });
+    if !on {
+        runtime::with(|rt| rt.modules.vein_miner = Default::default());
+        return;
+    }
+    // The block the player digs; once it is gone, its vein is queued.
+    let digging = game.remote.as_ref().and_then(|r| r.is_destroying.then_some(r.destroying).flatten()).map(|(p, _, _)| p);
+    if let Some(p) = digging {
+        if let Some(name) = block_name(game, p).filter(|n| vm::wanted(&list, n)) {
+            runtime::with(|rt| rt.modules.vein_miner.digging = Some((p, name)));
+        }
+    } else if let Some((p, name)) = runtime::with(|rt| rt.modules.vein_miner.digging.take()) {
+        if block_name(game, p).is_none() {
+            let found = vm::vein(p, |q| block_name(game, q).as_deref() == Some(name.as_str()), max, diagonal);
+            runtime::with(|rt| rt.modules.vein_miner.queue.extend(found));
+        }
+    }
+    let Some(eye) = game.eye_position() else { return };
+    // The dig under way, as Nuker's.
+    if let Some(mut d) = runtime::with(|rt| rt.modules.vein_miner.dig) {
+        if block_name(game, d.pos).is_none() || nk::distance(eye, d.pos) > range + 0.5 {
+            runtime::with(|rt| rt.modules.vein_miner.dig = None);
+        } else {
+            d.done += game.destroy_progress(d.pos);
+            swing(game);
+            if d.done >= 1.0 {
+                break_now(game, d.pos, false);
+                runtime::with(|rt| rt.modules.vein_miner.dig = None);
+            } else {
+                runtime::with(|rt| rt.modules.vein_miner.dig = Some(d));
+            }
+            return;
+        }
+    }
+    if digging.is_some() {
+        return;
+    }
+    // The next queued block still there and in reach, nearest first.
+    let next = runtime::with(|rt| {
+        let q = &mut rt.modules.vein_miner.queue;
+        q.sort_by(|a, b| nk::distance(eye, *b).total_cmp(&nk::distance(eye, *a)));
+        q.pop()
+    });
+    let Some(pos) = next else { return };
+    if block_name(game, pos).is_none() || nk::distance(eye, pos) > range {
+        return;
+    }
+    let progress = if game.creative { 1.0 } else { game.destroy_progress(pos) };
+    if progress <= 0.0 {
+        return;
+    }
+    game.remote_send_carried();
+    if progress >= 1.0 {
+        break_now(game, pos, true);
+    } else {
+        let seq = game.next_sequence();
+        action(game, START, pos, seq);
+        runtime::with(|rt| rt.modules.vein_miner.dig = Some(nk::Dig { pos, done: progress }));
+    }
+    swing(game);
 }
