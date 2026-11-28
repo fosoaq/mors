@@ -133,6 +133,9 @@ pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool
     if crate::game::remote::mors_inventory::xcarry(packet) {
         return ControlFlow::Break(true);
     }
+    if matches!(packet, S::Punch(_)) && runtime::with(|rt| rt.registry.is_on(::mors::core::modules::no_swing::ID)) {
+        return ControlFlow::Break(true);
+    }
     // Packet Canceller: the packets named in its list never go.
     {
         use ::mors::core::modules::{packet_canceller as pc, packet_logger as pl};

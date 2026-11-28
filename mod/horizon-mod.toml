@@ -313,6 +313,12 @@ name = "mors_aim"
 source = "src/game/aim.rs"
 
 [[native.module]]
+id = "misc"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_misc"
+source = "src/game/misc.rs"
+
+[[native.module]]
 id = "inventory"
 file = "crates/horizon-client/src/game/network/remote/mod.rs"
 name = "mors_inventory"

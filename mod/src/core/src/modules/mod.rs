@@ -113,6 +113,19 @@ pub mod exp_thrower;
 pub mod auto_disable;
 pub mod enderman_look;
 pub mod click_tp;
+pub mod sound_blocker;
+pub mod no_fov;
+pub mod speed_mine;
+pub mod camera_tweaks;
+pub mod no_miss_cooldown;
+pub mod no_swing;
+pub mod no_rotate;
+pub mod self_web;
+pub mod spawn_proofer;
+pub mod message_aura;
+pub mod pay_all;
+pub mod auto_login;
+pub mod middle_click;
 
 use crate::module::Info;
 
@@ -125,6 +138,8 @@ pub fn all() -> Vec<Info> {
         hole_filler::info(),
         self_trap::info(),
         auto_web::info(),
+        self_web::info(),
+        no_miss_cooldown::info(),
         auto_totem::info(),
         auto_armor::info(),
         offhand::info(),
@@ -177,17 +192,22 @@ pub fn all() -> Vec<Info> {
         rotation::info(),
         no_fall::info(),
         anti_hunger::info(),
+        no_swing::info(),
+        no_rotate::info(),
+        middle_click::info(),
         exp_thrower::info(),
         chest_stealer::info(),
         inventory_tweaks::info(),
         auto_replenish::info(),
         auto_tool::info(),
         fast_break::info(),
+        speed_mine::info(),
         nuker::info(),
         scaffold::info(),
         air_place::info(),
         liquid_filler::info(),
         enderman_look::info(),
+        spawn_proofer::info(),
         auto_breed::info(),
         auto_shearer::info(),
         auto_nametag::info(),
@@ -213,6 +233,8 @@ pub fn all() -> Vec<Info> {
         fullbright::info(),
         no_render::info(),
         anti_blind::info(),
+        no_fov::info(),
+        sound_blocker::info(),
         ambience::info(),
         zoom::info(),
         freecam::info(),
@@ -221,6 +243,9 @@ pub fn all() -> Vec<Info> {
         staff::info(),
         base_guard::info(),
         plugin_scan::info(),
+        message_aura::info(),
+        pay_all::info(),
+        auto_login::info(),
         auto_reconnect::info(),
         auto_disable::info(),
         notifier::info(),
@@ -246,6 +271,16 @@ pub struct States {
     pub auto_tool: auto_tool::State,
     pub nuker: nuker::State,
     pub scaffold: scaffold::State,
+    pub spawn_proofer: spawn_proofer::State,
+    pub message_aura: message_aura::State,
+    pub pay_all: pay_all::State,
+    pub auto_login: auto_login::State,
+    /// Speed Mine: the player's state as its hook needs it.
+    pub dig_body: speed_mine::Body,
+    /// No Rotate: the view before a server teleport, given back after it.
+    pub keep_look: Option<(f32, f32)>,
+    /// Middle Click: the middle button went down since the last tick.
+    pub middle_pressed: bool,
     /// EXP Thrower: ticks to the next bottle.
     pub exp_wait: u32,
     /// Click TP: the use key was down last tick.

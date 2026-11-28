@@ -114,6 +114,40 @@ impl mod_api::Hooks for Mod {
         event.draw.text(&text, [x as f32 + w as f32 - width, y as f32], color, true);
         mod_api::Flow::Cancel
     }
+    // Sound Blocker: the named sounds never play.
+    fn play_sound(&self, _context: &dyn mod_api::LoopContext, event: &mut mod_api::PlaySoundEvent<'_>) {
+        use mors_core::modules::sound_blocker as sb;
+        let muted = mors_core::runtime::try_with(|rt| rt.registry.is_on(sb::ID) && !rt.registry.panicked() && sb::muted(rt.registry.list(sb::ID, "sounds"), &event.original.identifier));
+        if muted == Some(true) {
+            *event.sound = None;
+        }
+    }
+    // No FOV: the speed and item widening held at one value.
+    fn compute_fov_modifier(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::ComputeFovModifierEvent<'_>) {
+        use mors_core::modules::no_fov;
+        if let Some(Some(m)) = mors_core::runtime::try_with(|rt| (rt.registry.is_on(no_fov::ID) && !rt.registry.panicked()).then(|| rt.registry.float(no_fov::ID, "modifier") as f32)) {
+            event.modifier = m;
+        }
+    }
+    // Speed Mine: the dig speed.
+    fn player_break_speed(&self, _host: mod_api::HostSide, event: &mut mod_api::PlayerBreakSpeedEvent) -> mod_api::Flow {
+        use mors_core::modules::speed_mine as sm;
+        let speed = mors_core::runtime::try_with(|rt| {
+            let r = &rt.registry;
+            (r.is_on(sm::ID) && !r.panicked()).then(|| sm::speed(event.new_speed, r.float(sm::ID, "modifier") as f32, rt.modules.dig_body, r.bool(sm::ID, "water"), r.bool(sm::ID, "air")))
+        });
+        if let Some(Some(s)) = speed {
+            event.new_speed = s;
+        }
+        mod_api::Flow::Continue
+    }
+    // Middle Click: the raw middle button over the world (the game's pick key does nothing at air).
+    fn mouse_button_pre(&self, _host: &mut dyn mod_api::ClientHost, event: &mut mod_api::MouseButtonPreEvent) -> mod_api::Flow {
+        if event.button == 2 && event.pressed {
+            mors_core::runtime::try_with(|rt| rt.modules.middle_pressed = true);
+        }
+        mod_api::Flow::Continue
+    }
     // Name Protect: the player list and name tags (the chat: mixins/name_protect.rs).
     fn player_tab_list_name_format(&self, _context: &dyn mod_api::LoopContext, event: &mut mod_api::PlayerTabListNameFormatEvent<'_>) {
         let Some(p) = protected() else { return };

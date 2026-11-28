@@ -3,7 +3,7 @@
 // game's own `UseItemOn`: against a solid neighbour's face when there is one (as a player
 // clicks), or on the spot itself (air place: the server places into a replaceable block).
 use crate::game::Game;
-use ::mors::core::modules::{auto_web as aw, liquid_filler as lf, self_trap as st, air_place as ap, auto_trap as at, hole_filler as hf, nuker as nk, scaffold as sc, surround as su};
+use ::mors::core::modules::{self_web as sw, spawn_proofer as sp, auto_web as aw, liquid_filler as lf, self_trap as st, air_place as ap, auto_trap as at, hole_filler as hf, nuker as nk, scaffold as sc, surround as su};
 use ::mors::core::runtime;
 use horizon_client::actions::Action;
 use horizon_protocol::packets::play::{self, Serverbound as S};
@@ -31,6 +31,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     self_trap(game);
     web(game);
     liquids(game);
+    self_web(game);
+    spawn_proof(game);
 }
 
 fn state(game: &Game<'_>, p: [i32; 3]) -> horizon_world::registry::BlockStateId {
@@ -470,5 +472,61 @@ fn liquids(game: &mut Game<'_>) {
         .collect();
     if build(game, &spots, &list, per_tick, true, true) > 0 {
         runtime::with(|rt| rt.modules.liquid_filler.wait = delay);
+    }
+}
+
+fn self_web(game: &mut Game<'_>) {
+    let (on, mode, range, doubles, turn) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(sw::ID), r.choice(sw::ID, "mode"), r.float(sw::ID, "range"), r.bool(sw::ID, "doubles"), r.bool(sw::ID, "turn_off"))
+    });
+    if !on {
+        return;
+    }
+    let f = feet(game);
+    if mode == "smart" {
+        let me = game.player.as_ref().map_or([0.0; 3], |p| [p.position.x, p.position.y, p.position.z]);
+        let close = players(game, true).iter().any(|(_, o)| ((o[0] - me[0]).powi(2) + (o[1] - me[1]).powi(2) + (o[2] - me[2]).powi(2)).sqrt() <= range);
+        if !close {
+            return;
+        }
+    }
+    let mut spots = vec![f];
+    if doubles {
+        spots.push([f[0], f[1] + 1, f[2]]);
+    }
+    if build(game, &spots, &["minecraft:cobweb".to_string()], 2, true, true) > 0 && turn {
+        turn_off(sw::ID);
+    }
+}
+
+fn spawn_proof(game: &mut Game<'_>) {
+    let (on, list, range, per_tick, delay) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(sp::ID), r.list(sp::ID, "blocks").to_vec(), r.float(sp::ID, "range"), r.int(sp::ID, "per_tick") as usize, r.int(sp::ID, "delay") as u32)
+    });
+    if !on || runtime::with(|rt| {
+        let w = &mut rt.modules.spawn_proofer.wait;
+        *w = w.saturating_sub(1);
+        *w > 0
+    }) {
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    let me = feet(game);
+    let area = nk::Area { cube: false, range, up: 2, down: 3, flatten: false };
+    // A spot mobs could spawn on: open with room, over a full solid block (not where you stand).
+    let spots: Vec<[i32; 3]> = nk::around(&area, me, eye)
+        .into_iter()
+        .map(|(p, _)| p)
+        .filter(|&p| p != me && game.res.facts().is_air(state(game, p)) && game.res.facts().is_air(state(game, [p[0], p[1] + 1, p[2]])))
+        .filter(|&p| {
+            let below = state(game, [p[0], p[1] - 1, p[2]]);
+            let f = game.res.facts().get(below);
+            f.full_collision && !f.replaceable && !game.res.facts().is_air(below)
+        })
+        .collect();
+    if build(game, &spots, &list, per_tick, false, true) > 0 {
+        runtime::with(|rt| rt.modules.spawn_proofer.wait = delay);
     }
 }

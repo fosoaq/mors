@@ -42,6 +42,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     crate::game::remote::mors_build::tick(game);
     crate::game::remote::mors_animals::tick(game);
     crate::game::remote::mors_aim::tick(game);
+    crate::game::remote::mors_misc::tick(game);
     crate::game::remote::mors_inventory::tick(game);
     crate::game::remote::mors_fish::tick(game);
     crate::game::mors_afk::tick(game);
@@ -63,6 +64,7 @@ pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &horizon_protocol::pa
     crate::game::mors_camera::packet(packet);
     crate::game::remote::mors_net::packet(game, packet);
     crate::game::remote::mors_aim::packet(game, packet);
+    crate::game::remote::mors_misc::packet(game, packet);
     crate::game::mors_world::packet(game, packet);
     crate::game::remote::mors_watch::packet(game, packet);
     crate::game::remote::mors_server::packet(game, packet);
