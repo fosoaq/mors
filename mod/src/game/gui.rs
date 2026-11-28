@@ -257,6 +257,7 @@ fn size(_game: &Game<'_>) -> [f32; 2] {
 }
 
 pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, button: i32, canceled: &mut bool) {
+    crate::game::remote::mors_inventory::middle_click(game, button);
     let button = button.clamp(0, 255) as u8;
     let screen_size = size(game);
     act(game, canceled, |rt| {

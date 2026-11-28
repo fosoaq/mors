@@ -130,6 +130,9 @@ pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool
     if HELD.with_borrow(|h| h.flushing) {
         return ControlFlow::Continue(());
     }
+    if crate::game::remote::mors_inventory::xcarry(packet) {
+        return ControlFlow::Break(true);
+    }
     if let S::SignUpdate(u) = packet {
         if DROP_SIGN.with_borrow_mut(|d| d.take_if(|p| *p == u.pos).is_some()) {
             return ControlFlow::Break(true);

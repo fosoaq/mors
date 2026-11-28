@@ -2,7 +2,7 @@
 // `game::remote::mors_inventory`, inside the server client's module (the open menu's name). Every
 // move is the game's own slot clicks (`tweak_click`), so the server sees a player's clicks.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{auto_armor as aa, auto_mend as am, chest_swap, auto_replenish as ar, auto_totem, chest_stealer as cs, offhand as oh};
+use ::mors::core::modules::{inventory_tweaks as it, auto_armor as aa, auto_mend as am, chest_swap, auto_replenish as ar, auto_totem, chest_stealer as cs, offhand as oh};
 use ::mors::core::runtime;
 use horizon_client::items::ItemStack;
 use horizon_client::menu::Input;
@@ -56,6 +56,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         m.mend_since = m.mend_since.saturating_add(1);
     });
     chest_stealer(game);
+    sort(game);
     if !settled(game) {
         return;
     }
@@ -66,6 +67,75 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         offhand(game);
     }
     auto_replenish(game);
+    auto_drop(game);
+}
+
+/// Inventory Tweaks: a middle click over the inventory screen starts a sort.
+pub(in crate::game) fn middle_click(game: &Game<'_>, button: i32) {
+    if button != 2 || !matches!(game.screen, Screen::Inventory) {
+        return;
+    }
+    let creative = game.creative;
+    runtime::with(|rt| {
+        let r = &rt.registry;
+        if r.is_on(it::ID) && r.bool(it::ID, "sort") && !(creative && r.bool(it::ID, "no_creative")) {
+            rt.modules.inventory_tweaks.sorting = 200;
+        }
+    });
+}
+
+/// Inventory Tweaks: one move of a sort under way, while the inventory stays open.
+fn sort(game: &mut Game<'_>) {
+    let (sorting, by, hotbar, delay) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let t = &mut rt.modules.inventory_tweaks;
+        t.wait = t.wait.saturating_sub(1);
+        (if t.wait == 0 { t.sorting } else { 0 }, r.choice(it::ID, "sort_by"), r.bool(it::ID, "sort_hotbar"), r.int(it::ID, "sort_delay") as u32)
+    });
+    if sorting == 0 {
+        return;
+    }
+    if !own_menu(game) || !matches!(game.screen, Screen::Inventory) {
+        runtime::with(|rt| rt.modules.inventory_tweaks.sorting = 0);
+        return;
+    }
+    let first = if hotbar { 0 } else { HOTBAR };
+    let slots: Vec<it::Slot> = (first..SLOTS).map(|i| game.stack_in(i).map(|s| (item(s), s.count))).collect();
+    match it::next_swap(&slots, by) {
+        Some((from, to)) => {
+            put(game, first + from, first + to);
+            runtime::with(|rt| {
+                let t = &mut rt.modules.inventory_tweaks;
+                t.sorting -= 1;
+                t.wait = delay;
+            });
+        }
+        None => runtime::with(|rt| rt.modules.inventory_tweaks.sorting = 0),
+    }
+}
+
+/// Inventory Tweaks: listed items thrown out, a stack a tick.
+fn auto_drop(game: &mut Game<'_>) {
+    let (on, list, hotbar, full) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(it::ID), r.list(it::ID, "drop").to_vec(), r.bool(it::ID, "drop_hotbar"), r.bool(it::ID, "drop_full"))
+    });
+    if !on || list.is_empty() || !own_menu(game) {
+        return;
+    }
+    let first = if hotbar { 0 } else { HOTBAR };
+    let slot = (first..SLOTS).find(|&i| {
+        game.stack_in(i).is_some_and(|s| listed(&list, &item(s)) && (!full || s.count >= s.max_stack_size(game.items())))
+    });
+    if let Some(slot) = slot {
+        game.tweak_click(slot, 1, Input::Throw);
+    }
+}
+
+/// Inventory Tweaks' XCarry: the inventory's close is never sent.
+pub(in crate::game) fn xcarry(packet: &horizon_protocol::packets::play::Serverbound) -> bool {
+    matches!(packet, horizon_protocol::packets::play::Serverbound::ContainerClose(c) if c.container == 0)
+        && runtime::with(|rt| rt.registry.is_on(it::ID) && rt.registry.bool(it::ID, "xcarry"))
 }
 
 /// Ticks the inventory must stay unchanged before Auto Armor, Offhand or Auto Replenish click.

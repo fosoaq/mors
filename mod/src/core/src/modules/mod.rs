@@ -50,6 +50,7 @@ pub mod high_jump;
 pub mod hole_esp;
 pub mod hud;
 pub mod inventory_move;
+pub mod inventory_tweaks;
 pub mod item_esp;
 pub mod jesus;
 pub mod kill_aura;
@@ -148,6 +149,7 @@ pub fn all() -> Vec<Info> {
         no_fall::info(),
         anti_hunger::info(),
         chest_stealer::info(),
+        inventory_tweaks::info(),
         auto_replenish::info(),
         auto_tool::info(),
         fast_break::info(),
@@ -203,6 +205,7 @@ pub struct States {
     pub anti_afk: anti_afk::State,
     pub auto_tool: auto_tool::State,
     pub nuker: nuker::State,
+    pub inventory_tweaks: inventory_tweaks::State,
     pub name_protect: name_protect::State,
     pub auto_farm: auto_farm::State,
     pub kill_aura: kill_aura::State,
