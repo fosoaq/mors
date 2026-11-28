@@ -133,6 +133,21 @@ pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool
     if crate::game::remote::mors_inventory::xcarry(packet) {
         return ControlFlow::Break(true);
     }
+    // Packet Canceller: the packets named in its list never go.
+    {
+        use ::mors::core::modules::{packet_canceller as pc, packet_logger as pl};
+        let cancel = runtime::with(|rt| {
+            let r = &rt.registry;
+            r.is_on(pc::ID) && {
+                let debug = format!("{packet:?}");
+                let name = pl::name(&debug);
+                r.list(pc::ID, "outgoing").iter().any(|n| n.trim().eq_ignore_ascii_case(name))
+            }
+        });
+        if cancel {
+            return ControlFlow::Break(true);
+        }
+    }
     if let S::SignUpdate(u) = packet {
         if DROP_SIGN.with_borrow_mut(|d| d.take_if(|p| *p == u.pos).is_some()) {
             return ControlFlow::Break(true);

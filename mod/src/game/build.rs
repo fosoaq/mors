@@ -3,7 +3,7 @@
 // game's own `UseItemOn`: against a solid neighbour's face when there is one (as a player
 // clicks), or on the spot itself (air place: the server places into a replaceable block).
 use crate::game::Game;
-use ::mors::core::modules::{air_place as ap, auto_trap as at, hole_filler as hf, nuker as nk, scaffold as sc, surround as su};
+use ::mors::core::modules::{auto_web as aw, liquid_filler as lf, self_trap as st, air_place as ap, auto_trap as at, hole_filler as hf, nuker as nk, scaffold as sc, surround as su};
 use ::mors::core::runtime;
 use horizon_client::actions::Action;
 use horizon_protocol::packets::play::{self, Serverbound as S};
@@ -28,6 +28,9 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     trap(game);
     holes(game);
     air_place(game);
+    self_trap(game);
+    web(game);
+    liquids(game);
 }
 
 fn state(game: &Game<'_>, p: [i32; 3]) -> horizon_world::registry::BlockStateId {
@@ -376,5 +379,96 @@ fn air_place(game: &mut Game<'_>) {
     let spot = ap::spot(eye, game.yaw, game.pitch, range);
     if place(game, spot, true, true, false) {
         runtime::with(|rt| rt.modules.air_place_wait = delay);
+    }
+}
+
+fn self_trap(game: &mut Game<'_>) {
+    let (on, list, top, bottom, per_tick, done, swing) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(st::ID),
+            r.list(st::ID, "blocks").to_vec(),
+            r.choice(st::ID, "top"),
+            r.choice(st::ID, "bottom"),
+            r.int(st::ID, "per_tick") as usize,
+            r.bool(st::ID, "toggle_done"),
+            r.bool(st::ID, "swing"),
+        )
+    });
+    if !on {
+        return;
+    }
+    let shape = at::shape(feet(game), top, bottom);
+    build(game, &shape, &list, per_tick, true, swing);
+    if done && shape.iter().all(|&p| solid(game, p)) {
+        turn_off(st::ID);
+    }
+}
+
+fn web(game: &mut Game<'_>) {
+    let (on, range, doubles, friends, delay) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(aw::ID), r.float(aw::ID, "range"), r.bool(aw::ID, "doubles"), r.bool(aw::ID, "friends"), r.int(aw::ID, "delay") as u32)
+    });
+    if !on || runtime::with(|rt| {
+        let w = &mut rt.modules.auto_web.wait;
+        *w = w.saturating_sub(1);
+        *w > 0
+    }) {
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    let Some((f, _)) = players(game, friends)
+        .into_iter()
+        .map(|(f, p)| (f, ((p[0] - eye[0]).powi(2) + (p[1] - eye[1]).powi(2) + (p[2] - eye[2]).powi(2)).sqrt()))
+        .filter(|(_, d)| *d <= range)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+    else {
+        return;
+    };
+    let mut spots = vec![f];
+    if doubles {
+        spots.push([f[0], f[1] + 1, f[2]]);
+    }
+    if build(game, &spots, &["minecraft:cobweb".to_string()], 2, true, true) > 0 {
+        runtime::with(|rt| rt.modules.auto_web.wait = delay);
+    }
+}
+
+fn liquids(game: &mut Game<'_>) {
+    let (on, water, lava, list, range, per_tick, delay) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(lf::ID),
+            r.has(lf::ID, "liquids", "water"),
+            r.has(lf::ID, "liquids", "lava"),
+            r.list(lf::ID, "blocks").to_vec(),
+            r.float(lf::ID, "range"),
+            r.int(lf::ID, "per_tick") as usize,
+            r.int(lf::ID, "delay") as u32,
+        )
+    });
+    if !on || runtime::with(|rt| {
+        let w = &mut rt.modules.liquid_filler.wait;
+        *w = w.saturating_sub(1);
+        *w > 0
+    }) {
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    let area = nk::Area { cube: false, range, up: 4, down: 4, flatten: false };
+    let registry = game.pack.assets.registry;
+    let spots: Vec<[i32; 3]> = nk::around(&area, feet(game), eye)
+        .into_iter()
+        .map(|(p, _)| p)
+        .filter(|&p| {
+            registry.state(state(game, p)).is_some_and(|s| {
+                let source = s.properties.get("level").is_some_and(|l| l == "0");
+                source && ((water && &*s.name == "minecraft:water") || (lava && &*s.name == "minecraft:lava"))
+            })
+        })
+        .collect();
+    if build(game, &spots, &list, per_tick, true, true) > 0 {
+        runtime::with(|rt| rt.modules.liquid_filler.wait = delay);
     }
 }

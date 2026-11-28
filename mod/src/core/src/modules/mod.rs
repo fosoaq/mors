@@ -98,6 +98,14 @@ pub mod surround;
 pub mod hole_filler;
 pub mod auto_trap;
 pub mod air_place;
+pub mod auto_breed;
+pub mod auto_shearer;
+pub mod auto_nametag;
+pub mod auto_mount;
+pub mod auto_web;
+pub mod self_trap;
+pub mod liquid_filler;
+pub mod packet_canceller;
 
 use crate::module::Info;
 
@@ -108,6 +116,8 @@ pub fn all() -> Vec<Info> {
         surround::info(),
         auto_trap::info(),
         hole_filler::info(),
+        self_trap::info(),
+        auto_web::info(),
         auto_totem::info(),
         auto_armor::info(),
         offhand::info(),
@@ -144,6 +154,7 @@ pub fn all() -> Vec<Info> {
         safe_walk::info(),
         sneak::info(),
         auto_walk::info(),
+        auto_mount::info(),
         auto_respawn::info(),
         auto_eat::info(),
         auto_gap::info(),
@@ -164,6 +175,10 @@ pub fn all() -> Vec<Info> {
         nuker::info(),
         scaffold::info(),
         air_place::info(),
+        liquid_filler::info(),
+        auto_breed::info(),
+        auto_shearer::info(),
+        auto_nametag::info(),
         auto_farm::info(),
         auto_sign::info(),
         timer::info(),
@@ -199,6 +214,7 @@ pub fn all() -> Vec<Info> {
         spammer::info(),
         macros::info(),
         packet_logger::info(),
+        packet_canceller::info(),
         hud::info(),
         click_gui::info(),
     ]
@@ -216,6 +232,12 @@ pub struct States {
     pub auto_tool: auto_tool::State,
     pub nuker: nuker::State,
     pub scaffold: scaffold::State,
+    pub auto_breed: auto_breed::State,
+    pub auto_shearer: auto_shearer::State,
+    pub auto_nametag: auto_nametag::State,
+    pub auto_mount: auto_mount::State,
+    pub auto_web: auto_web::State,
+    pub liquid_filler: liquid_filler::State,
     pub surround: surround::State,
     pub hole_filler: hole_filler::State,
     pub auto_trap: auto_trap::State,
