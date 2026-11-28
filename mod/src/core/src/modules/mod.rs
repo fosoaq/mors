@@ -129,6 +129,7 @@ pub mod middle_click;
 pub mod no_push;
 pub mod freeze;
 pub mod twerk;
+pub mod tnt_timer;
 
 use crate::module::Info;
 
@@ -228,6 +229,7 @@ pub fn all() -> Vec<Info> {
         logout_spots::info(),
         breadcrumbs::info(),
         trajectories::info(),
+        tnt_timer::info(),
         hole_esp::info(),
         new_chunks::info(),
         void_esp::info(),

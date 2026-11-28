@@ -1,7 +1,7 @@
 // The world for modules, the game side: entity snapshots, the frame's scene drawn into the view,
 // its labels on the HUD, and ESP's glow. Added as `game::mors_world`.
 use crate::game::Game;
-use ::mors::core::modules::{anti_bot, block_esp, block_outline, void_esp, breadcrumbs, esp, hole_esp, item_esp, logout_spots, nametags, new_chunks, notifier, storage_esp, tracers, trajectories, waypoints};
+use ::mors::core::modules::{tnt_timer, anti_bot, block_esp, block_outline, void_esp, breadcrumbs, esp, hole_esp, item_esp, logout_spots, nametags, new_chunks, notifier, storage_esp, tracers, trajectories, waypoints};
 use ::mors::core::runtime;
 use ::mors::core::scene::{box_edges, box_faces, Label, Scene, Shape};
 use ::mors::core::world::{Class, Entity, View};
@@ -566,6 +566,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
     let aimed = game.pick().map(|h| h.pos);
     let mut scene = Scene::default();
     let protect = ::mors::protected();
+    let tnts: Vec<([f64; 3], u32)> = game.tnts.iter().map(|t| ([lerp(t.previous.x, t.position.x, partial), lerp(t.previous.y, t.position.y, partial), lerp(t.previous.z, t.position.z, partial)], t.fuse.max(0) as u32)).collect();
     runtime::with(|rt| {
         let r = &rt.registry;
         if r.panicked() {
@@ -589,6 +590,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
             None => nametags::draw(r, &es, view.camera, &mut scene),
         }
         item_esp::draw(r, &dropped, view.camera, &mut scene);
+        tnt_timer::draw(r, &tnts, view.camera, &mut scene);
         breadcrumbs::draw(r, &rt.modules.trail, &mut scene);
         logout_spots::draw(r, &rt.modules.logouts, &dim, now, &mut scene);
         if let Some((points, hit)) = &flight {
