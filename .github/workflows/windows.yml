@@ -32,9 +32,12 @@ env:
   LAUNCHER_SHA256: "945118c82e025526c62a82b10933dd85795e497e61c32eef53cabc87b66f4a16"
   EXPORTERS_SHA256: "6f9a4cc4104204d74121c8a727ec75890af081c5339b6fdcb41b7f3680498c35"
   WASM_SHA256: "3c647d91c7c943ffb65a31ec406392de328daa7a6d2779e44e71c3561068b7dc"
-  # Lints the Windows-only code of the game trips under prebuilt_game.py's -D warnings (found by a
-  # `cargo check --target x86_64-pc-windows-gnu` on the Mac before any run).
-  ALLOW_LINTS: "unused-qualifications"
+  # horizon-mixins at the pin's mixins_tool::REV, from this Mac's cargo git cache (horizon-rust 404s it).
+  MIXINS_REV: "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+  MIXINS_DATE: "2026-11-09T16:06:37Z"
+  MIXINS_SHA256: "05f5b7131b17cc1af986939b0f60da7589eb261405c12109001027f3e7447bf5"
+  # Horizon's launcher keeps its data here: known paths, nothing of the runner's profile searched.
+  HORIZON_LAUNCHER_HOME: D:/w/hl
 
 jobs:
   windows:
@@ -78,11 +81,13 @@ jobs:
           gh release download deps -R "$GITHUB_REPOSITORY" \
             -p "horizon-launcher-$LAUNCHER-windows-x64.zip" \
             -p "exporters-${{ steps.pin.outputs.short }}.tar.gz" \
-            -p "horizon-wasm-std-${{ steps.pin.outputs.short }}.wasm"
+            -p "horizon-wasm-std-${{ steps.pin.outputs.short }}.wasm" \
+            -p "horizon-mixins-${MIXINS_REV:0:12}.tar.gz"
           printf '%s  %s\n' \
             "$LAUNCHER_SHA256" "horizon-launcher-$LAUNCHER-windows-x64.zip" \
             "$EXPORTERS_SHA256" "exporters-${{ steps.pin.outputs.short }}.tar.gz" \
-            "$WASM_SHA256" "horizon-wasm-std-${{ steps.pin.outputs.short }}.wasm" | sha256sum -c -
+            "$WASM_SHA256" "horizon-wasm-std-${{ steps.pin.outputs.short }}.wasm" \
+            "$MIXINS_SHA256" "horizon-mixins-${MIXINS_REV:0:12}.tar.gz" | sha256sum -c -
           mkdir -p horizon-launcher
           7z x -y -ohorizon-launcher "horizon-launcher-$LAUNCHER-windows-x64.zip" > /dev/null
           horizon-launcher/horizon-launcher.exe --version
@@ -112,13 +117,13 @@ jobs:
           # then refuses the exporters (classes the manifest doesn't list).
           find /d/w/horizon/exporters -name '._*' -delete
           [ "$(find /d/w/horizon/exporters -type f ! -name manifest.json | wc -l)" -gt 0 ]
-          # prebuilt_game.py builds the commit's own files (never the working tree's), with -D warnings: the
-          # lints are allowed in the script itself, which runs from the working tree.
-          for lint in $ALLOW_LINTS; do
-            sed -i "s/\"RUSTFLAGS\": flags + \" -D warnings/&  -A $lint/" tools/prebuilt_game.py
-          done
+          # prebuilt_game.py builds with -D warnings, and the vendored wgpu-hal's dx12 code (Windows only) warns:
+          # wgpu-hal turns `unused_qualifications` on in its own source, which outranks a command line `-A`.
+          # So no -D warnings here (it isn't in the SDK's recorded rustflags). The script runs from the
+          # working tree; the build stages the commit's own files.
+          sed -i 's/ + " -D warnings"//' tools/prebuilt_game.py
           grep -n '"RUSTFLAGS": flags' tools/prebuilt_game.py
-          for lint in $ALLOW_LINTS; do grep -q -- "-A $lint" tools/prebuilt_game.py || { echo "::error::$lint not allowed"; exit 1; }; done
+          ! grep -q -- '-D warnings' tools/prebuilt_game.py || { echo "::error::-D warnings still in prebuilt_game.py"; exit 1; }
 
       - name: The kept base
         if: steps.deps.outputs.cached == 'true'
@@ -159,7 +164,7 @@ jobs:
           gh release upload deps -R "$GITHUB_REPOSITORY" "${{ steps.pin.outputs.base_asset }}"
           rm "${{ steps.pin.outputs.base_asset }}"
 
-      - name: The developer base, and Mors built on it
+      - name: The developer base
         env:
           HORIZON_LAUNCHER_DEVELOPER_SDK: D:/w/sdk
         run: |
@@ -168,13 +173,50 @@ jobs:
           base=$(grep -o 'developer-[0-9a-f]*' /d/w/install.log | tail -1)
           [ -n "$base" ] || { echo "::error::developer-install named no base"; exit 1; }
           echo "base=$base"
+          echo "BASE=$base" >> "$GITHUB_ENV"
+
+      # What native-build would fetch from horizon-rust (404 while the org is flagged), and the mark of a
+      # prepared base: no Minecraft files in CI, the mod's build never reads them, the package leaves `.local` out.
+      - name: The pin's source, commit dates and the prepared mark
+        run: python -I .github/scripts/native_inputs.py "$HORIZON_LAUNCHER_HOME" "$BASE" D:/w/horizon "$MIXINS_REV" "$MIXINS_DATE"
+
+      - name: The horizon-mixins tool (built once per pin and patch, kept in deps)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release=$(cd /d/w/horizon && cargo run --locked -q -p xtask -- mixins-tool release)
+          echo "$release"
+          tag=$(sed -n 's/^tag=//p' <<< "$release" | tr -d '\r')
+          [ "$(sed -n 's/^rev=//p' <<< "$release" | tr -d '\r')" = "$MIXINS_REV" ] || { echo "::error::the pin's mixins REV is not $MIXINS_REV"; exit 1; }
+          hash=${tag##*-}
+          dir="/d/w/hl/native/tools/${MIXINS_REV:0:12}/patched-$hash"
+          asset="$tag-windows-x64.tar.gz"
+          mkdir -p "$dir"
+          if gh release view deps -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$asset"; then
+            gh release download deps -R "$GITHUB_REPOSITORY" -p "$asset" -D D:/w
+            tar -xzf "/d/w/$asset" -C "$dir"
+          else
+            tar -xzf "/d/w/deps/horizon-mixins-${MIXINS_REV:0:12}.tar.gz" -C /d/w
+            (cd /d/w/horizon && cargo run --locked -q -p xtask -- mixins-tool patch D:/w/horizon-mixins)
+            cargo install --locked --path D:/w/horizon-mixins/crates/horizon-mixins-cli --root "$(cygpath -m "$dir")"
+            tar -czf "/d/w/$asset" -C "$dir" bin
+            gh release upload deps -R "$GITHUB_REPOSITORY" "D:/w/$asset"
+          fi
+          rm -f "/d/w/$asset"
+          ls -la "$dir/bin"
+
+      - name: Mors built on the developer base
+        env:
+          HORIZON_LAUNCHER_DEVELOPER_SDK: D:/w/sdk
+        run: |
+          L=/d/w/deps/horizon-launcher/horizon-launcher.exe
           mkdir -p /d/w/stage/mors
           (cd mod && cp -R horizon-mod.toml Cargo.toml src README.md LICENSE /d/w/stage/mors/)
-          "$L" native-build D:/w/stage --version "$base" --trust-native-code 2>&1 | tee /d/w/build.log || {
-            echo "== native build failed; its log:"; find "$APPDATA" "$LOCALAPPDATA" ~ -name build.log -path '*native*' -exec tail -80 {} \; 2>/dev/null; exit 1; }
+          "$L" native-build D:/w/stage --version "$BASE" --trust-native-code 2>&1 | tee /d/w/build.log || {
+            echo "== native build failed; its log:"; tail -120 /d/w/hl/native/build.log || true; exit 1; }
           build=$(grep -o 'native-[0-9a-f]\{7\}-[0-9a-f]*' /d/w/build.log | tail -1)
           [ -n "$build" ] || { echo "::error::native-build named no build"; exit 1; }
-          versions=$(dirname "$(find "$APPDATA" "$LOCALAPPDATA" ~ -maxdepth 6 -type d -name "$build" 2>/dev/null | head -1)")
+          versions=/d/w/hl/versions
           [ -f "$versions/$build/native-mods.json" ] || { echo "::error::no $build/native-mods.json under $versions"; exit 1; }
           echo "build=$build versions=$versions"
           echo "BUILD=$build" >> "$GITHUB_ENV"
