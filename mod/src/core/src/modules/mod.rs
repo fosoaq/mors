@@ -56,6 +56,7 @@ pub mod kill_aura;
 pub mod logout_spots;
 pub mod long_jump;
 pub mod macros;
+pub mod name_protect;
 pub mod nametags;
 pub mod new_chunks;
 pub mod no_fall;
@@ -169,6 +170,7 @@ pub fn all() -> Vec<Info> {
         waypoints::info(),
         tracers::info(),
         nametags::info(),
+        name_protect::info(),
         fullbright::info(),
         no_render::info(),
         ambience::info(),
@@ -201,6 +203,7 @@ pub struct States {
     pub anti_afk: anti_afk::State,
     pub auto_tool: auto_tool::State,
     pub nuker: nuker::State,
+    pub name_protect: name_protect::State,
     pub auto_farm: auto_farm::State,
     pub kill_aura: kill_aura::State,
     pub moves: crate::moves::Memory,

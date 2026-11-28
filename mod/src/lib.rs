@@ -114,6 +114,39 @@ impl mod_api::Hooks for Mod {
         event.draw.text(&text, [x as f32 + w as f32 - width, y as f32], color, true);
         mod_api::Flow::Cancel
     }
+    // Name Protect: the player list and name tags (the chat: mixins/name_protect.rs).
+    fn player_tab_list_name_format(&self, _context: &dyn mod_api::LoopContext, event: &mut mod_api::PlayerTabListNameFormatEvent<'_>) {
+        let Some(p) = protected() else { return };
+        // A display name the server set stays (its parts can't be read through the API).
+        if event.display_name.is_none()
+            && let Some(n) = mors_core::modules::name_protect::replace(event.name, &p)
+        {
+            *event.display_name = Some(mod_api::Text::literal(n));
+        }
+    }
+    fn render_name_tag(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderNameTagEvent<'_>) {
+        let Some(p) = protected() else { return };
+        if let Some(t) = event.text.as_mut()
+            && let Some(n) = mors_core::modules::name_protect::replace(t, &p)
+        {
+            *t = n;
+        }
+    }
+}
+
+/// Name Protect's names and replacements, while it is on.
+pub fn protected() -> Option<Vec<(String, String)>> {
+    use mors_core::modules::name_protect as np;
+    mors_core::runtime::try_with(|rt| {
+        let r = &rt.registry;
+        if !r.is_on(np::ID) || r.panicked() {
+            return None;
+        }
+        let friends: Vec<String> = if r.bool(np::ID, "friends") { r.friends().iter().map(|f| f.name.clone()).collect() } else { Vec::new() };
+        let p = np::pairs(&rt.modules.name_protect.own, r.text(np::ID, "name"), &friends, r.text(np::ID, "friend_name"));
+        (!p.is_empty()).then_some(p)
+    })
+    .flatten()
 }
 
 /// Whether No Render hides `what` now.

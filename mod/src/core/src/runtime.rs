@@ -127,6 +127,17 @@ pub fn with<R>(f: impl FnOnce(&mut Runtime) -> R) -> R {
     f(guard.get_or_insert_with(Runtime::new))
 }
 
+/// As `with`, but `None` instead of waiting while the runtime is in use (a hook the game calls
+/// from inside Mors' own work must never wait on it).
+pub fn try_with<R>(f: impl FnOnce(&mut Runtime) -> R) -> Option<R> {
+    let mut guard = match RUNTIME.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+    };
+    Some(f(guard.get_or_insert_with(Runtime::new)))
+}
+
 impl Default for Runtime {
     fn default() -> Self {
         Runtime::new()

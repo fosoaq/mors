@@ -68,6 +68,13 @@ pub(in crate::game) fn packet(_game: &mut Game<'_>, packet: &Packet) {
 
 /// The end of a client tick: the list looked at, the news told.
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    // Name Protect: the player's own name, as the server knows it.
+    if let Some(r) = game.remote.as_ref()
+        && runtime::with(|rt| rt.modules.name_protect.own != r.profile_name)
+    {
+        let own = r.profile_name.clone();
+        runtime::with(|rt| rt.modules.name_protect.own = own);
+    }
     if !on() {
         reset();
         return;

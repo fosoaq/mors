@@ -565,6 +565,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
     let flight = trajectory(game, view.camera);
     let aimed = game.pick().map(|h| h.pos);
     let mut scene = Scene::default();
+    let protect = ::mors::protected();
     runtime::with(|rt| {
         let r = &rt.registry;
         if r.panicked() {
@@ -575,7 +576,18 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         STORAGE.with_borrow(|s| storage_esp::draw(r, s, &view, &mut scene));
         FOUND.with_borrow(|f| block_esp::draw(r, f, &view, &mut scene));
         waypoints::draw(r, &rt.modules.waypoints.book, game.dim.id(), &view, &mut scene);
-        nametags::draw(r, &es, view.camera, &mut scene);
+        match &protect {
+            Some(p) => {
+                let mut named = es.clone();
+                for e in &mut named {
+                    if let Some(n) = e.name.as_deref().and_then(|n| ::mors::core::modules::name_protect::replace(n, p)) {
+                        e.name = Some(n);
+                    }
+                }
+                nametags::draw(r, &named, view.camera, &mut scene);
+            }
+            None => nametags::draw(r, &es, view.camera, &mut scene),
+        }
         item_esp::draw(r, &dropped, view.camera, &mut scene);
         breadcrumbs::draw(r, &rt.modules.trail, &mut scene);
         logout_spots::draw(r, &rt.modules.logouts, &dim, now, &mut scene);

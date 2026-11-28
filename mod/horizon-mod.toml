@@ -480,3 +480,14 @@ bindings = [
   { name = "game", ty = "&Game<'_>", value = "self" },
   { name = "radius", ty = "&mut Option<f32>", value = "&mut *radius" },
 ]
+
+# Name Protect: the chat's text before it is wrapped (the player list and name tags: lib.rs).
+[[native.mixin]]
+id = "name_protect_chat"
+kind = "MODIFY_EXPRESSION_VALUE"
+target = "horizon_client_render::chat::Chat::add_lines"
+selector = "self.message_text(message)"
+require = 1
+ordinal = 0
+helper = "src/mixins/name_protect.rs"
+bindings = [{ name = "content", ty = "Text", value = "$value" }]
