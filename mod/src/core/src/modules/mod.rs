@@ -88,6 +88,11 @@ pub struct States {
     pub waypoints: waypoints::State,
     /// The click GUI's panels and what is under way in it.
     pub gui: crate::gui::ClickGui,
+    /// The HUD's components (read from `hud.txt` once) and their editor.
+    pub hud_layout: Option<crate::hud_layout::Layout>,
+    pub hud_editor: crate::hud_layout::Editor,
+    /// `.hud` asked for the editor: opened once the chat has closed.
+    pub open_editor: bool,
     /// Ticks counted by the server modules' game side.
     pub server_ticks: u64,
 }

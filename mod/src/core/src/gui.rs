@@ -26,12 +26,29 @@ pub enum Draw {
     /// What follows is cut to this rect, until `Unclip`.
     Clip([f32; 4]),
     Unclip,
+    /// HUD text: scaled about its top left, with the game's shadow.
+    Label { at: [f32; 2], text: String, color: Argb, scale: f32, shadow: bool },
+}
+
+impl Draw {
+    /// The same draw, `by` further right and down.
+    pub fn moved(self, by: [f32; 2]) -> Draw {
+        let add = |p: [f32; 2]| [p[0] + by[0], p[1] + by[1]];
+        match self {
+            Draw::Rect { r, radius, color } => Draw::Rect { r: [r[0] + by[0], r[1] + by[1], r[2], r[3]], radius, color },
+            Draw::Text { at, text, color } => Draw::Text { at: add(at), text, color },
+            Draw::Clip(r) => Draw::Clip([r[0] + by[0], r[1] + by[1], r[2], r[3]]),
+            Draw::Unclip => Draw::Unclip,
+            Draw::Label { at, text, color, scale, shadow } => Draw::Label { at: add(at), text, color, scale, shadow },
+        }
+    }
 }
 
 /// What a frame put where, for the clicks after it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
     Search,
+    EditHud,
     Header(usize),
     Fold(usize),
     Module(usize),
@@ -91,7 +108,6 @@ const ROW: f32 = 15.0;
 const SET: f32 = 13.0;
 const SLIDE: f32 = 17.0;
 const PAD: f32 = 5.0;
-const MAX_BODY: f32 = 260.0;
 const GAP: f32 = 8.0;
 const TEXT_H: f32 = 8.0;
 const SEARCH_W: f32 = 170.0;
@@ -129,6 +145,8 @@ pub struct ClickGui {
     pub moved: bool,
     /// The menu's own bind was pressed again: the game closes it.
     pub close_asked: bool,
+    /// The screen shows the HUD editor instead of the panels.
+    pub editing: bool,
     /// The screen size the unplaced panels were last laid out for: they stay put while the menu
     /// is open (a module unfolding grows its panel; panels never jump under the cursor).
     laid_for: Option<[f32; 2]>,
@@ -285,6 +303,7 @@ impl ClickGui {
             last_ms: None,
             moved: false,
             close_asked: false,
+            editing: false,
             laid_for: None,
             panel_rects: Vec::new(),
         }
@@ -299,6 +318,7 @@ impl ClickGui {
         self.last_ms = None;
         self.close_asked = false;
         self.laid_for = None;
+        self.editing = false;
     }
 
     /// A key is being chosen: the game's binds must not act on it.
@@ -380,8 +400,16 @@ impl ClickGui {
             out.push(Draw::Rect { r: [sr[0] + 6.0, sr[3] + sr[1] - 2.0, SEARCH_W - 12.0, 1.0], radius: 0.0, color: accent });
         }
         hits.push((sr, Hit::Search));
+        let label = "Edit HUD";
+        let bw = measure(label) + 16.0;
+        let br = [(screen[0] - bw) / 2.0, screen[1] - 20.0, bw, 15.0];
+        let over = inside(br, mouse);
+        out.push(Draw::Rect { r: br, radius: 4.0, color: if over { HEADER_BG } else { PANEL_BG } });
+        out.push(Draw::Text { at: [br[0] + 8.0, br[1] + 4.0], text: label.into(), color: if over { accent } else { DIM } });
+        hits.push((br, Hit::EditHud));
 
-        let max_body = MAX_BODY.min(screen[1] - TOP - HEADER - GAP).max(ROW * 3.0);
+        // A panel is as tall as its modules, down to the screen's bottom: no scrolling while it fits.
+        let max_body = (screen[1] - TOP - HEADER - GAP).max(ROW * 3.0);
         // Laid out on opening, on a new window size and while searching (the panels shown change).
         if self.laid_for != Some(screen) || searching {
             self.flow(r, screen, max_body, searching, measure);
@@ -416,8 +444,9 @@ impl ClickGui {
                 body.push((i, rows, full * e));
                 h += ROW + full * e;
             }
-            let visible_h = (h.min(max_body) * t).max(0.0);
-            let max_scroll = (h - max_body).max(0.0);
+            let room = (screen[1] - GAP - y - HEADER).max(ROW * 3.0);
+            let visible_h = (h.min(room) * t).max(0.0);
+            let max_scroll = (h - room).max(0.0);
             let scroll = self.panels[p].scroll.clamp(0.0, max_scroll);
             self.panels[p].scroll = scroll;
 
@@ -486,8 +515,8 @@ impl ClickGui {
             }
             out.push(Draw::Unclip);
             if max_scroll > 0.0 && t > 0.99 {
-                let bar = max_body * max_body / h;
-                let by = y + HEADER + (max_body - bar) * scroll / max_scroll;
+                let bar = room * room / h;
+                let by = y + HEADER + (room - bar) * scroll / max_scroll;
                 out.push(Draw::Rect { r: [x + W - 2.0, by, 1.5, bar], radius: 0.0, color: with_alpha(accent, 0.6) });
             }
         }
@@ -804,6 +833,7 @@ impl ClickGui {
         }
         match (hit, button) {
             (Hit::Search, _) => {}
+            (Hit::EditHud, 0) => self.editing = true,
             (Hit::Header(n), 0) => {
                 let panel = &self.panels[n];
                 self.drag = Some((n, p[0] - panel.x, p[1] - panel.y));
@@ -959,8 +989,8 @@ impl ClickGui {
                 let _ = r.set_value(i, j, value);
             }
             _ => {
-                let panel = self.panels.iter_mut().rev().find(|pn| inside([pn.x, pn.y, W, HEADER + MAX_BODY], p));
-                if let Some(pn) = panel {
+                let panel = self.panel_rects.iter().rposition(|rr| inside(*rr, p));
+                if let Some(pn) = panel.and_then(|n| self.panels.get_mut(n)) {
                     pn.scroll = (pn.scroll - delta * 18.0).max(0.0);
                 }
             }
@@ -1185,7 +1215,7 @@ mod tests {
         g.load("panel Combat 8 142 1\n");
         // A 1280x720 window at GUI scale 3: room for three columns only.
         g.frame(&r, [427.0, 240.0], [0.0, 0.0], 0x9aa8ffff, 0, &measure);
-        let max_body = MAX_BODY.min(240.0 - TOP - HEADER - GAP);
+        let max_body = 240.0 - TOP - HEADER - GAP;
         let rect = |p: &Panel| [p.x, p.y, W, g.panel_height(&r, g.panels.iter().position(|q| q == p).unwrap(), max_body, false, &measure).unwrap()];
         let rects: Vec<[f32; 4]> = g.panels.iter().map(rect).collect();
         for (a, ra) in rects.iter().enumerate() {

@@ -379,6 +379,7 @@ helper = "src/mixins/gui_drag.rs"
 bindings = [
   { name = "game", ty = "&Game<'_>", value = "self" },
   { name = "screen", ty = "&ScreenView<'_>", value = "screen" },
+  { name = "modifiers", ty = "u32", value = "modifiers" },
   { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
 ]
 
