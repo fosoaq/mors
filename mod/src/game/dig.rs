@@ -1,0 +1,372 @@
+// Nuker and Auto Farm, the game side. Added as `game::remote::mors_dig`, inside the server
+// client's module, so the dig packets go out as the game's own (`PlayerAction` with the block
+// change sequence, the client's break prediction) and the dig's progress is the server's
+// (`destroy_progress`).
+use crate::game::Game;
+use ::mors::core::modules::{auto_farm as af, nuker as nk};
+use ::mors::core::runtime;
+use horizon_protocol::packets::play::{self, Serverbound as S};
+use horizon_protocol::packets::Empty;
+
+/// PlayerAction codes as this client sends them (see `remote_mining_body`).
+const START: i32 = 0;
+const FINISH: i32 = 3;
+const ABORT: i32 = 2;
+
+pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    if game.player.is_none() || game.remote.is_none() {
+        return;
+    }
+    nuker(game);
+    farm(game);
+}
+
+fn block_name(game: &Game<'_>, p: [i32; 3]) -> Option<String> {
+    let state = game.world.block(p[0], p[1], p[2]);
+    if game.res.facts().is_air(state) {
+        return None;
+    }
+    game.pack.assets.registry.state(state).map(|s| s.name.to_string())
+}
+
+fn age(game: &Game<'_>, p: [i32; 3]) -> Option<u32> {
+    let state = game.world.block(p[0], p[1], p[2]);
+    game.pack.assets.registry.state(state)?.properties.get("age")?.parse().ok()
+}
+
+fn feet(game: &Game<'_>) -> [i32; 3] {
+    let p = game.player.as_ref().map(|p| p.position).unwrap_or_default();
+    [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
+}
+
+/// Whether the eye sees the block (the first block on the way is this one).
+fn seen(game: &Game<'_>, eye: [f64; 3], p: [i32; 3]) -> bool {
+    let to = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
+    let d = [to[0] - eye[0], to[1] - eye[1], to[2] - eye[2]];
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if len < 1e-6 {
+        return true;
+    }
+    let dir = [d[0] / len, d[1] / len, d[2] / len];
+    game.clip_ray(eye, dir, len + 0.5).is_none_or(|h| h.pos == p)
+}
+
+fn swing(game: &mut Game<'_>) {
+    game.swing_arm();
+    game.send(S::Punch(Empty));
+}
+
+fn action(game: &mut Game<'_>, action: i32, pos: [i32; 3], sequence: i32) {
+    game.send(S::PlayerAction(play::PlayerAction { action, pos, direction: 1, sequence }));
+}
+
+/// Breaks the block now: the start packet (and the finish one for a survival dig that is
+/// done), the break predicted on this client.
+fn break_now(game: &mut Game<'_>, pos: [i32; 3], start: bool) {
+    let state = game.world.block(pos[0], pos[1], pos[2]);
+    let seq = game.next_sequence();
+    game.predict_break(pos, state, seq);
+    action(game, if start { START } else { FINISH }, pos, seq);
+}
+
+fn nuker(game: &mut Game<'_>) {
+    struct O {
+        on: bool,
+        area: nk::Area,
+        walls: bool,
+        delay: u32,
+        per_tick: usize,
+        smash: bool,
+        sort: &'static str,
+        list: &'static str,
+        blocks: Vec<String>,
+        swing: bool,
+        only_tool: bool,
+        pause: bool,
+    }
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        let mode = r.choice(nk::ID, "mode");
+        O {
+            on: r.is_on(nk::ID),
+            area: nk::Area {
+                cube: r.choice(nk::ID, "shape") == "cube",
+                range: r.float(nk::ID, "range"),
+                up: r.int(nk::ID, "up") as i32,
+                down: r.int(nk::ID, "down") as i32,
+                flatten: mode == "flatten",
+            },
+            walls: r.bool(nk::ID, "walls"),
+            delay: r.int(nk::ID, "delay") as u32,
+            per_tick: r.int(nk::ID, "per_tick") as usize,
+            smash: mode == "smash",
+            sort: r.choice(nk::ID, "sort"),
+            list: r.choice(nk::ID, "list"),
+            blocks: r.list(nk::ID, "blocks").to_vec(),
+            swing: r.bool(nk::ID, "swing"),
+            only_tool: r.bool(nk::ID, "only_tool"),
+            pause: r.bool(nk::ID, "ignore_inventory"),
+        }
+    });
+    let dig = runtime::with(|rt| rt.modules.nuker.dig);
+    if !o.on || (o.pause && !game.playing()) {
+        if let Some(d) = dig {
+            action(game, ABORT, d.pos, 0);
+            runtime::with(|rt| rt.modules.nuker.dig = None);
+        }
+        return;
+    }
+    let wait = runtime::with(|rt| {
+        let w = &mut rt.modules.nuker.wait;
+        *w = w.saturating_sub(1);
+        *w
+    });
+    let Some(eye) = game.eye_position() else { return };
+    // A dig under way goes on while its block is still there and in reach.
+    if let Some(mut d) = dig {
+        let gone = block_name(game, d.pos).is_none() || nk::distance(eye, d.pos) > o.area.range + 0.5;
+        if gone {
+            if block_name(game, d.pos).is_some() {
+                action(game, ABORT, d.pos, 0);
+            }
+            runtime::with(|rt| rt.modules.nuker.dig = None);
+        } else {
+            d.done += game.destroy_progress(d.pos);
+            if o.swing {
+                swing(game);
+            }
+            if d.done >= 1.0 {
+                break_now(game, d.pos, false);
+                runtime::with(|rt| {
+                    rt.modules.nuker.dig = None;
+                    rt.modules.nuker.wait = o.delay;
+                });
+            } else {
+                runtime::with(|rt| rt.modules.nuker.dig = Some(d));
+            }
+            return;
+        }
+    }
+    if wait > 0 {
+        return;
+    }
+    let mut list = nk::around(&o.area, feet(game), eye);
+    nk::sort(&mut list, o.sort);
+    let mut broken = 0;
+    for (pos, _) in list {
+        let Some(name) = block_name(game, pos) else { continue };
+        if nk::skipped(&name) || !nk::listed(o.list, &o.blocks, &name) {
+            continue;
+        }
+        let hardness = game.res.facts().get(game.world.block(pos[0], pos[1], pos[2])).hardness;
+        if hardness < 0.0 && !game.creative {
+            continue;
+        }
+        if !o.walls && !seen(game, eye, pos) {
+            continue;
+        }
+        if o.only_tool && !game.creative && game.items().mining_speed(game.held(), &name) <= 1.0 {
+            continue;
+        }
+        let progress = if game.creative { 1.0 } else { game.destroy_progress(pos) };
+        if progress <= 0.0 {
+            continue;
+        }
+        let instant = progress >= 1.0;
+        if !instant {
+            if o.smash || broken > 0 {
+                continue;
+            }
+            // A slow block: started here, dug over the next ticks.
+            game.remote_send_carried();
+            let seq = game.next_sequence();
+            action(game, START, pos, seq);
+            if o.swing {
+                swing(game);
+            }
+            runtime::with(|rt| rt.modules.nuker.dig = Some(nk::Dig { pos, done: progress }));
+            return;
+        }
+        if broken == 0 {
+            game.remote_send_carried();
+        }
+        break_now(game, pos, true);
+        broken += 1;
+        if broken >= o.per_tick {
+            break;
+        }
+    }
+    if broken > 0 {
+        if o.swing {
+            swing(game);
+        }
+        runtime::with(|rt| rt.modules.nuker.wait = o.delay);
+    }
+}
+
+/// A hotbar slot holding `item`.
+fn hotbar_with(game: &Game<'_>, item: &str) -> Option<usize> {
+    (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == item))
+}
+
+/// A right click with the main hand on the top of `pos` (planting, bone meal) or its centre.
+fn use_on(game: &mut Game<'_>, pos: [i32; 3], face: u8) {
+    game.remote_send_carried();
+    let seq = game.next_sequence();
+    game.send(S::UseItemOn(play::UseItemOn {
+        hand: 0,
+        pos,
+        face: i32::from(face),
+        cursor: [0.5, if face == 1 { 1.0 } else { 0.5 }, 0.5],
+        inside: false,
+        world_border: false,
+        sequence: seq,
+    }));
+}
+
+fn farm(game: &mut Game<'_>) {
+    let (on, range, crops, grown_only, replant, plant, bonemeal, fortune, delay, per_tick, back, swing_on) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(af::ID),
+            r.float(af::ID, "range"),
+            r.list(af::ID, "crops").to_vec(),
+            r.bool(af::ID, "grown_only"),
+            r.bool(af::ID, "replant"),
+            r.bool(af::ID, "plant"),
+            r.bool(af::ID, "bonemeal"),
+            r.bool(af::ID, "fortune"),
+            r.int(af::ID, "delay") as u32,
+            r.int(af::ID, "per_tick") as usize,
+            r.bool(af::ID, "switch_back"),
+            r.bool(af::ID, "swing"),
+        )
+    });
+    if !on || !game.playing() || game.using.is_some() {
+        if !on && let Some(slot) = runtime::with(|rt| rt.modules.auto_farm.switched_from.take()) {
+            if back {
+                game.selected = slot;
+            }
+            runtime::with(|rt| rt.modules.auto_farm.replant.clear());
+        }
+        return;
+    }
+    let wait = runtime::with(|rt| {
+        let w = &mut rt.modules.auto_farm.wait;
+        *w = w.saturating_sub(1);
+        *w
+    });
+    if wait > 0 {
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    let take = |game: &mut Game<'_>, slot: usize| {
+        if game.selected != slot {
+            let from = game.selected;
+            runtime::with(|rt| {
+                rt.modules.auto_farm.switched_from.get_or_insert(from);
+            });
+            game.selected = slot;
+        }
+    };
+    // Replanting first: the soil of a crop just harvested, once the server took the crop away.
+    let pending = runtime::with(|rt| std::mem::take(&mut rt.modules.auto_farm.replant));
+    let mut keep = Vec::new();
+    let mut acted = false;
+    for (soil, seed, left) in pending {
+        let above = [soil[0], soil[1] + 1, soil[2]];
+        if acted || block_name(game, above).is_some() {
+            if left > 0 && block_name(game, above).is_none() {
+                keep.push((soil, seed, left - 1));
+            }
+            continue;
+        }
+        if let Some(slot) = hotbar_with(game, seed) {
+            take(game, slot);
+            use_on(game, soil, 1);
+            acted = true;
+        } else if left > 0 {
+            keep.push((soil, seed, left - 1));
+        }
+    }
+    runtime::with(|rt| rt.modules.auto_farm.replant = keep);
+    if acted {
+        if swing_on {
+            swing(game);
+        }
+        runtime::with(|rt| rt.modules.auto_farm.wait = delay);
+        return;
+    }
+    let area = nk::Area { cube: false, range, up: 3, down: 2, flatten: false };
+    let mut harvested = 0;
+    for (pos, _) in nk::around(&area, feet(game), eye) {
+        let Some(name) = block_name(game, pos) else {
+            // Bare farmland: plant the first seed in the hotbar.
+            continue;
+        };
+        if !af::wanted(&crops, &name) {
+            if plant && (name == "minecraft:farmland" || name == "minecraft:soul_sand") && harvested == 0 {
+                let above = [pos[0], pos[1] + 1, pos[2]];
+                if block_name(game, above).is_none() {
+                    let slot = (0..9).find(|&i| {
+                        game.stack_in(i).is_some_and(|s| crops.iter().filter_map(|c| af::seed(c)).any(|seed| seed == &*s.item && af::soil(seed) == name))
+                    });
+                    if let Some(slot) = slot {
+                        take(game, slot);
+                        use_on(game, pos, 1);
+                        acted = true;
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        let below = block_name(game, [pos[0], pos[1] - 1, pos[2]]).unwrap_or_default();
+        match af::act(&name, age(game, pos), &below, grown_only, bonemeal) {
+            Some(af::Act::Harvest) => {
+                if fortune && let Some(slot) = (0..9).max_by_key(|&i| game.stack_in(i).map_or(0, |s| s.enchantment_level("minecraft:fortune"))) {
+                    if game.stack_in(slot).is_some_and(|s| s.enchantment_level("minecraft:fortune") > 0) {
+                        take(game, slot);
+                    }
+                }
+                let progress = if game.creative { 1.0 } else { game.destroy_progress(pos) };
+                if progress < 1.0 {
+                    continue;
+                }
+                if harvested == 0 {
+                    game.remote_send_carried();
+                }
+                break_now(game, pos, true);
+                if replant && let Some(seed) = af::seed(&name) {
+                    runtime::with(|rt| rt.modules.auto_farm.replant.push(([pos[0], pos[1] - 1, pos[2]], seed, 20)));
+                }
+                harvested += 1;
+                if harvested >= per_tick {
+                    break;
+                }
+            }
+            Some(af::Act::Pick) if harvested == 0 => {
+                use_on(game, pos, 1);
+                acted = true;
+                break;
+            }
+            Some(af::Act::Grow) if harvested == 0 => {
+                if let Some(slot) = hotbar_with(game, "minecraft:bone_meal") {
+                    take(game, slot);
+                    use_on(game, pos, 1);
+                    acted = true;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    if harvested > 0 || acted {
+        if swing_on {
+            swing(game);
+        }
+        runtime::with(|rt| rt.modules.auto_farm.wait = delay);
+    } else if back && let Some(slot) = runtime::with(|rt| rt.modules.auto_farm.switched_from.take()) {
+        game.selected = slot;
+    }
+}

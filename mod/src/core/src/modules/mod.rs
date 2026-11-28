@@ -13,6 +13,7 @@ pub mod auto_armor;
 pub mod auto_bow;
 pub mod auto_clicker;
 pub mod auto_eat;
+pub mod auto_farm;
 pub mod auto_fish;
 pub mod auto_gap;
 pub mod auto_jump;
@@ -62,6 +63,7 @@ pub mod no_jump_delay;
 pub mod no_render;
 pub mod no_slow;
 pub mod notifier;
+pub mod nuker;
 pub mod offhand;
 pub mod packet_logger;
 pub mod parkour;
@@ -148,6 +150,8 @@ pub fn all() -> Vec<Info> {
         auto_replenish::info(),
         auto_tool::info(),
         fast_break::info(),
+        nuker::info(),
+        auto_farm::info(),
         auto_sign::info(),
         timer::info(),
         xray::info(),
@@ -196,6 +200,8 @@ pub struct States {
     pub reconnect: auto_reconnect::Tracker,
     pub anti_afk: anti_afk::State,
     pub auto_tool: auto_tool::State,
+    pub nuker: nuker::State,
+    pub auto_farm: auto_farm::State,
     pub kill_aura: kill_aura::State,
     pub moves: crate::moves::Memory,
     pub clicker: auto_clicker::Clicker,
