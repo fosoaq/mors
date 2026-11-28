@@ -16,6 +16,7 @@ pub mod auto_totem;
 pub mod auto_walk;
 pub mod base_guard;
 pub mod block_esp;
+pub mod breadcrumbs;
 pub mod chest_stealer;
 pub mod click_gui;
 pub mod esp;
@@ -28,7 +29,9 @@ pub mod fullbright;
 pub mod high_jump;
 pub mod hud;
 pub mod inventory_move;
+pub mod item_esp;
 pub mod kill_aura;
+pub mod logout_spots;
 pub mod nametags;
 pub mod offhand;
 pub mod parkour;
@@ -83,6 +86,9 @@ pub fn all() -> Vec<Info> {
         esp::info(),
         storage_esp::info(),
         block_esp::info(),
+        item_esp::info(),
+        logout_spots::info(),
+        breadcrumbs::info(),
         waypoints::info(),
         tracers::info(),
         nametags::info(),
@@ -114,6 +120,8 @@ pub struct States {
     pub moves: crate::moves::Memory,
     pub clicker: auto_clicker::Clicker,
     pub stealer: chest_stealer::Stealer,
+    pub trail: breadcrumbs::Trail,
+    pub logouts: logout_spots::Spots,
     /// Ticks since Auto Armor, Auto Replenish and Offhand last clicked.
     pub armor_since: u32,
     pub replenish_since: u32,

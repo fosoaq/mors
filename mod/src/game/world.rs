@@ -1,7 +1,7 @@
 // The world for modules, the game side: entity snapshots, the frame's scene drawn into the view,
 // its labels on the HUD, and ESP's glow. Added as `game::mors_world`.
 use crate::game::Game;
-use ::mors::core::modules::{block_esp, esp, nametags, storage_esp, tracers, waypoints};
+use ::mors::core::modules::{block_esp, breadcrumbs, esp, item_esp, logout_spots, nametags, storage_esp, tracers, waypoints};
 use ::mors::core::runtime;
 use ::mors::core::scene::{box_edges, box_faces, Label, Scene, Shape};
 use ::mors::core::world::{Class, Entity, View};
@@ -22,6 +22,47 @@ thread_local! {
     static FOUND: RefCell<Vec<block_esp::Found>> = const { RefCell::new(Vec::new()) };
     /// Entity id → outline colour (RGB), from the last tick.
     static GLOW: RefCell<HashMap<u32, u32>> = RefCell::new(HashMap::new());
+    /// The world Logout Spots last saw (its spots belong to it).
+    static LOGOUT_WORLD: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Breadcrumbs' trail and Logout Spots' players, each tick.
+fn trails_tick(game: &Game<'_>, es: &[Entity]) {
+    let Some(p) = game.player.as_ref() else { return };
+    let dim = game.dim.id().to_owned();
+    let at = [p.position.x, p.position.y + 0.1, p.position.z];
+    let key = world_key(game);
+    let fresh = LOGOUT_WORLD.with_borrow_mut(|w| {
+        let fresh = *w != key;
+        w.clone_from(&key);
+        fresh
+    });
+    let seen: Vec<logout_spots::Seen> = es
+        .iter()
+        .filter(|e| e.class == Class::Player)
+        .filter_map(|e| Some(logout_spots::Seen { uuid: e.uuid?, name: e.name.clone()?, min: e.min, max: e.max, health: e.health }))
+        .collect();
+    let listed = |u: u128| crate::game::remote::mors_watch::tab(game, u).is_some();
+    let now = now_ms();
+    runtime::with(|rt| {
+        let (spacing, max) = (rt.registry.float(breadcrumbs::ID, "spacing"), rt.registry.int(breadcrumbs::ID, "max") as usize);
+        if rt.registry.is_on(breadcrumbs::ID) {
+            rt.modules.trail.step(&dim, at, spacing, max);
+        }
+        if fresh {
+            rt.modules.logouts.reset();
+        }
+        let gone = rt.modules.logouts.step(&dim, &seen, listed, now);
+        if rt.registry.is_on(logout_spots::ID) && rt.registry.bool(logout_spots::ID, "notify") {
+            for name in gone {
+                rt.registry.notify(::mors::core::NoticeKind::Info, format!("{name} logged out"));
+            }
+        }
+    });
 }
 
 /// A beam's core and glow half-widths, in blocks.
@@ -272,6 +313,7 @@ pub(in crate::game) fn tick(game: &Game<'_>) {
     let found = blocks(game);
     FOUND.with_borrow_mut(|f| *f = found);
     waypoints_tick(game);
+    trails_tick(game, &entities(game, 1.0));
     let Some(eye) = view(game).map(|v| v.camera) else {
         GLOW.with_borrow_mut(HashMap::clear);
         return;
@@ -297,6 +339,17 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
     let Some(view) = view(game) else { return };
     let partial = game.native_camera_frame.as_ref().map_or(1.0, |c| f64::from(c.partial_tick));
     let es = entities(game, partial);
+    let dropped: Vec<item_esp::Dropped> = game
+        .dropped
+        .iter()
+        .map(|d| item_esp::Dropped {
+            position: [lerp(d.previous.x, d.position.x, partial), lerp(d.previous.y, d.position.y, partial), lerp(d.previous.z, d.position.z, partial)],
+            item: d.stack.item.to_string(),
+            count: d.stack.count,
+        })
+        .collect();
+    let dim = game.dim.id().to_owned();
+    let now = now_ms();
     let mut scene = Scene::default();
     runtime::with(|rt| {
         let r = &rt.registry;
@@ -309,6 +362,9 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         FOUND.with_borrow(|f| block_esp::draw(r, f, &view, &mut scene));
         waypoints::draw(r, &rt.modules.waypoints.book, game.dim.id(), &view, &mut scene);
         nametags::draw(r, &es, view.camera, &mut scene);
+        item_esp::draw(r, &dropped, view.camera, &mut scene);
+        breadcrumbs::draw(r, &rt.modules.trail, &mut scene);
+        logout_spots::draw(r, &rt.modules.logouts, &dim, now, &mut scene);
     });
     let mut lines = Vec::new();
     let mut quads = Vec::new();
