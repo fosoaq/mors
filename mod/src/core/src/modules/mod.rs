@@ -4,6 +4,7 @@
 pub mod air_jump;
 pub mod anti_afk;
 pub mod anti_vanish;
+pub mod auto_clicker;
 pub mod auto_eat;
 pub mod auto_fish;
 pub mod auto_reconnect;
@@ -15,6 +16,8 @@ pub mod base_guard;
 pub mod block_esp;
 pub mod click_gui;
 pub mod esp;
+pub mod fast_break;
+pub mod fast_use;
 pub mod flight;
 pub mod free_look;
 pub mod freecam;
@@ -35,6 +38,7 @@ pub mod staff;
 pub mod step;
 pub mod storage_esp;
 pub mod tracers;
+pub mod trigger_bot;
 pub mod waypoints;
 pub mod xray;
 pub mod zoom;
@@ -46,6 +50,8 @@ pub fn all() -> Vec<Info> {
     vec![
         kill_aura::info(),
         auto_totem::info(),
+        trigger_bot::info(),
+        auto_clicker::info(),
         sprint::info(),
         inventory_move::info(),
         speed::info(),
@@ -62,7 +68,9 @@ pub fn all() -> Vec<Info> {
         auto_eat::info(),
         auto_fish::info(),
         anti_afk::info(),
+        fast_use::info(),
         auto_tool::info(),
+        fast_break::info(),
         xray::info(),
         esp::info(),
         storage_esp::info(),
@@ -96,6 +104,7 @@ pub struct States {
     pub auto_tool: auto_tool::State,
     pub kill_aura: kill_aura::State,
     pub moves: crate::moves::Memory,
+    pub clicker: auto_clicker::Clicker,
     pub anti_vanish: anti_vanish::State,
     /// The server already scanned on joining (On joining).
     pub plugin_scan_done: bool,
