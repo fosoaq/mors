@@ -226,6 +226,28 @@ impl mod_api::Hooks for Mod {
         }
         mod_api::Flow::Continue
     }
+    // Better Tooltips: lines added under the game's.
+    fn item_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ItemTooltipEvent<'_>) {
+        use mors_core::modules::better_tooltips as bt;
+        let opts = mors_core::runtime::try_with(|rt| {
+            let r = &rt.registry;
+            (r.is_on(bt::ID) && !r.panicked()).then(|| (r.bool(bt::ID, "durability"), r.bool(bt::ID, "count"), r.bool(bt::ID, "id")))
+        });
+        let Some(Some((durability, count, id))) = opts else { return };
+        let stack = event.stack;
+        if durability
+            && let Some(max) = host.max_damage(stack.item()).filter(|m| *m > 0)
+        {
+            let (line, color) = bt::durability(stack.damage(), max);
+            event.lines.push((mod_api::Text::literal(line), color));
+        }
+        if count && stack.count() > 1 {
+            event.lines.push((mod_api::Text::literal(format!("Count: {}", stack.count())), 0xFFAAAAAA));
+        }
+        if id && !event.advanced {
+            event.lines.push((mod_api::Text::literal(format!("{:?}", stack.item())), 0xFF555555));
+        }
+    }
     // Name Protect: the player list and name tags (the chat: mixins/name_protect.rs).
     fn player_tab_list_name_format(&self, _context: &dyn mod_api::LoopContext, event: &mut mod_api::PlayerTabListNameFormatEvent<'_>) {
         let Some(p) = protected() else { return };

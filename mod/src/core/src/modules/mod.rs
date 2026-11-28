@@ -140,6 +140,10 @@ pub mod no_status_effects;
 pub mod potion_spoof;
 pub mod no_interact;
 pub mod anchor;
+pub mod anti_exploit;
+pub mod better_tooltips;
+pub mod elytra_recast;
+pub mod extinguish;
 
 use crate::module::Info;
 
@@ -174,6 +178,7 @@ pub fn all() -> Vec<Info> {
         jesus::info(),
         elytra_fly::info(),
         elytra_boost::info(),
+        elytra_recast::info(),
         long_jump::info(),
         reverse_step::info(),
         anti_void::info(),
@@ -201,6 +206,7 @@ pub fn all() -> Vec<Info> {
         auto_eat::info(),
         auto_gap::info(),
         auto_mend::info(),
+        extinguish::info(),
         auto_fish::info(),
         anti_afk::info(),
         fast_use::info(),
@@ -253,6 +259,7 @@ pub fn all() -> Vec<Info> {
         waypoints::info(),
         tracers::info(),
         nametags::info(),
+        better_tooltips::info(),
         crosshair::info(),
         name_protect::info(),
         fullbright::info(),
@@ -282,6 +289,7 @@ pub fn all() -> Vec<Info> {
         macros::info(),
         packet_logger::info(),
         packet_canceller::info(),
+        anti_exploit::info(),
         hud::info(),
         click_gui::info(),
     ]
@@ -380,6 +388,7 @@ pub struct States {
     /// `.hud` asked for the editor: opened once the chat has closed.
     pub open_editor: bool,
     pub flag_check: flag_check::State,
+    pub extinguish: extinguish::Step,
     /// Better Chat: the local time as its stamp shows it (the game side sets it each tick).
     pub clock: String,
     /// Ticks counted by the server modules' game side.

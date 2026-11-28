@@ -319,6 +319,15 @@ pub(in crate::game) fn incoming(game: &mut Game<'_>, packet: &C) -> bool {
             return true;
         }
     }
+    if let Some(what) = exploit(game, packet) {
+        runtime::with(|rt| {
+            use ::mors::core::modules::anti_exploit as ae;
+            if rt.registry.bool(ae::ID, "notify") {
+                rt.registry.notify(::mors::core::registry::NoticeKind::Bad, format!("Anti Exploit dropped {what}"));
+            }
+        });
+        return true;
+    }
     if slot && let C::SetHeldSlot(p) = packet {
         // The server took the slot as changed: it hears the one still held.
         if p.slot as usize != game.selected && game.player.is_some() {
@@ -327,4 +336,25 @@ pub(in crate::game) fn incoming(game: &mut Game<'_>, packet: &C) -> bool {
         return true;
     }
     false
+}
+
+/// Anti Exploit: what a crashing or flinging packet is, if it is one.
+fn exploit(game: &Game<'_>, packet: &C) -> Option<&'static str> {
+    use ::mors::core::modules::anti_exploit as ae;
+    let (on, explosions, particles, max, velocity, demo) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ae::ID), r.bool(ae::ID, "explosions"), r.bool(ae::ID, "particles"), r.int(ae::ID, "max_particles"), r.bool(ae::ID, "velocity"), r.bool(ae::ID, "demo"))
+    });
+    if !on {
+        return None;
+    }
+    let own = game.remote.as_ref().map(|r| r.entity_id);
+    match packet {
+        C::Explode(p) if explosions && ae::explosion_absurd(p.radius, p.knockback) => Some("an explosion"),
+        C::LevelParticles(p) if particles && ae::particles_absurd(p.count, max, p.max_speed) => Some("a particle flood"),
+        C::SetEntityMotion(p) if velocity && Some(p.id) == own && ae::velocity_absurd(p.velocity) => Some("a huge push"),
+        // GameEvent 5: the demo screen.
+        C::GameEvent(p) if demo && p.event == 5 => Some("the demo screen"),
+        _ => None,
+    }
 }

@@ -11,6 +11,8 @@ const PLAYER: &str = "minecraft:player";
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
     anti_blind(game);
     auto_disable(game);
+    recast(game);
+    extinguish(game);
     if game.player.is_none() || !game.playing() {
         return;
     }
@@ -307,5 +309,85 @@ fn click(game: &mut Game<'_>) {
         pl.velocity.x = 0.0;
         pl.velocity.y = 0.0;
         pl.velocity.z = 0.0;
+    }
+}
+
+thread_local! {
+    /// Elytra Recast: ticks to the next try.
+    static RECAST_WAIT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Elytra Recast: airborne with an elytra and not gliding, the glide starts again (as a jump
+/// press would start it: the flag here, START_FALL_FLYING to the server).
+fn recast(game: &mut Game<'_>) {
+    use ::mors::core::modules::elytra_recast as er;
+    let (on, jump, delay) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(er::ID) && !r.panicked(), r.bool(er::ID, "jump"), r.int(er::ID, "delay") as u32)
+    });
+    let wait = RECAST_WAIT.get();
+    if wait > 0 {
+        RECAST_WAIT.set(wait - 1);
+    }
+    if !on || wait > 0 || game.remote.is_none() || (jump && !(game.playing() && game.keys.held(horizon_client::actions::Action::Jump))) {
+        return;
+    }
+    let levitating = game.potions.effects.get("levitation").is_some();
+    let Some(p) = game.player.as_mut() else { return };
+    let can = p.glider && !p.ground.on_ground && !p.flying && !p.fall_flying && !p.fluids.was_touching_water && !levitating && p.velocity.y < -0.1;
+    if !can {
+        return;
+    }
+    p.fall_flying = true;
+    let id = game.remote.as_ref().map_or(0, |r| r.entity_id);
+    game.send(S::PlayerCommand(play::PlayerCommand { id, action: 6, data: 0 }));
+    RECAST_WAIT.set(delay);
+}
+
+/// Extinguish: burning, water poured at the feet from a hotbar bucket, then taken back.
+fn extinguish(game: &mut Game<'_>) {
+    use ::mors::core::modules::extinguish::{self as ex, Step};
+    let (on, cooldown, calm, pick_up, fighting, step) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ex::ID) && !r.panicked(), (r.float(ex::ID, "cooldown") * 20.0) as u32, r.bool(ex::ID, "not_in_combat"), r.bool(ex::ID, "pick_up"), rt.modules.kill_aura.fight.on(), rt.modules.extinguish)
+    });
+    let set = |s: Step| runtime::with(|rt| rt.modules.extinguish = s);
+    if !on {
+        if step != Step::Idle {
+            set(Step::Idle);
+        }
+        return;
+    }
+    let use_down = |game: &mut Game<'_>, item: &str| -> bool {
+        let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == item)) else { return false };
+        let before = game.selected;
+        game.selected = slot;
+        game.remote_send_carried();
+        let seq = game.next_sequence();
+        // Straight down: the rotation rides in the packet, the view stays.
+        game.send(S::UseItem(play::UseItem { hand: 0, sequence: seq, yaw: game.yaw, pitch: 90.0 }));
+        game.selected = before;
+        game.remote_send_carried();
+        true
+    };
+    match step {
+        Step::Poured(0) => {
+            if pick_up {
+                use_down(game, "minecraft:bucket");
+            }
+            set(Step::Cooling(cooldown));
+        }
+        Step::Poured(n) => set(Step::Poured(n - 1)),
+        Step::Cooling(n) => set(if n == 0 { Step::Idle } else { Step::Cooling(n - 1) }),
+        Step::Idle => {
+            let Some(p) = game.player.as_ref() else { return };
+            let burning = p.fire_ticks > 0 && !p.fluids.was_touching_water && p.ground.on_ground;
+            if !burning || game.creative || (calm && fighting) || game.potions.effects.get("fire_resistance").is_some() {
+                return;
+            }
+            if use_down(game, "minecraft:water_bucket") {
+                set(Step::Poured(4));
+            }
+        }
     }
 }
