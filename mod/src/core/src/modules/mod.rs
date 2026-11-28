@@ -157,6 +157,7 @@ pub mod light_overlay;
 pub mod tunnel_esp;
 pub mod boat_fly;
 pub mod portals;
+pub mod target_strafe;
 
 use crate::module::Info;
 
@@ -207,6 +208,7 @@ pub fn all() -> Vec<Info> {
         no_jump_delay::info(),
         anti_levitation::info(),
         strafe::info(),
+        target_strafe::info(),
         snap_tap::info(),
         blink::info(),
         freeze::info(),

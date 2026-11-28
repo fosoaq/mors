@@ -293,8 +293,33 @@ fn boat_fly(game: &mut Game<'_>) {
     });
 }
 
+/// Target Strafe: walking forward in a fight circles Kill Aura's target.
+fn target_strafe(game: &mut Game<'_>) {
+    use ::mors::core::modules::{kill_aura, target_strafe as ts};
+    let (on, radius, speed, range, fight, last) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ts::ID) && r.is_on(kill_aura::ID), r.float(ts::ID, "radius"), r.float(ts::ID, "speed"), r.float(ts::ID, "range"), rt.modules.kill_aura.fight.on(), rt.modules.kill_aura.striker.last)
+    });
+    let playing = game.playing();
+    if !on || !fight || !(playing && game.keys.held(Action::Forward)) {
+        return;
+    }
+    let Some(t) = last.and_then(|id| game.mobs.iter().find(|m| m.id == id && !m.removed && m.alive())).map(|m| [m.position.x, m.position.z]) else { return };
+    // Right held turns the circle the other way.
+    let clockwise = game.keys.held(Action::Right);
+    let Some(p) = game.player.as_mut() else { return };
+    let me = [p.position.x, p.position.z];
+    if (me[0] - t[0]).hypot(me[1] - t[1]) > range {
+        return;
+    }
+    let v = ts::velocity(me, t, radius, speed, clockwise);
+    p.velocity.x = v[0];
+    p.velocity.z = v[1];
+}
+
 pub(in crate::game) fn physics(game: &mut Game<'_>) {
     anchor(game);
+    target_strafe(game);
     boat_fly(game);
     terrain(game);
     let playing = game.playing();
