@@ -48,6 +48,7 @@ pub mod notifier;
 pub mod offhand;
 pub mod parkour;
 pub mod plugin_scan;
+pub mod reach;
 pub mod safe_walk;
 pub mod sneak;
 pub mod speed;
@@ -101,6 +102,7 @@ pub fn all() -> Vec<Info> {
         auto_fish::info(),
         anti_afk::info(),
         fast_use::info(),
+        reach::info(),
         no_fall::info(),
         anti_hunger::info(),
         chest_stealer::info(),

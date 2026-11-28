@@ -2,7 +2,7 @@
 // (keys); Air Jump, High Jump, Spider, Step, Speed, Flight (speeds and attributes, each tick).
 // Added as `game::mors_movement`.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{air_jump, auto_walk, elytra_fly, flight, high_jump, inventory_move, jesus, no_slow, parkour, safe_walk, sneak, speed, spider, sprint, step};
+use ::mors::core::modules::{air_jump, auto_walk, elytra_fly, reach, flight, high_jump, inventory_move, jesus, no_slow, parkour, safe_walk, sneak, speed, spider, sprint, step};
 use ::mors::core::moves::{self, Footprint};
 use horizon_client::actions::Action;
 use ::mors::core::runtime;
@@ -209,6 +209,7 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
                 r.int(flight::ID, "kick_every"),
             ),
             sneak_fast: r.is_on(no_slow::ID) && r.bool(no_slow::ID, "sneaking"),
+            reach: (r.is_on(reach::ID), r.float(reach::ID, "entity"), r.float(reach::ID, "block")),
             jesus: (
                 r.is_on(jesus::ID),
                 r.bool(jesus::ID, "water"),
@@ -343,6 +344,14 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
         m.sneak_modifier = o.sneak_fast;
     }
 
+    // Reach: the interaction ranges raised.
+    let (reach_on, extra_entity, extra_block) = o.reach;
+    if reach_on || m.reach_modifier {
+        let _ = p.set_modifier("minecraft:entity_interaction_range", "mors:reach", extra_entity, "add_value", reach_on);
+        let _ = p.set_modifier("minecraft:block_interaction_range", "mors:reach", extra_block, "add_value", reach_on);
+        m.reach_modifier = reach_on;
+    }
+
     m.was_on_ground = on_ground;
     m.jump_was_held = jump_held;
     runtime::with(|rt| rt.modules.moves = m);
@@ -356,6 +365,7 @@ struct Opts {
     speed: (bool, &'static str, f64, f64, bool, bool, bool),
     flight: (bool, &'static str, f64, f64, f64, bool, i64),
     sneak_fast: bool,
+    reach: (bool, f64, f64),
     jesus: (bool, bool, bool, bool, f64),
     elytra: (bool, f64, f64, f64, bool),
     memory: moves::Memory,

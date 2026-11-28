@@ -61,6 +61,7 @@ pub struct Memory {
     pub step_modifier: bool,
     pub speed_modifier: bool,
     pub sneak_modifier: bool,
+    pub reach_modifier: bool,
 }
 
 /// The jump's upward speed (`LivingEntity.getJumpPower` without boosts).
