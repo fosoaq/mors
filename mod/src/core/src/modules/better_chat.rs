@@ -19,7 +19,7 @@ pub fn info() -> Info {
         .setting(Setting::list("filter", "Filter", &[]).help("Lines holding any of these words are hidden."))
         .setting(Setting::text("prefix", "Prefix", "").help("Put before what you send (not commands)."))
         .setting(Setting::text("suffix", "Suffix", "").help("Put after what you send (not commands)."))
-        .setting(Setting::bool("coords", "Coords protection", true).help("Refuses to send a line holding your coordinates."))
+        .setting(Setting::bool("coords", "Coords protection", true).help("Refuses to send a chat line holding your coordinates (commands pass)."))
 }
 
 /// The time put before a line: `[12:05]` or `[12:05:09]`.

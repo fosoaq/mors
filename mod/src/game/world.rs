@@ -28,6 +28,10 @@ thread_local! {
     static HOLES: RefCell<(u32, Vec<hole_esp::Hole>)> = const { RefCell::new((0, Vec::new())) };
     /// Void ESP's holes, rescanned every second.
     static VOIDS: RefCell<(u32, Vec<[i32; 3]>)> = const { RefCell::new((0, Vec::new())) };
+    /// Light Overlay's spots (and whether mobs spawn there always), Tunnel ESP's cells; each with
+    /// the ticks counted to its next scan.
+    static LIGHTS: RefCell<(u32, Vec<([i32; 3], bool)>)> = const { RefCell::new((0, Vec::new())) };
+    static TUNNELS: RefCell<(u32, Vec<[i32; 3]>)> = const { RefCell::new((0, Vec::new())) };
 }
 
 /// Anti Bot: whether a player entity is a fake one.
@@ -199,6 +203,86 @@ fn voids_tick(game: &Game<'_>) {
         }
     }
     VOIDS.with_borrow_mut(|(_, v)| *v = found);
+}
+
+/// Whether a block holds a standing mob or walls a tunnel: full collision.
+fn full_block(game: &Game<'_>, x: i32, y: i32, z: i32) -> bool {
+    let s = game.world.block(x, y, z);
+    !game.res.facts().is_air(s) && game.res.facts().get(s).full_collision
+}
+
+/// Light Overlay: the spawnable spots around the player, every 10 ticks.
+fn lights_tick(game: &Game<'_>) {
+    use ::mors::core::modules::light_overlay as lo;
+    let (on, h, v) = runtime::with(|rt| (rt.registry.is_on(lo::ID), rt.registry.int(lo::ID, "horizontal") as i32, rt.registry.int(lo::ID, "vertical") as i32));
+    let due = LIGHTS.with_borrow_mut(|(t, l)| {
+        *t += 1;
+        if !on {
+            l.clear();
+        }
+        on && *t % 10 == 1
+    });
+    let Some(p) = game.player.as_ref().filter(|_| due) else { return };
+    let (cx, cy, cz) = (p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32);
+    let mut found = Vec::new();
+    for x in cx - h..=cx + h {
+        for z in cz - h..=cz + h {
+            if !game.world.loaded(x, z) {
+                continue;
+            }
+            for y in cy - v..=cy + v {
+                if !game.res.facts().is_air(game.world.block(x, y, z)) || !game.res.facts().is_air(game.world.block(x, y + 1, z)) || !full_block(game, x, y - 1, z) {
+                    continue;
+                }
+                if let Some(always) = lo::danger(game.world.light(x, y, z)) {
+                    found.push(([x, y, z], always));
+                }
+            }
+        }
+    }
+    LIGHTS.with_borrow_mut(|(_, l)| *l = found);
+}
+
+/// Tunnel ESP: 1×2 tunnels around the player, every 40 ticks; only runs of `min_length` cells.
+fn tunnels_tick(game: &Game<'_>) {
+    use ::mors::core::modules::tunnel_esp as te;
+    let (on, range, min_len) = runtime::with(|rt| (rt.registry.is_on(te::ID), rt.registry.int(te::ID, "range") as i32, rt.registry.int(te::ID, "min_length") as usize));
+    let due = TUNNELS.with_borrow_mut(|(t, c)| {
+        *t += 1;
+        if !on {
+            c.clear();
+        }
+        on && *t % 40 == 1
+    });
+    let Some(p) = game.player.as_ref().filter(|_| due) else { return };
+    let (cx, cy, cz) = (p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32);
+    let mut cells: HashMap<[i32; 3], bool> = HashMap::new();
+    for x in cx - range..=cx + range {
+        for z in cz - range..=cz + range {
+            if !game.world.loaded(x, z) {
+                continue;
+            }
+            for y in cy - 16..=cy + 16 {
+                if !game.res.facts().is_air(game.world.block(x, y, z)) {
+                    continue;
+                }
+                if let Some(along_x) = te::cell(&|dx, dy, dz| full_block(game, x + dx, y + dy, z + dz)) {
+                    cells.insert([x, y, z], along_x);
+                }
+            }
+        }
+    }
+    // Only runs long enough: count each cell's straight run along its axis.
+    let found: Vec<[i32; 3]> = cells
+        .iter()
+        .filter(|&(c, &along_x)| {
+            let step = if along_x { [1, 0, 0] } else { [0, 0, 1] };
+            let run = |sign: i32| (1..).take_while(|&i| cells.get(&[c[0] + step[0] * i * sign, c[1], c[2] + step[2] * i * sign]) == Some(&along_x)).count();
+            1 + run(1) + run(-1) >= min_len
+        })
+        .map(|(c, _)| *c)
+        .collect();
+    TUNNELS.with_borrow_mut(|(_, c)| *c = found);
 }
 
 /// Trajectories: the held item's flight from the eye, to the first block or entity in its way.
@@ -609,6 +693,8 @@ pub(in crate::game) fn tick(game: &Game<'_>) {
     trails_tick(game, &entities(game, 1.0));
     holes_tick(game);
     voids_tick(game);
+    lights_tick(game);
+    tunnels_tick(game);
     stashes_tick(game);
     let Some(eye) = view(game).map(|v| v.camera) else {
         GLOW.with_borrow_mut(HashMap::clear);
@@ -682,6 +768,8 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         }
         HOLES.with_borrow(|(_, h)| hole_esp::draw(r, h, &mut scene));
         VOIDS.with_borrow(|(_, v)| void_esp::draw(r, v, &mut scene));
+        LIGHTS.with_borrow(|(_, l)| ::mors::core::modules::light_overlay::draw(r, l, &mut scene));
+        TUNNELS.with_borrow(|(_, t)| ::mors::core::modules::tunnel_esp::draw(r, t, &mut scene));
         block_outline::draw(r, aimed, &mut scene);
         if let Some(p) = game.player.as_ref() {
             new_chunks::draw(r, &rt.modules.new_chunks, &dim, [p.position.x, p.position.y, p.position.z], &mut scene);

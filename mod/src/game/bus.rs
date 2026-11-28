@@ -142,7 +142,13 @@ pub(in crate::game) fn chat(game: &mut Game<'_>, message: &str) -> ControlFlow<(
         return ControlFlow::Continue(());
     }
     match typed(message) {
-        Typed::Chat => better_chat(game, message),
+        Typed::Chat => {
+            // Flag Check: a teleport soon after a command of the player's is that command's.
+            if message.starts_with('/') {
+                runtime::with(|rt| rt.modules.flag_check.ticks = 0);
+            }
+            better_chat(game, message)
+        }
         Typed::Command(line) => {
             game.ui.chat.add_recent(message.trim());
             let mut words = line.split_whitespace();
@@ -200,7 +206,8 @@ fn better_chat(game: &mut Game<'_>, message: &str) -> ControlFlow<()> {
         return ControlFlow::Continue(());
     }
     let at = game.player.as_ref().map(|p| [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32]);
-    if coords && at.is_some_and(|at| bc::gives_coords(message, at)) {
+    // Commands (a /tp, a /home set) go to the server, not to other players.
+    if coords && !message.starts_with('/') && at.is_some_and(|at| bc::gives_coords(message, at)) {
         game.ui.chat.add_recent(message.trim());
         say(game, "Not sent: the line gives your coordinates (Better Chat).", 0xFF7070);
         return ControlFlow::Break(());

@@ -10,12 +10,12 @@ pub fn info() -> Info {
         .safe()
         .setting(Setting::bool("chat", "Chat message", true))
         .setting(Setting::bool("notification", "Notification", false))
-        .setting(Setting::int("after", "After joining", 40, 0, 400).unit("ticks").help("Teleports this soon after joining are the spawn, not flags."))
+        .setting(Setting::int("after", "After joining", 40, 0, 400).unit("ticks").help("Teleports this soon after joining or after a command you send are not flags."))
 }
 
 #[derive(Default)]
 pub struct State {
-    /// Ticks in the world since joining.
+    /// Ticks in the world since joining (or since the player's last command).
     pub ticks: u32,
     /// Setbacks counted in this world.
     pub flags: u32,

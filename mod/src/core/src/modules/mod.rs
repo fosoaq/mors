@@ -153,6 +153,8 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod auto_rod;
+pub mod light_overlay;
+pub mod tunnel_esp;
 
 use crate::module::Info;
 
@@ -268,8 +270,10 @@ pub fn all() -> Vec<Info> {
         tnt_timer::info(),
         mob_owners::info(),
         hole_esp::info(),
+        light_overlay::info(),
         new_chunks::info(),
         void_esp::info(),
+        tunnel_esp::info(),
         block_outline::info(),
         waypoints::info(),
         tracers::info(),
