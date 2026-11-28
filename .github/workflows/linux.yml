@@ -160,7 +160,12 @@ jobs:
           HORIZON_LAUNCHER_DEVELOPER_SDK: /mnt/work/sdk
         run: |
           L="$W/deps/horizon-launcher/horizon-launcher"
-          "$L" developer-install "$W/horizon" --program "$W/bin/horizon-client" --trust-unsigned 2>&1 | tee "$W/install.log"
+          "$L" developer-install "$W/horizon" --program "$W/bin/horizon-client" --trust-unsigned 2>&1 | tee "$W/install.log" || {
+            # Why the exporters were refused: the same package made again, checked part by part.
+            echo "== exporters in the checkout:"; ls -la "$W/horizon/exporters" || true
+            (cd "$W/horizon" && cargo run --locked -q -p xtask -- package "$W/bin/horizon-client" "$W/pkgcheck") || true
+            python3 -I .github/scripts/check_exporters.py "$W/pkgcheck" || true
+            exit 1; }
           base=$(grep -o 'developer-[0-9a-f]*' "$W/install.log" | tail -1)
           [ -n "$base" ] || { echo "::error::developer-install named no base"; exit 1; }
           echo "base=$base"
