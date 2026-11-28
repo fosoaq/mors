@@ -14,7 +14,7 @@ use std::{
     sync::Mutex,
 };
 
-pub const VERSION: &str = "0.3.2";
+pub const VERSION: &str = "0.4.0";
 
 /// The profile used until another is loaded or saved.
 pub const DEFAULT_PROFILE: &str = "default";
