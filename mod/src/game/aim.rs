@@ -1,0 +1,251 @@
+// Aiming and small player helpers, the game side: Aim Assist, Bow Aimbot, Anti Blind, EXP
+// Thrower, Auto Disable, Enderman Look, Click TP. Added as `game::remote::mors_aim`, inside the
+// server client's module.
+use crate::game::Game;
+use ::mors::core::modules::{aim_assist as aa, anti_blind, auto_disable as ad, bow_aimbot as ba, click_tp, enderman_look, exp_thrower as xt};
+use ::mors::core::runtime;
+use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
+
+const PLAYER: &str = "minecraft:player";
+
+pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    anti_blind(game);
+    auto_disable(game);
+    if game.player.is_none() || !game.playing() {
+        return;
+    }
+    aim(game);
+    bow(game);
+    enderman(game);
+    exp(game);
+    click(game);
+}
+
+/// The server moved the player (a setback, or a teleport).
+pub(in crate::game) fn packet(_game: &mut Game<'_>, packet: &play::Clientbound) {
+    if matches!(packet, C::PlayerPosition(_)) && runtime::with(|rt| rt.registry.is_on(ad::ID) && rt.registry.bool(ad::ID, "setback")) {
+        disable_listed("Set back");
+    }
+}
+
+fn disable_listed(why: &str) {
+    runtime::with(|rt| {
+        let list = rt.registry.list(ad::ID, "modules").to_vec();
+        let mut off = Vec::new();
+        for id in list {
+            if let Some(i) = rt.registry.index(id.trim())
+                && rt.registry.state(i).on
+            {
+                rt.registry.set_on(i, false);
+                off.push(rt.registry.info(i).name);
+            }
+        }
+        if !off.is_empty() {
+            rt.registry.notify(::mors::core::registry::NoticeKind::Info, format!("{why}: {} off", off.join(", ")));
+        }
+    });
+}
+
+fn auto_disable(game: &mut Game<'_>) {
+    let alive = game.player.is_some() && !matches!(game.screen, crate::game::Screen::Dead);
+    let (on, death, was) = runtime::with(|rt| {
+        let was = std::mem::replace(&mut rt.modules.was_alive, alive);
+        (rt.registry.is_on(ad::ID), rt.registry.bool(ad::ID, "death"), was)
+    });
+    if on && death && was && !alive {
+        disable_listed("Died");
+    }
+}
+
+fn anti_blind(game: &mut Game<'_>) {
+    let hidden: Vec<&'static str> = runtime::with(|rt| {
+        let r = &rt.registry;
+        if !r.is_on(anti_blind::ID) || r.panicked() {
+            return Vec::new();
+        }
+        anti_blind::EFFECTS.iter().copied().filter(|e| r.has(anti_blind::ID, "effects", e)).collect()
+    });
+    if !hidden.is_empty() {
+        game.potions.effects.list.retain(|e| !hidden.contains(&e.id));
+    }
+}
+
+/// A target the aiming modules may take: its box, its velocity, how far from the eye.
+struct Target {
+    min: [f64; 3],
+    max: [f64; 3],
+    velocity: [f64; 3],
+    distance: f64,
+}
+
+fn targets(game: &Game<'_>, kinds: &[&str], range: f64, fov: f32, walls: bool) -> Vec<Target> {
+    let Some(eye) = game.eye_position() else { return Vec::new() };
+    let me = game.player.as_ref().map(|p| p.entity_id as i64);
+    let mut out = Vec::new();
+    for m in &game.mobs {
+        if m.removed || !m.alive() || Some(m.id as i64) == me || Some(m.id) == game.riding {
+            continue;
+        }
+        let kind = if m.kind.id == PLAYER {
+            "players"
+        } else if m.is_enemy() {
+            "hostile"
+        } else {
+            "passive"
+        };
+        if !kinds.contains(&kind) {
+            continue;
+        }
+        if kind == "players" {
+            if crate::game::mors_world::is_bot(game, m.id) {
+                continue;
+            }
+            let name = game.remote_player_name(m.id).map(str::to_owned);
+            let uuid = game.remote_player_uuid(m.id).map(|u| format!("{u:032x}"));
+            if name.is_some_and(|n| runtime::with(|rt| rt.registry.is_friend(&n, uuid.as_deref()))) {
+                continue;
+            }
+        }
+        let (lo, hi) = (m.bounds().min_position(), m.bounds().max_position());
+        let (min, max) = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
+        let c = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0, (min[2] + max[2]) / 2.0];
+        let distance = ((c[0] - eye[0]).powi(2) + (c[1] - eye[1]).powi(2) + (c[2] - eye[2]).powi(2)).sqrt();
+        if distance > range {
+            continue;
+        }
+        let (yaw, _) = aa::angles(eye, c);
+        if aa::wrap(yaw - game.yaw).abs() > fov / 2.0 {
+            continue;
+        }
+        if !walls {
+            let d = [c[0] - eye[0], c[1] - eye[1], c[2] - eye[2]];
+            let dir = [d[0] / distance, d[1] / distance, d[2] / distance];
+            if game.clip_ray(eye, dir, distance).is_some() {
+                continue;
+            }
+        }
+        out.push(Target { min, max, velocity: [m.velocity.x, m.velocity.y, m.velocity.z], distance });
+    }
+    out.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    out
+}
+
+fn aim(game: &mut Game<'_>) {
+    let (on, kinds, range, fov, speed, part, walls, only_attack) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let kinds: Vec<&'static str> = aa::TARGETS.iter().copied().filter(|k| r.has(aa::ID, "targets", k)).collect();
+        (r.is_on(aa::ID), kinds, r.float(aa::ID, "range"), r.int(aa::ID, "fov") as f32, r.float(aa::ID, "speed") as f32, r.choice(aa::ID, "part"), r.bool(aa::ID, "walls"), r.bool(aa::ID, "only_attack"))
+    });
+    if !on || (only_attack && !(game.agent_mouse_holds[0] || game.input_holds("key.attack"))) {
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    let Some(t) = targets(game, &kinds, range, fov, walls).into_iter().next() else { return };
+    let to = [(t.min[0] + t.max[0]) / 2.0, aa::part_y(part, t.min[1], t.max[1]), (t.min[2] + t.max[2]) / 2.0];
+    let (ty, tp) = aa::angles(eye, to);
+    (game.yaw, game.pitch) = aa::step(game.yaw, game.pitch, ty, tp, speed);
+}
+
+fn bow(game: &mut Game<'_>) {
+    let (on, kinds, range, fov, predict) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let kinds: Vec<&'static str> = aa::TARGETS.iter().copied().filter(|k| r.has(ba::ID, "targets", k)).collect();
+        (r.is_on(ba::ID), kinds, r.float(ba::ID, "range"), r.int(ba::ID, "fov") as f32, r.bool(ba::ID, "predict"))
+    });
+    let Some((slot, ticks)) = game.using else { return };
+    if !on || !game.stack_in(slot).is_some_and(|s| matches!(&*s.item, "minecraft:bow" | "minecraft:crossbow")) {
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    let Some(t) = targets(game, &kinds, range, fov, false).into_iter().next() else { return };
+    let v = ba::speed(ticks.max(20));
+    let mut to = [(t.min[0] + t.max[0]) / 2.0, (t.min[1] + t.max[1]) / 2.0, (t.min[2] + t.max[2]) / 2.0];
+    if predict {
+        // The flight takes about distance / speed ticks; the target goes on meanwhile.
+        let flight = t.distance / v;
+        to = [to[0] + t.velocity[0] * flight, to[1], to[2] + t.velocity[2] * flight];
+    }
+    let (yaw, _) = aa::angles(eye, to);
+    let x = ((to[0] - eye[0]).powi(2) + (to[2] - eye[2]).powi(2)).sqrt();
+    if let Some(pitch) = ba::pitch(x, to[1] - eye[1], v) {
+        game.yaw = yaw;
+        game.pitch = pitch;
+    }
+}
+
+fn enderman(game: &mut Game<'_>) {
+    if !runtime::with(|rt| rt.registry.is_on(enderman_look::ID)) {
+        return;
+    }
+    let Some(pick) = game.crosshair_entity(false) else { return };
+    let crate::game::remote_vehicles::PickKind::Mob(i) = pick.kind else { return };
+    if &*game.mobs[i].kind.id == "minecraft:enderman" {
+        game.pitch = (game.pitch + 35.0).min(90.0);
+    }
+}
+
+fn exp(game: &mut Game<'_>) {
+    let (on, only_repair, threshold, delay, turn_off, wait) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let w = &mut rt.modules.exp_wait;
+        *w = w.saturating_sub(1);
+        (r.is_on(xt::ID), r.bool(xt::ID, "only_repair"), r.int(xt::ID, "threshold") as f32 / 100.0, r.int(xt::ID, "delay") as u32, r.bool(xt::ID, "turn_off"), *w)
+    });
+    if !on || wait > 0 || game.using.is_some() {
+        return;
+    }
+    let items = game.items();
+    let worn = |s: &horizon_client::items::ItemStack| {
+        let max = horizon_items::durability::stack_max_damage(items, s);
+        s.enchantment_level("minecraft:mending") > 0 && max > 0 && (max.saturating_sub(s.damage) as f32) < max as f32 * threshold
+    };
+    let needs = game.armor.iter().flatten().any(worn) || game.offhand.as_ref().is_some_and(worn) || game.held().is_some_and(worn);
+    if only_repair && !needs {
+        if turn_off {
+            runtime::with(|rt| {
+                if let Some(i) = rt.registry.index(xt::ID) {
+                    rt.registry.set_on(i, false);
+                }
+            });
+        }
+        return;
+    }
+    let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:experience_bottle")) else { return };
+    let before = game.selected;
+    game.selected = slot;
+    game.remote_send_carried();
+    let seq = game.next_sequence();
+    // Straight down: the rotation rides in the packet, the view stays.
+    game.send(S::UseItem(play::UseItem { hand: 0, sequence: seq, yaw: game.yaw, pitch: 90.0 }));
+    game.selected = before;
+    game.remote_send_carried();
+    runtime::with(|rt| rt.modules.exp_wait = delay);
+}
+
+fn click(game: &mut Game<'_>) {
+    let (on, distance) = runtime::with(|rt| (rt.registry.is_on(click_tp::ID), rt.registry.float(click_tp::ID, "distance")));
+    let down = game.right;
+    let pressed = runtime::with(|rt| !std::mem::replace(&mut rt.modules.click_tp_down, down)) && down;
+    if !on || !pressed || game.held().is_some() {
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    let look = horizon_client::gizmos::view_vector(game.pitch, game.yaw);
+    let Some(hit) = game.clip_ray(eye, look, distance) else { return };
+    let p = hit.pos;
+    let clear = |y: i32| {
+        let s = game.world.block(p[0], y, p[2]);
+        game.res.facts().is_air(s) || game.res.facts().get(s).replaceable
+    };
+    if !(clear(p[1] + 1) && clear(p[1] + 2)) {
+        return;
+    }
+    if let Some(pl) = game.player.as_mut() {
+        pl.position.x = f64::from(p[0]) + 0.5;
+        pl.position.y = f64::from(p[1]) + 1.0;
+        pl.position.z = f64::from(p[2]) + 0.5;
+        pl.velocity.x = 0.0;
+        pl.velocity.y = 0.0;
+        pl.velocity.z = 0.0;
+    }
+}

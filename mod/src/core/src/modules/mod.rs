@@ -106,6 +106,13 @@ pub mod auto_web;
 pub mod self_trap;
 pub mod liquid_filler;
 pub mod packet_canceller;
+pub mod aim_assist;
+pub mod bow_aimbot;
+pub mod anti_blind;
+pub mod exp_thrower;
+pub mod auto_disable;
+pub mod enderman_look;
+pub mod click_tp;
 
 use crate::module::Info;
 
@@ -124,6 +131,8 @@ pub fn all() -> Vec<Info> {
         auto_weapon::info(),
         anti_bot::info(),
         trigger_bot::info(),
+        aim_assist::info(),
+        bow_aimbot::info(),
         auto_clicker::info(),
         auto_bow::info(),
         auto_log::info(),
@@ -155,6 +164,7 @@ pub fn all() -> Vec<Info> {
         sneak::info(),
         auto_walk::info(),
         auto_mount::info(),
+        click_tp::info(),
         auto_respawn::info(),
         auto_eat::info(),
         auto_gap::info(),
@@ -167,6 +177,7 @@ pub fn all() -> Vec<Info> {
         rotation::info(),
         no_fall::info(),
         anti_hunger::info(),
+        exp_thrower::info(),
         chest_stealer::info(),
         inventory_tweaks::info(),
         auto_replenish::info(),
@@ -176,6 +187,7 @@ pub fn all() -> Vec<Info> {
         scaffold::info(),
         air_place::info(),
         liquid_filler::info(),
+        enderman_look::info(),
         auto_breed::info(),
         auto_shearer::info(),
         auto_nametag::info(),
@@ -200,6 +212,7 @@ pub fn all() -> Vec<Info> {
         name_protect::info(),
         fullbright::info(),
         no_render::info(),
+        anti_blind::info(),
         ambience::info(),
         zoom::info(),
         freecam::info(),
@@ -209,6 +222,7 @@ pub fn all() -> Vec<Info> {
         base_guard::info(),
         plugin_scan::info(),
         auto_reconnect::info(),
+        auto_disable::info(),
         notifier::info(),
         better_tab::info(),
         spammer::info(),
@@ -232,6 +246,12 @@ pub struct States {
     pub auto_tool: auto_tool::State,
     pub nuker: nuker::State,
     pub scaffold: scaffold::State,
+    /// EXP Thrower: ticks to the next bottle.
+    pub exp_wait: u32,
+    /// Click TP: the use key was down last tick.
+    pub click_tp_down: bool,
+    /// Auto Disable: the player was alive last tick.
+    pub was_alive: bool,
     pub auto_breed: auto_breed::State,
     pub auto_shearer: auto_shearer::State,
     pub auto_nametag: auto_nametag::State,
