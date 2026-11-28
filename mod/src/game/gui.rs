@@ -53,26 +53,39 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
 }
 
+/// Each frame: the menu's bind pressed again closes it.
+pub(in crate::game) fn frame(game: &mut Game<'_>) {
+    if runtime::with(|rt| std::mem::take(&mut rt.modules.gui.close_asked)) && ours(game) {
+        game.mod_screen_close(::mors::ID);
+    }
+}
+
 /// A rectangle with rounded corners: a cross of rects and four quarter discs (no overlap, so
-/// translucent colours stay even).
+/// translucent colours stay even). Drawn `k` times larger and scaled back (k = the GUI scale): the
+/// game snaps arc radii to whole GUI pixels and cuts arcs by GUI length, which at a radius of 3
+/// is a staircase; at the screen's own pixels the curve is smooth.
 fn rounded(game: &Game<'_>, batch: &mut HudBatch, [x, y, w, h]: [f32; 4], radius: f32, color: u32) {
     let r = radius.min(w / 2.0).min(h / 2.0).max(0.0);
     if r < 0.5 {
         game.native_fill(batch, [x, y, w, h], color);
         return;
     }
+    let k = batch.scale.max(1.0);
+    let start = batch.vertices.len();
+    let [x, y, w, h, r] = [x, y, w, h, r].map(|v| v * k);
     game.native_fill(batch, [x + r, y, w - 2.0 * r, h], color);
     game.native_fill(batch, [x, y + r, r, h - 2.0 * r], color);
     game.native_fill(batch, [x + w - r, y + r, r, h - 2.0 * r], color);
     let atlas = &game.gui.atlas;
     // The batch's own colours are ABGR (`hud::rgba`), unlike `native_fill`'s ARGB.
     let [a, red, green, blue] = color.to_be_bytes();
-    let color = horizon_client::hud::rgba(red, green, blue, a);
+    let abgr = horizon_client::hud::rgba(red, green, blue, a);
     // Radians from up, clockwise.
-    batch.fill_arc(atlas, [x + r, y + r], [0.0, r], [3.0 * FRAC_PI_2, TAU], color);
-    batch.fill_arc(atlas, [x + w - r, y + r], [0.0, r], [0.0, FRAC_PI_2], color);
-    batch.fill_arc(atlas, [x + w - r, y + h - r], [0.0, r], [FRAC_PI_2, PI], color);
-    batch.fill_arc(atlas, [x + r, y + h - r], [0.0, r], [PI, 3.0 * FRAC_PI_2], color);
+    batch.fill_arc(atlas, [x + r, y + r], [0.0, r], [3.0 * FRAC_PI_2, TAU], abgr);
+    batch.fill_arc(atlas, [x + w - r, y + r], [0.0, r], [0.0, FRAC_PI_2], abgr);
+    batch.fill_arc(atlas, [x + w - r, y + h - r], [0.0, r], [FRAC_PI_2, PI], abgr);
+    batch.fill_arc(atlas, [x + r, y + h - r], [0.0, r], [PI, 3.0 * FRAC_PI_2], abgr);
+    batch.scale_since(start, 0.0, 0.0, 1.0 / k, 1.0 / k);
 }
 
 /// The screen has drawn itself: the menu over it.

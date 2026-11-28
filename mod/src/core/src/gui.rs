@@ -127,6 +127,13 @@ pub struct ClickGui {
     last_ms: Option<u64>,
     /// Places moved since the last save.
     pub moved: bool,
+    /// The menu's own bind was pressed again: the game closes it.
+    pub close_asked: bool,
+    /// The screen size the unplaced panels were last laid out for: they stay put while the menu
+    /// is open (a module unfolding grows its panel; panels never jump under the cursor).
+    laid_for: Option<[f32; 2]>,
+    /// Each panel's rect in the last frame, for bringing the clicked one to the front.
+    panel_rects: Vec<[f32; 4]>,
 }
 
 impl Default for ClickGui {
@@ -218,6 +225,39 @@ fn wrap(text: &str, max: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
     lines
 }
 
+/// What a Multi's options or a List's entries show as chips.
+fn chip_names(r: &Registry, i: usize, j: usize) -> Vec<String> {
+    match (&r.info(i).settings[j].kind, &r.state(i).values[j]) {
+        (Kind::Multi(options), _) => options.iter().map(|o| o.to_string()).collect(),
+        (_, Value::List(items)) => items.iter().map(|it| bind::short(it).replace("minecraft:", "")).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Where chips go in `[x, y, w]`, wrapping: each label (cut to fit) and its `[x, y, width]`.
+fn chip_places(names: &[String], [x, y, w]: [f32; 3], measure: &dyn Fn(&str) -> f32) -> Vec<(String, [f32; 3])> {
+    let (mut cx, mut cy) = (x, y);
+    names
+        .iter()
+        .map(|name| {
+            let label = elide(name, w - 8.0, measure);
+            let cw = measure(&label) + 8.0;
+            if cx + cw > x + w && cx > x {
+                cx = x;
+                cy += 12.0;
+            }
+            let at = [cx, cy, cw];
+            cx += cw + 3.0;
+            (label, at)
+        })
+        .collect()
+}
+
+/// How many lines the chips take in a width.
+fn chip_lines(names: &[String], w: f32, measure: &dyn Fn(&str) -> f32) -> usize {
+    chip_places(names, [0.0, 0.0, w], measure).last().map_or(1, |(_, [_, y, _])| (y / 12.0).round() as usize + 1)
+}
+
 /// The game's key names the menu reads.
 const ESCAPE: &str = "key.keyboard.escape";
 const ENTER: &str = "key.keyboard.enter";
@@ -244,6 +284,9 @@ impl ClickGui {
             anim: HashMap::new(),
             last_ms: None,
             moved: false,
+            close_asked: false,
+            laid_for: None,
+            panel_rects: Vec::new(),
         }
     }
 
@@ -254,6 +297,8 @@ impl ClickGui {
         self.slide = None;
         self.search.clear();
         self.last_ms = None;
+        self.close_asked = false;
+        self.laid_for = None;
     }
 
     /// A key is being chosen: the game's binds must not act on it.
@@ -337,7 +382,12 @@ impl ClickGui {
         hits.push((sr, Hit::Search));
 
         let max_body = MAX_BODY.min(screen[1] - TOP - HEADER - GAP).max(ROW * 3.0);
-        self.flow(r, screen, max_body, searching);
+        // Laid out on opening, on a new window size and while searching (the panels shown change).
+        if self.laid_for != Some(screen) || searching {
+            self.flow(r, screen, max_body, searching, measure);
+            self.laid_for = if searching { None } else { Some(screen) };
+        }
+        self.panel_rects = vec![[0.0; 4]; self.panels.len()];
 
         let mut tip: Option<(String, [f32; 2], f32)> = None;
         for p in 0..self.panels.len() {
@@ -361,7 +411,7 @@ impl ClickGui {
             let mut h = 0.0;
             for &i in &modules {
                 let e = self.step(Anim::Module(i), self.expanded.contains(&i), dt);
-                let rows = if e > 0.0 { self.settings_rows(r, i) } else { Vec::new() };
+                let rows = if e > 0.0 { self.settings_rows(r, i, measure) } else { Vec::new() };
                 let full: f32 = rows.iter().map(|row| row.height()).sum();
                 body.push((i, rows, full * e));
                 h += ROW + full * e;
@@ -373,6 +423,7 @@ impl ClickGui {
 
             // Header.
             let hr = [x, y, W, HEADER];
+            self.panel_rects[p] = [x, y, W, HEADER + visible_h];
             let radius = 4.0;
             out.push(Draw::Rect { r: [x, y, W, HEADER + visible_h], radius, color: PANEL_BG });
             out.push(Draw::Rect { r: hr, radius, color: HEADER_BG });
@@ -406,8 +457,9 @@ impl ClickGui {
                 let state = r.state(i);
                 let name = r.info(i).name;
                 let color = if state.on { accent } else if hovered { TEXT } else { DIM };
-                let nw = measure(name);
-                out.push(Draw::Text { at: [x + (W - nw) / 2.0, cy + (ROW - TEXT_H) / 2.0], text: name.to_owned(), color });
+                let name = elide(name, W - 18.0, measure);
+                let nw = measure(&name);
+                out.push(Draw::Text { at: [x + (W - nw) / 2.0, cy + (ROW - TEXT_H) / 2.0], text: name, color });
                 if self.expanded.contains(&i) {
                     out.push(Draw::Rect { r: [x + W - 8.0, cy + ROW / 2.0 - 0.5, 4.0, 1.0], radius: 0.0, color: FAINT });
                 } else if !r.info(i).settings.is_empty() {
@@ -459,7 +511,7 @@ impl ClickGui {
     }
 
     /// A panel's height as laid out (its body unfolded in full, up to `max_body`).
-    fn panel_height(&self, r: &Registry, p: usize, max_body: f32, searching: bool) -> Option<f32> {
+    fn panel_height(&self, r: &Registry, p: usize, max_body: f32, searching: bool, measure: &dyn Fn(&str) -> f32) -> Option<f32> {
         let modules = self.modules_of(r, self.panels[p].category);
         if searching && modules.is_empty() {
             return None;
@@ -467,7 +519,7 @@ impl ClickGui {
         let open = self.panels[p].open || searching;
         let body: f32 = modules
             .iter()
-            .map(|&i| ROW + if self.expanded.contains(&i) { self.settings_rows(r, i).iter().map(Row::height).sum() } else { 0.0 })
+            .map(|&i| ROW + if self.expanded.contains(&i) { self.settings_rows(r, i, measure).iter().map(Row::height).sum() } else { 0.0 })
             .sum();
         Some(HEADER + if open { body.min(max_body) } else { 0.0 })
     }
@@ -475,10 +527,10 @@ impl ClickGui {
     /// Panels the player hasn't placed, each in the leftmost column with room for it (under
     /// what is already there, around the panels the player placed); with room nowhere, where it
     /// overflows least.
-    fn flow(&mut self, r: &Registry, screen: [f32; 2], max_body: f32, searching: bool) {
+    fn flow(&mut self, r: &Registry, screen: [f32; 2], max_body: f32, searching: bool, measure: &dyn Fn(&str) -> f32) {
         let mut taken: Vec<[f32; 4]> = (0..self.panels.len())
             .filter(|&p| self.panels[p].placed)
-            .filter_map(|p| self.panel_height(r, p, max_body, searching).map(|h| [self.panels[p].x, self.panels[p].y, W, h]))
+            .filter_map(|p| self.panel_height(r, p, max_body, searching, measure).map(|h| [self.panels[p].x, self.panels[p].y, W, h]))
             .collect();
         let overlaps = |a: [f32; 4], b: &[f32; 4]| a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
         let columns = (((screen[0] - GAP) / (W + GAP)).floor() as usize).max(1);
@@ -487,7 +539,7 @@ impl ClickGui {
             if self.panels[p].placed {
                 continue;
             }
-            let Some(h) = self.panel_height(r, p, max_body, searching) else { continue };
+            let Some(h) = self.panel_height(r, p, max_body, searching, measure) else { continue };
             let mut best: Option<[f32; 2]> = None;
             for c in 0..columns {
                 let x = GAP + c as f32 * (W + GAP);
@@ -517,7 +569,7 @@ impl ClickGui {
     }
 
     /// The rows under an unfolded module.
-    fn settings_rows(&self, r: &Registry, i: usize) -> Vec<Row> {
+    fn settings_rows(&self, r: &Registry, i: usize, measure: &dyn Fn(&str) -> f32) -> Vec<Row> {
         let info = r.info(i);
         let mut rows = Vec::new();
         let mut group = "";
@@ -536,9 +588,9 @@ impl ClickGui {
             }
             match &s.kind {
                 Kind::Int { .. } | Kind::Float { .. } => rows.push(Row::Slider(i, j)),
-                Kind::Multi(options) => {
+                Kind::Multi(_) => {
                     rows.push(Row::Label(i, j));
-                    rows.push(Row::Chips(i, j, options.len()));
+                    rows.push(Row::Chips(i, j, chip_lines(&chip_names(r, i, j), W - 10.0, measure)));
                 }
                 Kind::Color => {
                     rows.push(Row::Line(i, j));
@@ -551,8 +603,10 @@ impl ClickGui {
                 Kind::List => {
                     rows.push(Row::Line(i, j));
                     if self.opened.contains(&(i, j)) {
-                        let Value::List(items) = &r.state(i).values[j] else { continue };
-                        rows.push(Row::Chips(i, j, items.len()));
+                        let names = chip_names(r, i, j);
+                        if !names.is_empty() {
+                            rows.push(Row::Chips(i, j, chip_lines(&names, W - 10.0, measure)));
+                        }
                         rows.push(Row::Add(i, j));
                     }
                 }
@@ -590,26 +644,27 @@ impl ClickGui {
         match *row {
             Row::Group(i, g) => {
                 let open = self.groups.contains(&(i, g));
-                text(out, [x, ty], format!("{} {g}", if open { "▾" } else { "▸" }), DIM);
+                text(out, [x, ty], elide(&format!("{} {g}", if open { "▾" } else { "▸" }), w, measure), DIM);
                 hit(rect, Hit::Group(i, g));
             }
             Row::Label(i, j) => {
-                text(out, [x, ty], r.info(i).settings[j].name.to_owned(), TEXT);
+                text(out, [x, ty], elide(r.info(i).settings[j].name, w, measure), TEXT);
             }
             Row::Line(i, j) => {
                 let s = &r.info(i).settings[j];
                 let v = &r.state(i).values[j];
-                let name_w = measure(s.name);
-                text(out, [x, ty], s.name.to_owned(), if hovered { TEXT } else { DIM });
-                let room = (w - name_w - 6.0).max(10.0);
+                let name_color = if hovered { TEXT } else { DIM };
+                let room = (w - measure(s.name).min(w * 0.5) - 6.0).max(10.0);
                 match (&s.kind, v) {
                     (Kind::Bool, Value::Bool(on)) => {
+                        text(out, [x, ty], elide(s.name, w - 22.0, measure), name_color);
                         let tr = [x + w - 16.0, y + h / 2.0 - 3.5, 16.0, 7.0];
                         out.push(Draw::Rect { r: tr, radius: 3.5, color: if *on { accent } else { TRACK } });
                         let kx = if *on { tr[0] + 10.0 } else { tr[0] + 1.0 };
                         out.push(Draw::Rect { r: [kx, tr[1] + 1.0, 5.0, 5.0], radius: 2.5, color: TEXT });
                     }
                     (Kind::Color, Value::Color(c)) => {
+                        text(out, [x, ty], elide(s.name, w - 22.0, measure), name_color);
                         out.push(Draw::Rect { r: [x + w - 16.0, y + 2.5, 16.0, h - 5.0], radius: 2.0, color: argb(*c) });
                     }
                     (_, _) => {
@@ -621,6 +676,7 @@ impl ClickGui {
                         let editing = matches!(&self.field, Some(Field::Text { i: fi, j: fj, .. }) if (*fi, *fj) == (i, j));
                         let vs = elide(&shown, room, measure);
                         let vw = measure(&vs);
+                        text(out, [x, ty], elide(s.name, (w - vw - 6.0).max(10.0), measure), name_color);
                         if editing {
                             out.push(Draw::Rect { r: [x + w - vw - 3.0, y + 1.0, vw + 4.0, h - 2.0], radius: 2.0, color: FIELD_BG });
                         }
@@ -632,9 +688,9 @@ impl ClickGui {
             Row::Slider(i, j) => {
                 let s = &r.info(i).settings[j];
                 let v = &r.state(i).values[j];
-                text(out, [x, y + 2.0], s.name.to_owned(), if hovered { TEXT } else { DIM });
-                let vs = s.show(v);
+                let vs = elide(&s.show(v), w * 0.5, measure);
                 let vw = measure(&vs);
+                text(out, [x, y + 2.0], elide(s.name, (w - vw - 6.0).max(10.0), measure), if hovered { TEXT } else { DIM });
                 text(out, [x + w - vw, y + 2.0], vs, TEXT);
                 let f = match (&s.kind, v) {
                     (Kind::Int { min, max, .. }, Value::Int(n)) => (*n - min) as f32 / (*max - min).max(1) as f32,
@@ -663,22 +719,10 @@ impl ClickGui {
                 out.push(Draw::Rect { r: [bar[0] + f * bar[2] - 1.0, bar[1] - 2.5, 2.0, 7.0], radius: 1.0, color: TEXT });
                 hit(rect, Hit::Slider { i, j, part, x0: bar[0], x1: bar[0] + bar[2] });
             }
-            Row::Chips(i, j, n) => {
+            Row::Chips(i, j, _) => {
                 let s = &r.info(i).settings[j];
-                let names: Vec<String> = match (&s.kind, &r.state(i).values[j]) {
-                    (Kind::Multi(options), _) => options.iter().map(|o| o.to_string()).collect(),
-                    (_, Value::List(items)) => items.iter().map(|it| bind::short(it).replace("minecraft:", "")).collect(),
-                    _ => Vec::new(),
-                };
-                let mut cx = x;
-                let mut cyy = y + 1.0;
-                for (k, name) in names.iter().take(n).enumerate() {
-                    let label = elide(name, w - 8.0, measure);
-                    let cw = measure(&label) + 8.0;
-                    if cx + cw > x + w && cx > x {
-                        cx = x;
-                        cyy += 12.0;
-                    }
+                let names = chip_names(r, i, j);
+                for (k, (label, [cx, cyy, cw])) in chip_places(&names, [x, y + 1.0, w], measure).into_iter().enumerate() {
                     let on = match (&s.kind, &r.state(i).values[j]) {
                         (Kind::Multi(_), Value::Multi(bits)) => bits >> k & 1 == 1,
                         _ => true,
@@ -687,7 +731,6 @@ impl ClickGui {
                     out.push(Draw::Rect { r: cr, radius: 2.0, color: if on { with_alpha(accent, 0.25) } else { TRACK } });
                     text(out, [cx + 4.0, cyy + 2.0], label, if on { TEXT } else { DIM });
                     hit(cr, Hit::Chip { i, j, k });
-                    cx += cw + 3.0;
                 }
             }
             Row::Add(i, j) => {
@@ -703,6 +746,7 @@ impl ClickGui {
             Row::Bind(i) => {
                 text(out, [x, ty], "Bind".to_owned(), if hovered { TEXT } else { DIM });
                 let shown = if self.field == Some(Field::Bind(i)) { "press a key…".to_owned() } else { r.state(i).bind.show() };
+                let shown = elide(&shown, w - measure("Bind") - 6.0, measure);
                 let vw = measure(&shown);
                 text(out, [x + w - vw, ty], shown, accent);
                 hit(rect, Hit::Bind(i));
@@ -733,21 +777,36 @@ impl ClickGui {
             self.field = None;
             return USED;
         }
-        let Some(hit) = self.hit_at(p) else {
+        let Some(mut hit) = self.hit_at(p) else {
             self.commit(r);
             return Outcome { used: true, close: false };
         };
+        // The clicked panel to the front (it may lie over another after unfolding a module).
+        if let Some(n) = self.panel_rects.iter().rposition(|rr| inside(*rr, p))
+            && n + 1 < self.panels.len()
+        {
+            let panel = self.panels.remove(n);
+            self.panels.push(panel);
+            self.remap_anim(n);
+            let last = self.panels.len() - 1;
+            let rect = self.panel_rects.remove(n);
+            self.panel_rects.push(rect);
+            hit = match hit {
+                Hit::Header(m) if m == n => Hit::Header(last),
+                Hit::Fold(m) if m == n => Hit::Fold(last),
+                Hit::Header(m) if m > n => Hit::Header(m - 1),
+                Hit::Fold(m) if m > n => Hit::Fold(m - 1),
+                other => other,
+            };
+        }
         if !matches!(hit, Hit::Add(..) | Hit::Setting(..)) {
             self.commit(r);
         }
         match (hit, button) {
             (Hit::Search, _) => {}
             (Hit::Header(n), 0) => {
-                // To the front, then dragged.
-                let panel = self.panels.remove(n);
-                self.drag = Some((self.panels.len(), p[0] - panel.x, p[1] - panel.y));
-                self.panels.push(panel);
-                self.remap_anim(n);
+                let panel = &self.panels[n];
+                self.drag = Some((n, p[0] - panel.x, p[1] - panel.y));
             }
             (Hit::Header(n), 1) | (Hit::Fold(n), _) => {
                 self.panels[n].open = !self.panels[n].open;
@@ -935,6 +994,13 @@ impl ClickGui {
             }
             None => {}
         }
+        // The key that opened the menu closes it.
+        if let Some(c) = r.index(crate::modules::click_gui::ID)
+            && r.state(c).bind.key.as_deref() == Some(key)
+        {
+            self.close_asked = true;
+            return USED;
+        }
         match key {
             ESCAPE if !self.search.is_empty() => self.search.clear(),
             ESCAPE => return Outcome { used: true, close: true },
@@ -1000,8 +1066,7 @@ impl Row {
     fn height(&self) -> f32 {
         match *self {
             Row::Slider(..) => SLIDE,
-            // Rows of chips: about four to a row.
-            Row::Chips(_, _, n) => 12.0 * n.div_ceil(4).max(1) as f32 + 2.0,
+            Row::Chips(_, _, lines) => 12.0 * lines.max(1) as f32 + 2.0,
             _ => SET,
         }
     }
@@ -1087,6 +1152,8 @@ mod tests {
         frame(&mut g, &r, 100);
         assert!(!g.hits.iter().any(|(_, h)| matches!(h, Hit::Module(_))), "nothing matches zzq");
         assert_eq!(g.key(&mut r, ESCAPE), USED, "Esc clears the search first");
+        assert_eq!(g.key(&mut r, "key.keyboard.right.shift"), USED);
+        assert!(g.close_asked, "the menu's bind closes it");
         assert_eq!(g.key(&mut r, ESCAPE), Outcome { used: true, close: true });
     }
 
@@ -1119,7 +1186,7 @@ mod tests {
         // A 1280x720 window at GUI scale 3: room for three columns only.
         g.frame(&r, [427.0, 240.0], [0.0, 0.0], 0x9aa8ffff, 0, &measure);
         let max_body = MAX_BODY.min(240.0 - TOP - HEADER - GAP);
-        let rect = |p: &Panel| [p.x, p.y, W, g.panel_height(&r, g.panels.iter().position(|q| q == p).unwrap(), max_body, false).unwrap()];
+        let rect = |p: &Panel| [p.x, p.y, W, g.panel_height(&r, g.panels.iter().position(|q| q == p).unwrap(), max_body, false, &measure).unwrap()];
         let rects: Vec<[f32; 4]> = g.panels.iter().map(rect).collect();
         for (a, ra) in rects.iter().enumerate() {
             for rb in &rects[a + 1..] {
