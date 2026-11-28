@@ -131,6 +131,15 @@ pub mod freeze;
 pub mod twerk;
 pub mod tnt_timer;
 pub mod vein_miner;
+pub mod crosshair;
+pub mod better_chat;
+pub mod flag_check;
+pub mod name_collector;
+pub mod no_slot_set;
+pub mod no_status_effects;
+pub mod potion_spoof;
+pub mod no_interact;
+pub mod anchor;
 
 use crate::module::Info;
 
@@ -168,6 +177,7 @@ pub fn all() -> Vec<Info> {
         long_jump::info(),
         reverse_step::info(),
         anti_void::info(),
+        anchor::info(),
         auto_jump::info(),
         fast_climb::info(),
         no_jump_delay::info(),
@@ -201,6 +211,10 @@ pub fn all() -> Vec<Info> {
         anti_hunger::info(),
         no_swing::info(),
         no_rotate::info(),
+        no_slot_set::info(),
+        no_interact::info(),
+        no_status_effects::info(),
+        potion_spoof::info(),
         middle_click::info(),
         twerk::info(),
         exp_thrower::info(),
@@ -239,6 +253,7 @@ pub fn all() -> Vec<Info> {
         waypoints::info(),
         tracers::info(),
         nametags::info(),
+        crosshair::info(),
         name_protect::info(),
         fullbright::info(),
         no_render::info(),
@@ -253,6 +268,8 @@ pub fn all() -> Vec<Info> {
         staff::info(),
         base_guard::info(),
         plugin_scan::info(),
+        flag_check::info(),
+        name_collector::info(),
         message_aura::info(),
         pay_all::info(),
         auto_login::info(),
@@ -260,6 +277,7 @@ pub fn all() -> Vec<Info> {
         auto_disable::info(),
         notifier::info(),
         better_tab::info(),
+        better_chat::info(),
         spammer::info(),
         macros::info(),
         packet_logger::info(),
@@ -361,6 +379,9 @@ pub struct States {
     pub hud_editor: crate::hud_layout::Editor,
     /// `.hud` asked for the editor: opened once the chat has closed.
     pub open_editor: bool,
+    pub flag_check: flag_check::State,
+    /// Better Chat: the local time as its stamp shows it (the game side sets it each tick).
+    pub clock: String,
     /// Ticks counted by the server modules' game side.
     pub server_ticks: u64,
 }

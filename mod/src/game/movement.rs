@@ -52,6 +52,11 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
         }
     }
     edges(game, &mut keys);
+    if runtime::with(|rt| rt.registry.is_on(::mors::core::modules::anchor::ID) && rt.registry.bool(::mors::core::modules::anchor::ID, "cancel_jump"))
+        && hole_under(game, 1).is_some_and(|(_, d)| d == 0)
+    {
+        keys.jump = false;
+    }
     // Twerk: the sneak key up and down.
     let twerk = runtime::with(|rt| rt.registry.is_on(::mors::core::modules::twerk::ID).then(|| ::mors::core::modules::twerk::down(rt.modules.server_ticks, rt.registry.int(::mors::core::modules::twerk::ID, "every") as u64)));
     if let Some(down) = twerk {
@@ -218,7 +223,40 @@ fn edges(game: &Game<'_>, keys: &mut Keys) {
 
 /// After the client's tick, also after Panic (it takes back what the modules gave): Air Jump,
 /// High Jump, Spider, Step, Speed, Flight.
+/// Anchor: the hole (1×1, walled on four sides) under the player's block column within `depth`
+/// blocks of the feet: its cell, and how many blocks down its floor's top is from the feet.
+fn hole_under(game: &Game<'_>, depth: i32) -> Option<([i32; 3], i32)> {
+    let p = game.player.as_ref()?;
+    let (x, z) = (p.position.x.floor() as i32, p.position.z.floor() as i32);
+    let feet = (p.position.y + 1e-3).floor() as i32;
+    let floor = (1..=depth + 1).map(|d| feet - d).find(|&y| solid(game, x, y, z))?;
+    let y = floor + 1;
+    let walled = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|(dx, dz)| solid(game, x + dx, y, z + dz));
+    (walled && !solid(game, x, y, z) && !solid(game, x, y + 1, z)).then_some(([x, y, z], feet - y))
+}
+
+/// Anchor: over a hole, the player is centred over it and pulled down.
+fn anchor(game: &mut Game<'_>) {
+    use ::mors::core::modules::anchor as an;
+    let (on, depth, min_pitch, pull, pull_speed) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(an::ID), r.int(an::ID, "max_height") as i32, r.float(an::ID, "min_pitch") as f32, r.bool(an::ID, "pull"), r.float(an::ID, "pull_speed"))
+    });
+    if !on || game.pitch < min_pitch || game.player.as_ref().is_none_or(|p| p.flying || p.fall_flying) {
+        return;
+    }
+    let Some(([x, _, z], d)) = hole_under(game, depth) else { return };
+    let Some(p) = game.player.as_mut() else { return };
+    let [vx, vz] = an::centre(p.position.x, p.position.z, x, z);
+    p.velocity.x = vx;
+    p.velocity.z = vz;
+    if pull && d > 0 && p.velocity.y > -pull_speed {
+        p.velocity.y = -pull_speed;
+    }
+}
+
 pub(in crate::game) fn physics(game: &mut Game<'_>) {
+    anchor(game);
     let playing = game.playing();
     let jump_held = playing && game.keys.held(Action::Jump);
     let sneak_held = playing && game.keys.held(Action::Sneak);

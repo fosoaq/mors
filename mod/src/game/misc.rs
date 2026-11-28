@@ -10,6 +10,9 @@ const PLAYER: &str = "minecraft:player";
 
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
     login(game);
+    clock();
+    flag_ticks(game);
+    names(game);
     if game.player.is_none() {
         return;
     }
@@ -48,6 +51,9 @@ pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &play::Clientbound) {
             }
             m.tps_last = Some((gt, now));
         });
+    }
+    if let C::PlayerPosition(p) = packet {
+        flagged(game, p);
     }
     if matches!(packet, C::PlayerPosition(_)) && game.player.is_some() && runtime::with(|rt| rt.registry.is_on(no_rotate::ID)) {
         let look = (game.yaw, game.pitch);
@@ -219,4 +225,106 @@ fn middle(game: &mut Game<'_>) {
     game.swing_arm();
     game.selected = before;
     game.remote_send_carried();
+}
+
+/// Better Chat's stamp: the local time, set each tick for its hook.
+fn clock() {
+    use chrono::Timelike;
+    let seconds = runtime::with(|rt| rt.registry.bool(::mors::core::modules::better_chat::ID, "seconds"));
+    let now = chrono::Local::now();
+    let stamp = ::mors::core::modules::better_chat::stamp(now.hour(), now.minute(), now.second(), seconds);
+    runtime::with(|rt| rt.modules.clock = stamp);
+}
+
+/// Flag Check: ticks in this world (a teleport soon after joining is the spawn).
+fn flag_ticks(game: &Game<'_>) {
+    let in_world = game.player.is_some();
+    runtime::with(|rt| {
+        let s = &mut rt.modules.flag_check;
+        if in_world {
+            s.ticks = s.ticks.saturating_add(1);
+        } else {
+            *s = Default::default();
+        }
+    });
+}
+
+/// Flag Check: the server put the player somewhere else.
+fn flagged(game: &Game<'_>, p: &play::PlayerPosition) {
+    use ::mors::core::modules::flag_check as fc;
+    let Some(pl) = game.player.as_ref() else { return };
+    // Relative coordinates (bits 0-2) say nothing of where the server wanted the player.
+    let distance = if p.relatives & 0b111 == 0 {
+        let d = [p.position[0] - pl.position.x, p.position[1] - pl.position.y, p.position[2] - pl.position.z];
+        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+    } else {
+        0.0
+    };
+    runtime::with(|rt| {
+        let r = &mut rt.registry;
+        if !r.is_on(fc::ID) || r.panicked() || rt.modules.flag_check.ticks < r.int(fc::ID, "after") as u32 {
+            return;
+        }
+        // A far teleport is a command or a portal, not a flag.
+        if distance > 16.0 {
+            return;
+        }
+        let s = &mut rt.modules.flag_check;
+        s.flags += 1;
+        let line = fc::line(s.flags, distance);
+        let (chat, notify) = (r.bool(fc::ID, "chat"), r.bool(fc::ID, "notification"));
+        if notify || !chat {
+            r.notify(::mors::core::registry::NoticeKind::Bad, line.clone());
+        }
+        if chat {
+            FLAG_LINES.with_borrow_mut(|l| l.push(line));
+        }
+    });
+}
+
+thread_local! {
+    /// Flag Check's lines for the chat, said on the next tick.
+    static FLAG_LINES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Name Collector: the server whose names are known, and those names.
+    static NAMES: std::cell::RefCell<(String, std::collections::BTreeSet<String>)> = const { std::cell::RefCell::new((String::new(), std::collections::BTreeSet::new())) };
+}
+
+/// Flag Check's chat lines, said once the packet is applied.
+pub(in crate::game) fn flag_lines() -> Vec<String> {
+    FLAG_LINES.with_borrow_mut(std::mem::take)
+}
+
+/// Name Collector: names on the player list not yet written down are appended to the server's file.
+fn names(game: &Game<'_>) {
+    use ::mors::core::modules::name_collector as nc;
+    let (on, notify, tick) = runtime::with(|rt| (rt.registry.is_on(nc::ID) && !rt.registry.panicked(), rt.registry.bool(nc::ID, "notify"), rt.modules.server_ticks));
+    if !on || tick % 20 != 0 {
+        return;
+    }
+    let Some(r) = game.remote.as_ref() else { return };
+    let address = game.server_address().unwrap_or_default().to_owned();
+    let dir = game.native_data_dir(::mors::ID).join("names");
+    let path = dir.join(nc::file_name(&address));
+    let fresh: Vec<String> = NAMES.with_borrow_mut(|(server, known)| {
+        if *server != address {
+            *server = address.clone();
+            *known = std::fs::read_to_string(&path).unwrap_or_default().lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect();
+        }
+        let mut new: Vec<String> = r.tab_players.values().map(|p| p.name.clone()).filter(|n| !n.is_empty() && !known.contains(n)).collect();
+        new.sort();
+        new.dedup();
+        known.extend(new.iter().cloned());
+        new
+    });
+    if fresh.is_empty() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = f.write_all((fresh.join("\n") + "\n").as_bytes());
+    }
+    if notify {
+        runtime::with(|rt| rt.registry.notify(::mors::core::registry::NoticeKind::Info, format!("New names: {}", fresh.join(", "))));
+    }
 }

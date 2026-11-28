@@ -139,6 +139,9 @@ pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool
     if matches!(packet, S::Punch(_)) && runtime::with(|rt| rt.registry.is_on(::mors::core::modules::no_swing::ID)) {
         return ControlFlow::Break(true);
     }
+    if no_interact(game, packet) {
+        return ControlFlow::Break(true);
+    }
     // Packet Canceller: the packets named in its list never go.
     {
         use ::mors::core::modules::{packet_canceller as pc, packet_logger as pl};
@@ -264,4 +267,64 @@ fn no_fall(game: &mut Game<'_>) {
         return;
     }
     game.send(S::MovePlayerStatus(play::MovePlayerStatus { flags: 1 }));
+}
+
+/// No Interact: a right click on a listed block or mob, or a hit No Interact forbids.
+fn no_interact(game: &Game<'_>, packet: &S) -> bool {
+    use ::mors::core::modules::no_interact as ni;
+    let on = runtime::with(|rt| rt.registry.is_on(ni::ID) && !rt.registry.panicked());
+    if !on {
+        return false;
+    }
+    let mob = |id: i32| game.mobs.iter().find(|m| !m.removed && m.id as i32 == id);
+    match packet {
+        S::UseItemOn(u) => {
+            let [x, y, z] = u.pos;
+            let name = game.pack.assets.registry.state(game.world.block(x, y, z)).map(|s| s.name.to_string()).unwrap_or_default();
+            runtime::with(|rt| ni::listed(rt.registry.list(ni::ID, "blocks"), &name))
+        }
+        S::Interact(i) => mob(i.id).is_some_and(|m| runtime::with(|rt| ni::listed(rt.registry.list(ni::ID, "mobs"), &m.kind.id))),
+        S::Attack(a) => {
+            let Some(m) = mob(a.id) else { return false };
+            let (friends, babies, named) = runtime::with(|rt| {
+                let r = &rt.registry;
+                (r.bool(ni::ID, "hit_friends"), r.bool(ni::ID, "hit_babies"), r.bool(ni::ID, "hit_named"))
+            });
+            let friend = friends && m.kind.id == "minecraft:player" && {
+                let name = game.remote_player_name(m.id).map(str::to_owned);
+                let uuid = game.remote_player_uuid(m.id).map(|u| format!("{u:032x}"));
+                name.is_some_and(|n| runtime::with(|rt| rt.registry.is_friend(&n, uuid.as_deref())))
+            };
+            friend || (babies && m.extra.age < 0) || (named && m.custom_name.is_some())
+        }
+        _ => false,
+    }
+}
+
+/// A play packet from the server before the game applies it: `true` drops it (Packet
+/// Canceller's incoming list, No Slot Set).
+pub(in crate::game) fn incoming(game: &mut Game<'_>, packet: &C) -> bool {
+    use ::mors::core::modules::{no_slot_set, packet_canceller as pc, packet_logger as pl};
+    let (panicked, slot, cancel_any) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.panicked(), r.is_on(no_slot_set::ID), r.is_on(pc::ID) && !r.list(pc::ID, "incoming").is_empty())
+    });
+    if panicked {
+        return false;
+    }
+    if cancel_any {
+        let debug = format!("{packet:?}");
+        let name = pl::name(&debug);
+        if runtime::with(|rt| rt.registry.list(pc::ID, "incoming").iter().any(|n| n.trim().eq_ignore_ascii_case(name))) {
+            return true;
+        }
+    }
+    if slot && let C::SetHeldSlot(p) = packet {
+        // The server took the slot as changed: it hears the one still held.
+        if p.slot as usize != game.selected && game.player.is_some() {
+            game.send(S::SetCarriedItem(play::SetCarriedItem { slot: game.selected as i16 }));
+        }
+        return true;
+    }
+    false
 }

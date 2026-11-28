@@ -43,6 +43,9 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     crate::game::remote::mors_animals::tick(game);
     crate::game::remote::mors_aim::tick(game);
     crate::game::remote::mors_misc::tick(game);
+    for line in crate::game::remote::mors_misc::flag_lines() {
+        say(game, &line, 0xFFAA55);
+    }
     crate::game::remote::mors_inventory::tick(game);
     crate::game::remote::mors_fish::tick(game);
     crate::game::mors_afk::tick(game);
@@ -139,13 +142,15 @@ pub(in crate::game) fn chat(game: &mut Game<'_>, message: &str) -> ControlFlow<(
         return ControlFlow::Continue(());
     }
     match typed(message) {
-        Typed::Chat => ControlFlow::Continue(()),
+        Typed::Chat => better_chat(game, message),
         Typed::Command(line) => {
             game.ui.chat.add_recent(message.trim());
             let mut words = line.split_whitespace();
             let verb = words.next().map(str::to_ascii_lowercase);
             let lines = if matches!(verb.as_deref(), Some("wp" | "waypoint" | "waypoints")) {
                 crate::game::mors_world::waypoint_command(game, &words.collect::<Vec<_>>())
+            } else if let Some(v @ ("vclip" | "hclip")) = verb.as_deref() {
+                vec![clip(game, v == "vclip", words.next())]
             } else if verb.as_deref() == Some("hud") && words.next().is_none() {
                 crate::game::mors_gui::ask_editor();
                 Vec::new()
@@ -165,6 +170,50 @@ pub(in crate::game) fn chat(game: &mut Game<'_>, message: &str) -> ControlFlow<(
             ControlFlow::Break(())
         }
     }
+}
+
+/// `.vclip N` / `.hclip N`: the player moved N blocks up (down if negative) or ahead.
+fn clip(game: &mut Game<'_>, vertical: bool, by: Option<&str>) -> String {
+    let Some(n) = by.and_then(|b| b.parse::<f64>().ok()).filter(|n| n.is_finite() && n.abs() <= 10.0) else {
+        return format!("Use .{} <blocks> (up to 10)", if vertical { "vclip" } else { "hclip" });
+    };
+    let yaw = f64::from(game.yaw).to_radians();
+    let Some(p) = game.player.as_mut() else { return "Not in a world.".into() };
+    if vertical {
+        p.position.y += n;
+    } else {
+        p.position.x -= yaw.sin() * n;
+        p.position.z += yaw.cos() * n;
+    }
+    format!("Moved {n} blocks {}", if vertical { "up" } else { "ahead" })
+}
+
+/// Better Chat on a line going out: refused if it gives the player's coordinates, else sent with
+/// the prefix and suffix.
+fn better_chat(game: &mut Game<'_>, message: &str) -> ControlFlow<()> {
+    use ::mors::core::modules::better_chat as bc;
+    let (on, coords, prefix, suffix) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(bc::ID), r.bool(bc::ID, "coords"), r.text(bc::ID, "prefix").to_owned(), r.text(bc::ID, "suffix").to_owned())
+    });
+    if !on {
+        return ControlFlow::Continue(());
+    }
+    let at = game.player.as_ref().map(|p| [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32]);
+    if coords && at.is_some_and(|at| bc::gives_coords(message, at)) {
+        game.ui.chat.add_recent(message.trim());
+        say(game, "Not sent: the line gives your coordinates (Better Chat).", 0xFF7070);
+        return ControlFlow::Break(());
+    }
+    let out = bc::outgoing(message, &prefix, &suffix);
+    if out == message {
+        return ControlFlow::Continue(());
+    }
+    game.ui.chat.add_recent(message.trim());
+    runtime::with(|rt| rt.set_passthrough(true));
+    game.handle_chat_input(&out);
+    runtime::with(|rt| rt.set_passthrough(false));
+    ControlFlow::Break(())
 }
 
 /// A line in chat on this screen only.

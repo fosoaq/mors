@@ -148,6 +148,84 @@ impl mod_api::Hooks for Mod {
         }
         mod_api::Flow::Continue
     }
+    // Crosshair, and No Render's HUD layers.
+    fn gui_layer_pre(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::GuiLayerPreEvent<'_>) -> mod_api::Flow {
+        use mors_core::modules::{crosshair as ch, no_render};
+        if event.layer == "minecraft:crosshair" {
+            let style = mors_core::runtime::try_with(|rt| {
+                let r = &rt.registry;
+                (r.is_on(ch::ID) && !r.panicked()).then(|| {
+                    (r.choice(ch::ID, "style"), r.float(ch::ID, "length") as f32, r.float(ch::ID, "gap") as f32, r.float(ch::ID, "thickness") as f32, r.color(ch::ID, "color"), r.bool(ch::ID, "outline").then(|| r.color(ch::ID, "outline_color")))
+                })
+            });
+            let Some(Some((style, length, gap, thickness, color, outline))) = style else { return mod_api::Flow::Continue };
+            let [w, h] = event.draw.size();
+            let centre = [(w / 2.0).floor() + 0.5, (h / 2.0).floor() + 0.5];
+            let rects = ch::rects(style, centre, length, gap, thickness);
+            if let Some(o) = outline {
+                for [x, y, rw, rh] in &rects {
+                    event.draw.fill([x - 0.5, y - 0.5, rw + 1.0, rh + 1.0], ch::argb(o));
+                }
+            }
+            for r in rects {
+                event.draw.fill(r, ch::argb(color));
+            }
+            return mod_api::Flow::Cancel;
+        }
+        match no_render::layer_setting(event.layer) {
+            Some(what) if hides(what) => mod_api::Flow::Cancel,
+            _ => mod_api::Flow::Continue,
+        }
+    }
+    fn render_hand(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::RenderHandEvent<'_, '_>) -> mod_api::Flow {
+        if mors_core::runtime::try_with(|rt| mors_core::modules::no_render::hides(&rt.registry, "hand")) == Some(true) { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
+    }
+    // Better Chat: the chat's history length, and each line received.
+    fn chat_history_capacity(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::ChatHistoryCapacityEvent) -> Option<u32> {
+        use mors_core::modules::better_chat as bc;
+        mors_core::runtime::try_with(|rt| {
+            let r = &rt.registry;
+            (r.is_on(bc::ID) && r.bool(bc::ID, "longer")).then(|| r.int(bc::ID, "lines") as u32)
+        })
+        .flatten()
+    }
+    fn client_chat_received(&self, _host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ClientChatReceivedEvent<'_>) -> mod_api::Flow {
+        use mors_core::modules::better_chat as bc;
+        if event.overlay {
+            return mod_api::Flow::Continue;
+        }
+        let opts = mors_core::runtime::try_with(|rt| {
+            let r = &rt.registry;
+            (r.is_on(bc::ID) && !r.panicked()).then(|| {
+                (r.bool(bc::ID, "timestamps").then(|| rt.modules.clock.clone()), r.bool(bc::ID, "anti_spam").then(|| r.int(bc::ID, "depth") as usize), r.list(bc::ID, "filter").to_vec())
+            })
+        });
+        let Some(Some((stamp, depth, filter))) = opts else { return mod_api::Flow::Continue };
+        // The API's text can't be read part by part; its debug form holds every literal and key.
+        if !filter.is_empty() && bc::filtered(&filter, &format!("{:?}", event.message)) {
+            return mod_api::Flow::Cancel;
+        }
+        if let Some(depth) = depth {
+            let repeated = RECENT_CHAT.with_borrow_mut(|recent| {
+                if recent.iter().any(|t| t == &*event.message) {
+                    return true;
+                }
+                recent.push(event.message.clone());
+                let over = recent.len().saturating_sub(depth);
+                recent.drain(..over);
+                false
+            });
+            if repeated {
+                return mod_api::Flow::Cancel;
+            }
+        }
+        if let Some(stamp) = stamp.filter(|s| !s.is_empty()) {
+            // Plain: the API exports no text style to colour it with.
+            let line = std::mem::replace(event.message, mod_api::Text::literal(""));
+            *event.message = mod_api::Text::literal("").append(mod_api::Text::literal(stamp)).append(line);
+        }
+        mod_api::Flow::Continue
+    }
     // Name Protect: the player list and name tags (the chat: mixins/name_protect.rs).
     fn player_tab_list_name_format(&self, _context: &dyn mod_api::LoopContext, event: &mut mod_api::PlayerTabListNameFormatEvent<'_>) {
         let Some(p) = protected() else { return };
@@ -166,6 +244,11 @@ impl mod_api::Hooks for Mod {
             *t = n;
         }
     }
+}
+
+thread_local! {
+    /// Better Chat's anti spam: the last lines received, as they came.
+    static RECENT_CHAT: std::cell::RefCell<Vec<mod_api::Text>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Name Protect's names and replacements, while it is on.

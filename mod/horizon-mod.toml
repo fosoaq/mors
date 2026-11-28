@@ -348,6 +348,18 @@ target = "horizon_client::game::native_hooks::client_tick_pre::Game<'_>::native_
 helper = "src/mixins/tick_pre.rs"
 bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
 
+# Packets from the server the game never applies (Packet Canceller's incoming list, No Slot Set).
+[[native.mixin]]
+id = "net_receive"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::remote::apply_packet::Game<'_>::apply_packet_body"
+helper = "src/mixins/receive.rs"
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "packet", ty = "&horizon_protocol::packets::play::Clientbound", value = "&packet" },
+]
+
 [[native.mixin]]
 id = "net_send"
 kind = "HEAD"

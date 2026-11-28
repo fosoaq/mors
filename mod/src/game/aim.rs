@@ -68,6 +68,66 @@ fn anti_blind(game: &mut Game<'_>) {
     if !hidden.is_empty() {
         game.potions.effects.list.retain(|e| !hidden.contains(&e.id));
     }
+    status_effects(game);
+}
+
+/// No Status Effects: the chosen effects off this client.
+fn status_effects(game: &mut Game<'_>) {
+    use ::mors::core::modules::no_status_effects as ns;
+    let hidden: Vec<&'static str> = runtime::with(|rt| {
+        let r = &rt.registry;
+        if !r.is_on(ns::ID) || r.panicked() {
+            return Vec::new();
+        }
+        ns::EFFECTS.iter().copied().filter(|e| r.has(ns::ID, "effects", e)).collect()
+    });
+    if !hidden.is_empty() {
+        game.potions.effects.list.retain(|e| !hidden.contains(&e.id));
+    }
+    potion_spoof(game);
+}
+
+thread_local! {
+    /// Potion Spoof: the effects it gave (taken back when it turns off or the choice changes).
+    static SPOOFED: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Potion Spoof: the chosen effects kept on this client, endless.
+fn potion_spoof(game: &mut Game<'_>) {
+    use ::mors::core::modules::potion_spoof as ps;
+    use horizon_client_render::effects::EffectInstance;
+    let (wanted, level): (Vec<&'static str>, i32) = runtime::with(|rt| {
+        let r = &rt.registry;
+        if !r.is_on(ps::ID) || r.panicked() {
+            return (Vec::new(), 0);
+        }
+        (ps::EFFECTS.iter().copied().filter(|e| r.has(ps::ID, "effects", e)).collect(), r.int(ps::ID, "level") as i32 - 1)
+    });
+    let list = &mut game.potions.effects.list;
+    SPOOFED.with_borrow_mut(|given| {
+        // Ours are endless; one the server sent since (with a duration) stays.
+        given.retain(|id| {
+            let keep = wanted.contains(id);
+            if !keep {
+                list.retain(|e| !(e.id == *id && e.duration == -1 && !e.visible));
+            }
+            keep
+        });
+        for id in &wanted {
+            match list.iter_mut().find(|e| e.id == *id) {
+                Some(e) if e.duration == -1 && !e.visible => e.amplifier = level,
+                Some(_) => {}
+                None => {
+                    let mut e = EffectInstance::new(id, -1, level);
+                    e.visible = false;
+                    list.push(e);
+                    if !given.contains(id) {
+                        given.push(id);
+                    }
+                }
+            }
+        }
+    });
 }
 
 /// A target the aiming modules may take: its box, its velocity, how far from the eye.
