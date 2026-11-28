@@ -458,31 +458,55 @@ impl ClickGui {
         out
     }
 
-    /// Panels the player hasn't placed, in columns from the left: one under another while they
-    /// fit the screen's height, then the next column.
+    /// A panel's height as laid out (its body unfolded in full, up to `max_body`).
+    fn panel_height(&self, r: &Registry, p: usize, max_body: f32, searching: bool) -> Option<f32> {
+        let modules = self.modules_of(r, self.panels[p].category);
+        if searching && modules.is_empty() {
+            return None;
+        }
+        let open = self.panels[p].open || searching;
+        let body: f32 = modules
+            .iter()
+            .map(|&i| ROW + if self.expanded.contains(&i) { self.settings_rows(r, i).iter().map(Row::height).sum() } else { 0.0 })
+            .sum();
+        Some(HEADER + if open { body.min(max_body) } else { 0.0 })
+    }
+
+    /// Panels the player hasn't placed, each in the leftmost column with room for it (under
+    /// what is already there, around the panels the player placed); with room nowhere, where it
+    /// overflows least.
     fn flow(&mut self, r: &Registry, screen: [f32; 2], max_body: f32, searching: bool) {
-        let (mut x, mut y) = (GAP, TOP);
+        let mut taken: Vec<[f32; 4]> = (0..self.panels.len())
+            .filter(|&p| self.panels[p].placed)
+            .filter_map(|p| self.panel_height(r, p, max_body, searching).map(|h| [self.panels[p].x, self.panels[p].y, W, h]))
+            .collect();
+        let overlaps = |a: [f32; 4], b: &[f32; 4]| a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+        let columns = (((screen[0] - GAP) / (W + GAP)).floor() as usize).max(1);
+        let bottom = screen[1] - GAP;
         for p in 0..self.panels.len() {
             if self.panels[p].placed {
                 continue;
             }
-            let modules = self.modules_of(r, self.panels[p].category);
-            if searching && modules.is_empty() {
-                continue;
+            let Some(h) = self.panel_height(r, p, max_body, searching) else { continue };
+            let mut best: Option<[f32; 2]> = None;
+            for c in 0..columns {
+                let x = GAP + c as f32 * (W + GAP);
+                let mut y = TOP;
+                while let Some(t) = taken.iter().find(|t| overlaps([x, y, W, h], t)) {
+                    y = t[1] + t[3] + GAP;
+                }
+                if y + h <= bottom {
+                    best = Some([x, y]);
+                    break;
+                }
+                if best.is_none_or(|b| y < b[1]) {
+                    best = Some([x, y]);
+                }
             }
-            let open = self.panels[p].open || searching;
-            let body: f32 = modules
-                .iter()
-                .map(|&i| ROW + if self.expanded.contains(&i) { self.settings_rows(r, i).iter().map(Row::height).sum() } else { 0.0 })
-                .sum();
-            let h = HEADER + if open { body.min(max_body) } else { 0.0 };
-            if y > TOP && y + h > screen[1] - GAP {
-                x += W + GAP;
-                y = TOP;
-            }
+            let [x, y] = best.unwrap_or([GAP, TOP]);
             self.panels[p].x = x;
             self.panels[p].y = y;
-            y += h + GAP;
+            taken.push([x, y, W, h]);
         }
     }
 
@@ -1086,6 +1110,23 @@ mod tests {
         h.load(&text);
         let p = h.panels.iter().find(|p| p.category == first).unwrap();
         assert!(!p.open && p.placed && (p.y - (TOP + 50.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn laid_out_around_a_placed_panel() {
+        let (mut g, r) = gui_and_registry();
+        g.load("panel Combat 8 142 1\n");
+        // A 1280x720 window at GUI scale 3: room for three columns only.
+        g.frame(&r, [427.0, 240.0], [0.0, 0.0], 0x9aa8ffff, 0, &measure);
+        let max_body = MAX_BODY.min(240.0 - TOP - HEADER - GAP);
+        let rect = |p: &Panel| [p.x, p.y, W, g.panel_height(&r, g.panels.iter().position(|q| q == p).unwrap(), max_body, false).unwrap()];
+        let rects: Vec<[f32; 4]> = g.panels.iter().map(rect).collect();
+        for (a, ra) in rects.iter().enumerate() {
+            for rb in &rects[a + 1..] {
+                let apart = ra[0] + ra[2] <= rb[0] || rb[0] + rb[2] <= ra[0] || ra[1] + ra[3] <= rb[1] || rb[1] + rb[3] <= ra[1];
+                assert!(apart, "{ra:?} and {rb:?} overlap");
+            }
+        }
     }
 
     #[test]
