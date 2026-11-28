@@ -30,6 +30,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     // Also after Panic: X-Ray gives the terrain back.
     crate::game::mors_render::xray_tick(game);
     crate::game::mors_movement::physics(game);
+    crate::game::remote::mors_net::tick(game);
     if runtime::with(|rt| rt.registry.panicked()) {
         return;
     }
@@ -52,6 +53,7 @@ pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &horizon_protocol::pa
         return;
     }
     crate::game::mors_camera::packet(packet);
+    crate::game::remote::mors_net::packet(game, packet);
     crate::game::remote::mors_watch::packet(game, packet);
     crate::game::remote::mors_server::packet(game, packet);
 }

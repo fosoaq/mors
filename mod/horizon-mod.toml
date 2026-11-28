@@ -294,6 +294,30 @@ file = "crates/horizon-client/src/game/network/remote/mod.rs"
 name = "mors_inventory"
 source = "src/game/inventory.rs"
 
+[[native.module]]
+id = "net"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_net"
+source = "src/game/net.rs"
+
+[[native.mixin]]
+id = "net_tick_pre"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::client_tick_pre::Game<'_>::native_client_tick_pre"
+helper = "src/mixins/tick_pre.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+
+[[native.mixin]]
+id = "net_send"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::native_hooks::Game<'_>::client_packet_send_canceled"
+helper = "src/mixins/send.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "packet", ty = "&horizon_protocol::packets::play::Serverbound", value = "packet" },
+]
+
 [[native.mixin]]
 id = "combat_pauses"
 kind = "HEAD"

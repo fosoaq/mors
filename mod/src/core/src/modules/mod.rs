@@ -3,6 +3,7 @@
 
 pub mod air_jump;
 pub mod anti_afk;
+pub mod anti_hunger;
 pub mod anti_vanish;
 pub mod auto_armor;
 pub mod auto_clicker;
@@ -15,6 +16,7 @@ pub mod auto_tool;
 pub mod auto_totem;
 pub mod auto_walk;
 pub mod base_guard;
+pub mod blink;
 pub mod block_esp;
 pub mod breadcrumbs;
 pub mod chest_stealer;
@@ -33,6 +35,7 @@ pub mod item_esp;
 pub mod kill_aura;
 pub mod logout_spots;
 pub mod nametags;
+pub mod no_fall;
 pub mod offhand;
 pub mod parkour;
 pub mod plugin_scan;
@@ -46,6 +49,7 @@ pub mod step;
 pub mod storage_esp;
 pub mod tracers;
 pub mod trigger_bot;
+pub mod velocity;
 pub mod waypoints;
 pub mod xray;
 pub mod zoom;
@@ -64,6 +68,8 @@ pub fn all() -> Vec<Info> {
         sprint::info(),
         inventory_move::info(),
         speed::info(),
+        velocity::info(),
+        blink::info(),
         flight::info(),
         step::info(),
         spider::info(),
@@ -78,6 +84,8 @@ pub fn all() -> Vec<Info> {
         auto_fish::info(),
         anti_afk::info(),
         fast_use::info(),
+        no_fall::info(),
+        anti_hunger::info(),
         chest_stealer::info(),
         auto_replenish::info(),
         auto_tool::info(),

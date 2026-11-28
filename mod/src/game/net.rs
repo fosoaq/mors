@@ -1,0 +1,205 @@
+// Packet modules, the game side: Velocity (the knockback a packet gave, cut before the next
+// tick moves the player), NoFall (the ground flag sent while falling), Anti Hunger and Blink
+// (packets on their way to the server, held back or dropped). Added as `game::remote::mors_net`.
+use crate::game::Game;
+use ::mors::core::modules::{anti_hunger as ah, blink, no_fall as nf, velocity as vel};
+use ::mors::core::runtime;
+use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
+use std::cell::RefCell;
+use std::ops::ControlFlow;
+
+/// A push the server gave: the speed it leaves and the speed Velocity wants instead.
+#[derive(Clone, Copy)]
+struct Knock {
+    after: [f64; 3],
+    wanted: [f64; 3],
+}
+
+#[derive(Default)]
+struct Held {
+    packets: Vec<S>,
+    /// Where the player was when Blink started holding (Cancel puts them back there).
+    start: Option<[f64; 3]>,
+    on: bool,
+    ticks: u32,
+    /// Sending the held packets: they pass the hook.
+    flushing: bool,
+    /// Letting the held packets go (Blink ended, a pulse, the limit), a few a tick until none.
+    releasing: bool,
+}
+
+thread_local! {
+    static KNOCK: RefCell<Option<Knock>> = const { RefCell::new(None) };
+    static HELD: RefCell<Held> = RefCell::new(Held::default());
+}
+
+fn velocity_of(game: &Game<'_>) -> Option<[f64; 3]> {
+    game.player.as_ref().map(|p| [p.velocity.x, p.velocity.y, p.velocity.z])
+}
+
+/// A packet from the server, before the game applies it: Velocity notes a push on the player.
+pub(in crate::game) fn packet(game: &Game<'_>, packet: &C) {
+    teleported(packet);
+    let Some(before) = velocity_of(game) else { return };
+    let (on, kb, h, v, ex, eh, ev) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(vel::ID),
+            r.bool(vel::ID, "knockback"),
+            r.int(vel::ID, "horizontal"),
+            r.int(vel::ID, "vertical"),
+            r.bool(vel::ID, "explosions"),
+            r.int(vel::ID, "explosion_horizontal"),
+            r.int(vel::ID, "explosion_vertical"),
+        )
+    });
+    if !on {
+        return;
+    }
+    let own = game.remote.as_ref().map(|r| r.entity_id);
+    let knock = match packet {
+        C::SetEntityMotion(p) if kb && Some(p.id) == own => Some(Knock { after: p.velocity, wanted: vel::scaled([0.0; 3], p.velocity, h, v) }),
+        C::Explode(p) if ex => p.knockback.map(|k| Knock {
+            after: [before[0] + k[0], before[1] + k[1], before[2] + k[2]],
+            wanted: vel::scaled(before, k, eh, ev),
+        }),
+        _ => None,
+    };
+    if knock.is_some() {
+        KNOCK.with_borrow_mut(|k| *k = knock);
+    }
+}
+
+/// The server moved the player: Blink's held moves are void (they lead from where it was).
+fn teleported(packet: &C) {
+    if matches!(packet, C::PlayerPosition(_)) {
+        HELD.with_borrow_mut(|h| {
+            h.packets.clear();
+            h.start = None;
+        });
+    }
+}
+
+/// Before the client's tick: a push still on the player is cut.
+pub(in crate::game) fn tick_pre(game: &mut Game<'_>) {
+    let Some(k) = KNOCK.with_borrow_mut(Option::take) else { return };
+    let Some(p) = game.player.as_mut() else { return };
+    let now = [p.velocity.x, p.velocity.y, p.velocity.z];
+    if (0..3).all(|i| (now[i] - k.after[i]).abs() < 1e-6) {
+        p.velocity.x = k.wanted[0];
+        p.velocity.y = k.wanted[1];
+        p.velocity.z = k.wanted[2];
+    }
+}
+
+fn movement(packet: &S) -> bool {
+    matches!(packet, S::MovePlayerPos(_) | S::MovePlayerPosRot(_) | S::MovePlayerRot(_) | S::MovePlayerStatus(_))
+}
+
+/// A packet on its way to the server: `Break(true)` keeps it from going.
+pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool> {
+    if HELD.with_borrow(|h| h.flushing) {
+        return ControlFlow::Continue(());
+    }
+    let (hunger, blink_on) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ah::ID) && r.bool(ah::ID, "sprint"), r.is_on(blink::ID))
+    });
+    if hunger && matches!(packet, S::PlayerCommand(c) if c.action == 1) {
+        return ControlFlow::Break(true);
+    }
+    // Also while the held moves drain after Blink: the newest go behind them.
+    let draining = HELD.with_borrow(|h| !h.packets.is_empty());
+    if (blink_on || draining) && game.player.is_some() && movement(packet) {
+        HELD.with_borrow_mut(|h| {
+            if h.start.is_none() {
+                h.start = game.player.as_ref().map(|p| [p.position.x, p.position.y, p.position.z]);
+            }
+            h.packets.push(packet.clone());
+        });
+        return ControlFlow::Break(true);
+    }
+    ControlFlow::Continue(())
+}
+
+/// Held moves let go a tick: Horizon's server kicks a client sending two positions in one of its
+/// ticks, so each tick sends one packet, the last of up to `DRAIN` held ones (a few ticks of
+/// walking at once, well within a server's speed check).
+const DRAIN: usize = 8;
+
+fn drain(game: &mut Game<'_>) {
+    let batch: Vec<S> = HELD.with_borrow_mut(|h| {
+        let n = h.packets.len().min(DRAIN);
+        h.packets.drain(..n).collect()
+    });
+    let positioned = batch.iter().rposition(|p| matches!(p, S::MovePlayerPos(_) | S::MovePlayerPosRot(_)));
+    let Some(last) = positioned.map(|i| batch[i].clone()).or_else(|| batch.last().cloned()) else { return };
+    HELD.with_borrow_mut(|h| h.flushing = true);
+    game.send(last);
+    HELD.with_borrow_mut(|h| {
+        h.flushing = false;
+        if h.packets.is_empty() {
+            h.start = None;
+        }
+    });
+}
+
+/// Blink cancelled: the held moves dropped and the player put back where it began.
+fn cancel(game: &mut Game<'_>) {
+    let start = HELD.with_borrow_mut(|h| {
+        h.packets.clear();
+        h.start.take()
+    });
+    if let (Some(at), Some(p)) = (start, game.player.as_mut()) {
+        p.position.x = at[0];
+        p.position.y = at[1];
+        p.position.z = at[2];
+        p.velocity.x = 0.0;
+        p.velocity.y = 0.0;
+        p.velocity.z = 0.0;
+    }
+}
+
+/// After the client's tick (also after Panic: Blink lets its packets go).
+pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    let (on, end, pulse, limit) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(blink::ID), r.choice(blink::ID, "end"), r.int(blink::ID, "pulse") as u32, r.int(blink::ID, "limit") as usize)
+    });
+    let (was, ticks, held) = HELD.with_borrow_mut(|h| {
+        let was = h.on;
+        h.on = on;
+        h.ticks = if on { h.ticks + 1 } else { 0 };
+        (was, h.ticks, h.packets.len())
+    });
+    if was && !on && end == "cancel" {
+        cancel(game);
+    } else if held > 0 {
+        let start = !on || (pulse > 0 && ticks % pulse == 0) || held >= limit;
+        if HELD.with_borrow_mut(|h| {
+            h.releasing |= start;
+            h.releasing
+        }) {
+            drain(game);
+        }
+    }
+    HELD.with_borrow_mut(|h| h.releasing &= !h.packets.is_empty());
+    no_fall(game);
+}
+
+/// NoFall: while falling, the server hears the player is on the ground (it counts no fall).
+fn no_fall(game: &mut Game<'_>) {
+    let (on, min, mace, elytra) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(nf::ID), r.float(nf::ID, "min"), r.bool(nf::ID, "mace"), r.bool(nf::ID, "elytra"))
+    });
+    if !on || game.creative || game.spectator() || game.remote.is_none() {
+        return;
+    }
+    let holding_mace = game.held().is_some_and(|s| s.item.to_string() == "minecraft:mace");
+    let Some(p) = game.player.as_ref() else { return };
+    if p.ground.on_ground || p.flying || p.fall_distance < min || (p.fall_flying && !elytra) || (mace && holding_mace) {
+        return;
+    }
+    game.send(S::MovePlayerStatus(play::MovePlayerStatus { flags: 1 }));
+}
