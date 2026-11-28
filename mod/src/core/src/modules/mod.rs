@@ -156,6 +156,7 @@ pub mod auto_rod;
 pub mod light_overlay;
 pub mod tunnel_esp;
 pub mod boat_fly;
+pub mod portals;
 
 use crate::module::Info;
 
@@ -186,6 +187,7 @@ pub fn all() -> Vec<Info> {
         auto_log::info(),
         sprint::info(),
         inventory_move::info(),
+        portals::info(),
         speed::info(),
         velocity::info(),
         no_push::info(),
