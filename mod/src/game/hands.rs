@@ -2,7 +2,7 @@
 // `game::remote::mors_hands`, inside the server client's module, so the clicks are the mouse
 // buttons' own (`remote_start_attack`, `remote_use`) and the dig's private state is in reach.
 use crate::game::Game;
-use ::mors::core::modules::{auto_clicker as ac, fast_break as fb, fast_use as fu, trigger_bot as tb};
+use ::mors::core::modules::{auto_clicker as ac, auto_weapon as aw, fast_break as fb, fast_use as fu, trigger_bot as tb};
 use ::mors::core::runtime;
 
 const PLAYER: &str = "minecraft:player";
@@ -21,6 +21,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     fast_use(game);
     fast_break(game);
+    weapon(game);
     trigger(game);
     clicker(game);
 }
@@ -55,6 +56,43 @@ fn fast_break(game: &mut Game<'_>) {
         && let Some((pos, face, done)) = r.destroying
     {
         r.destroying = Some((pos, face, fb::progress(done, at)));
+    }
+}
+
+/// Auto Weapon: the best weapon in the hand while the crosshair is on a mob and a hit may come
+/// (the attack button, Trigger Bot or Auto Clicker).
+fn weapon(game: &mut Game<'_>) {
+    let (on, prefer, threshold, anti_break, auto) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(aw::ID),
+            r.choice(aw::ID, "prefer"),
+            r.int(aw::ID, "threshold"),
+            r.bool(aw::ID, "anti_break"),
+            r.is_on(tb::ID) || (r.is_on(ac::ID) && r.choice(ac::ID, "left") != "off"),
+        )
+    });
+    if !on || game.using.is_some() || !(attack_held(game) || auto) {
+        return;
+    }
+    let Some(pick) = game.crosshair_entity(true) else { return };
+    if !matches!(pick.kind, crate::game::remote_vehicles::PickKind::Mob(_)) {
+        return;
+    }
+    let weapons: Vec<aw::Weapon> = (0..9)
+        .filter_map(|slot| {
+            let s = game.stack_in(slot)?;
+            let max = horizon_items::durability::stack_max_damage(game.items(), s);
+            Some(aw::Weapon {
+                slot,
+                item: s.item.to_string(),
+                sharpness: s.enchantment_level("minecraft:sharpness"),
+                left: if max == 0 { 1.0 } else { max.saturating_sub(s.damage) as f32 / max as f32 },
+            })
+        })
+        .collect();
+    if let Some(slot) = aw::choose(&weapons, game.selected, prefer, threshold, anti_break) {
+        game.selected = slot;
     }
 }
 

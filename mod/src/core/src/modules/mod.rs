@@ -9,12 +9,15 @@ pub mod auto_armor;
 pub mod auto_clicker;
 pub mod auto_eat;
 pub mod auto_fish;
+pub mod auto_gap;
+pub mod auto_mend;
 pub mod auto_reconnect;
 pub mod auto_replenish;
 pub mod auto_respawn;
 pub mod auto_tool;
 pub mod auto_totem;
 pub mod auto_walk;
+pub mod auto_weapon;
 pub mod base_guard;
 pub mod blink;
 pub mod block_esp;
@@ -36,6 +39,7 @@ pub mod kill_aura;
 pub mod logout_spots;
 pub mod nametags;
 pub mod no_fall;
+pub mod no_slow;
 pub mod offhand;
 pub mod parkour;
 pub mod plugin_scan;
@@ -63,12 +67,14 @@ pub fn all() -> Vec<Info> {
         auto_totem::info(),
         auto_armor::info(),
         offhand::info(),
+        auto_weapon::info(),
         trigger_bot::info(),
         auto_clicker::info(),
         sprint::info(),
         inventory_move::info(),
         speed::info(),
         velocity::info(),
+        no_slow::info(),
         blink::info(),
         flight::info(),
         step::info(),
@@ -81,6 +87,8 @@ pub fn all() -> Vec<Info> {
         auto_walk::info(),
         auto_respawn::info(),
         auto_eat::info(),
+        auto_gap::info(),
+        auto_mend::info(),
         auto_fish::info(),
         anti_afk::info(),
         fast_use::info(),
@@ -134,6 +142,7 @@ pub struct States {
     pub armor_since: u32,
     pub replenish_since: u32,
     pub offhand_since: u32,
+    pub mend_since: u32,
     /// The inventory's fingerprint and the ticks it has stayed so: the inventory modules click
     /// only once it is still, so no slot the server is still changing is clicked.
     pub inv_print: u64,

@@ -2,7 +2,7 @@
 // (keys); Air Jump, High Jump, Spider, Step, Speed, Flight (speeds and attributes, each tick).
 // Added as `game::mors_movement`.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{air_jump, auto_walk, flight, high_jump, inventory_move, parkour, safe_walk, sneak, speed, spider, sprint, step};
+use ::mors::core::modules::{air_jump, auto_walk, flight, high_jump, inventory_move, no_slow, parkour, safe_walk, sneak, speed, spider, sprint, step};
 use ::mors::core::moves::{self, Footprint};
 use horizon_client::actions::Action;
 use ::mors::core::runtime;
@@ -204,6 +204,7 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
                 r.bool(flight::ID, "anti_kick"),
                 r.int(flight::ID, "kick_every"),
             ),
+            sneak_fast: r.is_on(no_slow::ID) && r.bool(no_slow::ID, "sneaking"),
             memory: rt.modules.moves,
         }
     });
@@ -299,6 +300,12 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
         p.velocity.z = z;
     }
 
+    // No Slow's sneaking: sneaking speed raised to walking speed.
+    if o.sneak_fast || m.sneak_modifier {
+        let _ = p.set_modifier("minecraft:sneaking_speed", "mors:no_slow", 1.0 - no_slow::SNEAK_SPEED, "add_value", o.sneak_fast);
+        m.sneak_modifier = o.sneak_fast;
+    }
+
     m.was_on_ground = on_ground;
     m.jump_was_held = jump_held;
     runtime::with(|rt| rt.modules.moves = m);
@@ -311,5 +318,22 @@ struct Opts {
     step: (bool, f64, &'static str),
     speed: (bool, &'static str, f64, f64, bool, bool, bool),
     flight: (bool, &'static str, f64, f64, f64, bool, i64),
+    sneak_fast: bool,
     memory: moves::Memory,
+}
+
+/// No Slow: right after the game set the body's item-use slowdown for this tick, it is lifted.
+pub(in crate::game) fn no_slow(game: &mut Game<'_>) {
+    let (items, sprint) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let on = r.is_on(no_slow::ID);
+        (on && r.bool(no_slow::ID, "items"), on && r.bool(no_slow::ID, "sprint"))
+    });
+    let Some(p) = game.player.as_mut() else { return };
+    if items {
+        p.item_use_speed = None;
+    }
+    if sprint {
+        p.item_use_slows_sprint = false;
+    }
 }

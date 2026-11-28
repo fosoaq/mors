@@ -5,7 +5,7 @@
 // player too. Friends are never hit.
 use crate::game::shield::OFFHAND_SLOT;
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{auto_eat as ae, kill_aura as ka};
+use ::mors::core::modules::{auto_eat as ae, auto_gap as ag, kill_aura as ka};
 use ::mors::core::runtime;
 use horizon_client::first_person::Hand;
 use horizon_protocol::packets::{
@@ -321,16 +321,58 @@ fn foods(game: &Game<'_>) -> Vec<ae::Food> {
         .collect()
 }
 
+/// Auto Gap: the golden apple to eat now, if one is wanted.
+fn gap(game: &Game<'_>) -> Option<usize> {
+    let (on, below, egap, prefer, fire, absorption) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(ag::ID),
+            r.int(ag::ID, "health"),
+            r.bool(ag::ID, "egap"),
+            r.bool(ag::ID, "prefer_egap"),
+            r.bool(ag::ID, "fire"),
+            r.bool(ag::ID, "absorption"),
+        )
+    });
+    let p = game.player.as_ref().filter(|_| on)?;
+    let need = ag::Need {
+        health: p.health.health(),
+        absorption: p.health.absorption(),
+        burning: p.fire_ticks > 0,
+        fire_resistant: game.potions.effects.get("fire_resistance").is_some(),
+    };
+    if !ag::wanted(need, below, fire, absorption) {
+        return None;
+    }
+    let apples: Vec<(usize, bool)> = (0..ae::HOTBAR)
+        .chain([OFFHAND_SLOT])
+        .filter_map(|slot| {
+            let item = game.stack_in(slot)?.item.to_string();
+            let slot = if slot == OFFHAND_SLOT { ae::OFFHAND } else { slot };
+            match item.as_str() {
+                "minecraft:golden_apple" => Some((slot, false)),
+                "minecraft:enchanted_golden_apple" => Some((slot, true)),
+                _ => None,
+            }
+        })
+        .collect();
+    ag::pick(&apples, egap, prefer)
+}
+
 fn eat(game: &mut Game<'_>) {
     let (s, fight) = runtime::with(|rt| (ae::Settings::from(&rt.registry), rt.modules.kill_aura.fight.on()));
-    let on = s.enabled
+    let apple = if game.creative || game.spectator() || !in_world(game, true) { None } else { gap(game) };
+    let on = (s.enabled || apple.is_some())
         && game.player.is_some()
         && in_world(game, true)
-        && !(s.peace && fight)
+        && (apple.is_some() || !(s.peace && fight))
         && !game.creative
         && !game.spectator();
     let food = game.remote.as_ref().map_or(ae::FOOD_MAX, |r| r.health.1);
-    let pick = if on && food < ae::FOOD_MAX { ae::pick(&s, food, game.player.as_ref().map_or(20.0, |p| p.health.health()), game.selected, &foods(game)) } else { None };
+    let pick = if apple.is_some() {
+        apple
+    } else if on && food < ae::FOOD_MAX {
+        ae::pick(&s, food, game.player.as_ref().map_or(20.0, |p| p.health.health()), game.selected, &foods(game)) } else { None };
     let free = game.using.is_none() && !game.hands_busy() && !game.right;
     let limit = u32::try_from(game.use_duration).unwrap_or(0) + ae::EAT_SLACK;
     let using = game.using;

@@ -301,6 +301,17 @@ name = "mors_net"
 source = "src/game/net.rs"
 
 [[native.mixin]]
+id = "no_slow"
+kind = "AFTER_CALL"
+target = "horizon_client::game::remote::tick::Game<'_>::tick_local_player_body"
+selector = "self.sync_player_body"
+result = "()"
+require = 1
+ordinal = 0
+helper = "src/mixins/no_slow.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+
+[[native.mixin]]
 id = "net_tick_pre"
 kind = "HEAD"
 target = "horizon_client::game::native_hooks::client_tick_pre::Game<'_>::native_client_tick_pre"

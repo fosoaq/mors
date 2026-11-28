@@ -2,7 +2,7 @@
 // `game::remote::mors_inventory`, inside the server client's module (the open menu's name). Every
 // move is the game's own slot clicks (`tweak_click`), so the server sees a player's clicks.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{auto_armor as aa, auto_replenish as ar, auto_totem, chest_stealer as cs, offhand as oh};
+use ::mors::core::modules::{auto_armor as aa, auto_mend as am, auto_replenish as ar, auto_totem, chest_stealer as cs, offhand as oh};
 use ::mors::core::runtime;
 use horizon_client::items::ItemStack;
 use horizon_client::menu::Input;
@@ -53,6 +53,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         m.armor_since = m.armor_since.saturating_add(1);
         m.replenish_since = m.replenish_since.saturating_add(1);
         m.offhand_since = m.offhand_since.saturating_add(1);
+        m.mend_since = m.mend_since.saturating_add(1);
     });
     chest_stealer(game);
     if !settled(game) {
@@ -60,6 +61,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     if !game.creative {
         auto_armor(game);
+        auto_mend(game);
         offhand(game);
     }
     auto_replenish(game);
@@ -162,6 +164,56 @@ fn auto_armor(game: &mut Game<'_>) {
     }
 }
 
+/// A stack with Mending that has damage to mend.
+fn mendable(s: &ItemStack) -> bool {
+    s.damage > 0 && s.enchantment_level("minecraft:mending") > 0
+}
+
+/// Auto Mend: a damaged Mending item into the off hand; mended, the next one takes its place.
+fn auto_mend(game: &mut Game<'_>) {
+    let (on, force, auto_off, skip, offhand_on, totem_on, since) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(am::ID),
+            r.bool(am::ID, "force"),
+            r.bool(am::ID, "auto_off"),
+            r.list(am::ID, "skip").to_vec(),
+            r.is_on(oh::ID),
+            r.is_on(auto_totem::ID),
+            rt.modules.mend_since,
+        )
+    });
+    if !on || since <= 2 || game.station.is_some() || game.carried.is_some() {
+        return;
+    }
+    let held = game.offhand.as_ref();
+    if held.is_some_and(mendable) {
+        return;
+    }
+    if held.is_some_and(|s| item(s) == "minecraft:totem_of_undying") && totem_on {
+        return;
+    }
+    let next = (0..SLOTS).filter(|&i| i != game.selected).find(|&i| game.stack_in(i).is_some_and(|s| mendable(s) && !listed(&skip, &item(s))));
+    let Some(from) = next else {
+        if auto_off {
+            runtime::with(|rt| {
+                if let Some(i) = rt.registry.index(am::ID) {
+                    rt.registry.set_on(i, false);
+                    rt.registry.notify(::mors::core::NoticeKind::Info, "Auto Mend: everything is mended");
+                }
+            });
+        }
+        return;
+    };
+    // The off hand's item (mended, or another) goes where the next one was.
+    if held.is_some() && !held.is_some_and(|s| s.enchantment_level("minecraft:mending") > 0) && !(force || !offhand_on) {
+        return;
+    }
+    if game.tweak_click(from, 40, Input::Swap) {
+        runtime::with(|rt| rt.modules.mend_since = 0);
+    }
+}
+
 /// Offhand: the chosen item into the off hand (Auto Totem's totem comes first).
 fn offhand(game: &mut Game<'_>) {
     let sword = game.held().is_some_and(|s| item(s).ends_with("_sword"));
@@ -178,6 +230,11 @@ fn offhand(game: &mut Game<'_>) {
     });
     let (on, want, hotbar, delay, totem_on, since) = o;
     if !on || since <= delay || game.station.is_some() || game.carried.is_some() {
+        return;
+    }
+    // Auto Mend has the off hand while it mends (Force), or while it holds an item to mend.
+    let mending = runtime::with(|rt| rt.registry.is_on(am::ID) && rt.registry.bool(am::ID, "force"));
+    if mending || game.offhand.as_ref().is_some_and(mendable) && runtime::with(|rt| rt.registry.is_on(am::ID)) {
         return;
     }
     let have = game.offhand.as_ref().map(item);
