@@ -21,6 +21,7 @@ pub mod auto_totem;
 pub mod auto_walk;
 pub mod auto_weapon;
 pub mod base_guard;
+pub mod better_tab;
 pub mod blink;
 pub mod block_esp;
 pub mod breadcrumbs;
@@ -45,6 +46,7 @@ pub mod logout_spots;
 pub mod nametags;
 pub mod new_chunks;
 pub mod no_fall;
+pub mod no_render;
 pub mod no_slow;
 pub mod notifier;
 pub mod offhand;
@@ -126,6 +128,7 @@ pub fn all() -> Vec<Info> {
         tracers::info(),
         nametags::info(),
         fullbright::info(),
+        no_render::info(),
         zoom::info(),
         freecam::info(),
         free_look::info(),
@@ -135,6 +138,7 @@ pub fn all() -> Vec<Info> {
         plugin_scan::info(),
         auto_reconnect::info(),
         notifier::info(),
+        better_tab::info(),
         hud::info(),
         click_gui::info(),
     ]

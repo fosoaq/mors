@@ -41,5 +41,61 @@ impl mod_api::Hooks for Mod {
         mod_api::Flow::Continue
     }
     fn menu_background(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::MenuBackgroundEvent<'_>) {}
+
+    // No Render: the game's own hooks, answered from the client's settings.
+    fn hurt_camera(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::HurtCameraEvent) -> mod_api::Flow {
+        if hides("hurt_cam") { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
+    }
+    fn extract_block_screen_effect(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::ExtractBlockScreenEffectEvent) -> mod_api::Flow {
+        let what = match event.effect {
+            mod_api::BlockScreenEffect::Fire => "fire",
+            mod_api::BlockScreenEffect::Block => "in_wall",
+            mod_api::BlockScreenEffect::Water => "water",
+            #[allow(unreachable_patterns)]
+            _ => return mod_api::Flow::Continue,
+        };
+        if hides(what) { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
+    }
+    fn customize_boss_event_progress(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::CustomizeBossEventProgressEvent<'_>) -> mod_api::Flow {
+        if hides("boss_bar") { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
+    }
+    fn render_fog(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderFogEvent<'_>) {
+        if hides("fog") {
+            let far = 1.0e6;
+            event.fog.environmental_start = far;
+            event.fog.environmental_end = far;
+            event.fog.render_distance_start = far;
+            event.fog.render_distance_end = far;
+        }
+    }
+    fn sky_environment(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::SkyEnvironmentEvent) {
+        if hides("weather") {
+            event.rain = 0.0;
+            event.thunder = 0.0;
+        }
+    }
+    fn camera_shake(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::CameraShakeEvent<'_>) {
+        if hides("shake") {
+            *event.shake = mod_api::Shake { pitch: 0.0, yaw: 0.0, roll: 0.0, offset: [0.0; 3] };
+        }
+    }
+    // Better Tab: the ping as a number.
+    fn tab_list_latency_draw(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::TabListLatencyDrawEvent<'_>) -> mod_api::Flow {
+        use mors_core::modules::better_tab as bt;
+        let on = mors_core::runtime::with(|rt| rt.registry.is_on(bt::ID) && rt.registry.bool(bt::ID, "ping"));
+        if !on {
+            return mod_api::Flow::Continue;
+        }
+        let (text, color) = bt::ping(event.latency_ms);
+        let [x, y, w, _] = event.bounds;
+        let width = event.draw.text_width(&text);
+        event.draw.text(&text, [x as f32 + w as f32 - width, y as f32], color, true);
+        mod_api::Flow::Cancel
+    }
+}
+
+/// Whether No Render hides `what` now.
+fn hides(what: &str) -> bool {
+    mors_core::runtime::with(|rt| mors_core::modules::no_render::hides(&rt.registry, what))
 }
 
