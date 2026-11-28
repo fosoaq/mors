@@ -4,6 +4,11 @@
 #
 # The base needs no Minecraft files and no Java: the exporters and the wasm std are platform
 # independent and come built on a Mac (`deps`), as Horizon's own CI builds them once.
+#
+# Minutes are scarce (a private repo on a free plan; Windows minutes count double), so:
+# - the base (SDK + the game's programs) is built once per pin and kept in `deps` as
+#   base-<short>-windows-x64.tar.gz; later runs at that pin only build Mors;
+# - everything cheap that can fail (inputs, Horizon's launcher starting, mors-release) runs first.
 name: windows
 
 on:
@@ -28,21 +33,24 @@ env:
   EXPORTERS_SHA256: "6f9a4cc4104204d74121c8a727ec75890af081c5339b6fdcb41b7f3680498c35"
   WASM_SHA256: "3c647d91c7c943ffb65a31ec406392de328daa7a6d2779e44e71c3561068b7dc"
   GH_TOKEN: ${{ github.token }}
+  # Lints the Windows-only code of the game trips under prebuilt_game.py's -D warnings (found by a
+  # `cargo check --target x86_64-pc-windows-gnu` on the Mac before any run).
+  ALLOW_LINTS: "unused-qualifications"
 
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 340
+    timeout-minutes: 300
     defaults:
       run:
+        # -eo pipefail: a failing program before `| tee` fails the step.
         shell: bash
     steps:
-      - name: Room on the disk
+      - name: Room
         run: |
           git config --global core.longpaths true
           mkdir -p /d/w
           df -h /c /d || true
-          nproc
 
       - uses: actions/checkout@v4
 
@@ -51,24 +59,16 @@ jobs:
         run: |
           horizon=$(sed -n 's/^horizon = "\(.*\)"/\1/p' mod/horizon-mod.toml)
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' mod/horizon-mod.toml | head -1)
+          [ -n "$horizon" ] && [ -n "$version" ]
+          short=${horizon:0:7}
           echo "horizon=$horizon" >> "$GITHUB_OUTPUT"
-          echo "short=${horizon:0:7}" >> "$GITHUB_OUTPUT"
+          echo "short=$short" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "base_asset=base-$short-windows-x64.tar.gz" >> "$GITHUB_OUTPUT"
           echo "Horizon $horizon, Mors $version"
 
-      - name: Horizon at the pin (the public mirror of horizon-rust/horizon)
-        run: |
-          git init -q /d/w/horizon
-          cd /d/w/horizon
-          git fetch -q --depth 1 https://github.com/rdbtCVS/horizon "${{ steps.pin.outputs.horizon }}"
-          git checkout -q FETCH_HEAD
-          git log -1 --format='%H %s'
-          # prebuilt_game.py builds with -D warnings; the vendored dx12 backend (Windows only) trips unused_qualifications.
-          sed -i 's/core::mem::take(&mut self.intermediate_copy_bufs)/mem::take(\&mut self.intermediate_copy_bufs)/' \
-            third_party/wgpu-hal/src/dx12/command.rs
-          ! grep -n 'core::mem::take(&mut self.intermediate_copy_bufs)' third_party/wgpu-hal/src/dx12/command.rs
-
-      - name: Build inputs from the deps release
+      - name: Inputs from the deps release, and the launcher program starting
+        id: deps
         run: |
           mkdir -p /d/w/deps && cd /d/w/deps
           gh release download deps -R "$GITHUB_REPOSITORY" \
@@ -81,17 +81,47 @@ jobs:
             "$WASM_SHA256" "horizon-wasm-std-${{ steps.pin.outputs.short }}.wasm" | sha256sum -c -
           mkdir -p horizon-launcher
           7z x -y -ohorizon-launcher "horizon-launcher-$LAUNCHER-windows-x64.zip" > /dev/null
-          ls -la horizon-launcher
-          tar -xzf "exporters-${{ steps.pin.outputs.short }}.tar.gz" -C /d/w/horizon
+          horizon-launcher/horizon-launcher.exe --version
+          if gh release view deps -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "${{ steps.pin.outputs.base_asset }}"; then
+            echo "cached=true" >> "$GITHUB_OUTPUT"; echo "The base at this pin is kept: no game build."
+          else
+            echo "cached=false" >> "$GITHUB_OUTPUT"; echo "No base at this pin yet: building it (once)."
+          fi
 
-      - name: Rust
+      - name: Rust (windows-gnu, as Horizon's own nightlies), and mors-release
         run: |
-          # windows-gnu, as Horizon's own nightlies (tools/ci/nightly.py, prebuilt-game-build.yml).
           rustup toolchain install "$RUST-x86_64-pc-windows-gnu" --profile minimal
           rustup default "$RUST-x86_64-pc-windows-gnu"
-          rustc -vV && rustc -vV | grep -Fx 'host: x86_64-pc-windows-gnu'
+          rustc -vV
+          rustc -vV | grep -Fxq 'host: x86_64-pc-windows-gnu'
+          (cd launcher && CARGO_TARGET_DIR=D:/w/target-launcher cargo build --release --locked --no-default-features --bin mors-release)
 
-      - name: The game and its programs
+      - name: Horizon at the pin (the public mirror of horizon-rust/horizon)
+        run: |
+          git init -q /d/w/horizon
+          cd /d/w/horizon
+          git fetch -q --depth 1 https://github.com/rdbtCVS/horizon "${{ steps.pin.outputs.horizon }}"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='%H %s'
+          tar -xzf "/d/w/deps/exporters-${{ steps.pin.outputs.short }}.tar.gz" -C /d/w/horizon
+          # prebuilt_game.py builds the commit's own files (never the working tree's), with -D warnings: the
+          # lints are allowed in the script itself, which runs from the working tree.
+          for lint in $ALLOW_LINTS; do
+            sed -i "s/\"RUSTFLAGS\": flags + \" -D warnings/&  -A $lint/" tools/prebuilt_game.py
+          done
+          grep -n '"RUSTFLAGS": flags' tools/prebuilt_game.py
+          for lint in $ALLOW_LINTS; do grep -q -- "-A $lint" tools/prebuilt_game.py || { echo "::error::$lint not allowed"; exit 1; }; done
+
+      - name: The kept base
+        if: steps.deps.outputs.cached == 'true'
+        run: |
+          cd /d/w
+          gh release download deps -R "$GITHUB_REPOSITORY" -p "${{ steps.pin.outputs.base_asset }}"
+          tar -xzf "${{ steps.pin.outputs.base_asset }}" && rm "${{ steps.pin.outputs.base_asset }}"
+          ls -la bin sdk
+
+      - name: The base, built once (the game's programs and the prebuilt SDK)
+        if: steps.deps.outputs.cached != 'true'
         working-directory: D:/w/horizon
         env:
           CARGO_TARGET_DIR: D:/w/target
@@ -99,35 +129,36 @@ jobs:
         run: |
           cargo build --locked --release -p horizon-official --bin horizon-official \
             -p horizon-client-lib --bin horizon-ctl -p horizon-prepare --bin horizon-prepare -p horizon-server --bin horizon-server
-          BIN=/d/w/target/release
-          cp "$BIN/horizon-official.exe" "$BIN/horizon-client.exe"
-          cp "/d/w/deps/horizon-wasm-std-${{ steps.pin.outputs.short }}.wasm" "$BIN/horizon-wasm-std.wasm"
-          df -h /d || true
-
-      - name: The prebuilt SDK
-        working-directory: D:/w/horizon
-        env:
-          CARGO_TARGET_DIR: D:/w/target
-          CARGO_PROFILE_RELEASE_LTO: "false"
-        run: |
+          mkdir -p /d/w/bin
+          cp /d/w/target/release/horizon-official.exe /d/w/bin/horizon-client.exe
+          cp /d/w/target/release/{horizon-ctl,horizon-prepare,horizon-server}.exe /d/w/bin/
+          cp "/d/w/deps/horizon-wasm-std-${{ steps.pin.outputs.short }}.wasm" /d/w/bin/horizon-wasm-std.wasm
+          # The programs are out: their build files make room for the SDK's build.
+          rm -rf /d/w/target/release
           python tools/prebuilt_game.py build D:/w/sdk
-          df -h /d || true
+          rm -rf /d/w/target
+          cd /d/w && tar -czf "${{ steps.pin.outputs.base_asset }}" bin sdk
+          ls -la "${{ steps.pin.outputs.base_asset }}"
+          gh release upload deps -R "$GITHUB_REPOSITORY" "${{ steps.pin.outputs.base_asset }}"
+          rm "${{ steps.pin.outputs.base_asset }}"
 
       - name: The developer base, and Mors built on it
         env:
           HORIZON_LAUNCHER_DEVELOPER_SDK: D:/w/sdk
         run: |
           L=/d/w/deps/horizon-launcher/horizon-launcher.exe
-          "$L" --version || true
-          "$L" developer-install D:/w/horizon --program D:/w/target/release/horizon-client.exe --trust-unsigned 2>&1 | tee /d/w/install.log
+          "$L" developer-install D:/w/horizon --program D:/w/bin/horizon-client.exe --trust-unsigned 2>&1 | tee /d/w/install.log
           base=$(grep -o 'developer-[0-9a-f]*' /d/w/install.log | tail -1)
+          [ -n "$base" ] || { echo "::error::developer-install named no base"; exit 1; }
           echo "base=$base"
           mkdir -p /d/w/stage/mors
           (cd mod && cp -R horizon-mod.toml Cargo.toml src README.md LICENSE /d/w/stage/mors/)
           "$L" native-build D:/w/stage --version "$base" --trust-native-code 2>&1 | tee /d/w/build.log || {
             echo "== native build failed; its log:"; find "$APPDATA" "$LOCALAPPDATA" ~ -name build.log -path '*native*' -exec tail -80 {} \; 2>/dev/null; exit 1; }
           build=$(grep -o 'native-[0-9a-f]\{7\}-[0-9a-f]*' /d/w/build.log | tail -1)
+          [ -n "$build" ] || { echo "::error::native-build named no build"; exit 1; }
           versions=$(dirname "$(find "$APPDATA" "$LOCALAPPDATA" ~ -maxdepth 6 -type d -name "$build" 2>/dev/null | head -1)")
+          [ -f "$versions/$build/native-mods.json" ] || { echo "::error::no $build/native-mods.json under $versions"; exit 1; }
           echo "build=$build versions=$versions"
           echo "BUILD=$build" >> "$GITHUB_ENV"
           echo "VERSIONS=$versions" >> "$GITHUB_ENV"
@@ -138,7 +169,6 @@ jobs:
           MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
           SIGN: ${{ inputs.sign }}
         run: |
-          (cd launcher && CARGO_TARGET_DIR=D:/w/target-launcher cargo build --release --no-default-features --bin mors-release)
           mkdir -p /d/w/dist
           sign=$([ "$SIGN" = "true" ] || echo "--no-sign yes")
           /d/w/target-launcher/release/mors-release.exe package --versions "$(cygpath -m "$VERSIONS")" --build "$BUILD" \
