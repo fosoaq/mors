@@ -2,7 +2,7 @@
 // tick moves the player), NoFall (the ground flag sent while falling), Anti Hunger and Blink
 // (packets on their way to the server, held back or dropped). Added as `game::remote::mors_net`.
 use crate::game::Game;
-use ::mors::core::modules::{anti_hunger as ah, blink, no_fall as nf, velocity as vel};
+use ::mors::core::modules::{anti_hunger as ah, auto_sign, blink, no_fall as nf, velocity as vel};
 use ::mors::core::runtime;
 use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
 use std::cell::RefCell;
@@ -31,6 +31,32 @@ struct Held {
 thread_local! {
     static KNOCK: RefCell<Option<Knock>> = const { RefCell::new(None) };
     static HELD: RefCell<Held> = RefCell::new(Held::default());
+    /// Auto Sign: the editor's own text for this sign is dropped (Auto Sign's goes instead).
+    static DROP_SIGN: RefCell<Option<[i32; 3]>> = const { RefCell::new(None) };
+}
+
+/// Auto Sign: a sign editor just opened gets the text and closes.
+fn auto_sign(game: &mut Game<'_>) {
+    let Some(edit) = game.sign_edit.as_ref() else { return };
+    let (pos, front) = ([edit.pos.0, edit.pos.1, edit.pos.2], edit.front);
+    let lines = runtime::with(|rt| {
+        let r = &rt.registry;
+        if !r.is_on(auto_sign::ID) {
+            return None;
+        }
+        if r.choice(auto_sign::ID, "mode") == "text" {
+            Some(["line1", "line2", "line3", "line4"].map(|l| r.text(auto_sign::ID, l).to_owned()))
+        } else {
+            rt.modules.last_sign.clone()
+        }
+    });
+    let Some(lines) = lines.filter(|l| l.iter().any(|s| !s.is_empty())) else { return };
+    DROP_SIGN.with_borrow_mut(|d| *d = Some(pos));
+    game.close_sign_editor();
+    DROP_SIGN.with_borrow_mut(|d| *d = None);
+    HELD.with_borrow_mut(|h| h.flushing = true);
+    game.send(S::SignUpdate(play::SignUpdate { pos, lines, front }));
+    HELD.with_borrow_mut(|h| h.flushing = false);
 }
 
 fn velocity_of(game: &Game<'_>) -> Option<[f64; 3]> {
@@ -100,6 +126,14 @@ fn movement(packet: &S) -> bool {
 pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool> {
     if HELD.with_borrow(|h| h.flushing) {
         return ControlFlow::Continue(());
+    }
+    if let S::SignUpdate(u) = packet {
+        if DROP_SIGN.with_borrow_mut(|d| d.take_if(|p| *p == u.pos).is_some()) {
+            return ControlFlow::Break(true);
+        }
+        if u.lines.iter().any(|l| !l.is_empty()) {
+            runtime::with(|rt| rt.modules.last_sign = Some(u.lines.clone()));
+        }
     }
     let (hunger, blink_on) = runtime::with(|rt| {
         let r = &rt.registry;
@@ -185,6 +219,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     HELD.with_borrow_mut(|h| h.releasing &= !h.packets.is_empty());
     no_fall(game);
+    auto_sign(game);
 }
 
 /// NoFall: while falling, the server hears the player is on the ground (it counts no fall).

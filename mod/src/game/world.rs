@@ -1,7 +1,7 @@
 // The world for modules, the game side: entity snapshots, the frame's scene drawn into the view,
 // its labels on the HUD, and ESP's glow. Added as `game::mors_world`.
 use crate::game::Game;
-use ::mors::core::modules::{anti_bot, block_esp, breadcrumbs, esp, hole_esp, item_esp, logout_spots, nametags, notifier, storage_esp, tracers, trajectories, waypoints};
+use ::mors::core::modules::{anti_bot, block_esp, breadcrumbs, esp, hole_esp, item_esp, logout_spots, nametags, new_chunks, notifier, storage_esp, tracers, trajectories, waypoints};
 use ::mors::core::runtime;
 use ::mors::core::scene::{box_edges, box_faces, Label, Scene, Shape};
 use ::mors::core::world::{Class, Entity, View};
@@ -131,7 +131,26 @@ fn trajectory(game: &Game<'_>, camera: [f64; 3]) -> Option<(Vec<[f64; 3]>, bool)
 
 /// A packet: Notifier's totem pops and deaths of other players.
 pub(in crate::game) fn packet(game: &Game<'_>, packet: &horizon_protocol::packets::play::Clientbound) {
-    let horizon_protocol::packets::play::Clientbound::EntityEvent(e) = packet else { return };
+    use horizon_protocol::packets::play::Clientbound as C;
+    // New Chunks: a flowing liquid's update marks its chunk.
+    let flowing = |state: u32| {
+        game.pack
+            .assets
+            .registry
+            .state(horizon_world::registry::BlockStateId(state))
+            .is_some_and(|s| new_chunks::flowing(&s.name, s.properties.get("level").map(String::as_str)))
+    };
+    let dim = game.dim.id().to_owned();
+    match packet {
+        C::BlockUpdate(u) if flowing(u.state as u32) => runtime::with(|rt| rt.modules.new_chunks.flowed(&dim, u.pos[0], u.pos[2])),
+        C::SectionBlocksUpdate(u) => {
+            if u.changes.iter().any(|c| flowing((*c >> 12) as u32)) {
+                runtime::with(|rt| rt.modules.new_chunks.flowed(&dim, u.section[0] * 16, u.section[2] * 16));
+            }
+        }
+        _ => {}
+    }
+    let C::EntityEvent(e) = packet else { return };
     let own = game.player.as_ref().map(|p| p.entity_id);
     if Some(e.id) == own || !(e.event == 35 || e.event == 3) {
         return;
@@ -209,6 +228,7 @@ fn trails_tick(game: &Game<'_>, es: &[Entity]) {
         }
         if fresh {
             rt.modules.logouts.reset();
+            rt.modules.new_chunks.reset();
         }
         let gone = rt.modules.logouts.step(&dim, &seen, listed, now);
         if rt.registry.is_on(logout_spots::ID) && rt.registry.bool(logout_spots::ID, "notify") {
@@ -525,6 +545,9 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
             trajectories::draw(r, points, *hit, &mut scene);
         }
         HOLES.with_borrow(|(_, h)| hole_esp::draw(r, h, &mut scene));
+        if let Some(p) = game.player.as_ref() {
+            new_chunks::draw(r, &rt.modules.new_chunks, &dim, [p.position.x, p.position.y, p.position.z], &mut scene);
+        }
     });
     let mut lines = Vec::new();
     let mut quads = Vec::new();

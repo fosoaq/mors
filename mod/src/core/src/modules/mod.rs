@@ -15,6 +15,7 @@ pub mod auto_mend;
 pub mod auto_reconnect;
 pub mod auto_replenish;
 pub mod auto_respawn;
+pub mod auto_sign;
 pub mod auto_tool;
 pub mod auto_totem;
 pub mod auto_walk;
@@ -42,6 +43,7 @@ pub mod jesus;
 pub mod kill_aura;
 pub mod logout_spots;
 pub mod nametags;
+pub mod new_chunks;
 pub mod no_fall;
 pub mod no_slow;
 pub mod notifier;
@@ -109,6 +111,7 @@ pub fn all() -> Vec<Info> {
         auto_replenish::info(),
         auto_tool::info(),
         fast_break::info(),
+        auto_sign::info(),
         xray::info(),
         esp::info(),
         storage_esp::info(),
@@ -118,6 +121,7 @@ pub fn all() -> Vec<Info> {
         breadcrumbs::info(),
         trajectories::info(),
         hole_esp::info(),
+        new_chunks::info(),
         waypoints::info(),
         tracers::info(),
         nametags::info(),
@@ -153,6 +157,9 @@ pub struct States {
     pub trail: breadcrumbs::Trail,
     pub logouts: logout_spots::Spots,
     pub notifier: notifier::Watcher,
+    pub new_chunks: new_chunks::Found,
+    /// The lines of the last sign the player wrote (Auto Sign's Last).
+    pub last_sign: Option<[String; 4]>,
     /// Ticks since Auto Armor, Auto Replenish and Offhand last clicked.
     pub armor_since: u32,
     pub replenish_since: u32,
