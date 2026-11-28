@@ -151,6 +151,8 @@ pub mod auto_f5;
 pub mod teams;
 pub mod stash_finder;
 pub mod mob_owners;
+pub mod keep_sprint;
+pub mod auto_rod;
 
 use crate::module::Info;
 
@@ -158,6 +160,7 @@ use crate::module::Info;
 pub fn all() -> Vec<Info> {
     vec![
         kill_aura::info(),
+        keep_sprint::info(),
         surround::info(),
         auto_trap::info(),
         hole_filler::info(),
@@ -176,6 +179,7 @@ pub fn all() -> Vec<Info> {
         bow_aimbot::info(),
         auto_clicker::info(),
         auto_bow::info(),
+        auto_rod::info(),
         auto_log::info(),
         sprint::info(),
         inventory_move::info(),
@@ -404,6 +408,7 @@ pub struct States {
     pub flag_check: flag_check::State,
     pub extinguish: extinguish::Step,
     pub stash_finder: stash_finder::State,
+    pub auto_rod: auto_rod::Step,
     /// Better Chat: the local time as its stamp shows it (the game side sets it each tick).
     pub clock: String,
     /// Ticks counted by the server modules' game side.

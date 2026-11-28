@@ -16,6 +16,7 @@ fn charged(game: &Game<'_>) -> bool {
 }
 
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    rod(game);
     if game.player.is_none() || !game.playing() {
         return;
     }
@@ -187,4 +188,71 @@ fn clicker(game: &mut Game<'_>) {
     if click_right && game.using.is_none() {
         game.remote_use(mod_api::InteractionAttempt::Press);
     }
+}
+
+/// Auto Rod: a rod cast at a player ahead in range, reeled in after `pull` ticks.
+fn rod(game: &mut Game<'_>) {
+    use ::mors::core::modules::auto_rod::{self as ar, Step};
+    use horizon_protocol::packets::play::{self, Serverbound as S};
+    let (on, min, max, angle, pull, cooldown, skip_friends, step) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ar::ID) && !r.panicked(), r.float(ar::ID, "min_range"), r.float(ar::ID, "max_range"), r.float(ar::ID, "angle"), r.int(ar::ID, "pull") as u32, r.int(ar::ID, "cooldown") as u32, r.bool(ar::ID, "friends"), rt.modules.auto_rod)
+    });
+    let set = |s: Step| runtime::with(|rt| rt.modules.auto_rod = s);
+    let use_rod = |game: &mut Game<'_>| {
+        let seq = game.next_sequence();
+        game.send(S::UseItem(play::UseItem { hand: 0, sequence: seq, yaw: game.yaw, pitch: game.pitch }));
+        game.swing_arm();
+    };
+    match step {
+        Step::Cast(0, before) => {
+            if game.held().is_some_and(|s| &*s.item == "minecraft:fishing_rod") {
+                use_rod(game);
+            }
+            game.selected = before;
+            game.remote_send_carried();
+            set(Step::Cooling(cooldown));
+            return;
+        }
+        Step::Cast(n, before) => {
+            set(Step::Cast(n - 1, before));
+            return;
+        }
+        Step::Cooling(n) => {
+            set(if n == 0 { Step::Idle } else { Step::Cooling(n - 1) });
+            return;
+        }
+        Step::Idle => {}
+    }
+    if !on || !game.playing() || game.using.is_some() || game.hands_busy() {
+        return;
+    }
+    let Some(p) = game.player.as_ref() else { return };
+    let eye = [p.position.x, p.position.y + 1.62, p.position.z];
+    let me = p.entity_id;
+    let target = game.mobs.iter().find(|m| {
+        if m.removed || !m.alive() || m.kind.id != PLAYER || m.id as i32 == me as i32 {
+            return false;
+        }
+        let at = [m.position.x, m.position.y + 1.0, m.position.z];
+        let d = ((at[0] - eye[0]).powi(2) + (at[1] - eye[1]).powi(2) + (at[2] - eye[2]).powi(2)).sqrt();
+        d >= min && d <= max && ar::off_view(game.yaw, game.pitch, eye, at) <= angle
+    });
+    let Some(id) = target.map(|m| m.id) else { return };
+    if crate::game::mors_world::not_target(game, id) {
+        return;
+    }
+    if skip_friends {
+        let name = game.remote_player_name(id).map(str::to_owned);
+        let uuid = game.remote_player_uuid(id).map(|u| format!("{u:032x}"));
+        if name.is_some_and(|n| runtime::with(|rt| rt.registry.is_friend(&n, uuid.as_deref()))) {
+            return;
+        }
+    }
+    let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:fishing_rod")) else { return };
+    let before = game.selected;
+    game.selected = slot;
+    game.remote_send_carried();
+    use_rod(game);
+    set(Step::Cast(pull, before));
 }

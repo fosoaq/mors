@@ -528,6 +528,15 @@ ordinal = 0
 helper = "src/mixins/name_protect.rs"
 bindings = [{ name = "content", ty = "Text", value = "$value" }]
 
+# Keep Sprint: the attacker's slowdown and sprint stop after a hit skipped.
+[[native.mixin]]
+id = "keep_sprint"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::remote::input::Game<'_>::apply_remote_attacker_extra_knockback"
+helper = "src/mixins/keep_sprint.rs"
+bindings = []
+
 # No Bob: the walk's bob amount read as none while No Bob is on (the option itself stays).
 [[native.mixin]]
 id = "no_bob"
