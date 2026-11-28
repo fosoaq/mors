@@ -1,6 +1,9 @@
-// Movement modules, the game side: Inventory Move, Sprint. Added as `game::mors_movement`.
+// Movement modules, the game side: Inventory Move, Sprint, Auto Walk, Sneak, Safe Walk, Parkour, Step
+// (keys); Air Jump, High Jump, Spider, Step, Speed, Flight (speeds and attributes, each tick).
+// Added as `game::mors_movement`.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{inventory_move, sprint};
+use ::mors::core::modules::{air_jump, auto_walk, flight, high_jump, inventory_move, parkour, safe_walk, sneak, speed, spider, sprint, step};
+use ::mors::core::moves::{self, Footprint};
 use horizon_client::actions::Action;
 use ::mors::core::runtime;
 use horizon_client::sprint::Keys;
@@ -30,6 +33,7 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
         keys.sprint |= sprint && held(Action::Sprint) && keys.forward;
         keys.analog = None;
     }
+    auto_walk(game, &mut keys);
     let (on, omni, water) =
         runtime::with(|rt| (rt.registry.is_on(sprint::ID), rt.registry.bool(sprint::ID, "omni"), rt.registry.bool(sprint::ID, "water")));
     let wet = game.player.as_ref().is_some_and(|p| p.fluids.was_touching_water);
@@ -46,6 +50,7 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
             keys.sprint_suppressed = false;
         }
     }
+    edges(game, &mut keys);
     // Anti AFK: the player's own keys end it; else its keys for this tick.
     crate::game::mors_afk::keys(&mut keys);
     // Kill Aura's critical hits: the jump, and the sprint held off as it falls (last of all).
@@ -85,4 +90,226 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         game.yaw += yaw * speed;
         game.pitch = (game.pitch + pitch * speed).clamp(-90.0, 90.0);
     }
+}
+
+/// Auto Walk: its key held (before Sprint, which then sees it).
+fn auto_walk(game: &Game<'_>, keys: &mut Keys) {
+    let (on, direction, stop, jump) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(auto_walk::ID), r.choice(auto_walk::ID, "direction"), r.bool(auto_walk::ID, "stop_on_input"), r.bool(auto_walk::ID, "jump"))
+    });
+    if !on || !game.playing() {
+        return;
+    }
+    let held = auto_walk::held(direction);
+    let own = [keys.forward, keys.backward, keys.left, keys.right];
+    if stop && own.iter().zip(held).any(|(&k, h)| k && !h) {
+        runtime::with(|rt| {
+            if let Some(i) = rt.registry.index(auto_walk::ID) {
+                rt.registry.set_on(i, false);
+            }
+        });
+        return;
+    }
+    keys.forward |= held[0];
+    keys.backward |= held[1];
+    keys.left |= held[2];
+    keys.right |= held[3];
+    keys.jump |= jump;
+    keys.analog = None;
+}
+
+/// Whether a block at `(x, y, z)` has any collision box (holds a player standing on it).
+fn solid(game: &Game<'_>, x: i32, y: i32, z: i32) -> bool {
+    !game.mob_world_base(&[]).block_collision_boxes(x, y, z).is_empty()
+}
+
+/// Sneak, Safe Walk, Parkour and Step's jump mode: the keys that depend on where the player stands.
+fn edges(game: &Game<'_>, keys: &mut Keys) {
+    let Some(p) = game.player.as_ref() else { return };
+    let r = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            (r.is_on(sneak::ID), r.bool(sneak::ID, "only_ground")),
+            (r.is_on(safe_walk::ID), r.int(safe_walk::ID, "fall") as i32, r.float(safe_walk::ID, "edge"), r.bool(safe_walk::ID, "sprinting")),
+            (r.is_on(parkour::ID), r.float(parkour::ID, "edge"), r.bool(parkour::ID, "sprint_only")),
+            (r.is_on(step::ID) && r.choice(step::ID, "mode") == "jump", r.choice(step::ID, "when")),
+        )
+    });
+    let ((sneak_on, sneak_ground), (safe_on, fall, safe_edge, safe_sprint), (parkour_on, parkour_edge, parkour_sprint), (step_jump, step_when)) = r;
+    let grounded = p.ground.on_ground && !p.flying && !p.fluids.was_touching_water && !p.fall_flying && !p.is_passenger;
+    if sneak_on && (!sneak_ground || grounded) {
+        keys.shift = true;
+    }
+    let moving = keys.forward || keys.backward || keys.left || keys.right;
+    if !grounded || !moving {
+        return;
+    }
+    let sprinting = keys.sprint || p.sprinting;
+    // Where the feet will be: this tick's speed, looked ahead twice (the keys still speed it up).
+    let foot = Footprint::around(p.position.x, p.position.z, 0.3).moved(p.velocity.x * 2.0, p.velocity.z * 2.0);
+    let solid = |x, y, z| solid(game, x, y, z);
+    if safe_on && (safe_sprint || !sprinting) && !keys.jump && safe_walk::drops(foot, p.position.y, safe_edge, fall, solid) {
+        keys.shift = true;
+    }
+    if parkour_on && !keys.shift && (!parkour_sprint || sprinting) {
+        let next = Footprint::around(p.position.x, p.position.z, 0.3).moved(p.velocity.x, p.velocity.z);
+        if safe_walk::drops(next, p.position.y, parkour_edge, 1, solid) {
+            keys.jump = true;
+        }
+    }
+    if step_jump && step::active(step_when, keys.shift) && p.ground.horizontal_collision && keys.forward {
+        keys.jump = true;
+    }
+}
+
+/// After the client's tick, also after Panic (it takes back what the modules gave): Air Jump,
+/// High Jump, Spider, Step, Speed, Flight.
+pub(in crate::game) fn physics(game: &mut Game<'_>) {
+    let playing = game.playing();
+    let jump_held = playing && game.keys.held(Action::Jump);
+    let sneak_held = playing && game.keys.held(Action::Sneak);
+    let input = [
+        f32::from(u8::from(playing && game.keys.held(Action::Left))) - f32::from(u8::from(playing && game.keys.held(Action::Right))),
+        f32::from(u8::from(playing && game.keys.held(Action::Forward))) - f32::from(u8::from(playing && game.keys.held(Action::Back))),
+    ];
+    let privileged = game.creative || game.spectator();
+    let yaw = game.yaw;
+    let Some(p) = game.player.as_mut() else { return };
+    // Let auto walk and the like count: the move vector the tick used.
+    let input = if input == [0.0, 0.0] { p.move_vector } else { input };
+    let dir = moves::heading(yaw, input);
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        Opts {
+            air: (r.is_on(air_jump::ID), r.bool(air_jump::ID, "hold"), r.bool(air_jump::ID, "maintain")),
+            high: (r.is_on(high_jump::ID), r.float(high_jump::ID, "multiplier")),
+            spider: (r.is_on(spider::ID), r.float(spider::ID, "speed"), r.bool(spider::ID, "sneak_hold")),
+            step: (r.is_on(step::ID) && r.choice(step::ID, "mode") == "vanilla", r.float(step::ID, "height"), r.choice(step::ID, "when")),
+            speed: (
+                r.is_on(speed::ID),
+                r.choice(speed::ID, "mode"),
+                r.float(speed::ID, "multiplier"),
+                r.float(speed::ID, "bps"),
+                r.bool(speed::ID, "ground_only"),
+                r.bool(speed::ID, "liquids"),
+                r.bool(speed::ID, "sneaking"),
+            ),
+            flight: (
+                r.is_on(flight::ID),
+                r.choice(flight::ID, "mode"),
+                r.float(flight::ID, "speed"),
+                r.float(flight::ID, "vertical"),
+                r.float(flight::ID, "fall"),
+                r.bool(flight::ID, "anti_kick"),
+                r.int(flight::ID, "kick_every"),
+            ),
+            memory: rt.modules.moves,
+        }
+    });
+    let mut m = o.memory;
+    let on_ground = p.ground.on_ground;
+    let wet = p.fluids.was_touching_water || p.fluids.was_eye_in_water;
+    let free = !p.is_passenger && !p.fall_flying && !p.spectator;
+
+    // Flight.
+    let (fly_on, mode, fly_speed, vertical, glide_fall, anti_kick, every) = o.flight;
+    if fly_on && free {
+        m.fly_ticks += 1;
+        match mode {
+            "abilities" => {
+                p.may_fly = true;
+                p.flying = true;
+                p.flying_speed = (fly_speed * 0.05) as f32;
+                m.gave_flight = true;
+            }
+            "velocity" => {
+                let (x, y, z) = flight::velocity(dir, fly_speed, vertical, jump_held, sneak_held);
+                p.velocity.x = x;
+                p.velocity.y = y;
+                p.velocity.z = z;
+            }
+            _ => {
+                if !on_ground && p.velocity.y < -glide_fall {
+                    p.velocity.y = -glide_fall;
+                }
+            }
+        }
+        if anti_kick && !on_ground && let Some(drop) = flight::kick_drop(m.fly_ticks, every) {
+            if mode == "abilities" {
+                p.position.y += drop;
+                p.needs_sync = true;
+            } else {
+                p.velocity.y = p.velocity.y.min(0.0) + drop;
+            }
+        }
+    } else {
+        m.fly_ticks = 0;
+    }
+    if m.gave_flight && !(fly_on && mode == "abilities") {
+        m.gave_flight = false;
+        if !privileged {
+            p.may_fly = false;
+            p.flying = false;
+        }
+        p.flying_speed = 0.05;
+    }
+    let flying_now = fly_on && free;
+
+    // Air Jump and High Jump.
+    let pressed = jump_held && !m.jump_was_held;
+    let (air_on, hold, maintain) = o.air;
+    if air_on && free && !flying_now && !p.flying && !wet && let Some(vy) = air_jump::lift(on_ground, pressed, jump_held, hold, maintain, p.velocity.y) {
+        p.velocity.y = vy;
+        p.fall_distance = 0.0;
+    }
+    let (high_on, mult) = o.high;
+    if high_on && free && !flying_now && jump_held && let Some(vy) = high_jump::boosted(m.was_on_ground, on_ground, p.velocity.y, mult) {
+        p.velocity.y = vy;
+    }
+
+    // Spider.
+    let (spider_on, climb, sneak_hold) = o.spider;
+    if spider_on && free && !flying_now && p.ground.horizontal_collision && input != [0.0, 0.0] {
+        if sneak_hold && sneak_held {
+            p.velocity.y = 0.0;
+        } else if p.velocity.y < climb {
+            p.velocity.y = climb;
+        }
+        p.fall_distance = 0.0;
+    }
+
+    // Step (the step height attribute) and Speed (walking speed, or strafing).
+    let (step_on, height, when) = o.step;
+    let step_now = step_on && step::active(when, sneak_held);
+    if step_now || m.step_modifier {
+        let _ = p.set_modifier("minecraft:step_height", "mors:step", step::extra(height), "add_value", step_now);
+        m.step_modifier = step_now;
+    }
+    let (speed_on, speed_mode, mult, bps, ground_only, liquids, sneaking) = o.speed;
+    let speed_ok = speed_on && free && !flying_now && !p.flying && (liquids || !wet) && (sneaking || !sneak_held);
+    let attr = speed_ok && speed_mode == "attribute";
+    if attr || m.speed_modifier {
+        let _ = p.set_modifier("minecraft:movement_speed", "mors:speed", mult - 1.0, "add_multiplied_total", attr);
+        m.speed_modifier = attr;
+    }
+    if speed_ok && speed_mode == "strafe" && (on_ground || !ground_only) && dir != (0.0, 0.0) {
+        let (x, z) = speed::strafe(dir, bps);
+        p.velocity.x = x;
+        p.velocity.z = z;
+    }
+
+    m.was_on_ground = on_ground;
+    m.jump_was_held = jump_held;
+    runtime::with(|rt| rt.modules.moves = m);
+}
+
+struct Opts {
+    air: (bool, bool, bool),
+    high: (bool, f64),
+    spider: (bool, f64, bool),
+    step: (bool, f64, &'static str),
+    speed: (bool, &'static str, f64, f64, bool, bool, bool),
+    flight: (bool, &'static str, f64, f64, f64, bool, i64),
+    memory: moves::Memory,
 }

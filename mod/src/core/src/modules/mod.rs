@@ -1,28 +1,38 @@
 //! Every module: its description (settings, bind) and its decisions, free of game types. The
 //! game side (`mod/src/game/`) reads the game for them and carries out what they decide.
 
+pub mod air_jump;
 pub mod anti_afk;
 pub mod anti_vanish;
 pub mod auto_eat;
-pub mod auto_reconnect;
 pub mod auto_fish;
+pub mod auto_reconnect;
 pub mod auto_respawn;
 pub mod auto_tool;
 pub mod auto_totem;
+pub mod auto_walk;
 pub mod base_guard;
 pub mod block_esp;
 pub mod click_gui;
 pub mod esp;
+pub mod flight;
 pub mod free_look;
 pub mod freecam;
 pub mod fullbright;
+pub mod high_jump;
 pub mod hud;
 pub mod inventory_move;
 pub mod kill_aura;
 pub mod nametags;
+pub mod parkour;
 pub mod plugin_scan;
+pub mod safe_walk;
+pub mod sneak;
+pub mod speed;
+pub mod spider;
 pub mod sprint;
 pub mod staff;
+pub mod step;
 pub mod storage_esp;
 pub mod tracers;
 pub mod waypoints;
@@ -38,6 +48,16 @@ pub fn all() -> Vec<Info> {
         auto_totem::info(),
         sprint::info(),
         inventory_move::info(),
+        speed::info(),
+        flight::info(),
+        step::info(),
+        spider::info(),
+        high_jump::info(),
+        air_jump::info(),
+        parkour::info(),
+        safe_walk::info(),
+        sneak::info(),
+        auto_walk::info(),
         auto_respawn::info(),
         auto_eat::info(),
         auto_fish::info(),
@@ -75,6 +95,7 @@ pub struct States {
     pub anti_afk: anti_afk::State,
     pub auto_tool: auto_tool::State,
     pub kill_aura: kill_aura::State,
+    pub moves: crate::moves::Memory,
     pub anti_vanish: anti_vanish::State,
     /// The server already scanned on joining (On joining).
     pub plugin_scan_done: bool,

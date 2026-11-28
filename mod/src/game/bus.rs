@@ -29,6 +29,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     runtime::with(|rt| rt.tick(&mut store, now_ms()));
     // Also after Panic: X-Ray gives the terrain back.
     crate::game::mors_render::xray_tick(game);
+    crate::game::mors_movement::physics(game);
     if runtime::with(|rt| rt.registry.panicked()) {
         return;
     }
