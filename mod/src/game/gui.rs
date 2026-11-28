@@ -172,7 +172,49 @@ fn facts(game: &Game<'_>) -> Facts {
         speed: player.map_or(0.0, |p| (p.velocity.x * p.velocity.x + p.velocity.z * p.velocity.z).sqrt() * 20.0),
         yaw: game.yaw,
         clock: crate::game::item_draw::local_time("HH:mm"),
+        radar: radar(game),
+        potions: game
+            .potions
+            .effects
+            .list
+            .iter()
+            .filter(|e| e.show_icon)
+            .map(|e| (e.id.to_owned(), (e.duration >= 0).then(|| e.duration as u32 / 20), e.amplifier.max(0) as u32 + 1))
+            .collect(),
+        armor: game.armor.iter().flatten().map(|s| (s.item.to_string(), wear(game, s).map(|(l, m)| l as f32 / m as f32))).collect(),
+        held: game.held().map(|s| (s.item.to_string(), wear(game, s).map(|(l, _)| l))),
+        totems: (0..36).filter_map(|i| game.stack_in(i)).chain(game.offhand.as_ref()).filter(|s| &*s.item == "minecraft:totem_of_undying").map(|s| s.count).sum(),
+        server: game.server_address().map(str::to_owned),
+        tps: if game.remote.is_some() && game.server_address().is_some() { runtime::with(|rt| rt.modules.tps) } else { None },
     }
+}
+
+/// Durability left and the most, of an item that wears.
+fn wear(game: &Game<'_>, s: &horizon_client::items::ItemStack) -> Option<(u32, u32)> {
+    let max = horizon_items::durability::stack_max_damage(game.items(), s);
+    (max > 0).then(|| (max.saturating_sub(s.damage), max))
+}
+
+/// The radar's dots: the others within 32 blocks, turned so ahead is up.
+fn radar(game: &Game<'_>) -> Vec<([f32; 2], u8)> {
+    let Some(p) = game.player.as_ref() else { return Vec::new() };
+    let me = p.entity_id as i64;
+    let (sin, cos) = (game.yaw.to_radians().sin() as f64, game.yaw.to_radians().cos() as f64);
+    game.mobs
+        .iter()
+        .filter(|m| !m.removed && m.alive() && m.id as i64 != me)
+        .filter_map(|m| {
+            let (dx, dz) = (m.position.x - p.position.x, m.position.z - p.position.z);
+            if dx * dx + dz * dz > 32.0 * 32.0 {
+                return None;
+            }
+            // Ahead is (-sin, cos) in the world; right is (-cos, -sin).
+            let ahead = -dx * sin + dz * cos;
+            let right = -dx * cos - dz * sin;
+            let kind = if &*m.kind.id == "minecraft:player" { 0 } else if m.is_enemy() { 1 } else { 2 };
+            Some(([right as f32, ahead as f32], kind))
+        })
+        .collect()
 }
 
 /// The HUD's components drawn for this frame, the ones turned off left out.

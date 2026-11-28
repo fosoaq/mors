@@ -24,11 +24,18 @@ pub enum Kind {
     Speed,
     Facing,
     Clock,
+    Radar,
+    Potions,
+    Armor,
+    Durability,
+    Totems,
+    Server,
+    Tps,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 9] =
-        [Kind::Watermark, Kind::ModuleList, Kind::Notices, Kind::Coords, Kind::Fps, Kind::Ping, Kind::Speed, Kind::Facing, Kind::Clock];
+    pub const ALL: [Kind; 16] =
+        [Kind::Watermark, Kind::ModuleList, Kind::Notices, Kind::Coords, Kind::Fps, Kind::Ping, Kind::Speed, Kind::Facing, Kind::Clock, Kind::Radar, Kind::Potions, Kind::Armor, Kind::Durability, Kind::Totems, Kind::Server, Kind::Tps];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -41,6 +48,13 @@ impl Kind {
             Kind::Speed => "speed",
             Kind::Facing => "facing",
             Kind::Clock => "clock",
+            Kind::Radar => "radar",
+            Kind::Potions => "potions",
+            Kind::Armor => "armor",
+            Kind::Durability => "durability",
+            Kind::Totems => "totems",
+            Kind::Server => "server",
+            Kind::Tps => "tps",
         }
     }
 
@@ -55,6 +69,13 @@ impl Kind {
             Kind::Speed => "Speed",
             Kind::Facing => "Facing",
             Kind::Clock => "Clock",
+            Kind::Radar => "Radar",
+            Kind::Potions => "Potions",
+            Kind::Armor => "Armor",
+            Kind::Durability => "Held durability",
+            Kind::Totems => "Totems",
+            Kind::Server => "Server",
+            Kind::Tps => "TPS",
         }
     }
 
@@ -109,6 +130,19 @@ pub struct Facts {
     pub yaw: f32,
     /// `HH:MM`.
     pub clock: String,
+    /// Radar: the others around, relative to the view (x right, y ahead, blocks) and their kind
+    /// (0 player, 1 hostile, 2 other).
+    pub radar: Vec<([f32; 2], u8)>,
+    /// Active effects: name, seconds left (none: infinite), level.
+    pub potions: Vec<(String, Option<u32>, u32)>,
+    /// Armor head to feet: item and durability left (none: no wear).
+    pub armor: Vec<(String, Option<f32>)>,
+    /// The held item and its durability left in uses.
+    pub held: Option<(String, Option<u32>)>,
+    pub totems: u32,
+    pub server: Option<String>,
+    /// The server's ticks a second, as its time updates come.
+    pub tps: Option<f32>,
 }
 
 const LINE: f32 = 10.0;
@@ -145,6 +179,45 @@ fn pair(label: &str, value: &str, accent: Argb, measure: &dyn Fn(&str) -> f32) -
         Draw::Label { at: [4.0 + lw + 4.0, 2.0], text: value.to_owned(), color: TEXT, scale: 1.0, shadow: true },
     ];
     ([w, LINE + 2.0], out)
+}
+
+/// An item or effect id as words: `minecraft:diamond_helmet` → `Diamond Helmet`.
+fn pretty(id: &str) -> String {
+    id.rsplit(':')
+        .next()
+        .unwrap_or(id)
+        .split('_')
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Green to red as durability goes.
+fn wear(left: f32) -> Argb {
+    if left > 0.5 {
+        GOOD
+    } else if left > 0.2 {
+        WARN
+    } else {
+        BAD
+    }
+}
+
+/// Lines of text on plates, aligned to the right edge when kept there.
+fn lines(rows: &[(String, Argb)], right: bool, measure: &dyn Fn(&str) -> f32) -> ([f32; 2], Vec<Draw>) {
+    let widest = rows.iter().map(|(t, _)| measure(t)).fold(30.0f32, f32::max) + 8.0;
+    let mut out = Vec::new();
+    for (row, (text, color)) in rows.iter().enumerate() {
+        let y = row as f32 * LINE;
+        let w = measure(text) + 8.0;
+        let x = if right { widest - w } else { 0.0 };
+        out.push(Draw::Rect { r: [x, y, w, LINE], radius: 0.0, color: PLATE });
+        out.push(Draw::Label { at: [x + 4.0, y + 1.0], text: text.clone(), color: *color, scale: 1.0, shadow: true });
+    }
+    ([widest, (rows.len().max(1) as f32) * LINE], out)
 }
 
 /// A component's size and its draws, from its own top left. `right`: kept to the right edge (lists
@@ -218,6 +291,62 @@ pub fn content(kind: Kind, facts: &Facts, accent: u32, right: bool, measure: &dy
         Kind::Speed => pair("Speed", &format!("{:.1} b/s", facts.speed), accent, measure),
         Kind::Facing => pair("Facing", facing(facts.yaw), accent, measure),
         Kind::Clock => pair("Time", &facts.clock, accent, measure),
+        Kind::Radar => {
+            // A radar: a round plate, you in the middle, ahead up.
+            const SIZE: f32 = 64.0;
+            const RANGE: f32 = 32.0;
+            let half = SIZE / 2.0;
+            let mut out = vec![
+                Draw::Rect { r: [0.0, 0.0, SIZE, SIZE], radius: half, color: PLATE },
+                Draw::Rect { r: [half - 0.5, 4.0, 1.0, SIZE - 8.0], radius: 0.0, color: 0x40FF_FFFF },
+                Draw::Rect { r: [4.0, half - 0.5, SIZE - 8.0, 1.0], radius: 0.0, color: 0x40FF_FFFF },
+            ];
+            for (p, kind) in &facts.radar {
+                let (x, y) = (p[0] / RANGE * (half - 3.0), -p[1] / RANGE * (half - 3.0));
+                if (x * x + y * y).sqrt() > half - 3.0 {
+                    continue;
+                }
+                let color = match kind {
+                    0 => BAD,
+                    1 => WARN,
+                    _ => GOOD,
+                };
+                out.push(Draw::Rect { r: [half + x - 1.5, half + y - 1.5, 3.0, 3.0], radius: 1.5, color });
+            }
+            out.push(Draw::Rect { r: [half - 2.0, half - 2.0, 4.0, 4.0], radius: 2.0, color: accent });
+            ([SIZE, SIZE], out)
+        }
+        Kind::Potions => {
+            let rows: Vec<(String, Argb)> = facts
+                .potions
+                .iter()
+                .map(|(name, secs, level)| {
+                    let lv = if *level > 1 { format!(" {level}") } else { String::new() };
+                    let time = secs.map_or("∞".to_owned(), |s| format!("{}:{:02}", s / 60, s % 60));
+                    (format!("{}{lv} {time}", pretty(name)), if secs.is_some_and(|s| s < 10) { WARN } else { TEXT })
+                })
+                .collect();
+            lines(&rows, right, measure)
+        }
+        Kind::Armor => {
+            let rows: Vec<(String, Argb)> = facts
+                .armor
+                .iter()
+                .map(|(item, left)| match left {
+                    Some(l) => (format!("{} {:.0}%", pretty(item), l * 100.0), wear(*l)),
+                    None => (pretty(item), TEXT),
+                })
+                .collect();
+            lines(&rows, right, measure)
+        }
+        Kind::Durability => match &facts.held {
+            Some((item, Some(left))) => pair(&pretty(item), &left.to_string(), accent, measure),
+            Some((item, None)) => pair(&pretty(item), "-", accent, measure),
+            None => pair("Hand", "-", accent, measure),
+        },
+        Kind::Totems => pair("Totems", &facts.totems.to_string(), accent, measure),
+        Kind::Server => pair("Server", facts.server.as_deref().unwrap_or("single player"), accent, measure),
+        Kind::Tps => pair("TPS", &facts.tps.map_or("-".to_owned(), |t| format!("{t:.1}")), accent, measure),
     }
 }
 

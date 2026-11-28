@@ -34,6 +34,21 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 
 /// A play packet before the game handles it.
 pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &play::Clientbound) {
+    // The HUD's TPS: game time gained against the clock between the server's time updates.
+    if let C::SetTime(t) = packet {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let gt = t.game_time as i64;
+        runtime::with(|rt| {
+            let m = &mut rt.modules;
+            if let Some((g0, t0)) = m.tps_last
+                && now > t0 + 200
+            {
+                let tps = ((gt - g0) as f32 / ((now - t0) as f32 / 1000.0)).clamp(0.0, 20.0);
+                m.tps = Some(m.tps.map_or(tps, |old| old * 0.7 + tps * 0.3));
+            }
+            m.tps_last = Some((gt, now));
+        });
+    }
     if matches!(packet, C::PlayerPosition(_)) && game.player.is_some() && runtime::with(|rt| rt.registry.is_on(no_rotate::ID)) {
         let look = (game.yaw, game.pitch);
         runtime::with(|rt| rt.modules.keep_look = Some(look));

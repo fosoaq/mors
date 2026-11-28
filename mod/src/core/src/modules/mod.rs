@@ -282,6 +282,9 @@ pub struct States {
     pub nuker: nuker::State,
     pub vein_miner: vein_miner::State,
     pub scaffold: scaffold::State,
+    /// The HUD's TPS: the server's ticks a second, and its last time update (game time, ms).
+    pub tps: Option<f32>,
+    pub tps_last: Option<(i64, u64)>,
     pub spawn_proofer: spawn_proofer::State,
     pub message_aura: message_aura::State,
     pub pay_all: pay_all::State,
