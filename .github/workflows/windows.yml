@@ -168,6 +168,9 @@ jobs:
         env:
           HORIZON_LAUNCHER_DEVELOPER_SDK: D:/w/sdk
         run: |
+          # The base build is done: take back the -D warnings edit, or developer-install refuses a dirty checkout.
+          git -C /d/w/horizon checkout -- tools/prebuilt_game.py
+          git -C /d/w/horizon status --short --untracked-files=no
           L=/d/w/deps/horizon-launcher/horizon-launcher.exe
           "$L" developer-install D:/w/horizon --program D:/w/bin/horizon-client.exe --trust-unsigned 2>&1 | tee /d/w/install.log
           base=$(grep -o 'developer-[0-9a-f]*' /d/w/install.log | tail -1)
