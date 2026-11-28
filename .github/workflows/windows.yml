@@ -108,6 +108,10 @@ jobs:
           git checkout -q FETCH_HEAD
           git log -1 --format='%H %s'
           tar -xzf "/d/w/deps/exporters-${{ steps.pin.outputs.short }}.tar.gz" -C /d/w/horizon
+          # The archive was made on macOS: its AppleDouble `._*` entries come out as files here, and the launcher
+          # then refuses the exporters (classes the manifest doesn't list).
+          find /d/w/horizon/exporters -name '._*' -delete
+          [ "$(find /d/w/horizon/exporters -type f ! -name manifest.json | wc -l)" -gt 0 ]
           # prebuilt_game.py builds the commit's own files (never the working tree's), with -D warnings: the
           # lints are allowed in the script itself, which runs from the working tree.
           for lint in $ALLOW_LINTS; do
