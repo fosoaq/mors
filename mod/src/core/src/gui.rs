@@ -111,6 +111,8 @@ const SET: f32 = 13.0;
 const SLIDE: f32 = 17.0;
 const PAD: f32 = 5.0;
 const GAP: f32 = 8.0;
+/// Room kept free at the bottom for the Edit HUD button (15 high, 5 from the edge).
+const FOOT: f32 = 24.0;
 const TEXT_H: f32 = 8.0;
 const SEARCH_W: f32 = 170.0;
 /// Panels start under the search bar.
@@ -411,7 +413,7 @@ impl ClickGui {
         hits.push((br, Hit::EditHud));
 
         // A panel is as tall as its modules, down to the screen's bottom: no scrolling while it fits.
-        let max_body = (screen[1] - TOP - HEADER - GAP).max(ROW * 3.0);
+        let max_body = (screen[1] - TOP - HEADER - FOOT).max(ROW * 3.0);
         // Laid out on opening, on a new window size and while searching (the panels shown change).
         if self.laid_for != Some(screen) || searching {
             self.flow(r, screen, max_body, searching, measure);
@@ -446,7 +448,7 @@ impl ClickGui {
                 body.push((i, rows, full * e));
                 h += ROW + full * e;
             }
-            let room = (screen[1] - GAP - y - HEADER).max(ROW * 3.0);
+            let room = (screen[1] - FOOT - y - HEADER).max(ROW * 3.0);
             let room = if self.panels[p].placed { room } else { self.panels[p].limit.map_or(room, |l| room.min(l)) };
             let visible_h = (h.min(room) * t).max(0.0);
             let max_scroll = (h - room).max(0.0);
@@ -580,7 +582,7 @@ impl ClickGui {
             .collect();
         let overlaps = |a: [f32; 4], b: &[f32; 4]| a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
         let columns = (((screen[0] - GAP) / (W + GAP)).floor() as usize).max(1);
-        let bottom = screen[1] - GAP;
+        let bottom = screen[1] - FOOT;
         let mut all = true;
         for p in 0..self.panels.len() {
             if self.panels[p].placed {
@@ -1239,7 +1241,7 @@ mod tests {
         g.load("panel Combat 8 142 1\n");
         // A 1280x720 window at GUI scale 3: room for three columns only.
         g.frame(&r, [427.0, 240.0], [0.0, 0.0], 0x9aa8ffff, 0, &measure);
-        let max_body = 240.0 - TOP - HEADER - GAP;
+        let max_body = 240.0 - TOP - HEADER - FOOT;
         let rect = |p: &Panel| [p.x, p.y, W, g.panel_height(&r, g.panels.iter().position(|q| q == p).unwrap(), max_body, false, &measure).unwrap()];
         let rects: Vec<[f32; 4]> = g.panels.iter().map(rect).collect();
         for (a, ra) in rects.iter().enumerate() {
