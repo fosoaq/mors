@@ -255,8 +255,25 @@ fn anchor(game: &mut Game<'_>) {
     }
 }
 
+/// Terrain Speed: the slowdown of soul sand or honey under the feet taken back off the speed.
+fn terrain(game: &mut Game<'_>) {
+    use ::mors::core::modules::terrain_speed as ts;
+    let (on, soul, honey) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ts::ID), r.bool(ts::ID, "soul_sand"), r.bool(ts::ID, "honey"))
+    });
+    let Some(p) = game.player.as_ref().filter(|p| on && p.ground.on_ground) else { return };
+    let (x, y, z) = (p.position.x.floor() as i32, (p.position.y - 0.5).floor() as i32, p.position.z.floor() as i32);
+    let block = game.pack.assets.registry.state(game.world.block(x, y, z)).map(|s| s.name.to_string()).unwrap_or_default();
+    let Some(f) = ts::factor(&block, soul, honey) else { return };
+    let Some(p) = game.player.as_mut() else { return };
+    p.velocity.x /= f;
+    p.velocity.z /= f;
+}
+
 pub(in crate::game) fn physics(game: &mut Game<'_>) {
     anchor(game);
+    terrain(game);
     let playing = game.playing();
     let jump_held = playing && game.keys.held(Action::Jump);
     let sneak_held = playing && game.keys.held(Action::Sneak);

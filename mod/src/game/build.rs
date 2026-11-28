@@ -267,7 +267,7 @@ fn players(game: &Game<'_>, skip_friends: bool) -> Vec<([i32; 3], [f64; 3])> {
     game.mobs
         .iter()
         .filter(|m| !m.removed && m.alive() && m.kind.id == PLAYER && Some(m.id as i64) != me)
-        .filter(|m| !crate::game::mors_world::is_bot(game, m.id))
+        .filter(|m| !crate::game::mors_world::not_target(game, m.id))
         .filter(|m| {
             !skip_friends || {
                 let name = game.remote_player_name(m.id).map(str::to_owned);

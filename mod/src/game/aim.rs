@@ -159,7 +159,7 @@ fn targets(game: &Game<'_>, kinds: &[&str], range: f64, fov: f32, walls: bool) -
             continue;
         }
         if kind == "players" {
-            if crate::game::mors_world::is_bot(game, m.id) {
+            if crate::game::mors_world::not_target(game, m.id) {
                 continue;
             }
             let name = game.remote_player_name(m.id).map(str::to_owned);

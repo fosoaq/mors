@@ -528,6 +528,17 @@ ordinal = 0
 helper = "src/mixins/name_protect.rs"
 bindings = [{ name = "content", ty = "Text", value = "$value" }]
 
+# No Bob: the walk's bob amount read as none while No Bob is on (the option itself stays).
+[[native.mixin]]
+id = "no_bob"
+kind = "MODIFY_EXPRESSION_VALUE"
+target = "horizon_client::game::fov::Game<'_>::bob_matrix"
+selector = "self.avatar.interpolated_bob(partial)"
+require = 1
+ordinal = 0
+helper = "src/mixins/no_bob.rs"
+bindings = [{ name = "bob", ty = "f32", value = "$value" }]
+
 # No Push: the entities' pushes skipped.
 [[native.mixin]]
 id = "no_push"

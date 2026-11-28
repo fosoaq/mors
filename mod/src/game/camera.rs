@@ -51,6 +51,7 @@ fn give_camera_back(game: &mut Game<'_>) {
 /// Each frame, before the game's: Freecam's flight starts and ends, Free Look's perspective
 /// comes and goes, and the player turns to what the flying camera looks at.
 pub(in crate::game) fn frame(game: &mut Game<'_>) {
+    smooth_and_f5(game);
     freecam_frame(game);
     if !flying() {
         free_look_frame(game);
@@ -307,4 +308,37 @@ fn zoom_wheel(steps: f64, canceled: &mut bool) {
             let _ = r.set_value(i, j, Value::Float(factor));
         }
     });
+}
+
+thread_local! {
+    /// Smooth Camera turned the cinematic camera on; Auto F5 switched the view from this one.
+    static VIEW_STATE: std::cell::Cell<(bool, Option<CameraType>)> = const { std::cell::Cell::new((false, None)) };
+}
+
+/// Smooth Camera (the cinematic camera while on) and Auto F5 (third person while gliding or
+/// riding, the view before it given back after).
+fn smooth_and_f5(game: &mut Game<'_>) {
+    use ::mors::core::modules::{auto_f5, smooth_camera};
+    let (smooth, f5, elytra, riding, front) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(smooth_camera::ID), r.is_on(auto_f5::ID), r.bool(auto_f5::ID, "elytra"), r.bool(auto_f5::ID, "riding"), r.choice(auto_f5::ID, "view") == "front")
+    });
+    let (mut smoothed, mut switched) = VIEW_STATE.get();
+    if smooth != smoothed {
+        game.smooth_camera = smooth;
+        smoothed = smooth;
+    }
+    let want = f5 && game.player.as_ref().is_some_and(|p| (elytra && p.fall_flying) || (riding && p.is_passenger));
+    match (want, switched) {
+        (true, None) => {
+            switched = Some(game.camera_type());
+            game.set_camera_type(if front { CameraType::ThirdPersonFront } else { CameraType::ThirdPersonBack });
+        }
+        (false, Some(before)) => {
+            game.set_camera_type(before);
+            switched = None;
+        }
+        _ => {}
+    }
+    VIEW_STATE.set((smoothed, switched));
 }

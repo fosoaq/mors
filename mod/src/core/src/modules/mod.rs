@@ -144,6 +144,13 @@ pub mod anti_exploit;
 pub mod better_tooltips;
 pub mod elytra_recast;
 pub mod extinguish;
+pub mod terrain_speed;
+pub mod no_bob;
+pub mod smooth_camera;
+pub mod auto_f5;
+pub mod teams;
+pub mod stash_finder;
+pub mod mob_owners;
 
 use crate::module::Info;
 
@@ -163,6 +170,7 @@ pub fn all() -> Vec<Info> {
         offhand::info(),
         auto_weapon::info(),
         anti_bot::info(),
+        teams::info(),
         trigger_bot::info(),
         aim_assist::info(),
         bow_aimbot::info(),
@@ -175,6 +183,7 @@ pub fn all() -> Vec<Info> {
         velocity::info(),
         no_push::info(),
         no_slow::info(),
+        terrain_speed::info(),
         jesus::info(),
         elytra_fly::info(),
         elytra_boost::info(),
@@ -237,6 +246,7 @@ pub fn all() -> Vec<Info> {
         liquid_filler::info(),
         enderman_look::info(),
         spawn_proofer::info(),
+        stash_finder::info(),
         auto_breed::info(),
         auto_shearer::info(),
         auto_nametag::info(),
@@ -252,6 +262,7 @@ pub fn all() -> Vec<Info> {
         breadcrumbs::info(),
         trajectories::info(),
         tnt_timer::info(),
+        mob_owners::info(),
         hole_esp::info(),
         new_chunks::info(),
         void_esp::info(),
@@ -266,11 +277,14 @@ pub fn all() -> Vec<Info> {
         no_render::info(),
         anti_blind::info(),
         no_fov::info(),
+        no_bob::info(),
+        smooth_camera::info(),
         sound_blocker::info(),
         ambience::info(),
         zoom::info(),
         freecam::info(),
         free_look::info(),
+        auto_f5::info(),
         anti_vanish::info(),
         staff::info(),
         base_guard::info(),
@@ -389,6 +403,7 @@ pub struct States {
     pub open_editor: bool,
     pub flag_check: flag_check::State,
     pub extinguish: extinguish::Step,
+    pub stash_finder: stash_finder::State,
     /// Better Chat: the local time as its stamp shows it (the game side sets it each tick).
     pub clock: String,
     /// Ticks counted by the server modules' game side.

@@ -138,7 +138,7 @@ fn trigger(game: &mut Game<'_>) {
     if m.removed || !m.alive() || m.extra.tame {
         return;
     }
-    if m.kind.id == PLAYER && crate::game::mors_world::is_bot(game, m.id) {
+    if m.kind.id == PLAYER && crate::game::mors_world::not_target(game, m.id) {
         return;
     }
     let wanted = if m.kind.id == PLAYER {

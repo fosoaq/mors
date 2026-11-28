@@ -43,6 +43,89 @@ pub(in crate::game) fn is_bot(game: &Game<'_>, id: u32) -> bool {
     anti_bot::bot(listed, game.remote_player_name(id), tab, name)
 }
 
+/// Teams: a player of the player's own team (scoreboard team or its colour).
+pub(in crate::game) fn teammate(game: &Game<'_>, id: u32) -> bool {
+    use ::mors::core::modules::teams;
+    let (on, by_team, by_color) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(teams::ID), r.bool(teams::ID, "scoreboard"), r.bool(teams::ID, "color"))
+    });
+    if !on {
+        return false;
+    }
+    let Some(name) = game.remote_player_name(id) else { return false };
+    let own = game.remote.as_ref().map(|r| r.profile_name.as_str()).unwrap_or_default();
+    let team_of = |n: &str| game.score.board.teams.iter().find(|t| t.players.contains(n)).map(|t| (t.name.as_str(), t.color.as_deref()));
+    teams::allied(team_of(own), team_of(name), by_team, by_color)
+}
+
+/// A mob the attacking modules leave alone: a bot (Anti Bot) or a teammate (Teams).
+pub(in crate::game) fn not_target(game: &Game<'_>, id: u32) -> bool {
+    is_bot(game, id) || teammate(game, id)
+}
+
+/// Stash Finder: chunks with enough storage blocks, reported once each, every 5 seconds.
+fn stashes_tick(game: &Game<'_>) {
+    use ::mors::core::modules::stash_finder as sf;
+    let (on, tick) = runtime::with(|rt| (rt.registry.is_on(sf::ID) && !rt.registry.panicked(), rt.modules.server_ticks));
+    if !on || tick % 100 != 0 || game.player.is_none() {
+        return;
+    }
+    let (min, distance, kinds) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.int(sf::ID, "min") as usize, r.int(sf::ID, "distance") as f64, sf::STORAGE.iter().copied().filter(|k| r.has(sf::ID, "blocks", k)).collect::<Vec<_>>())
+    });
+    let registry = game.pack.assets.registry;
+    let mut chunks: HashMap<(i32, i32), (usize, [i32; 3])> = HashMap::new();
+    for (&(x, y, z), _) in game.world.block_entities.iter() {
+        let Some(state) = registry.state(game.world.block(x, y, z)) else { continue };
+        if sf::kind(&state.name).is_some_and(|k| kinds.contains(&k)) {
+            let e = chunks.entry((x >> 4, z >> 4)).or_insert((0, [x, y, z]));
+            e.0 += 1;
+        }
+    }
+    let dim = game.dim.id().to_string();
+    let mut fresh = Vec::new();
+    runtime::with(|rt| {
+        let found = &mut rt.modules.stash_finder.found;
+        for ((cx, cz), (n, at)) in chunks {
+            let far = ((f64::from(cx) * 16.0).powi(2) + (f64::from(cz) * 16.0).powi(2)).sqrt() >= distance;
+            if n >= min && far && !found.iter().any(|(d, x, z)| *d == dim && *x == cx && *z == cz) {
+                found.push((dim.clone(), cx, cz));
+                fresh.push(format!("Stash: {n} storage blocks at {} {} {} ({dim})", at[0], at[1], at[2]));
+            }
+        }
+        for line in &fresh {
+            rt.registry.notify(::mors::core::registry::NoticeKind::Good, line.clone());
+        }
+    });
+    if !fresh.is_empty() {
+        use std::io::Write;
+        let path = game.native_data_dir(::mors::ID).join("stashes.txt");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = f.write_all((fresh.join("\n") + "\n").as_bytes());
+        }
+    }
+}
+
+/// Mob Owners: a label over each tamed mob in range naming its owner.
+fn owner_labels(game: &Game<'_>, partial: f64, scene: &mut Scene) {
+    use ::mors::core::modules::mob_owners as mo;
+    let (on, range) = runtime::with(|rt| (rt.registry.is_on(mo::ID), rt.registry.float(mo::ID, "range")));
+    let Some(p) = game.player.as_ref().filter(|_| on) else { return };
+    for m in game.mobs.iter().filter(|m| !m.removed) {
+        let Some(owner) = m.extra.owner else { continue };
+        let at = [lerp(m.previous.x, m.position.x, partial), lerp(m.previous.y, m.position.y, partial), lerp(m.previous.z, m.position.z, partial)];
+        if (at[0] - p.position.x).powi(2) + (at[1] - p.position.y).powi(2) + (at[2] - p.position.z).powi(2) > range * range {
+            continue;
+        }
+        let uuid = mo::uuid(owner);
+        let name = game.remote.as_ref().and_then(|r| r.tab_players.get(&uuid)).map(|t| t.name.clone()).unwrap_or_else(|| format!("{:08x}…", (uuid >> 96) as u32));
+        let top = m.bounds().max_position().y;
+        scene.labels.push(Label { at: [at[0], at[1] + (top - m.position.y) + 0.5, at[2]], lines: vec![(name, ::mors::core::scene::argb(0xFFAA00FF, Some(0xff)))], background: true, scale: 1.0 });
+    }
+}
+
 /// A block's id at a position.
 fn block_id(game: &Game<'_>, x: i32, y: i32, z: i32) -> String {
     game.pack.assets.registry.state(game.world.block(x, y, z)).map(|s| s.name.to_string()).unwrap_or_default()
@@ -526,6 +609,7 @@ pub(in crate::game) fn tick(game: &Game<'_>) {
     trails_tick(game, &entities(game, 1.0));
     holes_tick(game);
     voids_tick(game);
+    stashes_tick(game);
     let Some(eye) = view(game).map(|v| v.camera) else {
         GLOW.with_borrow_mut(HashMap::clear);
         return;
@@ -635,6 +719,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
     }
     submit(&lines, &mut |part| draw.lines(part).is_ok());
     submit(&quads, &mut |part| draw.quads(part).is_ok());
+    owner_labels(game, partial, &mut scene);
     LABELS.with_borrow_mut(|l| *l = (scene.labels, Some(view)));
 }
 
