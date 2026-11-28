@@ -271,8 +271,31 @@ fn terrain(game: &mut Game<'_>) {
     p.velocity.z /= f;
 }
 
+/// Boat Fly: the ridden boat's speed set from the keys.
+fn boat_fly(game: &mut Game<'_>) {
+    use ::mors::core::modules::boat_fly as bf;
+    let (on, speed, vertical, fall) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(bf::ID), r.float(bf::ID, "speed"), r.float(bf::ID, "vertical"), r.float(bf::ID, "fall"))
+    });
+    let Some(id) = game.riding.filter(|_| on) else { return };
+    let playing = game.playing();
+    let held = |a: Action| playing && game.keys.held(a);
+    let (fwd, back, left, right, up, down) = (held(Action::Forward), held(Action::Back), held(Action::Left), held(Action::Right), held(Action::Jump), held(Action::Sprint));
+    let input = [f32::from(u8::from(left)) - f32::from(u8::from(right)), f32::from(u8::from(fwd)) - f32::from(u8::from(back))];
+    let dir = moves::heading(game.yaw, input);
+    let Some(i) = game.boats.iter().position(|b| b.id == id) else { return };
+    let y = if up { vertical } else if down { -vertical } else { -fall };
+    game.boats.update(i, |b| {
+        b.velocity.x = dir.0 * speed;
+        b.velocity.z = dir.1 * speed;
+        b.velocity.y = y;
+    });
+}
+
 pub(in crate::game) fn physics(game: &mut Game<'_>) {
     anchor(game);
+    boat_fly(game);
     terrain(game);
     let playing = game.playing();
     let jump_held = playing && game.keys.held(Action::Jump);

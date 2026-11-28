@@ -155,6 +155,7 @@ pub mod keep_sprint;
 pub mod auto_rod;
 pub mod light_overlay;
 pub mod tunnel_esp;
+pub mod boat_fly;
 
 use crate::module::Info;
 
@@ -194,6 +195,7 @@ pub fn all() -> Vec<Info> {
         elytra_fly::info(),
         elytra_boost::info(),
         elytra_recast::info(),
+        boat_fly::info(),
         long_jump::info(),
         reverse_step::info(),
         anti_void::info(),
