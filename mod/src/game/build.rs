@@ -1,0 +1,380 @@
+// Block placing modules, the game side: Scaffold, Surround, Hole Filler, Auto Trap, Air Place.
+// Added as `game::remote::mors_build`, inside the server client's module. A block goes out as the
+// game's own `UseItemOn`: against a solid neighbour's face when there is one (as a player
+// clicks), or on the spot itself (air place: the server places into a replaceable block).
+use crate::game::Game;
+use ::mors::core::modules::{air_place as ap, auto_trap as at, hole_filler as hf, nuker as nk, scaffold as sc, surround as su};
+use ::mors::core::runtime;
+use horizon_client::actions::Action;
+use horizon_protocol::packets::play::{self, Serverbound as S};
+use horizon_protocol::packets::Empty;
+
+const PLAYER: &str = "minecraft:player";
+/// Ticks a block asked for waits for the server before it is asked for again.
+const PENDING: u32 = 6;
+
+pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    runtime::with(|rt| {
+        rt.modules.placing.retain_mut(|(_, t)| {
+            *t = t.saturating_sub(1);
+            *t > 0
+        })
+    });
+    if game.player.is_none() || game.remote.is_none() || !game.playing() || game.spectator() {
+        return;
+    }
+    scaffold(game);
+    surround(game);
+    trap(game);
+    holes(game);
+    air_place(game);
+}
+
+fn state(game: &Game<'_>, p: [i32; 3]) -> horizon_world::registry::BlockStateId {
+    game.world.block(p[0], p[1], p[2])
+}
+
+/// A block a new one may go into (air, grass, fluids...).
+fn open(game: &Game<'_>, p: [i32; 3]) -> bool {
+    let s = state(game, p);
+    game.res.facts().is_air(s) || game.res.facts().get(s).replaceable
+}
+
+fn solid(game: &Game<'_>, p: [i32; 3]) -> bool {
+    !open(game, p)
+}
+
+fn listed(list: &[String], item: &str) -> bool {
+    let short = item.strip_prefix("minecraft:").unwrap_or(item);
+    list.iter().any(|l| {
+        let l = l.trim();
+        l == item || l.strip_prefix("minecraft:").unwrap_or(l) == short
+    })
+}
+
+/// A full solid block's item (what Scaffold builds with).
+fn full_block(game: &Game<'_>, item: &str) -> bool {
+    let Some(s) = game.pack.assets.registry.default_state(item) else { return false };
+    let f = game.res.facts().get(s);
+    f.full_collision
+        && !matches!(item, "minecraft:sand" | "minecraft:red_sand" | "minecraft:gravel" | "minecraft:tnt")
+        && !item.ends_with("_shulker_box")
+        && !item.ends_with("concrete_powder")
+}
+
+/// The hotbar slot to build with: the held one if it fits, else the first that does.
+fn block_slot(game: &Game<'_>, fits: impl Fn(&str) -> bool) -> Option<usize> {
+    let ok = |i: usize| game.stack_in(i).is_some_and(|s| fits(&s.item));
+    if ok(game.selected) {
+        return Some(game.selected);
+    }
+    (0..9).find(|&i| ok(i))
+}
+
+fn pending(p: [i32; 3]) -> bool {
+    runtime::with(|rt| rt.modules.placing.iter().any(|(q, _)| *q == p))
+}
+
+/// The direction ids of the protocol: down, up, north, south, west, east.
+const DIRS: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+
+/// Places the held block at `p`: against a neighbour's face, or into `p` itself with `air`.
+/// Whether a packet went out.
+fn place(game: &mut Game<'_>, p: [i32; 3], air: bool, swing: bool, rotate: bool) -> bool {
+    if !open(game, p) || pending(p) {
+        return false;
+    }
+    let Some(eye) = game.eye_position() else { return false };
+    if nk::distance(eye, p) > 5.5 {
+        return false;
+    }
+    // The neighbour to click and its face toward `p` (the face's id is the opposite direction's).
+    let against = (0..6).find_map(|d| {
+        let n = [p[0] + DIRS[d][0], p[1] + DIRS[d][1], p[2] + DIRS[d][2]];
+        solid(game, n).then_some((n, (d ^ 1) as i32))
+    });
+    let (pos, face) = match against {
+        Some(a) => a,
+        None if air => (p, 1),
+        None => return false,
+    };
+    let d = DIRS[face as usize];
+    let cursor = [0.5 + 0.5 * d[0] as f32, 0.5 + 0.5 * d[1] as f32, 0.5 + 0.5 * d[2] as f32];
+    if rotate {
+        let hit = [f64::from(pos[0]) + f64::from(cursor[0]), f64::from(pos[1]) + f64::from(cursor[1]), f64::from(pos[2]) + f64::from(cursor[2])];
+        let v = [hit[0] - eye[0], hit[1] - eye[1], hit[2] - eye[2]];
+        let yaw = (-v[0].atan2(v[2])).to_degrees() as f32;
+        let pitch = (-v[1].atan2((v[0] * v[0] + v[2] * v[2]).sqrt())).to_degrees() as f32;
+        let on_ground = game.player.as_ref().is_some_and(|p| p.ground.on_ground);
+        game.send(S::MovePlayerRot(play::MovePlayerRot { yaw, pitch, flags: u8::from(on_ground) }));
+    }
+    game.remote_send_carried();
+    let seq = game.next_sequence();
+    game.send(S::UseItemOn(play::UseItemOn { hand: 0, pos, face, cursor, inside: false, world_border: false, sequence: seq }));
+    if swing {
+        game.swing_arm();
+        game.send(S::Punch(Empty));
+    }
+    runtime::with(|rt| rt.modules.placing.push((p, PENDING)));
+    true
+}
+
+/// Takes the slot for building, remembering the one held before.
+fn take(game: &mut Game<'_>, slot: usize, from: &mut Option<usize>) {
+    if game.selected != slot {
+        from.get_or_insert(game.selected);
+        game.selected = slot;
+    }
+}
+
+fn feet(game: &Game<'_>) -> [i32; 3] {
+    let p = game.player.as_ref().map(|p| p.position).unwrap_or_default();
+    [p.x.floor() as i32, (p.y + 0.2).floor() as i32, p.z.floor() as i32]
+}
+
+fn scaffold(game: &mut Game<'_>) {
+    let (on, list, blocks, extend, tower, keep_y, down, air, rotate, swing, back) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(sc::ID),
+            r.choice(sc::ID, "list"),
+            r.list(sc::ID, "blocks").to_vec(),
+            r.int(sc::ID, "extend") as i32,
+            r.bool(sc::ID, "tower"),
+            r.bool(sc::ID, "keep_y"),
+            r.bool(sc::ID, "down"),
+            r.bool(sc::ID, "air_place"),
+            r.bool(sc::ID, "rotate"),
+            r.bool(sc::ID, "swing"),
+            r.bool(sc::ID, "switch_back"),
+        )
+    });
+    if !on {
+        let (from, _) = runtime::with(|rt| (rt.modules.scaffold.switched_from.take(), rt.modules.scaffold.y.take()));
+        if let Some(slot) = from.filter(|_| back) {
+            game.selected = slot;
+        }
+        return;
+    }
+    let f = feet(game);
+    let (vx, vz, grounded) = game.player.as_ref().map_or((0.0, 0.0, false), |p| (p.velocity.x, p.velocity.z, p.ground.on_ground));
+    let jumping = game.keys.held(Action::Jump);
+    let sneaking = game.keys.held(Action::Sneak);
+    let mut y = f[1] - 1;
+    if keep_y && !(tower && jumping) {
+        let kept = runtime::with(|rt| *rt.modules.scaffold.y.get_or_insert(y));
+        y = kept.min(y);
+    } else {
+        runtime::with(|rt| rt.modules.scaffold.y = Some(y));
+    }
+    if down && sneaking && grounded {
+        y -= 1;
+    }
+    let fits = |item: &str| full_block(game, item) && nk::listed(list, &blocks, item);
+    let Some(slot) = block_slot(game, fits) else { return };
+    let mut from = runtime::with(|rt| rt.modules.scaffold.switched_from);
+    // The server refuses a block inside the player as it last saw them: both this tick's feet and
+    // last tick's must be clear of it.
+    let now_y = game.player.as_ref().map_or(0.0, |p| p.position.y);
+    let last_y = runtime::with(|rt| std::mem::replace(&mut rt.modules.scaffold.last_y, now_y));
+    for p in sc::targets(f, y, sc::direction(vx, vz), extend) {
+        if !open(game, p) || now_y.min(last_y) < f64::from(p[1] + 1) - 1e-3 {
+            continue;
+        }
+        take(game, slot, &mut from);
+        place(game, p, air, swing, rotate);
+    }
+    runtime::with(|rt| rt.modules.scaffold.switched_from = from);
+}
+
+/// Builds `spots` (in order) from the first hotbar slot holding a listed block, up to `per_tick`.
+fn build(game: &mut Game<'_>, spots: &[[i32; 3]], list: &[String], per_tick: usize, air: bool, swing: bool) -> usize {
+    let Some(slot) = block_slot(game, |i| listed(list, i)) else { return 0 };
+    let before = game.selected;
+    let mut placed = 0;
+    for &p in spots {
+        if placed >= per_tick {
+            break;
+        }
+        if !open(game, p) || pending(p) {
+            continue;
+        }
+        game.selected = slot;
+        if place(game, p, air, swing, false) {
+            placed += 1;
+        }
+    }
+    // Back to the hand held before, at once (the server got the slot with each block).
+    if game.selected != before {
+        game.selected = before;
+        game.remote_send_carried();
+    }
+    placed
+}
+
+fn turn_off(id: &str) {
+    runtime::with(|rt| {
+        if let Some(i) = rt.registry.index(id) {
+            rt.registry.set_on(i, false);
+        }
+    });
+}
+
+fn surround(game: &mut Game<'_>) {
+    let (on, list, per_tick, below, double, only_ground, toggle_y, toggle_done, air, swing) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(su::ID),
+            r.list(su::ID, "blocks").to_vec(),
+            r.int(su::ID, "per_tick") as usize,
+            r.bool(su::ID, "below"),
+            r.bool(su::ID, "double"),
+            r.bool(su::ID, "only_ground"),
+            r.bool(su::ID, "toggle_y"),
+            r.bool(su::ID, "toggle_done"),
+            r.bool(su::ID, "air_place"),
+            r.bool(su::ID, "swing"),
+        )
+    });
+    if !on {
+        runtime::with(|rt| rt.modules.surround.y = None);
+        return;
+    }
+    let f = feet(game);
+    let started = runtime::with(|rt| *rt.modules.surround.y.get_or_insert(f[1]));
+    if toggle_y && started != f[1] {
+        turn_off(su::ID);
+        return;
+    }
+    if only_ground && !game.player.as_ref().is_some_and(|p| p.ground.on_ground) {
+        return;
+    }
+    let ring = su::ring(f, below, double);
+    build(game, &ring, &list, per_tick, air, swing);
+    if toggle_done && ring.iter().all(|&p| solid(game, p)) {
+        turn_off(su::ID);
+    }
+}
+
+/// The other players near: their feet's block and their distance from the eye.
+fn players(game: &Game<'_>, skip_friends: bool) -> Vec<([i32; 3], [f64; 3])> {
+    let me = game.player.as_ref().map(|p| p.entity_id as i64);
+    game.mobs
+        .iter()
+        .filter(|m| !m.removed && m.alive() && m.kind.id == PLAYER && Some(m.id as i64) != me)
+        .filter(|m| !crate::game::mors_world::is_bot(game, m.id))
+        .filter(|m| {
+            !skip_friends || {
+                let name = game.remote_player_name(m.id).map(str::to_owned);
+                let uuid = game.remote_player_uuid(m.id).map(|u| format!("{u:032x}"));
+                !name.is_some_and(|n| runtime::with(|rt| rt.registry.is_friend(&n, uuid.as_deref())))
+            }
+        })
+        .map(|m| {
+            let p = m.position;
+            ([p.x.floor() as i32, (p.y + 0.2).floor() as i32, p.z.floor() as i32], [p.x, p.y, p.z])
+        })
+        .collect()
+}
+
+fn trap(game: &mut Game<'_>) {
+    let (on, list, range, top, bottom, per_tick, delay, friends, swing) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(at::ID),
+            r.list(at::ID, "blocks").to_vec(),
+            r.float(at::ID, "range"),
+            r.choice(at::ID, "top"),
+            r.choice(at::ID, "bottom"),
+            r.int(at::ID, "per_tick") as usize,
+            r.int(at::ID, "delay") as u32,
+            r.bool(at::ID, "friends"),
+            r.bool(at::ID, "swing"),
+        )
+    });
+    if !on || runtime::with(|rt| {
+        let w = &mut rt.modules.auto_trap.wait;
+        *w = w.saturating_sub(1);
+        *w > 0
+    }) {
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    let target = players(game, friends)
+        .into_iter()
+        .map(|(f, p)| (f, ((p[0] - eye[0]).powi(2) + (p[1] - eye[1]).powi(2) + (p[2] - eye[2]).powi(2)).sqrt()))
+        .filter(|(_, d)| *d <= range + 1.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    let Some((f, _)) = target else { return };
+    let spots: Vec<[i32; 3]> = at::shape(f, top, bottom).into_iter().filter(|&p| nk::distance(eye, p) <= range).collect();
+    if build(game, &spots, &list, per_tick, true, swing) > 0 {
+        runtime::with(|rt| rt.modules.auto_trap.wait = delay);
+    }
+}
+
+fn holes(game: &mut Game<'_>) {
+    let (on, list, range, near, near_range, own, delay, per_tick, swing) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(hf::ID),
+            r.list(hf::ID, "blocks").to_vec(),
+            r.float(hf::ID, "range"),
+            r.bool(hf::ID, "near_targets"),
+            r.float(hf::ID, "target_range"),
+            r.bool(hf::ID, "own"),
+            r.int(hf::ID, "delay") as u32,
+            r.int(hf::ID, "per_tick") as usize,
+            r.bool(hf::ID, "swing"),
+        )
+    });
+    if !on || runtime::with(|rt| {
+        let w = &mut rt.modules.hole_filler.wait;
+        *w = w.saturating_sub(1);
+        *w > 0
+    }) {
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    let me = feet(game);
+    let others = if near { players(game, true) } else { Vec::new() };
+    if near && others.is_empty() {
+        return;
+    }
+    let area = nk::Area { cube: false, range, up: 2, down: 3, flatten: false };
+    let spots: Vec<[i32; 3]> = nk::around(&area, me, eye)
+        .into_iter()
+        .map(|(p, _)| p)
+        .filter(|&p| !(own && (p[0] - me[0]).abs() <= 1 && (p[2] - me[2]).abs() <= 1 && (p[1] - me[1]).abs() <= 1))
+        .filter(|&p| {
+            !near
+                || others.iter().any(|(_, o)| {
+                    let c = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
+                    ((c[0] - o[0]).powi(2) + (c[1] - o[1]).powi(2) + (c[2] - o[2]).powi(2)).sqrt() <= near_range
+                })
+        })
+        .filter(|&p| hf::hole(|q| open(game, q), |q| solid(game, q), p))
+        .collect();
+    if build(game, &spots, &list, per_tick, true, swing) > 0 {
+        runtime::with(|rt| rt.modules.hole_filler.wait = delay);
+    }
+}
+
+fn air_place(game: &mut Game<'_>) {
+    let (on, range, delay) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let w = &mut rt.modules.air_place_wait;
+        *w = w.saturating_sub(1);
+        (r.is_on(ap::ID) && *w == 0, r.float(ap::ID, "range"), r.int(ap::ID, "delay") as u32)
+    });
+    if !on || !game.right || game.pick().is_some() || game.crosshair_entity(true).is_some() {
+        return;
+    }
+    if !game.held().is_some_and(|s| game.pack.assets.registry.default_state(&s.item).is_some()) {
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    let spot = ap::spot(eye, game.yaw, game.pitch, range);
+    if place(game, spot, true, true, false) {
+        runtime::with(|rt| rt.modules.air_place_wait = delay);
+    }
+}

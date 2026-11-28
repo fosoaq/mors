@@ -93,6 +93,11 @@ pub mod void_esp;
 pub mod waypoints;
 pub mod xray;
 pub mod zoom;
+pub mod scaffold;
+pub mod surround;
+pub mod hole_filler;
+pub mod auto_trap;
+pub mod air_place;
 
 use crate::module::Info;
 
@@ -100,6 +105,9 @@ use crate::module::Info;
 pub fn all() -> Vec<Info> {
     vec![
         kill_aura::info(),
+        surround::info(),
+        auto_trap::info(),
+        hole_filler::info(),
         auto_totem::info(),
         auto_armor::info(),
         offhand::info(),
@@ -154,6 +162,8 @@ pub fn all() -> Vec<Info> {
         auto_tool::info(),
         fast_break::info(),
         nuker::info(),
+        scaffold::info(),
+        air_place::info(),
         auto_farm::info(),
         auto_sign::info(),
         timer::info(),
@@ -205,6 +215,14 @@ pub struct States {
     pub anti_afk: anti_afk::State,
     pub auto_tool: auto_tool::State,
     pub nuker: nuker::State,
+    pub scaffold: scaffold::State,
+    pub surround: surround::State,
+    pub hole_filler: hole_filler::State,
+    pub auto_trap: auto_trap::State,
+    /// Air Place: ticks to the next block.
+    pub air_place_wait: u32,
+    /// Blocks asked for and not yet seen placed, with ticks left (no second packet meanwhile).
+    pub placing: Vec<([i32; 3], u32)>,
     pub inventory_tweaks: inventory_tweaks::State,
     pub name_protect: name_protect::State,
     pub auto_farm: auto_farm::State,

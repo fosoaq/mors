@@ -295,6 +295,12 @@ name = "mors_dig"
 source = "src/game/dig.rs"
 
 [[native.module]]
+id = "build"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_build"
+source = "src/game/build.rs"
+
+[[native.module]]
 id = "inventory"
 file = "crates/horizon-client/src/game/network/remote/mod.rs"
 name = "mors_inventory"
