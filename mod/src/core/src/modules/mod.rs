@@ -4,16 +4,19 @@
 pub mod air_jump;
 pub mod anti_afk;
 pub mod anti_vanish;
+pub mod auto_armor;
 pub mod auto_clicker;
 pub mod auto_eat;
 pub mod auto_fish;
 pub mod auto_reconnect;
+pub mod auto_replenish;
 pub mod auto_respawn;
 pub mod auto_tool;
 pub mod auto_totem;
 pub mod auto_walk;
 pub mod base_guard;
 pub mod block_esp;
+pub mod chest_stealer;
 pub mod click_gui;
 pub mod esp;
 pub mod fast_break;
@@ -27,6 +30,7 @@ pub mod hud;
 pub mod inventory_move;
 pub mod kill_aura;
 pub mod nametags;
+pub mod offhand;
 pub mod parkour;
 pub mod plugin_scan;
 pub mod safe_walk;
@@ -50,6 +54,8 @@ pub fn all() -> Vec<Info> {
     vec![
         kill_aura::info(),
         auto_totem::info(),
+        auto_armor::info(),
+        offhand::info(),
         trigger_bot::info(),
         auto_clicker::info(),
         sprint::info(),
@@ -69,6 +75,8 @@ pub fn all() -> Vec<Info> {
         auto_fish::info(),
         anti_afk::info(),
         fast_use::info(),
+        chest_stealer::info(),
+        auto_replenish::info(),
         auto_tool::info(),
         fast_break::info(),
         xray::info(),
@@ -105,6 +113,17 @@ pub struct States {
     pub kill_aura: kill_aura::State,
     pub moves: crate::moves::Memory,
     pub clicker: auto_clicker::Clicker,
+    pub stealer: chest_stealer::Stealer,
+    /// Ticks since Auto Armor, Auto Replenish and Offhand last clicked.
+    pub armor_since: u32,
+    pub replenish_since: u32,
+    pub offhand_since: u32,
+    /// The inventory's fingerprint and the ticks it has stayed so: the inventory modules click
+    /// only once it is still, so no slot the server is still changing is clicked.
+    pub inv_print: u64,
+    pub inv_still: u32,
+    /// What each hotbar slot held last tick (Auto Replenish refills a stack used up).
+    pub hotbar_was: [Option<String>; 9],
     pub anti_vanish: anti_vanish::State,
     /// The server already scanned on joining (On joining).
     pub plugin_scan_done: bool,

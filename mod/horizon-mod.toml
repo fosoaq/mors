@@ -288,6 +288,12 @@ file = "crates/horizon-client/src/game/network/remote/mod.rs"
 name = "mors_hands"
 source = "src/game/hands.rs"
 
+[[native.module]]
+id = "inventory"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_inventory"
+source = "src/game/inventory.rs"
+
 [[native.mixin]]
 id = "combat_pauses"
 kind = "HEAD"

@@ -1,0 +1,290 @@
+// Inventory modules, the game side: Auto Armor, Offhand, Auto Replenish, Chest Stealer. Added as
+// `game::remote::mors_inventory`, inside the server client's module (the open menu's name). Every
+// move is the game's own slot clicks (`tweak_click`), so the server sees a player's clicks.
+use crate::game::{Game, Screen};
+use ::mors::core::modules::{auto_armor as aa, auto_replenish as ar, auto_totem, chest_stealer as cs, offhand as oh};
+use ::mors::core::runtime;
+use horizon_client::items::ItemStack;
+use horizon_client::menu::Input;
+
+const HOTBAR: usize = 9;
+const SLOTS: usize = 36;
+const ARMOR: usize = 500;
+const OFFHAND: usize = 504;
+const CONTAINER: usize = 300;
+
+fn item(s: &ItemStack) -> String {
+    s.item.to_string()
+}
+
+/// The open menu is the player's own (nothing opened, or the inventory screen).
+fn own_menu(game: &Game<'_>) -> bool {
+    game.container.is_none()
+        && game.station.is_none()
+        && game.remote.as_ref().is_none_or(|r| r.menu.as_ref().is_none_or(|(_, name)| name == "inventory"))
+        && matches!(game.screen, Screen::Playing | Screen::Inventory)
+        && game.carried.is_none()
+}
+
+fn listed(list: &[String], item: &str) -> bool {
+    let short = item.strip_prefix("minecraft:").unwrap_or(item);
+    list.iter().any(|l| {
+        let l = l.trim();
+        l == item || l.strip_prefix("minecraft:").unwrap_or(l) == short
+    })
+}
+
+/// Moves the stack in `from` onto `to` (merging, or swapping what is there back into `from`).
+fn put(game: &mut Game<'_>, from: usize, to: usize) -> bool {
+    game.tweak_click(from, 0, Input::Pickup) && game.tweak_click(to, 0, Input::Pickup) && {
+        if game.carried.is_some() {
+            game.tweak_click(from, 0, Input::Pickup);
+        }
+        true
+    }
+}
+
+pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    if game.player.is_none() || game.title.is_some() || game.spectator() || matches!(game.screen, Screen::Dead | Screen::Win) {
+        return;
+    }
+    runtime::with(|rt| {
+        let m = &mut rt.modules;
+        m.armor_since = m.armor_since.saturating_add(1);
+        m.replenish_since = m.replenish_since.saturating_add(1);
+        m.offhand_since = m.offhand_since.saturating_add(1);
+    });
+    chest_stealer(game);
+    if !settled(game) {
+        return;
+    }
+    if !game.creative {
+        auto_armor(game);
+        offhand(game);
+    }
+    auto_replenish(game);
+}
+
+/// Ticks the inventory must stay unchanged before Auto Armor, Offhand or Auto Replenish click.
+const STILL: u32 = 3;
+
+/// Whether the inventory (every slot, the armor, the off hand, the hand's stack) has stayed the
+/// same for `STILL` ticks.
+fn settled(game: &Game<'_>) -> bool {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut add = |s: Option<&ItemStack>| {
+        s.map(|s| (item(s), s.count, s.damage)).hash(&mut h);
+    };
+    for i in 0..SLOTS {
+        add(game.stack_in(i));
+    }
+    for a in &game.armor {
+        add(a.as_ref());
+    }
+    add(game.offhand.as_ref());
+    add(game.carried.as_ref());
+    let print = h.finish();
+    runtime::with(|rt| {
+        let m = &mut rt.modules;
+        if m.inv_print == print {
+            m.inv_still = m.inv_still.saturating_add(1);
+        } else {
+            m.inv_print = print;
+            m.inv_still = 0;
+        }
+        m.inv_still >= STILL
+    })
+}
+
+fn piece(game: &Game<'_>, s: &ItemStack) -> aa::Piece {
+    let max = horizon_items::durability::stack_max_damage(game.items(), s);
+    let enchants = ["protection", "blast_protection", "fire_protection", "projectile_protection", "unbreaking", "mending"]
+        .iter()
+        .map(|e| ((*e).to_owned(), s.enchantment_level(&format!("minecraft:{e}"))))
+        .filter(|(_, l)| *l > 0)
+        .collect();
+    aa::Piece {
+        item: item(s),
+        enchants,
+        binding: s.enchantment_level("minecraft:binding_curse") > 0,
+        left: if max == 0 { 1.0 } else { max.saturating_sub(s.damage) as f32 / max as f32 },
+    }
+}
+
+/// Auto Armor: one piece a turn, the best one carried for each slot.
+fn auto_armor(game: &mut Game<'_>) {
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(aa::ID),
+            r.choice(aa::ID, "prefer"),
+            r.int(aa::ID, "delay") as u32,
+            r.bool(aa::ID, "blast_leggings"),
+            r.bool(aa::ID, "avoid_curses"),
+            r.bool(aa::ID, "ignore_elytra"),
+            r.bool(aa::ID, "anti_break"),
+            r.bool(aa::ID, "inventory_only"),
+            rt.modules.armor_since,
+        )
+    });
+    let (on, prefer, delay, blast, curses, elytra, anti_break, inventory_only, since) = o;
+    if !on || since <= delay || !own_menu(game) || (inventory_only && game.screen != Screen::Inventory) {
+        return;
+    }
+    for k in 0..4 {
+        let worn = game.armor[k].as_ref().map(|s| piece(game, s));
+        if worn.as_ref().is_some_and(|p| p.binding || (elytra && k == 1 && p.item == "minecraft:elytra")) {
+            continue;
+        }
+        if anti_break && worn.as_ref().is_some_and(|p| p.left < 0.05) {
+            if game.tweak_click(ARMOR + k, 0, Input::QuickMove) {
+                runtime::with(|rt| rt.modules.armor_since = 0);
+            }
+            return;
+        }
+        let now = worn.as_ref().and_then(|p| aa::score(p, k, prefer, blast, false, false)).unwrap_or(0);
+        let best = (0..SLOTS)
+            .filter_map(|i| {
+                let s = game.stack_in(i)?;
+                (aa::slot_of(&item(s)) == Some(k)).then(|| (i, piece(game, s)))
+            })
+            .filter(|(_, p)| !(k == 1 && p.item == "minecraft:elytra"))
+            .filter_map(|(i, p)| aa::score(&p, k, prefer, blast, curses, anti_break).map(|sc| (i, sc)))
+            .filter(|&(_, sc)| sc > now)
+            .max_by_key(|&(_, sc)| sc);
+        if let Some((from, _)) = best {
+            if put(game, from, ARMOR + k) {
+                runtime::with(|rt| rt.modules.armor_since = 0);
+            }
+            return;
+        }
+    }
+}
+
+/// Offhand: the chosen item into the off hand (Auto Totem's totem comes first).
+fn offhand(game: &mut Game<'_>) {
+    let sword = game.held().is_some_and(|s| item(s).ends_with("_sword"));
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(oh::ID),
+            oh::wanted(r.choice(oh::ID, "item"), r.bool(oh::ID, "sword_gap"), sword),
+            r.bool(oh::ID, "hotbar"),
+            r.int(oh::ID, "delay") as u32,
+            r.is_on(auto_totem::ID),
+            rt.modules.offhand_since,
+        )
+    });
+    let (on, want, hotbar, delay, totem_on, since) = o;
+    if !on || since <= delay || game.station.is_some() || game.carried.is_some() {
+        return;
+    }
+    let have = game.offhand.as_ref().map(item);
+    if have.as_deref().is_some_and(|h| oh::serves(h, &want)) {
+        return;
+    }
+    if totem_on && have.as_deref() == Some("minecraft:totem_of_undying") {
+        return;
+    }
+    let from = (HOTBAR..SLOTS)
+        .chain((0..HOTBAR).filter(|&i| hotbar && i != game.selected))
+        .find(|&i| game.stack_in(i).is_some_and(|s| oh::serves(&item(s), &want)));
+    if let Some(from) = from
+        && game.tweak_click(from, 40, Input::Swap)
+    {
+        runtime::with(|rt| rt.modules.offhand_since = 0);
+    }
+}
+
+/// Auto Replenish: a low or used-up hotbar stack topped up from the inventory.
+fn auto_replenish(game: &mut Game<'_>) {
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(ar::ID),
+            r.int(ar::ID, "min"),
+            r.int(ar::ID, "delay") as u32,
+            r.bool(ar::ID, "offhand"),
+            r.bool(ar::ID, "unstackable"),
+            r.list(ar::ID, "skip").to_vec(),
+            rt.modules.replenish_since,
+            rt.modules.hotbar_was.clone(),
+        )
+    });
+    let (on, min, delay, offhand, unstackable, skip, since, was) = o;
+    let now: [Option<String>; HOTBAR] = std::array::from_fn(|i| game.stack_in(i).map(item));
+    runtime::with(|rt| rt.modules.hotbar_was = now.clone());
+    if !on || since <= delay || !own_menu(game) {
+        return;
+    }
+    let slot_of = |game: &Game<'_>, i: usize| {
+        let s = if i == OFFHAND { game.offhand.as_ref() } else { game.stack_in(i) };
+        ar::Slot { item: s.map(item), count: s.map_or(0, |s| s.count), max: s.map_or(0, |s| s.max_stack_size(game.items())) }
+    };
+    let mut targets: Vec<(usize, Option<String>)> = (0..HOTBAR).map(|i| (i, was[i].clone())).collect();
+    if offhand {
+        targets.push((OFFHAND, None));
+    }
+    for (to, was) in targets {
+        let slot = slot_of(game, to);
+        let Some(want) = ar::wants(&slot, was.as_deref(), min) else { continue };
+        if listed(&skip, &want) {
+            continue;
+        }
+        let here = if to == OFFHAND { game.offhand.clone() } else { game.stack_in(to).cloned() };
+        let from = (HOTBAR..SLOTS).find(|&i| {
+            game.stack_in(i).is_some_and(|s| match &here {
+                Some(h) => s.same_item_same_components(h),
+                None => item(s) == want,
+            })
+        });
+        if let Some(from) = from {
+            if slot.item.is_none() && !unstackable && game.stack_in(from).is_some_and(|s| s.max_stack_size(game.items()) == 1) {
+                continue;
+            }
+            if put(game, from, to) {
+                runtime::with(|rt| rt.modules.replenish_since = 0);
+            }
+            return;
+        }
+    }
+}
+
+/// Chest Stealer: a storage menu's stacks taken one by one, then the chest closed.
+fn chest_stealer(game: &mut Game<'_>) {
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(cs::ID),
+            r.int(cs::ID, "delay"),
+            r.int(cs::ID, "start"),
+            r.choice(cs::ID, "order") == "random",
+            r.bool(cs::ID, "close"),
+            r.list(cs::ID, "skip").to_vec(),
+        )
+    });
+    let (on, delay, start, random, close, skip) = o;
+    let storage = game.container.is_some()
+        && game.carried.is_none()
+        && game.remote.as_ref().is_some_and(|r| {
+            r.menu.as_ref().is_some_and(|(_, n)| n.starts_with("minecraft:generic_") || n == "minecraft:shulker_box")
+        });
+    let due = runtime::with(|rt| rt.modules.stealer.step(on && storage, start, delay));
+    if !due {
+        return;
+    }
+    let size: usize = game.container_parts().iter().map(|(_, n)| n).sum();
+    let full: Vec<usize> =
+        (0..size).filter(|&i| game.slot_view(CONTAINER + i).is_some_and(|s| !listed(&skip, &item(&s)))).collect();
+    let room = (0..SLOTS).any(|i| game.stack_in(i).is_none());
+    let Some(next) = runtime::with(|rt| rt.modules.stealer.pick(&full, random)).filter(|_| room) else {
+        if close {
+            game.close_container();
+            game.set_screen(Screen::Playing);
+            game.capture(true);
+        }
+        return;
+    };
+    game.tweak_click(CONTAINER + next, 0, Input::QuickMove);
+}
