@@ -16,6 +16,7 @@ pub mod auto_eat;
 pub mod auto_fish;
 pub mod auto_gap;
 pub mod auto_jump;
+pub mod auto_log;
 pub mod auto_mend;
 pub mod auto_reconnect;
 pub mod auto_replenish;
@@ -29,9 +30,12 @@ pub mod base_guard;
 pub mod better_tab;
 pub mod blink;
 pub mod block_esp;
+pub mod block_outline;
 pub mod breadcrumbs;
 pub mod chest_stealer;
+pub mod chest_swap;
 pub mod click_gui;
+pub mod elytra_boost;
 pub mod elytra_fly;
 pub mod esp;
 pub mod fast_break;
@@ -50,6 +54,7 @@ pub mod jesus;
 pub mod kill_aura;
 pub mod logout_spots;
 pub mod long_jump;
+pub mod macros;
 pub mod nametags;
 pub mod new_chunks;
 pub mod no_fall;
@@ -58,10 +63,12 @@ pub mod no_render;
 pub mod no_slow;
 pub mod notifier;
 pub mod offhand;
+pub mod packet_logger;
 pub mod parkour;
 pub mod plugin_scan;
 pub mod reach;
 pub mod reverse_step;
+pub mod rotation;
 pub mod safe_walk;
 pub mod snap_tap;
 pub mod sneak;
@@ -78,6 +85,7 @@ pub mod tracers;
 pub mod trajectories;
 pub mod trigger_bot;
 pub mod velocity;
+pub mod void_esp;
 pub mod waypoints;
 pub mod xray;
 pub mod zoom;
@@ -96,6 +104,7 @@ pub fn all() -> Vec<Info> {
         trigger_bot::info(),
         auto_clicker::info(),
         auto_bow::info(),
+        auto_log::info(),
         sprint::info(),
         inventory_move::info(),
         speed::info(),
@@ -103,6 +112,7 @@ pub fn all() -> Vec<Info> {
         no_slow::info(),
         jesus::info(),
         elytra_fly::info(),
+        elytra_boost::info(),
         long_jump::info(),
         reverse_step::info(),
         anti_void::info(),
@@ -130,6 +140,8 @@ pub fn all() -> Vec<Info> {
         anti_afk::info(),
         fast_use::info(),
         reach::info(),
+        chest_swap::info(),
+        rotation::info(),
         no_fall::info(),
         anti_hunger::info(),
         chest_stealer::info(),
@@ -148,6 +160,8 @@ pub fn all() -> Vec<Info> {
         trajectories::info(),
         hole_esp::info(),
         new_chunks::info(),
+        void_esp::info(),
+        block_outline::info(),
         waypoints::info(),
         tracers::info(),
         nametags::info(),
@@ -165,6 +179,8 @@ pub fn all() -> Vec<Info> {
         notifier::info(),
         better_tab::info(),
         spammer::info(),
+        macros::info(),
+        packet_logger::info(),
         hud::info(),
         click_gui::info(),
     ]

@@ -42,6 +42,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     crate::game::remote::mors_fish::tick(game);
     crate::game::mors_afk::tick(game);
     crate::game::mors_world::tick(game);
+    packet_log_flush(game);
     crate::game::mors_gui::tick(game);
     crate::game::remote::mors_watch::tick(game);
     crate::game::remote::mors_server::tick(game);
@@ -51,6 +52,9 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &horizon_protocol::packets::play::Clientbound) {
     if runtime::with(|rt| rt.registry.panicked()) {
         return;
+    }
+    if runtime::with(|rt| rt.registry.is_on(::mors::core::modules::packet_logger::ID)) {
+        packet_log(false, format!("{packet:?}"));
     }
     crate::game::mors_camera::packet(packet);
     crate::game::remote::mors_net::packet(game, packet);
@@ -71,6 +75,55 @@ pub(in crate::game) fn key(game: &mut Game<'_>, key: &str, action: mod_api::KeyA
         return;
     }
     runtime::with(|rt| rt.registry.key(key, pressed));
+    // Macros: the key's chat line or command.
+    let line = runtime::with(|rt| {
+        let r = &rt.registry;
+        if !pressed || !r.is_on(::mors::core::modules::macros::ID) {
+            return None;
+        }
+        ::mors::core::modules::macros::line_for(r.list(::mors::core::modules::macros::ID, "macros"), key).map(str::to_owned)
+    });
+    if let Some(line) = line
+        && let Err(e) = game.send_chat(&line)
+    {
+        say(game, &format!("Macro not sent: {e}"), GRAY);
+    }
+    packet_log_flush(game);
+}
+
+/// Packet Logger: a line for a packet (in or out), kept until the next flush.
+pub(in crate::game) fn packet_log(out: bool, debug: String) {
+    use ::mors::core::modules::packet_logger as pl;
+    let keep = runtime::with(|rt| {
+        let r = &rt.registry;
+        r.is_on(pl::ID) && r.bool(pl::ID, if out { "outgoing" } else { "incoming" }) && pl::kept(r.list(pl::ID, "only"), r.list(pl::ID, "skip"), pl::name(&debug))
+    });
+    if keep {
+        let mut line: String = debug.chars().take(400).collect();
+        line.insert_str(0, if out { "> " } else { "< " });
+        PACKET_LOG.with_borrow_mut(|l| {
+            if l.len() < 5000 {
+                l.push(format!("{} {line}", now_ms()));
+            }
+        });
+    }
+}
+
+/// Packet Logger: the kept lines appended to `packets.log`.
+pub(in crate::game) fn packet_log_flush(game: &Game<'_>) {
+    let lines = PACKET_LOG.with_borrow_mut(std::mem::take);
+    if lines.is_empty() {
+        return;
+    }
+    let path = game.native_data_dir(::mors::ID).join("packets.log");
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = f.write_all((lines.join("\n") + "\n").as_bytes());
+    }
+}
+
+thread_local! {
+    static PACKET_LOG: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// A line the player sent from the chat screen. A Mors command never leaves the client.

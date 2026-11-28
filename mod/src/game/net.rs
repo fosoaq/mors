@@ -124,6 +124,9 @@ fn movement(packet: &S) -> bool {
 
 /// A packet on its way to the server: `Break(true)` keeps it from going.
 pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool> {
+    if runtime::with(|rt| rt.registry.is_on(::mors::core::modules::packet_logger::ID)) {
+        crate::game::mors_bus::packet_log(true, format!("{packet:?}"));
+    }
     if HELD.with_borrow(|h| h.flushing) {
         return ControlFlow::Continue(());
     }

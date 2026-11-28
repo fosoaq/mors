@@ -1,7 +1,7 @@
 // The world for modules, the game side: entity snapshots, the frame's scene drawn into the view,
 // its labels on the HUD, and ESP's glow. Added as `game::mors_world`.
 use crate::game::Game;
-use ::mors::core::modules::{anti_bot, block_esp, breadcrumbs, esp, hole_esp, item_esp, logout_spots, nametags, new_chunks, notifier, storage_esp, tracers, trajectories, waypoints};
+use ::mors::core::modules::{anti_bot, block_esp, block_outline, void_esp, breadcrumbs, esp, hole_esp, item_esp, logout_spots, nametags, new_chunks, notifier, storage_esp, tracers, trajectories, waypoints};
 use ::mors::core::runtime;
 use ::mors::core::scene::{box_edges, box_faces, Label, Scene, Shape};
 use ::mors::core::world::{Class, Entity, View};
@@ -26,6 +26,8 @@ thread_local! {
     static LOGOUT_WORLD: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Hole ESP's holes, rescanned every few ticks.
     static HOLES: RefCell<(u32, Vec<hole_esp::Hole>)> = const { RefCell::new((0, Vec::new())) };
+    /// Void ESP's holes, rescanned every second.
+    static VOIDS: RefCell<(u32, Vec<[i32; 3]>)> = const { RefCell::new((0, Vec::new())) };
 }
 
 /// Anti Bot: whether a player entity is a fake one.
@@ -80,6 +82,40 @@ fn holes_tick(game: &Game<'_>) {
         }
     }
     HOLES.with_borrow_mut(|(_, h)| *h = found);
+}
+
+/// Void ESP: open blocks in the bedrock floor (and the Nether's roof) around the player.
+fn voids_tick(game: &Game<'_>) {
+    let (on, range) = runtime::with(|rt| (rt.registry.is_on(void_esp::ID), rt.registry.int(void_esp::ID, "range") as i32));
+    let due = VOIDS.with_borrow_mut(|(t, v)| {
+        *t += 1;
+        if !on {
+            v.clear();
+        }
+        on && *t % 20 == 1
+    });
+    let Some(p) = game.player.as_ref().filter(|_| due) else { return };
+    let (cx, cz) = (p.position.x.floor() as i32, p.position.z.floor() as i32);
+    let bottom = game.world.bottom_y();
+    let mut layers = vec![bottom];
+    if game.dim.id().contains("nether") {
+        layers.push(127);
+    }
+    let mut found = Vec::new();
+    for y in layers {
+        for x in cx - range..=cx + range {
+            for z in cz - range..=cz + range {
+                if !game.world.loaded(x, z) {
+                    continue;
+                }
+                let state = game.world.block(x, y, z);
+                if game.res.facts().is_air(state) {
+                    found.push([x, y, z]);
+                }
+            }
+        }
+    }
+    VOIDS.with_borrow_mut(|(_, v)| *v = found);
 }
 
 /// Trajectories: the held item's flight from the eye, to the first block or entity in its way.
@@ -489,6 +525,7 @@ pub(in crate::game) fn tick(game: &Game<'_>) {
     waypoints_tick(game);
     trails_tick(game, &entities(game, 1.0));
     holes_tick(game);
+    voids_tick(game);
     let Some(eye) = view(game).map(|v| v.camera) else {
         GLOW.with_borrow_mut(HashMap::clear);
         return;
@@ -526,6 +563,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
     let dim = game.dim.id().to_owned();
     let now = now_ms();
     let flight = trajectory(game, view.camera);
+    let aimed = game.pick().map(|h| h.pos);
     let mut scene = Scene::default();
     runtime::with(|rt| {
         let r = &rt.registry;
@@ -545,6 +583,8 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
             trajectories::draw(r, points, *hit, &mut scene);
         }
         HOLES.with_borrow(|(_, h)| hole_esp::draw(r, h, &mut scene));
+        VOIDS.with_borrow(|(_, v)| void_esp::draw(r, v, &mut scene));
+        block_outline::draw(r, aimed, &mut scene);
         if let Some(p) = game.player.as_ref() {
             new_chunks::draw(r, &rt.modules.new_chunks, &dim, [p.position.x, p.position.y, p.position.z], &mut scene);
         }

@@ -13,6 +13,7 @@ use horizon_protocol::packets::{Empty, play::Serverbound as S};
 /// The end of each client tick.
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
     spammer(game);
+    auto_log(game);
     let (s, fight) = runtime::with(|rt| (afk::Settings::from(&rt.registry), rt.modules.kill_aura.fight.on()));
     let loading = game.remote.as_ref().is_some_and(|r| r.level_load.is_active());
     let alive = game.player.is_some() && game.title.is_none() && !matches!(game.screen, Screen::Dead | Screen::Win);
@@ -159,4 +160,40 @@ fn spammer(game: &mut Game<'_>) {
     {
         log::warn!("Spammer: the line was not sent: {e}");
     }
+}
+
+/// Auto Log: leaves the server when health is low or a stranger is in sight.
+fn auto_log(game: &mut Game<'_>) {
+    use ::mors::core::modules::{auto_log as al, auto_reconnect};
+    let (on, health, players, no_reconnect, once) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(al::ID), r.int(al::ID, "health") as f32, r.bool(al::ID, "players"), r.bool(al::ID, "no_reconnect"), r.bool(al::ID, "once"))
+    });
+    let Some(p) = game.player.as_ref().filter(|_| on && !game.creative && game.screen != Screen::Dead) else { return };
+    let low = health > 0.0 && p.health.health() + p.health.absorption() < health;
+    let stranger = players && {
+        let me = p.entity_id;
+        game.mobs.iter().any(|m| {
+            m.kind.id == "minecraft:player"
+                && m.id as i32 != me
+                && game.remote_player_name(m.id).is_some_and(|n| {
+                    let uuid = game.remote_player_uuid(m.id).map(|u| format!("{u:032x}"));
+                    !runtime::with(|rt| rt.registry.is_friend(n, uuid.as_deref()))
+                })
+        })
+    };
+    if !low && !stranger {
+        return;
+    }
+    let why = if low { format!("Auto Log: health {:.1}", p.health.health()) } else { "Auto Log: a player came near".to_owned() };
+    runtime::with(|rt| {
+        let r = &mut rt.registry;
+        if no_reconnect && let Some(i) = r.index(auto_reconnect::ID) {
+            r.set_on(i, false);
+        }
+        if once && let Some(i) = r.index(al::ID) {
+            r.set_on(i, false);
+        }
+    });
+    let _ = game.disconnect(Some(horizon_client::text::Text::literal(why)));
 }

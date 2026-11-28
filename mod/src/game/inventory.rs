@@ -2,7 +2,7 @@
 // `game::remote::mors_inventory`, inside the server client's module (the open menu's name). Every
 // move is the game's own slot clicks (`tweak_click`), so the server sees a player's clicks.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{auto_armor as aa, auto_mend as am, auto_replenish as ar, auto_totem, chest_stealer as cs, offhand as oh};
+use ::mors::core::modules::{auto_armor as aa, auto_mend as am, chest_swap, auto_replenish as ar, auto_totem, chest_stealer as cs, offhand as oh};
 use ::mors::core::runtime;
 use horizon_client::items::ItemStack;
 use horizon_client::menu::Input;
@@ -60,6 +60,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         return;
     }
     if !game.creative {
+        chest_swap_tick(game);
         auto_armor(game);
         auto_mend(game);
         offhand(game);
@@ -161,6 +162,38 @@ fn auto_armor(game: &mut Game<'_>) {
             }
             return;
         }
+    }
+}
+
+/// Chest Swap: the chestplate and an elytra trade places once, then the module turns off.
+fn chest_swap_tick(game: &mut Game<'_>) {
+    if !runtime::with(|rt| rt.registry.is_on(chest_swap::ID)) {
+        return;
+    }
+    runtime::with(|rt| {
+        if let Some(i) = rt.registry.index(chest_swap::ID) {
+            rt.registry.set_on(i, false);
+        }
+    });
+    if !own_menu(game) {
+        return;
+    }
+    let wearing_elytra = game.armor[1].as_ref().is_some_and(|s| item(s) == "minecraft:elytra");
+    let from = if wearing_elytra {
+        // The best chestplate carried.
+        (0..SLOTS)
+            .filter_map(|i| {
+                let s = game.stack_in(i)?;
+                (aa::slot_of(&item(s)) == Some(1) && item(s) != "minecraft:elytra")
+                    .then(|| (i, aa::score(&piece(game, s), 1, "protection", false, true, false).unwrap_or(0)))
+            })
+            .max_by_key(|&(_, sc)| sc)
+            .map(|(i, _)| i)
+    } else {
+        (0..SLOTS).find(|&i| game.stack_in(i).is_some_and(|s| item(s) == "minecraft:elytra"))
+    };
+    if let Some(from) = from {
+        put(game, from, ARMOR + 1);
     }
 }
 

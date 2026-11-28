@@ -2,7 +2,7 @@
 // (keys); Air Jump, High Jump, Spider, Step, Speed, Flight (speeds and attributes, each tick).
 // Added as `game::mors_movement`.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{air_jump, anti_levitation, anti_void, auto_jump, auto_walk, elytra_fly, fast_climb, long_jump, no_jump_delay, reach, reverse_step, snap_tap, strafe, flight, high_jump, inventory_move, jesus, no_slow, parkour, safe_walk, sneak, speed, spider, sprint, step};
+use ::mors::core::modules::{air_jump, anti_levitation, elytra_boost, rotation, anti_void, auto_jump, auto_walk, elytra_fly, fast_climb, long_jump, no_jump_delay, reach, reverse_step, snap_tap, strafe, flight, high_jump, inventory_move, jesus, no_slow, parkour, safe_walk, sneak, speed, spider, sprint, step};
 use ::mors::core::moves::{self, Footprint};
 use horizon_client::actions::Action;
 use ::mors::core::runtime;
@@ -83,6 +83,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
             rt.registry.set_on(i, false);
         }
     });
+    rotation_tick(game);
     if game.player.is_none() || !behind_screen(game) {
         return;
     }
@@ -125,6 +126,26 @@ fn auto_walk(game: &Game<'_>, keys: &mut Keys) {
     keys.right |= held[3];
     keys.jump |= jump;
     keys.analog = None;
+}
+
+/// Rotation: the view held to a direction.
+fn rotation_tick(game: &mut Game<'_>) {
+    let (on, yaw, yaw_angle, pitch, pitch_angle) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(rotation::ID), r.choice(rotation::ID, "yaw"), r.float(rotation::ID, "yaw_angle") as f32, r.bool(rotation::ID, "pitch"), r.float(rotation::ID, "pitch_angle") as f32)
+    });
+    if !on || game.player.is_none() {
+        return;
+    }
+    match yaw {
+        "snap" => game.yaw = rotation::snap(game.yaw),
+        // The set angle, the turn nearest to the current yaw (no spin).
+        "angle" => game.yaw = yaw_angle + 360.0 * ((game.yaw - yaw_angle) / 360.0).round(),
+        _ => {}
+    }
+    if pitch {
+        game.pitch = pitch_angle;
+    }
 }
 
 /// Snap Tap: of two opposite keys held, the last pressed.
@@ -202,6 +223,7 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     ];
     let privileged = game.creative || game.spectator();
     let yaw = game.yaw;
+    let pitch = game.pitch;
     let bottom = f64::from(game.world.bottom_y());
     let levitating = game.potions.effects.get("levitation").is_some();
     // Reverse Step: how far below the feet the ground is (up to 6 blocks).
@@ -252,6 +274,7 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
                 no_delay: r.is_on(no_jump_delay::ID),
                 levitation: (r.is_on(anti_levitation::ID), r.bool(anti_levitation::ID, "fall")),
                 strafe: (r.is_on(strafe::ID), r.bool(strafe::ID, "ground")),
+                boost: (r.is_on(elytra_boost::ID), r.float(elytra_boost::ID, "push"), r.float(elytra_boost::ID, "max")),
             },
             reach: (r.is_on(reach::ID), r.float(reach::ID, "entity"), r.float(reach::ID, "block")),
             jesus: (
@@ -426,6 +449,16 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
         p.velocity.z = vz;
     }
 
+    // Elytra Boost (Elytra Fly steers instead when it is on).
+    if x.boost.0 && p.fall_flying && !elytra_on && input[1] > 0.0 {
+        let look = horizon_client::gizmos::view_vector(pitch, yaw);
+        let look = [f64::from(look[0]), f64::from(look[1]), f64::from(look[2])];
+        let v = elytra_boost::boost([p.velocity.x, p.velocity.y, p.velocity.z], look, x.boost.1, x.boost.2);
+        p.velocity.x = v[0];
+        p.velocity.y = v[1];
+        p.velocity.z = v[2];
+    }
+
     // Reach: the interaction ranges raised.
     let (reach_on, extra_entity, extra_block) = o.reach;
     if reach_on || m.reach_modifier {
@@ -463,6 +496,7 @@ struct Extra {
     no_delay: bool,
     levitation: (bool, bool),
     strafe: (bool, bool),
+    boost: (bool, f64, f64),
 }
 
 /// No Slow: right after the game set the body's item-use slowdown for this tick, it is lifted.
