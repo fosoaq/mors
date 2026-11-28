@@ -125,6 +125,9 @@ fn around(game: &Game<'_>, eye: [f64; 3], s: &ka::Settings) -> Vec<(ka::Target, 
         if !s.wants(kind) {
             continue;
         }
+        if kind == ka::Kind::Player && crate::game::mors_world::is_bot(game, m.id) {
+            continue;
+        }
         if kind == ka::Kind::Player {
             let name = game.remote_player_name(m.id).map(str::to_owned);
             let uuid = game.remote_player_uuid(m.id).map(|u| format!("{u:032x}"));

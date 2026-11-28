@@ -3,6 +3,7 @@
 
 pub mod air_jump;
 pub mod anti_afk;
+pub mod anti_bot;
 pub mod anti_hunger;
 pub mod anti_vanish;
 pub mod auto_armor;
@@ -24,6 +25,7 @@ pub mod block_esp;
 pub mod breadcrumbs;
 pub mod chest_stealer;
 pub mod click_gui;
+pub mod elytra_fly;
 pub mod esp;
 pub mod fast_break;
 pub mod fast_use;
@@ -32,14 +34,17 @@ pub mod free_look;
 pub mod freecam;
 pub mod fullbright;
 pub mod high_jump;
+pub mod hole_esp;
 pub mod hud;
 pub mod inventory_move;
 pub mod item_esp;
+pub mod jesus;
 pub mod kill_aura;
 pub mod logout_spots;
 pub mod nametags;
 pub mod no_fall;
 pub mod no_slow;
+pub mod notifier;
 pub mod offhand;
 pub mod parkour;
 pub mod plugin_scan;
@@ -52,6 +57,7 @@ pub mod staff;
 pub mod step;
 pub mod storage_esp;
 pub mod tracers;
+pub mod trajectories;
 pub mod trigger_bot;
 pub mod velocity;
 pub mod waypoints;
@@ -68,6 +74,7 @@ pub fn all() -> Vec<Info> {
         auto_armor::info(),
         offhand::info(),
         auto_weapon::info(),
+        anti_bot::info(),
         trigger_bot::info(),
         auto_clicker::info(),
         sprint::info(),
@@ -75,6 +82,8 @@ pub fn all() -> Vec<Info> {
         speed::info(),
         velocity::info(),
         no_slow::info(),
+        jesus::info(),
+        elytra_fly::info(),
         blink::info(),
         flight::info(),
         step::info(),
@@ -105,6 +114,8 @@ pub fn all() -> Vec<Info> {
         item_esp::info(),
         logout_spots::info(),
         breadcrumbs::info(),
+        trajectories::info(),
+        hole_esp::info(),
         waypoints::info(),
         tracers::info(),
         nametags::info(),
@@ -117,6 +128,7 @@ pub fn all() -> Vec<Info> {
         base_guard::info(),
         plugin_scan::info(),
         auto_reconnect::info(),
+        notifier::info(),
         hud::info(),
         click_gui::info(),
     ]
@@ -138,6 +150,7 @@ pub struct States {
     pub stealer: chest_stealer::Stealer,
     pub trail: breadcrumbs::Trail,
     pub logouts: logout_spots::Spots,
+    pub notifier: notifier::Watcher,
     /// Ticks since Auto Armor, Auto Replenish and Offhand last clicked.
     pub armor_since: u32,
     pub replenish_since: u32,

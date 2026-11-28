@@ -1,7 +1,7 @@
 // The world for modules, the game side: entity snapshots, the frame's scene drawn into the view,
 // its labels on the HUD, and ESP's glow. Added as `game::mors_world`.
 use crate::game::Game;
-use ::mors::core::modules::{block_esp, breadcrumbs, esp, item_esp, logout_spots, nametags, storage_esp, tracers, waypoints};
+use ::mors::core::modules::{anti_bot, block_esp, breadcrumbs, esp, hole_esp, item_esp, logout_spots, nametags, notifier, storage_esp, tracers, trajectories, waypoints};
 use ::mors::core::runtime;
 use ::mors::core::scene::{box_edges, box_faces, Label, Scene, Shape};
 use ::mors::core::world::{Class, Entity, View};
@@ -24,6 +24,159 @@ thread_local! {
     static GLOW: RefCell<HashMap<u32, u32>> = RefCell::new(HashMap::new());
     /// The world Logout Spots last saw (its spots belong to it).
     static LOGOUT_WORLD: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Hole ESP's holes, rescanned every few ticks.
+    static HOLES: RefCell<(u32, Vec<hole_esp::Hole>)> = const { RefCell::new((0, Vec::new())) };
+}
+
+/// Anti Bot: whether a player entity is a fake one.
+pub(in crate::game) fn is_bot(game: &Game<'_>, id: u32) -> bool {
+    let (on, tab, name) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(anti_bot::ID), r.bool(anti_bot::ID, "tab"), r.bool(anti_bot::ID, "name"))
+    });
+    if !on || game.remote_player_name(id).is_none() && game.mobs.iter().find(|m| m.id == id).is_none_or(|m| m.kind.id != "minecraft:player") {
+        return false;
+    }
+    let listed = game.remote_player_uuid(id).is_some_and(|u| crate::game::remote::mors_watch::tab(game, u).is_some());
+    anti_bot::bot(listed, game.remote_player_name(id), tab, name)
+}
+
+/// A block's id at a position.
+fn block_id(game: &Game<'_>, x: i32, y: i32, z: i32) -> String {
+    game.pack.assets.registry.state(game.world.block(x, y, z)).map(|s| s.name.to_string()).unwrap_or_default()
+}
+
+/// Hole ESP: the holes around the player, every 10 ticks.
+fn holes_tick(game: &Game<'_>) {
+    let (on, range, height, doubles) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(hole_esp::ID), r.int(hole_esp::ID, "range") as i32, r.int(hole_esp::ID, "height") as i32, r.bool(hole_esp::ID, "doubles"))
+    });
+    let due = HOLES.with_borrow_mut(|(t, h)| {
+        *t += 1;
+        if !on {
+            h.clear();
+        }
+        on && *t % 10 == 1
+    });
+    let Some(p) = game.player.as_ref().filter(|_| due) else { return };
+    let (cx, cy, cz) = (p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32);
+    let mut cache: HashMap<[i32; 3], hole_esp::Wall> = HashMap::new();
+    let block = |x: i32, y: i32, z: i32| {
+        *cache.entry([x, y, z]).or_insert_with(|| {
+            if game.res.facts().is_air(game.world.block(x, y, z)) { hole_esp::Wall::Open } else { hole_esp::wall(&block_id(game, x, y, z)) }
+        })
+    };
+    let block = std::cell::RefCell::new(block);
+    let read = |x: i32, y: i32, z: i32| (block.borrow_mut())(x, y, z);
+    let mut found = Vec::new();
+    for x in cx - range..=cx + range {
+        for z in cz - range..=cz + range {
+            for y in cy - height..=cy + height {
+                if let Some(h) = hole_esp::hole_at([x, y, z], doubles, &read) {
+                    found.push(h);
+                }
+            }
+        }
+    }
+    HOLES.with_borrow_mut(|(_, h)| *h = found);
+}
+
+/// Trajectories: the held item's flight from the eye, to the first block or entity in its way.
+fn trajectory(game: &Game<'_>, camera: [f64; 3]) -> Option<(Vec<[f64; 3]>, bool)> {
+    let (on, own, always) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(trajectories::ID), r.bool(trajectories::ID, "own_speed"), r.bool(trajectories::ID, "always"))
+    });
+    let p = game.player.as_ref().filter(|_| on)?;
+    let held = game.held()?.item.to_string();
+    let draw = game.using.filter(|(slot, _)| *slot == game.selected).map(|(_, t)| t);
+    let f = trajectories::flight(&held, draw, always)?;
+    let own = if own { [p.velocity.x, if p.ground.on_ground { 0.0 } else { p.velocity.y }, p.velocity.z] } else { [0.0; 3] };
+    let v = trajectories::launch(f, game.yaw, game.pitch, own);
+    let start = [camera[0], camera[1] - 0.1, camera[2]];
+    let me = p.entity_id;
+    let world = game.mob_world_base(&[]);
+    let mut entity = false;
+    let mut steps = 0;
+    let path = trajectories::path(start, v, f, 300, |from, to| {
+        steps += 1;
+        for k in 1..=4 {
+            let t = f64::from(k) / 4.0;
+            let at = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t];
+            let (bx, by, bz) = (at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
+            let solid = world.block_collision_boxes(bx, by, bz).iter().any(|b| {
+                let (lo, hi) = (b.min_position(), b.max_position());
+                at[0] >= lo.x && at[0] <= hi.x && at[1] >= lo.y && at[1] <= hi.y && at[2] >= lo.z && at[2] <= hi.z
+            });
+            if solid || at[1] < -128.0 {
+                return Some(at);
+            }
+            if steps > 1 {
+                let hit = game.mobs.iter().filter(|m| !m.removed && m.alive() && m.id as i32 != me).any(|m| {
+                    let b = m.bounds();
+                    let (lo, hi) = (b.min_position(), b.max_position());
+                    at[0] >= lo.x - 0.3 && at[0] <= hi.x + 0.3 && at[1] >= lo.y - 0.3 && at[1] <= hi.y + 0.3 && at[2] >= lo.z - 0.3 && at[2] <= hi.z + 0.3
+                });
+                if hit {
+                    entity = true;
+                    return Some(at);
+                }
+            }
+        }
+        None
+    });
+    Some((path.0, entity))
+}
+
+/// A packet: Notifier's totem pops and deaths of other players.
+pub(in crate::game) fn packet(game: &Game<'_>, packet: &horizon_protocol::packets::play::Clientbound) {
+    let horizon_protocol::packets::play::Clientbound::EntityEvent(e) = packet else { return };
+    let own = game.player.as_ref().map(|p| p.entity_id);
+    if Some(e.id) == own || !(e.event == 35 || e.event == 3) {
+        return;
+    }
+    let Some(name) = game.remote_player_name(e.id as u32).map(str::to_owned) else { return };
+    let uuid = game.remote_player_uuid(e.id as u32).map(|u| format!("{u:032x}"));
+    runtime::with(|rt| {
+        let r = &rt.registry;
+        if !r.is_on(notifier::ID) || !r.bool(notifier::ID, "pops") || (!r.bool(notifier::ID, "friends") && r.is_friend(&name, uuid.as_deref())) {
+            return;
+        }
+        let line = if e.event == 35 { Some(rt.modules.notifier.popped(&name)) } else { rt.modules.notifier.died(&name) };
+        if let Some(line) = line {
+            rt.registry.notify(::mors::core::NoticeKind::Warn, line);
+        }
+    });
+}
+
+/// Notifier's visual range: players coming into and leaving sight.
+fn sight_tick(game: &Game<'_>, es: &[Entity], fresh: bool) {
+    let names: Vec<String> = es.iter().filter(|e| e.class == Class::Player).filter_map(|e| e.name.clone()).collect();
+    runtime::with(|rt| {
+        if fresh {
+            rt.modules.notifier.reset();
+        }
+        let (came, left) = rt.modules.notifier.sight(&names);
+        let r = &rt.registry;
+        if !r.is_on(notifier::ID) || !r.bool(notifier::ID, "range") {
+            return;
+        }
+        let friends = r.bool(notifier::ID, "friends");
+        let mut lines = Vec::new();
+        for n in came.iter().filter(|n| friends || !r.is_friend(n, None)) {
+            lines.push(format!("{n} came into sight"));
+        }
+        if r.bool(notifier::ID, "leave") {
+            for n in left.iter().filter(|n| friends || !r.is_friend(n, None)) {
+                lines.push(format!("{n} left sight"));
+            }
+        }
+        for l in lines {
+            rt.registry.notify(::mors::core::NoticeKind::Info, l);
+        }
+    });
+    let _ = game;
 }
 
 fn now_ms() -> u64 {
@@ -43,11 +196,12 @@ fn trails_tick(game: &Game<'_>, es: &[Entity]) {
     });
     let seen: Vec<logout_spots::Seen> = es
         .iter()
-        .filter(|e| e.class == Class::Player)
+        .filter(|e| e.class == Class::Player && e.uuid.is_some_and(|u| crate::game::remote::mors_watch::tab(game, u).is_some()))
         .filter_map(|e| Some(logout_spots::Seen { uuid: e.uuid?, name: e.name.clone()?, min: e.min, max: e.max, health: e.health }))
         .collect();
     let listed = |u: u128| crate::game::remote::mors_watch::tab(game, u).is_some();
     let now = now_ms();
+    sight_tick(game, es, fresh);
     runtime::with(|rt| {
         let (spacing, max) = (rt.registry.float(breadcrumbs::ID, "spacing"), rt.registry.int(breadcrumbs::ID, "max") as usize);
         if rt.registry.is_on(breadcrumbs::ID) {
@@ -81,7 +235,7 @@ pub(in crate::game) fn entities(game: &Game<'_>, partial: f64) -> Vec<Entity> {
     let own = game.player.as_ref().map(|p| p.entity_id);
     game.mobs
         .iter()
-        .filter(|m| !m.removed && Some(m.id as i32) != own.map(|o| o as i32))
+        .filter(|m| !m.removed && Some(m.id as i32) != own.map(|o| o as i32) && !is_bot(game, m.id))
         .map(|m| {
             let b = m.bounds();
             let (lo, hi) = (b.min_position(), b.max_position());
@@ -314,6 +468,7 @@ pub(in crate::game) fn tick(game: &Game<'_>) {
     FOUND.with_borrow_mut(|f| *f = found);
     waypoints_tick(game);
     trails_tick(game, &entities(game, 1.0));
+    holes_tick(game);
     let Some(eye) = view(game).map(|v| v.camera) else {
         GLOW.with_borrow_mut(HashMap::clear);
         return;
@@ -350,6 +505,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         .collect();
     let dim = game.dim.id().to_owned();
     let now = now_ms();
+    let flight = trajectory(game, view.camera);
     let mut scene = Scene::default();
     runtime::with(|rt| {
         let r = &rt.registry;
@@ -365,6 +521,10 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         item_esp::draw(r, &dropped, view.camera, &mut scene);
         breadcrumbs::draw(r, &rt.modules.trail, &mut scene);
         logout_spots::draw(r, &rt.modules.logouts, &dim, now, &mut scene);
+        if let Some((points, hit)) = &flight {
+            trajectories::draw(r, points, *hit, &mut scene);
+        }
+        HOLES.with_borrow(|(_, h)| hole_esp::draw(r, h, &mut scene));
     });
     let mut lines = Vec::new();
     let mut quads = Vec::new();

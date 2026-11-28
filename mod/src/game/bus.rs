@@ -54,6 +54,7 @@ pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &horizon_protocol::pa
     }
     crate::game::mors_camera::packet(packet);
     crate::game::remote::mors_net::packet(game, packet);
+    crate::game::mors_world::packet(game, packet);
     crate::game::remote::mors_watch::packet(game, packet);
     crate::game::remote::mors_server::packet(game, packet);
 }

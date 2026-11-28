@@ -2,7 +2,7 @@
 // (keys); Air Jump, High Jump, Spider, Step, Speed, Flight (speeds and attributes, each tick).
 // Added as `game::mors_movement`.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{air_jump, auto_walk, flight, high_jump, inventory_move, no_slow, parkour, safe_walk, sneak, speed, spider, sprint, step};
+use ::mors::core::modules::{air_jump, auto_walk, elytra_fly, flight, high_jump, inventory_move, jesus, no_slow, parkour, safe_walk, sneak, speed, spider, sprint, step};
 use ::mors::core::moves::{self, Footprint};
 use horizon_client::actions::Action;
 use ::mors::core::runtime;
@@ -175,6 +175,10 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     ];
     let privileged = game.creative || game.spectator();
     let yaw = game.yaw;
+    let feet_fluid = game.player.as_ref().map_or(String::new(), |p| {
+        let at = (p.position.x.floor() as i32, (p.position.y + 0.1).floor() as i32, p.position.z.floor() as i32);
+        game.pack.assets.registry.state(game.world.block(at.0, at.1, at.2)).map(|s| s.name.to_string()).unwrap_or_default()
+    });
     let Some(p) = game.player.as_mut() else { return };
     // Let auto walk and the like count: the move vector the tick used.
     let input = if input == [0.0, 0.0] { p.move_vector } else { input };
@@ -205,6 +209,20 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
                 r.int(flight::ID, "kick_every"),
             ),
             sneak_fast: r.is_on(no_slow::ID) && r.bool(no_slow::ID, "sneaking"),
+            jesus: (
+                r.is_on(jesus::ID),
+                r.bool(jesus::ID, "water"),
+                r.bool(jesus::ID, "lava"),
+                r.bool(jesus::ID, "dip_sneak"),
+                r.float(jesus::ID, "speed"),
+            ),
+            elytra: (
+                r.is_on(elytra_fly::ID),
+                r.float(elytra_fly::ID, "speed"),
+                r.float(elytra_fly::ID, "vertical"),
+                r.float(elytra_fly::ID, "fall"),
+                r.bool(elytra_fly::ID, "stop"),
+            ),
             memory: rt.modules.moves,
         }
     });
@@ -300,6 +318,25 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
         p.velocity.z = z;
     }
 
+    // Jesus: out of the water or lava and onto its top.
+    let (jesus_on, water, lava, dip, rise) = o.jesus;
+    let in_water = feet_fluid.ends_with("water") || p.fluids.was_touching_water;
+    let in_lava = feet_fluid.ends_with("lava");
+    if jesus_on && !p.is_passenger && !p.flying && !(dip && sneak_held) && ((water && in_water) || (lava && in_lava)) {
+        p.velocity.y = p.velocity.y.max(rise);
+        p.fall_distance = 0.0;
+    }
+
+    // Elytra Fly: the glide goes where the keys and the look say, without falling.
+    let (elytra_on, e_speed, e_vertical, e_fall, e_stop) = o.elytra;
+    if elytra_on && p.fall_flying {
+        let now = [p.velocity.x, p.velocity.y, p.velocity.z];
+        let v = elytra_fly::steer(dir, input != [0.0, 0.0], jump_held, sneak_held, e_speed, e_vertical, e_fall, e_stop, now);
+        p.velocity.x = v[0];
+        p.velocity.y = v[1];
+        p.velocity.z = v[2];
+    }
+
     // No Slow's sneaking: sneaking speed raised to walking speed.
     if o.sneak_fast || m.sneak_modifier {
         let _ = p.set_modifier("minecraft:sneaking_speed", "mors:no_slow", 1.0 - no_slow::SNEAK_SPEED, "add_value", o.sneak_fast);
@@ -319,6 +356,8 @@ struct Opts {
     speed: (bool, &'static str, f64, f64, bool, bool, bool),
     flight: (bool, &'static str, f64, f64, f64, bool, i64),
     sneak_fast: bool,
+    jesus: (bool, bool, bool, bool, f64),
+    elytra: (bool, f64, f64, f64, bool),
     memory: moves::Memory,
 }
 
