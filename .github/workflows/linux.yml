@@ -32,7 +32,6 @@ env:
   LAUNCHER_SHA256: "a97f787bfbce69bf56f37a69bf449e0d9a7ef74dfbcb907865a913b22691a365"
   EXPORTERS_SHA256: "6f9a4cc4104204d74121c8a727ec75890af081c5339b6fdcb41b7f3680498c35"
   WASM_SHA256: "3c647d91c7c943ffb65a31ec406392de328daa7a6d2779e44e71c3561068b7dc"
-  GH_TOKEN: ${{ github.token }}
   W: /mnt/work
 
 jobs:
@@ -45,6 +44,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          # No token left in .git/config for the build's code to read.
+          persist-credentials: false
 
       - name: The pin
         id: pin
@@ -69,6 +71,8 @@ jobs:
 
       - name: Inputs from the deps release, and the launcher program starting
         id: deps
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$W/deps" && cd "$W/deps"
           gh release download deps -R "$GITHUB_REPOSITORY" \
@@ -105,6 +109,8 @@ jobs:
 
       - name: The kept base
         if: steps.deps.outputs.cached == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           cd "$W"
           gh release download deps -R "$GITHUB_REPOSITORY" -p "${{ steps.pin.outputs.base_asset }}"
@@ -139,6 +145,13 @@ jobs:
           rm -rf "$CARGO_TARGET_DIR"
           cd "$W" && tar -czf "${{ steps.pin.outputs.base_asset }}" bin sdk
           ls -la "${{ steps.pin.outputs.base_asset }}"
+
+      - name: Keep the base for the next runs at this pin
+        if: steps.deps.outputs.cached != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$W"
           gh release upload deps -R "$GITHUB_REPOSITORY" "${{ steps.pin.outputs.base_asset }}"
           rm "${{ steps.pin.outputs.base_asset }}"
 
@@ -180,6 +193,7 @@ jobs:
       - name: Attach to the release
         if: inputs.tag != ''
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$W"/dist/*
 

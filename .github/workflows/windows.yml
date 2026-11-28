@@ -32,7 +32,6 @@ env:
   LAUNCHER_SHA256: "945118c82e025526c62a82b10933dd85795e497e61c32eef53cabc87b66f4a16"
   EXPORTERS_SHA256: "6f9a4cc4104204d74121c8a727ec75890af081c5339b6fdcb41b7f3680498c35"
   WASM_SHA256: "3c647d91c7c943ffb65a31ec406392de328daa7a6d2779e44e71c3561068b7dc"
-  GH_TOKEN: ${{ github.token }}
   # Lints the Windows-only code of the game trips under prebuilt_game.py's -D warnings (found by a
   # `cargo check --target x86_64-pc-windows-gnu` on the Mac before any run).
   ALLOW_LINTS: "unused-qualifications"
@@ -53,6 +52,9 @@ jobs:
           df -h /c /d || true
 
       - uses: actions/checkout@v4
+        with:
+          # No token left in .git/config for the build's code to read.
+          persist-credentials: false
 
       - name: The pin
         id: pin
@@ -69,6 +71,8 @@ jobs:
 
       - name: Inputs from the deps release, and the launcher program starting
         id: deps
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /d/w/deps && cd /d/w/deps
           gh release download deps -R "$GITHUB_REPOSITORY" \
@@ -114,6 +118,8 @@ jobs:
 
       - name: The kept base
         if: steps.deps.outputs.cached == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           cd /d/w
           gh release download deps -R "$GITHUB_REPOSITORY" -p "${{ steps.pin.outputs.base_asset }}"
@@ -139,6 +145,13 @@ jobs:
           rm -rf /d/w/target
           cd /d/w && tar -czf "${{ steps.pin.outputs.base_asset }}" bin sdk
           ls -la "${{ steps.pin.outputs.base_asset }}"
+
+      - name: Keep the base for the next runs at this pin
+        if: steps.deps.outputs.cached != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd /d/w
           gh release upload deps -R "$GITHUB_REPOSITORY" "${{ steps.pin.outputs.base_asset }}"
           rm "${{ steps.pin.outputs.base_asset }}"
 
@@ -180,6 +193,7 @@ jobs:
       - name: Attach to the release
         if: inputs.tag != ''
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber /d/w/dist/*
 
