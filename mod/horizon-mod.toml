@@ -515,3 +515,12 @@ require = 1
 ordinal = 0
 helper = "src/mixins/name_protect.rs"
 bindings = [{ name = "content", ty = "Text", value = "$value" }]
+
+# No Push: the entities' pushes skipped.
+[[native.mixin]]
+id = "no_push"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::remote::tick_entities::Game<'_>::remote_pushes_body"
+helper = "src/mixins/no_push.rs"
+bindings = []

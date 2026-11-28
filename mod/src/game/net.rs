@@ -133,6 +133,9 @@ pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool
     if crate::game::remote::mors_inventory::xcarry(packet) {
         return ControlFlow::Break(true);
     }
+    if movement(packet) && runtime::with(|rt| rt.registry.is_on(::mors::core::modules::freeze::ID)) {
+        return ControlFlow::Break(true);
+    }
     if matches!(packet, S::Punch(_)) && runtime::with(|rt| rt.registry.is_on(::mors::core::modules::no_swing::ID)) {
         return ControlFlow::Break(true);
     }

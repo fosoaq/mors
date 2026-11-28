@@ -152,10 +152,11 @@ fn login(game: &mut Game<'_>) {
     let (password, command, only) = runtime::with(|rt| {
         let r = &rt.registry;
         rt.modules.auto_login.done = true;
-        (r.text(al::ID, "password").to_owned(), r.text(al::ID, "command").trim().to_owned(), r.text(al::ID, "servers").trim().to_lowercase())
+        (r.text(al::ID, "password").to_owned(), r.text(al::ID, "command").trim().to_owned(), r.list(al::ID, "servers").to_vec())
     });
-    let address = game.server_address().unwrap_or_default().to_lowercase();
-    if password.is_empty() || (!only.is_empty() && !address.contains(&only)) {
+    // The password goes only to a server listed exactly, never to any other.
+    let address = game.server_address().unwrap_or_default();
+    if password.is_empty() || !al::allowed(&only, address) {
         return;
     }
     say(game, &format!("{command} {password}"));

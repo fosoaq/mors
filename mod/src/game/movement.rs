@@ -52,6 +52,11 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
         }
     }
     edges(game, &mut keys);
+    // Twerk: the sneak key up and down.
+    let twerk = runtime::with(|rt| rt.registry.is_on(::mors::core::modules::twerk::ID).then(|| ::mors::core::modules::twerk::down(rt.modules.server_ticks, rt.registry.int(::mors::core::modules::twerk::ID, "every") as u64)));
+    if let Some(down) = twerk {
+        keys.shift = down;
+    }
     // Anti AFK: the player's own keys end it; else its keys for this tick.
     crate::game::mors_afk::keys(&mut keys);
     // Kill Aura's critical hits: the jump, and the sprint held off as it falls (last of all).

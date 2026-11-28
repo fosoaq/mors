@@ -126,6 +126,9 @@ pub mod message_aura;
 pub mod pay_all;
 pub mod auto_login;
 pub mod middle_click;
+pub mod no_push;
+pub mod freeze;
+pub mod twerk;
 
 use crate::module::Info;
 
@@ -155,6 +158,7 @@ pub fn all() -> Vec<Info> {
         inventory_move::info(),
         speed::info(),
         velocity::info(),
+        no_push::info(),
         no_slow::info(),
         jesus::info(),
         elytra_fly::info(),
@@ -169,6 +173,7 @@ pub fn all() -> Vec<Info> {
         strafe::info(),
         snap_tap::info(),
         blink::info(),
+        freeze::info(),
         flight::info(),
         step::info(),
         spider::info(),
@@ -195,6 +200,7 @@ pub fn all() -> Vec<Info> {
         no_swing::info(),
         no_rotate::info(),
         middle_click::info(),
+        twerk::info(),
         exp_thrower::info(),
         chest_stealer::info(),
         inventory_tweaks::info(),
