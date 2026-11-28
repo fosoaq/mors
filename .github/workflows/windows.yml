@@ -180,30 +180,49 @@ jobs:
       - name: The pin's source, commit dates and the prepared mark
         run: python -I .github/scripts/native_inputs.py "$HORIZON_LAUNCHER_HOME" "$BASE" D:/w/horizon "$MIXINS_REV" "$MIXINS_DATE"
 
-      - name: The horizon-mixins tool (built once per pin and patch, kept in deps)
+      # Three steps: the build of the tool (its crates' build scripts) never sees the token.
+      - name: The horizon-mixins tool, kept in deps
+        id: mixins
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          release=$(cd /d/w/horizon && cargo run --locked -q -p xtask -- mixins-tool release)
+          release=$(cd /d/w/horizon && env -u GH_TOKEN cargo run --locked -q -p xtask -- mixins-tool release)
           echo "$release"
           tag=$(sed -n 's/^tag=//p' <<< "$release" | tr -d '\r')
           [ "$(sed -n 's/^rev=//p' <<< "$release" | tr -d '\r')" = "$MIXINS_REV" ] || { echo "::error::the pin's mixins REV is not $MIXINS_REV"; exit 1; }
           hash=${tag##*-}
           dir="/d/w/hl/native/tools/${MIXINS_REV:0:12}/patched-$hash"
           asset="$tag-windows-x64.tar.gz"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
           mkdir -p "$dir"
           if gh release view deps -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$asset"; then
             gh release download deps -R "$GITHUB_REPOSITORY" -p "$asset" -D D:/w
-            tar -xzf "/d/w/$asset" -C "$dir"
+            tar -xzf "/d/w/$asset" -C "$dir" && rm "/d/w/$asset"
+            echo "cached=true" >> "$GITHUB_OUTPUT"
+            ls -la "$dir/bin"
           else
-            tar -xzf "/d/w/deps/horizon-mixins-${MIXINS_REV:0:12}.tar.gz" -C /d/w
-            (cd /d/w/horizon && cargo run --locked -q -p xtask -- mixins-tool patch D:/w/horizon-mixins)
-            cargo install --locked --path D:/w/horizon-mixins/crates/horizon-mixins-cli --root "$(cygpath -m "$dir")"
-            tar -czf "/d/w/$asset" -C "$dir" bin
-            gh release upload deps -R "$GITHUB_REPOSITORY" "D:/w/$asset"
+            echo "cached=false" >> "$GITHUB_OUTPUT"
           fi
-          rm -f "/d/w/$asset"
+
+      - name: The horizon-mixins tool, built once per pin and patch
+        if: steps.mixins.outputs.cached != 'true'
+        env:
+          dir: ${{ steps.mixins.outputs.dir }}
+          asset: ${{ steps.mixins.outputs.asset }}
+        run: |
+          tar -xzf "/d/w/deps/horizon-mixins-${MIXINS_REV:0:12}.tar.gz" -C /d/w
+          (cd /d/w/horizon && cargo run --locked -q -p xtask -- mixins-tool patch D:/w/horizon-mixins)
+          cargo install --locked --path D:/w/horizon-mixins/crates/horizon-mixins-cli --root "$(cygpath -m "$dir")"
+          tar -czf "/d/w/$asset" -C "$dir" bin
           ls -la "$dir/bin"
+
+      - name: The horizon-mixins tool, kept for the next runs
+        if: steps.mixins.outputs.cached != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          asset: ${{ steps.mixins.outputs.asset }}
+        run: gh release upload deps -R "$GITHUB_REPOSITORY" "D:/w/$asset" && rm "/d/w/$asset"
 
       - name: Mors built on the developer base
         env:
