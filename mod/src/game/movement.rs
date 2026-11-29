@@ -271,6 +271,25 @@ fn terrain(game: &mut Game<'_>) {
     p.velocity.z /= f;
 }
 
+/// Anti Bounce: the upward throw a slime block gives on landing taken away (a jump keeps its own).
+fn anti_bounce(game: &mut Game<'_>) {
+    use ::mors::core::modules::anti_bounce as ab;
+    if runtime::with(|rt| !rt.registry.is_on(ab::ID) || rt.registry.panicked()) {
+        return;
+    }
+    let jumping = game.playing() && game.keys.held(Action::Jump);
+    let Some(p) = game.player.as_ref() else { return };
+    if jumping || p.velocity.y <= 0.0 {
+        return;
+    }
+    let (x, z) = (p.position.x.floor() as i32, p.position.z.floor() as i32);
+    let under = (p.position.y - 0.2).floor() as i32;
+    let slime = game.pack.assets.registry.state(game.world.block(x, under, z)).is_some_and(|s| &*s.name == "minecraft:slime_block");
+    if slime && let Some(p) = game.player.as_mut() {
+        p.velocity.y = 0.0;
+    }
+}
+
 /// Slippy: the friction its hook gives the player (`mixins/slippy.rs`), and the block states it
 /// slides on, built again when the lists change.
 fn slippy(game: &mut Game<'_>) {
@@ -353,6 +372,7 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     boat_fly(game);
     terrain(game);
     slippy(game);
+    anti_bounce(game);
     let playing = game.playing();
     let jump_held = playing && game.keys.held(Action::Jump);
     let sneak_held = playing && game.keys.held(Action::Sneak);

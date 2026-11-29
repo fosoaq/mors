@@ -656,6 +656,15 @@ target = "horizon_client::game::perspective::<VisualRays<'_, '_> as RayWorld>::b
 helper = "src/mixins/camera_clip.rs"
 bindings = []
 
+# Anti Reduced Debug Info: `LocalPlayer.isReducedDebugInfo` answers false.
+[[native.mixin]]
+id = "anti_reduced_debug"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::debug_keys::Game<'_>::reduced_debug_info"
+helper = "src/mixins/anti_reduced_debug.rs"
+bindings = []
+
 # No Push: the entities' pushes skipped.
 [[native.mixin]]
 id = "no_push"

@@ -13,6 +13,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     auto_disable(game);
     recast(game);
     extinguish(game);
+    clutch(game);
     if game.player.is_none() || !game.playing() {
         return;
     }
@@ -387,6 +388,77 @@ fn extinguish(game: &mut Game<'_>) {
             }
             if use_down(game, "minecraft:water_bucket") {
                 set(Step::Poured(4));
+            }
+        }
+    }
+}
+
+/// Clutch: a long fall, water poured straight down from a hotbar bucket just above the ground,
+/// then taken back once landed.
+fn clutch(game: &mut Game<'_>) {
+    use ::mors::core::modules::{clutch as cl, extinguish::Step};
+    let (on, min_fall, pick_up, step) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(cl::ID) && !r.panicked(), r.float(cl::ID, "min_fall"), r.bool(cl::ID, "pick_up"), rt.modules.clutch)
+    });
+    let set = |s: Step| runtime::with(|rt| rt.modules.clutch = s);
+    if !on || game.creative || game.spectator() {
+        if step != Step::Idle {
+            set(Step::Idle);
+        }
+        return;
+    }
+    let use_down = |game: &mut Game<'_>, item: &str| -> bool {
+        let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == item)) else { return false };
+        let before = game.selected;
+        game.selected = slot;
+        game.remote_send_carried();
+        let seq = game.next_sequence();
+        game.send(S::UseItem(play::UseItem { hand: 0, sequence: seq, yaw: game.yaw, pitch: 90.0 }));
+        game.selected = before;
+        game.remote_send_carried();
+        true
+    };
+    match step {
+        Step::Poured(n) => {
+            // Landed: on the ground (in the water), not merely touching it on the way down.
+            let landed = game.player.as_ref().is_none_or(|p| p.ground.on_ground);
+            // The emptied bucket shows once the server's slot update is in.
+            let emptied = (0..9).any(|i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:bucket"));
+            if (landed && (emptied || !pick_up)) || n == 0 {
+                if pick_up {
+                    use_down(game, "minecraft:bucket");
+                }
+                set(Step::Cooling(10));
+            } else {
+                set(Step::Poured(n - 1));
+            }
+        }
+        Step::Cooling(n) => set(if n == 0 { Step::Idle } else { Step::Cooling(n - 1) }),
+        Step::Idle => {
+            let Some(p) = game.player.as_ref() else { return };
+            if p.ground.on_ground || p.velocity.y >= 0.0 || p.fall_distance < min_fall || p.fluids.was_touching_water || p.fall_flying {
+                return;
+            }
+            let (x, z) = (p.position.x.floor() as i32, p.position.z.floor() as i32);
+            let feet = p.position.y;
+            let top = (feet - 1e-3).floor() as i32;
+            let solid = |y: i32| !game.mob_world_base(&[]).block_collision_boxes(x, y, z).is_empty();
+            let Some(ground) = (0..4).map(|d| top - d).find(|&y| solid(y)) else { return };
+            let below = feet - f64::from(ground + 1);
+            let has_water = (0..9).any(|i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:water_bucket"));
+            if !has_water {
+                return;
+            }
+            if cl::pour_now(below, -p.velocity.y) {
+                if use_down(game, "minecraft:water_bucket") {
+                    set(Step::Poured(20));
+                }
+            } else if let Some(v) = cl::slow_to_reach(below, p.velocity.y)
+                && let Some(p) = game.player.as_mut()
+            {
+                // The next tick would jump past the bucket's reach: it stops inside it.
+                p.velocity.y = v;
             }
         }
     }

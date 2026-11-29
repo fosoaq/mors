@@ -7,6 +7,7 @@ pub mod anti_afk;
 pub mod anti_bot;
 pub mod anti_hunger;
 pub mod anti_levitation;
+pub mod anti_reduced_debug_info;
 pub mod anti_vanish;
 pub mod anti_void;
 pub mod auto_armor;
@@ -116,6 +117,7 @@ pub mod exp_thrower;
 pub mod auto_disable;
 pub mod enderman_look;
 pub mod click_tp;
+pub mod clutch;
 pub mod slippy;
 pub mod sound_blocker;
 pub mod no_fov;
@@ -151,6 +153,7 @@ pub mod potion_spoof;
 pub mod no_interact;
 pub mod anchor;
 pub mod anti_drop;
+pub mod anti_bounce;
 pub mod anti_exploit;
 pub mod better_tooltips;
 pub mod elytra_recast;
@@ -219,6 +222,8 @@ pub fn all() -> Vec<Info> {
         long_jump::info(),
         reverse_step::info(),
         anti_void::info(),
+        clutch::info(),
+        anti_bounce::info(),
         anchor::info(),
         auto_jump::info(),
         fast_climb::info(),
@@ -333,6 +338,7 @@ pub fn all() -> Vec<Info> {
         staff::info(),
         base_guard::info(),
         plugin_scan::info(),
+        anti_reduced_debug_info::info(),
         flag_check::info(),
         name_collector::info(),
         message_aura::info(),
@@ -456,6 +462,7 @@ pub struct States {
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
+    pub clutch: extinguish::Step,
     pub damage_particles: damage_particles::State,
     pub break_indicators: break_indicators::State,
     /// Ticks counted by the server modules' game side.
