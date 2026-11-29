@@ -72,12 +72,21 @@ pub struct Hop {
     offset: f64,
     /// When the move down went (Strike), or the blow (Hold), in milliseconds.
     at: u64,
+    /// How high the move down ends (half the hop when none).
+    fall_to: Option<f64>,
 }
 
 impl Hop {
     /// A blow is held: `packet` mode hops `height`, the jumps wait for the fall.
     pub fn start(&mut self, packet: bool, height: f64) {
         *self = Hop { stage: if packet { Stage::Rise } else { Stage::Wait }, height, moved: self.moved, last: self.last, ..Hop::default() };
+    }
+
+    /// A packet hop of `height` whose move down ends `fall_to` over the ground: the blow goes from
+    /// within reach after a fall of nearly the whole height (Mace Kill).
+    pub fn start_deep(&mut self, height: f64, fall_to: f64) {
+        self.start(true, height);
+        self.fall_to = Some(fall_to);
     }
 
     /// A blow is held, or the hop after it still has to land.
@@ -108,7 +117,7 @@ impl Hop {
             }
             Stage::Fall => {
                 self.stage = Stage::Strike;
-                self.offset = self.height / 2.0;
+                self.offset = self.fall_to.unwrap_or(self.height / 2.0);
                 self.at = now;
                 Some((self.offset, false))
             }

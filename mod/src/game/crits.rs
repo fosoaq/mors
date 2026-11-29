@@ -97,6 +97,15 @@ pub(in crate::game) fn capture(game: &Game<'_>, packet: &S) -> bool {
             });
     }
     let S::Attack(a) = packet else { return false };
+    if mace_kill(game, a.id) {
+        CRIT.with_borrow_mut(|c| {
+            c.held = vec![packet.clone()];
+            c.held_look = LOOK.get();
+            c.from_y = game.player.as_ref().map_or(0.0, |p| p.position.y);
+            c.jump = None;
+        });
+        return true;
+    }
     let settings = runtime::with(|rt| {
         let r = &rt.registry;
         r.is_on(cr::ID).then(|| {
@@ -129,6 +138,33 @@ pub(in crate::game) fn capture(game: &Game<'_>, packet: &S) -> bool {
             _ => None,
         };
     });
+    true
+}
+
+/// Mace Kill: a mace blow on a living target from where a hop can go: the hop started, high
+/// enough for the fall wanted (or what room there is above).
+fn mace_kill(game: &Game<'_>, target: i32) -> bool {
+    use ::mors::core::modules::mace_kill as mk;
+    let Some(fall) = runtime::with(|rt| (rt.registry.is_on(mk::ID) && !rt.registry.panicked()).then(|| rt.registry.int(mk::ID, "height"))) else { return false };
+    if !game.held().is_some_and(|st| &*st.item == "minecraft:mace") || !cr::can(footing(game)) {
+        return false;
+    }
+    if !game.mobs.iter().any(|m| m.id as i32 == target && !m.removed) {
+        return false;
+    }
+    let Some(p) = game.player.as_ref() else { return false };
+    let (x, y, z) = (p.position.x.floor() as i32, p.position.y, p.position.z.floor() as i32);
+    let clear = |cy: i32| {
+        let s = game.world.block(x, cy, z);
+        game.res.facts().is_air(s) || !game.res.facts().get(s).full_collision
+    };
+    // The box raised `dy`: its two blocks (and the one its top reaches into) clear.
+    let free = |dy: i64| {
+        let foot = (y + dy as f64).floor() as i32;
+        (foot..=(y + dy as f64 + 1.8).floor() as i32).all(clear)
+    };
+    let Some(height) = mk::hop(fall, free) else { return false };
+    CRIT.with_borrow_mut(|c| c.hop.start_deep(height, mk::OVER));
     true
 }
 

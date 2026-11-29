@@ -191,6 +191,7 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod mace_kill;
 pub mod target_lock;
 pub mod vehicle_one_hit;
 pub mod instant_rebreak;
@@ -228,6 +229,7 @@ pub fn all() -> Vec<Info> {
         anti_anvil::info(),
         anti_bed::info(),
         vehicle_one_hit::info(),
+        mace_kill::info(),
         bed_defender::info(),
         auto_web::info(),
         self_web::info(),
