@@ -60,6 +60,7 @@ pub mod hand_view;
 pub mod high_jump;
 pub mod hitboxes;
 pub mod hole_esp;
+pub mod city_esp;
 pub mod hud;
 pub mod inventory_move;
 pub mod inventory_tweaks;
@@ -128,6 +129,7 @@ pub mod aim_assist;
 pub mod bow_aimbot;
 pub mod anti_anvil;
 pub mod anti_bed;
+pub mod bed_defender;
 pub mod anti_blind;
 pub mod exp_thrower;
 pub mod auto_disable;
@@ -222,6 +224,7 @@ pub fn all() -> Vec<Info> {
         self_anvil::auto_info(),
         anti_anvil::info(),
         anti_bed::info(),
+        bed_defender::info(),
         auto_web::info(),
         self_web::info(),
         no_miss_cooldown::info(),
@@ -351,6 +354,7 @@ pub fn all() -> Vec<Info> {
         break_indicators::info(),
         mob_owners::info(),
         hole_esp::info(),
+        city_esp::info(),
         light_overlay::info(),
         new_chunks::info(),
         void_esp::info(),

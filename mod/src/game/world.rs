@@ -751,6 +751,11 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
     let aimed = game.pick().map(|h| h.pos);
     let mut scene = Scene::default();
     let protect = ::mors::protected();
+    let city = runtime::with(|rt| {
+        use ::mors::core::modules::city_esp as ce;
+        rt.registry.is_on(ce::ID).then(|| (rt.registry.float(ce::ID, "range"), rt.registry.bool(ce::ID, "mobs")))
+    })
+    .and_then(|(range, mobs)| crate::game::remote::mors_dig::city_sides(game, range, range, mobs).first().copied());
     let tnts: Vec<([f64; 3], u32)> = game.tnts.iter().map(|t| ([lerp(t.previous.x, t.position.x, partial), lerp(t.previous.y, t.position.y, partial), lerp(t.previous.z, t.position.z, partial)], t.fuse.max(0) as u32)).collect();
     runtime::with(|rt| {
         let r = &rt.registry;
@@ -785,6 +790,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
             trajectories::draw(r, points, *hit, &mut scene);
         }
         HOLES.with_borrow(|(_, h)| hole_esp::draw(r, h, &mut scene));
+        ::mors::core::modules::city_esp::draw(r, city, &mut scene);
         VOIDS.with_borrow(|(_, v)| void_esp::draw(r, v, &mut scene));
         LIGHTS.with_borrow(|(_, l)| ::mors::core::modules::light_overlay::draw(r, l, &mut scene));
         TUNNELS.with_borrow(|(_, t)| ::mors::core::modules::tunnel_esp::draw(r, t, &mut scene));

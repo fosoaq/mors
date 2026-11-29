@@ -36,6 +36,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     anvils(game);
     anti_anvil(game);
     anti_bed(game);
+    bed_defender(game);
 }
 
 /// Anti Anvil: a falling anvil over the player's column: a block two over the feet.
@@ -91,6 +92,41 @@ fn anti_bed(game: &mut Game<'_>) {
     runtime::with(|rt| rt.modules.anti_bed = st);
     let spots: Vec<[i32; 3]> = (0..3).filter(|&i| cells[i]).map(|i| [f[0], f[1] + i as i32, f[2]]).filter(|&p| open(game, p)).collect();
     build(game, &spots, &["string".to_string()], 3, true, true);
+}
+
+/// Bed Defender: the nearest bed within reach walled in.
+fn bed_defender(game: &mut Game<'_>) {
+    use ::mors::core::modules::bed_defender as bd;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(bd::ID) && !r.panicked()).then(|| (r.int(bd::ID, "layers") as i32, r.bool(bd::ID, "sides_first"), r.bool(bd::ID, "under"), r.bool(bd::ID, "sneak"), r.int(bd::ID, "per_tick") as usize, r.list(bd::ID, "blocks").to_vec()))
+    });
+    let Some((layers, sides_first, under, sneak, per_tick, list)) = o else { return };
+    if sneak && !game.keys.held(Action::Sneak) {
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    let is_bed = |game: &Game<'_>, p: [i32; 3]| game.pack.assets.registry.state(state(game, p)).is_some_and(|s| s.name.ends_with("_bed"));
+    let f = feet(game);
+    let mut bed = None;
+    'find: for x in f[0] - 5..=f[0] + 5 {
+        for y in f[1] - 3..=f[1] + 3 {
+            for z in f[2] - 5..=f[2] + 5 {
+                let p = [x, y, z];
+                if is_bed(game, p) && nk::distance(eye, p) <= 5.0 && bed.is_none_or(|b| nk::distance(eye, p) < nk::distance(eye, b)) {
+                    bed = Some(p);
+                    if nk::distance(eye, p) < 1.5 {
+                        break 'find;
+                    }
+                }
+            }
+        }
+    }
+    let Some(b) = bed else { return };
+    let Some(other) = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].iter().map(|d| [b[0] + d[0], b[1], b[2] + d[2]]).find(|&p| is_bed(game, p)) else { return };
+    let head = [f[0], f[1] + 1, f[2]];
+    let spots: Vec<[i32; 3]> = bd::shell([b, other], layers, sides_first, under).into_iter().filter(|&p| p != f && p != head && open(game, p)).collect();
+    build(game, &spots, &list, per_tick, true, true);
 }
 
 /// Self Anvil: an anvil two blocks over the head, then off. Auto Anvil: one over the nearest
@@ -173,6 +209,21 @@ fn pending(p: [i32; 3]) -> bool {
     runtime::with(|rt| rt.modules.placing.iter().any(|(q, _)| *q == p))
 }
 
+/// A block a click uses instead of building on (a bed would be slept in, a chest opened).
+fn uses_click(game: &Game<'_>, p: [i32; 3]) -> bool {
+    game.pack.assets.registry.state(state(game, p)).is_some_and(|s| {
+        let n = s.name.strip_prefix("minecraft:").unwrap_or(&s.name);
+        n.ends_with("_bed")
+            || n.ends_with("chest")
+            || n.ends_with("shulker_box")
+            || n.ends_with("door")
+            || n.ends_with("_button")
+            || n.ends_with("fence_gate")
+            || n.ends_with("anvil")
+            || matches!(n, "barrel" | "crafting_table" | "furnace" | "smoker" | "blast_furnace" | "lever" | "brewing_stand" | "enchanting_table" | "respawn_anchor" | "hopper" | "dispenser" | "dropper")
+    })
+}
+
 /// The direction ids of the protocol: down, up, north, south, west, east.
 const DIRS: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
 
@@ -189,7 +240,7 @@ fn place(game: &mut Game<'_>, p: [i32; 3], air: bool, swing: bool, rotate: bool)
     // The neighbour to click and its face toward `p` (the face's id is the opposite direction's).
     let against = (0..6).find_map(|d| {
         let n = [p[0] + DIRS[d][0], p[1] + DIRS[d][1], p[2] + DIRS[d][2]];
-        solid(game, n).then_some((n, (d ^ 1) as i32))
+        (solid(game, n) && !uses_click(game, n)).then_some((n, (d ^ 1) as i32))
     });
     let (pos, face) = match against {
         Some(a) => a,

@@ -43,17 +43,24 @@ fn city(game: &mut Game<'_>) {
         });
         return;
     }
-    let Some(eye) = game.eye_position() else { return };
-    let Some((_, feet, _, _)) = crate::game::remote::mors_combat::enemy(game, target_range, true, mobs) else { return };
-    let feet = [feet[0].floor() as i32, (feet[1] + 0.1).floor() as i32, feet[2].floor() as i32];
-    let pick = ac::sides(feet, eye).into_iter().find(|&p| {
-        block_name(game, p).is_some_and(|n| n != "minecraft:bedrock" && n != "minecraft:barrier") && nk::distance(eye, p) <= break_range && game.destroy_progress(p) > 0.0
-    });
-    let Some(p) = pick else { return };
+    let Some(p) = city_sides(game, target_range, break_range, mobs).into_iter().find(|&p| game.destroy_progress(p) > 0.0) else { return };
     runtime::with(|rt| {
         rt.modules.packet_mine.add(p, 20);
         rt.modules.city_dug = true;
     });
+}
+
+/// The blocks by the nearest enemy (within `target_range`) to mine for a crystal, nearest first:
+/// those of the four around their feet that aren't bedrock and are within `break_range`.
+pub(in crate::game) fn city_sides(game: &Game<'_>, target_range: f64, break_range: f64, mobs: bool) -> Vec<[i32; 3]> {
+    use ::mors::core::modules::auto_city as ac;
+    let Some(eye) = game.eye_position() else { return Vec::new() };
+    let Some((_, feet, _, _)) = crate::game::remote::mors_combat::enemy(game, target_range, true, mobs) else { return Vec::new() };
+    let feet = [feet[0].floor() as i32, (feet[1] + 0.1).floor() as i32, feet[2].floor() as i32];
+    ac::sides(feet, eye)
+        .into_iter()
+        .filter(|&p| block_name(game, p).is_some_and(|n| n != "minecraft:bedrock" && n != "minecraft:barrier") && nk::distance(eye, p) <= break_range)
+        .collect()
 }
 
 /// E-Chest Farmer: on the spot above the block looked at when it started, an ender chest placed
