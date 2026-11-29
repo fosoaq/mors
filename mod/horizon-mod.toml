@@ -743,3 +743,18 @@ bindings = [
   { name = "x", ty = "f32", value = "x" },
   { name = "y", ty = "f32", value = "y" },
 ]
+
+# Better Inventory: the time left on an item cooling down, drawn after its decorations.
+[[native.mixin]]
+id = "better_inventory"
+kind = "RETURN"
+target = "horizon_client::game::inventory_slots::Game<'_>::draw_item_decorations"
+helper = "src/mixins/better_inventory.rs"
+bindings = [
+  { name = "_done", ty = "()", value = "$value" },
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "batch", ty = "&mut HudBatch", value = "&mut *batch" },
+  { name = "stack", ty = "&horizon_client::items::ItemStack", value = "stack" },
+  { name = "x", ty = "f32", value = "x" },
+  { name = "y", ty = "f32", value = "y" },
+]

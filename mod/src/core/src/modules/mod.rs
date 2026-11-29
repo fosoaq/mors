@@ -197,6 +197,7 @@ pub mod auto_crafter;
 pub mod boss_stack;
 pub mod item_highlight;
 pub mod item_scroller;
+pub mod better_inventory;
 pub mod auto_build;
 pub mod marker;
 pub mod multitask;
@@ -423,6 +424,7 @@ pub fn all() -> Vec<Info> {
         no_fov::info(),
         boss_stack::info(),
         item_highlight::info(),
+        better_inventory::info(),
         no_bob::info(),
         dank_bobbing::info(),
         hand_view::info(),
