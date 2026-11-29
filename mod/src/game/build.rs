@@ -35,6 +35,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     spawn_proof(game);
     anvils(game);
     anti_anvil(game);
+    anti_bed(game);
 }
 
 /// Anti Anvil: a falling anvil over the player's column: a block two over the feet.
@@ -52,6 +53,44 @@ fn anti_anvil(game: &mut Game<'_>) {
     if falling {
         build(game, &[[f[0], f[1] + 2, f[2]]], &list, 1, true, true);
     }
+}
+
+/// Anti Bed: string in the player's own cells, a bed at the head dug out.
+fn anti_bed(game: &mut Game<'_>) {
+    use ::mors::core::modules::anti_bed as ab;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ab::ID) && !r.panicked()).then(|| ([r.bool(ab::ID, "bottom"), r.bool(ab::ID, "middle"), r.bool(ab::ID, "top")], r.bool(ab::ID, "only_in_hole"), r.bool(ab::ID, "break"), rt.modules.anti_bed))
+    });
+    let Some((cells, hole, dig, mut st)) = o else {
+        runtime::with(|rt| rt.modules.anti_bed = Default::default());
+        return;
+    };
+    let f = feet(game);
+    let walled = [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].iter().all(|d| solid(game, [f[0] + d[0], f[1] + d[1], f[2] + d[2]]));
+    if hole && !walled {
+        return;
+    }
+    let head = [f[0], f[1] + 1, f[2]];
+    let bed = game.pack.assets.registry.state(state(game, head)).is_some_and(|s| s.name.ends_with("_bed"));
+    match st.digging {
+        Some((p, n)) if p == head && bed => {
+            if n + 1 >= ab::DIG_TICKS {
+                crate::game::remote::mors_dig::dig_step(game, p, true);
+                st.digging = None;
+            } else {
+                st.digging = Some((p, n + 1));
+            }
+        }
+        _ if dig && bed => {
+            crate::game::remote::mors_dig::dig_step(game, head, false);
+            st.digging = Some((head, 0));
+        }
+        _ => st.digging = None,
+    }
+    runtime::with(|rt| rt.modules.anti_bed = st);
+    let spots: Vec<[i32; 3]> = (0..3).filter(|&i| cells[i]).map(|i| [f[0], f[1] + i as i32, f[2]]).filter(|&p| open(game, p)).collect();
+    build(game, &spots, &["string".to_string()], 3, true, true);
 }
 
 /// Self Anvil: an anvil two blocks over the head, then off. Auto Anvil: one over the nearest

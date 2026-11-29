@@ -425,6 +425,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     aura(game);
     crystal(game);
     anchor(game);
+    bed(game);
     eat(game);
 }
 
@@ -740,10 +741,80 @@ fn exposure_out_of(game: &Game<'_>, b: [i32; 3], lo: [f64; 3], hi: [f64; 3]) -> 
     f64::from(seen) / f64::from(all)
 }
 
+/// What a blast aura may do: Anchor Aura's and Bed Aura's limits.
+struct Blast {
+    target_range: f64,
+    place_range: f64,
+    min_damage: f64,
+    max_self: f64,
+    anti_suicide: bool,
+    players: bool,
+    mobs: bool,
+}
+
+/// The air cells by the nearest enemy a power-5 blast could go off in within the limits, best
+/// first (damage to the target less half one's own), and every mob's box (with the player's).
+fn blast_cells(game: &mut Game<'_>, l: &Blast) -> Option<(Vec<([i32; 3], f64)>, Vec<([f64; 3], [f64; 3])>)> {
+    use ::mors::core::modules::anchor_aura as aa;
+    use ::mors::core::modules::crystal_aura::after_armor;
+    let (_, target_feet, tlo, thi) = enemy(game, l.target_range, l.players, l.mobs)?;
+    let eye = game.eye_position()?;
+    let (my_feet, mlo, mhi, health) = game.player.as_ref().map(|p| {
+        let (a, b) = (p.bounds().min_position(), p.bounds().max_position());
+        ([p.position.x, p.position.y, p.position.z], [a.x, a.y, a.z], [b.x, b.y, b.z], f64::from(p.health.health() + p.health.absorption()))
+    })?;
+    let (armor, toughness, epf, resisted) = blast_defence(game);
+    let dist = |a: [f64; 3], b: [f64; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+    let boxes: Vec<([f64; 3], [f64; 3])> = game.mobs.iter().filter(|m| !m.removed).map(|m| {
+        let (a, b) = (m.bounds().min_position(), m.bounds().max_position());
+        ([a.x, a.y, a.z], [b.x, b.y, b.z])
+    }).chain(std::iter::once((mlo, mhi))).collect();
+    let (tx, ty, tz) = (target_feet[0].floor() as i32, target_feet[1].floor() as i32, target_feet[2].floor() as i32);
+    let mut cells = Vec::new();
+    for x in tx - 2..=tx + 2 {
+        for z in tz - 2..=tz + 2 {
+            for y in ty..=ty + 1 {
+                let p = [x, y, z];
+                if !game.res.facts().is_air(game.world.block(x, y, z)) {
+                    continue;
+                }
+                let c = [f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5];
+                if dist(eye, c) > l.place_range || overlaps(&boxes, p) {
+                    continue;
+                }
+                let t = aa::raw_damage(dist(c, target_feet), exposure_out_of(game, p, tlo, thi));
+                let own = after_armor(aa::raw_damage(dist(c, my_feet), exposure_out_of(game, p, mlo, mhi)), armor, toughness, epf) * (1.0 - resisted);
+                if t < l.min_damage || own > l.max_self || (l.anti_suicide && own >= health) {
+                    continue;
+                }
+                cells.push((p, t - own * 0.5));
+            }
+        }
+    }
+    cells.sort_by(|a, b| b.1.total_cmp(&a.1));
+    Some((cells, boxes))
+}
+
+/// Whether block cell `p` cuts into any of `boxes`.
+fn overlaps(boxes: &[([f64; 3], [f64; 3])], p: [i32; 3]) -> bool {
+    let lo = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
+    boxes.iter().any(|(a, b)| (0..3).all(|k| a[k] < lo[k] + 1.0 && b[k] > lo[k]))
+}
+
+/// The held item used on face `face` of block `pos`, with a swing.
+fn use_on(game: &mut Game<'_>, pos: [i32; 3], face: i32) {
+    game.remote_send_carried();
+    let seq = game.next_sequence();
+    let d = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]][face as usize];
+    let cursor = [0.5 + 0.5 * d[0] as f32, 0.5 + 0.5 * d[1] as f32, 0.5 + 0.5 * d[2] as f32];
+    game.send(S::UseItemOn(play::UseItemOn { hand: 0, pos, face, cursor, inside: false, world_border: false, sequence: seq }));
+    game.swing_arm();
+    game.send(S::Punch(Empty));
+}
+
 /// Anchor Aura: a respawn anchor placed by the nearest enemy, charged, then set off.
 fn anchor(game: &mut Game<'_>) {
     use ::mors::core::modules::anchor_aura::{self as aa, Step};
-    use ::mors::core::modules::crystal_aura::after_armor;
     let o = runtime::with(|rt| {
         let r = &rt.registry;
         (r.is_on(aa::ID) && !r.panicked()).then(|| {
@@ -766,15 +837,6 @@ fn anchor(game: &mut Game<'_>) {
     }
     let slot_of = |game: &Game<'_>, item: &str| (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == item));
     let is_anchor = |game: &Game<'_>, p: [i32; 3]| game.pack.assets.registry.state(game.world.block(p[0], p[1], p[2])).is_some_and(|s| &*s.name == "minecraft:respawn_anchor");
-    let use_on = |game: &mut Game<'_>, pos: [i32; 3], face: i32| {
-        game.remote_send_carried();
-        let seq = game.next_sequence();
-        let d = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]][face as usize];
-        let cursor = [0.5 + 0.5 * d[0] as f32, 0.5 + 0.5 * d[1] as f32, 0.5 + 0.5 * d[2] as f32];
-        game.send(S::UseItemOn(play::UseItemOn { hand: 0, pos, face, cursor, inside: false, world_border: false, sequence: seq }));
-        game.swing_arm();
-        game.send(S::Punch(Empty));
-    };
     match step {
         Step::Placed(p, n) if n > 0 => set(Step::Placed(p, n - 1)),
         Step::Charged(p, n) if n > 0 => set(Step::Charged(p, n - 1)),
@@ -804,58 +866,93 @@ fn anchor(game: &mut Game<'_>) {
         }
         Step::Idle => {
             let (Some(anchor_slot), Some(_)) = (slot_of(game, "minecraft:respawn_anchor"), slot_of(game, "minecraft:glowstone")) else { return };
-            let Some((_, target_feet, tlo, thi)) = enemy(game, target_range, players, mobs) else { return };
-            let Some(eye) = game.eye_position() else { return };
-            let Some(me) = game.player.as_ref().map(|p| {
-                let (a, b) = (p.bounds().min_position(), p.bounds().max_position());
-                ([p.position.x, p.position.y, p.position.z], [a.x, a.y, a.z], [b.x, b.y, b.z], f64::from(p.health.health() + p.health.absorption()))
-            }) else { return };
-            let (my_feet, mlo, mhi, health) = me;
-            let (armor, toughness, epf, resisted) = blast_defence(game);
-            let dist = |a: [f64; 3], b: [f64; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
-            let boxes: Vec<([f64; 3], [f64; 3])> = game.mobs.iter().filter(|m| !m.removed).map(|m| {
-                let (a, b) = (m.bounds().min_position(), m.bounds().max_position());
-                ([a.x, a.y, a.z], [b.x, b.y, b.z])
-            }).chain(std::iter::once((mlo, mhi))).collect();
+            let limits = Blast { target_range, place_range, min_damage, max_self, anti_suicide, players, mobs };
+            let Some((cells, _)) = blast_cells(game, &limits) else { return };
             let solid = |game: &Game<'_>, p: [i32; 3]| !game.mob_world_base(&[]).block_collision_boxes(p[0], p[1], p[2]).is_empty();
-            let (tx, ty, tz) = (target_feet[0].floor() as i32, target_feet[1].floor() as i32, target_feet[2].floor() as i32);
-            let mut best: Option<([i32; 3], [i32; 3], i32, f64)> = None;
-            for x in tx - 2..=tx + 2 {
-                for z in tz - 2..=tz + 2 {
-                    for y in ty..=ty + 1 {
-                        let p = [x, y, z];
-                        if !game.res.facts().is_air(game.world.block(x, y, z)) {
-                            continue;
-                        }
-                        let c = [f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5];
-                        if dist(eye, c) > place_range {
-                            continue;
-                        }
-                        let cell = ([f64::from(x), f64::from(y), f64::from(z)], [f64::from(x) + 1.0, f64::from(y) + 1.0, f64::from(z) + 1.0]);
-                        if boxes.iter().any(|(a, b)| (0..3).all(|k| a[k] < cell.1[k] && b[k] > cell.0[k])) {
-                            continue;
-                        }
-                        let dirs = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
-                        let Some((n, face)) = (0..6).find_map(|d| {
-                            let n = [x + dirs[d][0], y + dirs[d][1], z + dirs[d][2]];
-                            solid(game, n).then_some((n, (d ^ 1) as i32))
-                        }) else { continue };
-                        let t = aa::raw_damage(dist(c, target_feet), exposure_out_of(game, p, tlo, thi));
-                        let own = after_armor(aa::raw_damage(dist(c, my_feet), exposure_out_of(game, p, mlo, mhi)), armor, toughness, epf) * (1.0 - resisted);
-                        if t < min_damage || own > max_self || (anti_suicide && own >= health) {
-                            continue;
-                        }
-                        let score = t - own * 0.5;
-                        if best.is_none_or(|b| score > b.3) {
-                            best = Some((p, n, face, score));
-                        }
-                    }
-                }
-            }
-            let Some((p, n, face, _)) = best else { return };
+            let dirs = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+            let best = cells.into_iter().find_map(|(p, _)| {
+                (0..6).find_map(|d| {
+                    let n = [p[0] + dirs[d][0], p[1] + dirs[d][1], p[2] + dirs[d][2]];
+                    solid(game, n).then_some((p, n, (d ^ 1) as i32))
+                })
+            });
+            let Some((p, n, face)) = best else { return };
             game.selected = anchor_slot;
             use_on(game, n, face);
             set(Step::Placed(p, delay));
         }
     }
+}
+
+/// Bed Aura: outside the Overworld, a bed laid by the nearest enemy with its head in the best
+/// blast cell, then used (the server blows a bed up at its head).
+fn bed(game: &mut Game<'_>) {
+    use ::mors::core::modules::bed_aura::{self as ba, Step};
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ba::ID) && !r.panicked()).then(|| {
+            (
+                Blast {
+                    target_range: r.float(ba::ID, "target_range"),
+                    place_range: r.float(ba::ID, "place_range"),
+                    min_damage: r.float(ba::ID, "min_damage"),
+                    max_self: r.float(ba::ID, "max_self"),
+                    anti_suicide: r.bool(ba::ID, "anti_suicide"),
+                    players: r.bool(ba::ID, "players"),
+                    mobs: r.bool(ba::ID, "mobs"),
+                },
+                r.int(ba::ID, "delay") as u32,
+                rt.modules.bed_aura,
+            )
+        })
+    });
+    let Some((limits, delay, step)) = o else {
+        runtime::with(|rt| rt.modules.bed_aura = Step::Idle);
+        return;
+    };
+    let set = |s: Step| runtime::with(|rt| rt.modules.bed_aura = s);
+    if !in_world(game, true) || game.dim.id() == "minecraft:overworld" {
+        return;
+    }
+    let is_bed = |game: &Game<'_>, p: [i32; 3]| game.pack.assets.registry.state(game.world.block(p[0], p[1], p[2])).is_some_and(|s| s.name.ends_with("_bed"));
+    match step {
+        Step::Placed(p, n) if n > 0 => set(Step::Placed(p, n - 1)),
+        Step::Cooling(n) => set(if n == 0 { Step::Idle } else { Step::Cooling(n - 1) }),
+        Step::Placed(p, _) => {
+            // Any part does: the server moves to the head (sneaking would place instead).
+            if is_bed(game, p) && !game.keys.held(horizon_client::actions::Action::Sneak) {
+                use_on(game, p, 1);
+            }
+            set(Step::Cooling(delay));
+        }
+        Step::Idle => {
+            let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| s.item.ends_with("_bed"))) else { return };
+            let Some((cells, boxes)) = blast_cells(game, &limits) else { return };
+            let Some(eye) = game.eye_position() else { return };
+            let solid = |game: &Game<'_>, p: [i32; 3]| !game.mob_world_base(&[]).block_collision_boxes(p[0], p[1], p[2]).is_empty();
+            let air = |game: &Game<'_>, p: [i32; 3]| game.res.facts().is_air(game.world.block(p[0], p[1], p[2]));
+            let near = |p: [i32; 3]| nk_distance(eye, p) <= limits.place_range;
+            // The head in the blast cell, the foot behind it on solid ground.
+            let best = cells.into_iter().find_map(|(head, _)| {
+                ba::FACINGS.iter().find_map(|&d| {
+                    let foot = [head[0] - d[0], head[1], head[2] - d[1]];
+                    let under = [foot[0], foot[1] - 1, foot[2]];
+                    (air(game, foot) && !overlaps(&boxes, foot) && solid(game, under) && near(foot)).then_some((foot, under, d))
+                })
+            });
+            let Some((foot, under, d)) = best else { return };
+            let yaw = ba::yaw_of(d);
+            crate::game::remote::mors_crits::set_look(yaw, game.pitch);
+            let on_ground = game.player.as_ref().is_some_and(|p| p.ground.on_ground);
+            game.send(S::MovePlayerRot(play::MovePlayerRot { yaw, pitch: game.pitch, flags: u8::from(on_ground) }));
+            game.selected = slot;
+            use_on(game, under, 1);
+            set(Step::Placed(foot, delay));
+        }
+    }
+}
+
+/// From the eye to the centre of block `p`.
+fn nk_distance(eye: [f64; 3], p: [i32; 3]) -> f64 {
+    ::mors::core::modules::nuker::distance(eye, p)
 }

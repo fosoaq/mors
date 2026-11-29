@@ -1154,7 +1154,8 @@ mod tests {
     fn toggles_unfolds_and_edits() {
         let (mut g, mut r) = gui_and_registry();
         frame(&mut g, &r, 0);
-        let (i, _) = r.infos().find(|(_, info)| info.settings.iter().any(|s| s.kind == Kind::Bool)).unwrap();
+        // One drawn in this frame (a long panel shortens its body to fit the screen).
+        let (i, _) = r.infos().find(|(i, info)| info.settings.iter().any(|s| s.kind == Kind::Bool) && g.hits.iter().any(|(_, h)| *h == Hit::Module(*i))).unwrap();
         let was = r.state(i).on;
         let at = spot(&g, |h| *h == Hit::Module(i));
         g.press(&mut r, at, 0);
@@ -1175,12 +1176,14 @@ mod tests {
         let at = spot(&g, |h| *h == Hit::Setting(i, j));
         g.press(&mut r, at, 0);
         assert_ne!(r.state(i).values[j], before, "a switch flips");
-        // A long module's bind row may sit below the panel's fold: scroll down to it.
-        for now in 1300..1340 {
+        // A long module's bind row may sit below the panel's fold: scroll its panel down to it
+        // (a scroll over the rows could land on a slider and change it instead).
+        let panel = g.panel_rects.iter().rposition(|rr| inside(*rr, at)).expect("the module's panel");
+        for now in 1300..1500 {
             if g.hits.iter().any(|(_, h)| *h == Hit::Bind(i)) {
                 break;
             }
-            g.scroll(&mut r, at, -1.0);
+            g.panels[panel].scroll += 18.0;
             frame(&mut g, &r, now * 10);
         }
         let bind = spot(&g, |h| *h == Hit::Bind(i));

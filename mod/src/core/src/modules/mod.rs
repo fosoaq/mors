@@ -126,6 +126,7 @@ pub mod packet_canceller;
 pub mod aim_assist;
 pub mod bow_aimbot;
 pub mod anti_anvil;
+pub mod anti_bed;
 pub mod anti_blind;
 pub mod exp_thrower;
 pub mod auto_disable;
@@ -170,6 +171,7 @@ pub mod potion_spoof;
 pub mod no_interact;
 pub mod anchor;
 pub mod anchor_aura;
+pub mod bed_aura;
 pub mod anti_drop;
 pub mod anti_bounce;
 pub mod anti_exploit;
@@ -208,6 +210,7 @@ pub fn all() -> Vec<Info> {
         super_knockback::info(),
         crystal_aura::info(),
         anchor_aura::info(),
+        bed_aura::info(),
         hitboxes::info(),
         surround::info(),
         auto_trap::info(),
@@ -217,6 +220,7 @@ pub fn all() -> Vec<Info> {
         self_anvil::info(),
         self_anvil::auto_info(),
         anti_anvil::info(),
+        anti_bed::info(),
         auto_web::info(),
         self_web::info(),
         no_miss_cooldown::info(),
@@ -510,6 +514,8 @@ pub struct States {
     pub city_dug: bool,
     pub flamethrower: flamethrower::State,
     pub anchor_aura: anchor_aura::Step,
+    pub bed_aura: bed_aura::Step,
+    pub anti_bed: anti_bed::State,
     pub packet_mine: packet_mine::State,
     pub echest: echest_farmer::State,
     /// Book Bot: ticks to the next book, books written.

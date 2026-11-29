@@ -310,6 +310,17 @@ fn break_now(game: &mut Game<'_>, pos: [i32; 3], start: bool) {
     action(game, if start { START } else { FINISH }, pos, seq);
 }
 
+/// A dig of Mors' own for another module: its start, or its finish (the break predicted).
+pub(in crate::game) fn dig_step(game: &mut Game<'_>, pos: [i32; 3], finish: bool) {
+    let seq = game.next_sequence();
+    if finish {
+        let state = game.world.block(pos[0], pos[1], pos[2]);
+        game.predict_break(pos, state, seq);
+    }
+    action(game, if finish { FINISH } else { START }, pos, seq);
+    swing(game);
+}
+
 fn nuker(game: &mut Game<'_>) {
     struct O {
         on: bool,
