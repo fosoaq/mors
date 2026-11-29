@@ -193,6 +193,7 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod marker;
 pub mod multitask;
 pub mod backtrack;
 pub mod inventory_tracker;
@@ -394,6 +395,7 @@ pub fn all() -> Vec<Info> {
         hole_esp::info(),
         city_esp::info(),
         bed_plates::info(),
+        marker::info(),
         light_overlay::info(),
         new_chunks::info(),
         void_esp::info(),
@@ -578,6 +580,9 @@ pub struct States {
     pub backtrack: backtrack::State,
     /// Multitask: the attack key was down last tick.
     pub multitask_down: bool,
+    pub markers: marker::Marks,
+    /// Marker's file was read.
+    pub markers_loaded: bool,
     pub target_lock: target_lock::State,
     pub instant_rebreak: instant_rebreak::State,
     pub packet_mine: packet_mine::State,

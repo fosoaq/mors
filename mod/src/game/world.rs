@@ -185,6 +185,20 @@ fn block_id(game: &Game<'_>, x: i32, y: i32, z: i32) -> String {
 }
 
 /// Hole ESP: the holes around the player, every 10 ticks.
+/// Marker: the file read once, written back when the marks change.
+fn markers_tick(game: &Game<'_>) {
+    use ::mors::core::modules::marker as mk;
+    let path = game.native_data_dir(::mors::ID).join("markers.txt");
+    if !runtime::with(|rt| std::mem::replace(&mut rt.modules.markers_loaded, true)) {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        runtime::with(|rt| rt.modules.markers = mk::Marks::load(&text));
+    }
+    let save = runtime::with(|rt| std::mem::take(&mut rt.modules.markers.dirty).then(|| rt.modules.markers.save()));
+    if let Some(text) = save {
+        let _ = std::fs::write(&path, text);
+    }
+}
+
 /// Bed Plates: the beds in range and their walls, every 10 ticks.
 fn plates_tick(game: &Game<'_>) {
     use ::mors::core::modules::{bed_defender as bd, bed_plates as bp};
@@ -799,6 +813,7 @@ pub(in crate::game) fn tick(game: &Game<'_>) {
     trails_tick(game, &entities(game, 1.0));
     holes_tick(game);
     plates_tick(game);
+    markers_tick(game);
     voids_tick(game);
     lights_tick(game);
     tunnels_tick(game);
@@ -890,6 +905,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         HOLES.with_borrow(|(_, h)| hole_esp::draw(r, h, &mut scene));
         ::mors::core::modules::city_esp::draw(r, city, &mut scene);
         PLATES.with_borrow(|(_, p)| ::mors::core::modules::bed_plates::draw(r, p, &mut scene));
+        ::mors::core::modules::marker::draw(r, &rt.modules.markers, &dim, &mut scene);
         ::mors::core::modules::instant_rebreak::draw(r, rebreak, &mut scene);
         VOIDS.with_borrow(|(_, v)| void_esp::draw(r, v, &mut scene));
         LIGHTS.with_borrow(|(_, l)| ::mors::core::modules::light_overlay::draw(r, l, &mut scene));

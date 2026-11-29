@@ -159,6 +159,10 @@ pub(in crate::game) fn chat(game: &mut Game<'_>, message: &str) -> ControlFlow<(
             let verb = words.next().map(str::to_ascii_lowercase);
             let lines = if matches!(verb.as_deref(), Some("wp" | "waypoint" | "waypoints")) {
                 crate::game::mors_world::waypoint_command(game, &words.collect::<Vec<_>>())
+            } else if matches!(verb.as_deref(), Some("marker" | "markers")) {
+                let dim = game.dim.id().to_owned();
+                let rest: Vec<&str> = words.collect();
+                runtime::with(|rt| rt.modules.markers.command(&rest, &dim))
             } else if matches!(verb.as_deref(), Some("inv" | "invsee")) {
                 match words.next() {
                     Some(name) => runtime::with(|rt| rt.modules.inventory_tracker.report(name)),
