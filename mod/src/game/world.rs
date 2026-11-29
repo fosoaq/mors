@@ -26,6 +26,7 @@ thread_local! {
     static LOGOUT_WORLD: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Hole ESP's holes, rescanned every few ticks.
     static HOLES: RefCell<(u32, Vec<hole_esp::Hole>)> = const { RefCell::new((0, Vec::new())) };
+    static PLATES: RefCell<(u32, Vec<::mors::core::modules::bed_plates::Plate>)> = const { RefCell::new((0, Vec::new())) };
     /// Void ESP's holes, rescanned every second.
     static VOIDS: RefCell<(u32, Vec<[i32; 3]>)> = const { RefCell::new((0, Vec::new())) };
     /// Light Overlay's spots (and whether mobs spawn there always), Tunnel ESP's cells; each with
@@ -184,6 +185,49 @@ fn block_id(game: &Game<'_>, x: i32, y: i32, z: i32) -> String {
 }
 
 /// Hole ESP: the holes around the player, every 10 ticks.
+/// Bed Plates: the beds in range and their walls, every 10 ticks.
+fn plates_tick(game: &Game<'_>) {
+    use ::mors::core::modules::{bed_defender as bd, bed_plates as bp};
+    let (on, range, layers) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(bp::ID) && !r.panicked(), r.int(bp::ID, "range") as i32, r.int(bp::ID, "layers") as i32)
+    });
+    let due = PLATES.with_borrow_mut(|(t, p)| {
+        *t += 1;
+        if !on {
+            p.clear();
+        }
+        on && *t % 10 == 1
+    });
+    let Some(me) = game.player.as_ref().filter(|_| due) else { return };
+    let registry = game.pack.assets.registry;
+    let name = |x: i32, y: i32, z: i32| {
+        let s = game.world.block(x, y, z);
+        if game.res.facts().is_air(s) { None } else { registry.state(s).map(|st| st.name.to_string()) }
+    };
+    let (fx, fy, fz) = (me.position.x.floor() as i32, me.position.y.floor() as i32, me.position.z.floor() as i32);
+    let mut plates = Vec::new();
+    for x in fx - range..=fx + range {
+        for z in fz - range..=fz + range {
+            for y in fy - 8..=fy + 8 {
+                let Some(st) = registry.state(game.world.block(x, y, z)) else { continue };
+                if !st.name.ends_with("_bed") || !st.properties.get("part").is_some_and(|p| p == "head") {
+                    continue;
+                }
+                let n = st.name.to_string();
+                let Some(foot) = [[1, 0], [-1, 0], [0, 1], [0, -1]].iter().map(|d| [x + d[0], y, z + d[1]]).find(|p| name(p[0], p[1], p[2]).is_some_and(|m| m == n)) else { continue };
+                let walls = bd::shell([[x, y, z], foot], layers, false, false)
+                    .into_iter()
+                    .filter_map(|c| name(c[0], c[1], c[2]))
+                    .filter(|m| !m.ends_with("_bed"));
+                let at = [(f64::from(x) + f64::from(foot[0])) / 2.0 + 0.5, f64::from(y) + 1.6, (f64::from(z) + f64::from(foot[2])) / 2.0 + 0.5];
+                plates.push(bp::Plate { at, blocks: bp::counted(walls) });
+            }
+        }
+    }
+    PLATES.with_borrow_mut(|(_, p)| *p = plates);
+}
+
 fn holes_tick(game: &Game<'_>) {
     let (on, range, height, doubles) = runtime::with(|rt| {
         let r = &rt.registry;
@@ -754,6 +798,7 @@ pub(in crate::game) fn tick(game: &Game<'_>) {
     waypoints_tick(game);
     trails_tick(game, &entities(game, 1.0));
     holes_tick(game);
+    plates_tick(game);
     voids_tick(game);
     lights_tick(game);
     tunnels_tick(game);
@@ -840,6 +885,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         }
         HOLES.with_borrow(|(_, h)| hole_esp::draw(r, h, &mut scene));
         ::mors::core::modules::city_esp::draw(r, city, &mut scene);
+        PLATES.with_borrow(|(_, p)| ::mors::core::modules::bed_plates::draw(r, p, &mut scene));
         ::mors::core::modules::instant_rebreak::draw(r, rebreak, &mut scene);
         VOIDS.with_borrow(|(_, v)| void_esp::draw(r, v, &mut scene));
         LIGHTS.with_borrow(|(_, l)| ::mors::core::modules::light_overlay::draw(r, l, &mut scene));

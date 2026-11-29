@@ -60,6 +60,7 @@ pub mod hand_view;
 pub mod high_jump;
 pub mod hitboxes;
 pub mod hole_esp;
+pub mod bed_plates;
 pub mod city_esp;
 pub mod hud;
 pub mod inventory_move;
@@ -372,6 +373,7 @@ pub fn all() -> Vec<Info> {
         mob_owners::info(),
         hole_esp::info(),
         city_esp::info(),
+        bed_plates::info(),
         light_overlay::info(),
         new_chunks::info(),
         void_esp::info(),
