@@ -157,6 +157,7 @@ pub mod vein_miner;
 pub mod crosshair;
 pub mod better_chat;
 pub mod flag_check;
+pub mod flamethrower;
 pub mod name_collector;
 pub mod no_slot_set;
 pub mod no_status_effects;
@@ -311,6 +312,7 @@ pub fn all() -> Vec<Info> {
         enderman_look::info(),
         spawn_proofer::info(),
         stash_finder::info(),
+        flamethrower::info(),
         auto_breed::info(),
         auto_shearer::info(),
         auto_nametag::info(),
@@ -489,6 +491,7 @@ pub struct States {
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
+    pub flamethrower: flamethrower::State,
     pub anchor_aura: anchor_aura::Step,
     pub packet_mine: packet_mine::State,
     pub echest: echest_farmer::State,

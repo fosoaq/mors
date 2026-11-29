@@ -19,6 +19,68 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     shear(game, now);
     nametag(game);
     mount(game);
+    flame(game, now);
+}
+
+/// Flamethrower: fire lit under a listed animal from a hotbar flint and steel every `interval`
+/// ticks, and the fires put out (a dig of the fire block) a few ticks later.
+fn flame(game: &mut Game<'_>, now: u64) {
+    use ::mors::core::modules::flamethrower as ft;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ft::ID) && !r.panicked()).then(|| (r.float(ft::ID, "distance"), r.list(ft::ID, "entities").to_vec(), r.bool(ft::ID, "babies"), r.bool(ft::ID, "put_out"), r.bool(ft::ID, "anti_break"), r.int(ft::ID, "interval") as u64, rt.modules.flamethrower.clone()))
+    });
+    let Some((distance, list, babies, put_out, anti_break, interval, mut st)) = o else { return };
+    // Out with the fires lit a while ago.
+    let fire = |game: &Game<'_>, p: [i32; 3]| game.pack.assets.registry.state(game.world.block(p[0], p[1], p[2])).is_some_and(|s| s.name.ends_with("fire"));
+    let (old, keep): (Vec<_>, Vec<_>) = st.lit.into_iter().partition(|(_, t)| now >= t + 6);
+    st.lit = keep;
+    if put_out {
+        for (p, _) in old {
+            if fire(game, p) {
+                let seq = game.next_sequence();
+                game.send(S::PlayerAction(play::PlayerAction { action: 0, pos: p, direction: 1, sequence: seq }));
+            }
+        }
+    }
+    if now < st.last + interval {
+        runtime::with(|rt| rt.modules.flamethrower = st);
+        return;
+    }
+    let items = game.items();
+    let slot = hotbar(game, |s| {
+        &*s.item == "minecraft:flint_and_steel" && {
+            let max = horizon_items::durability::stack_max_damage(items, s);
+            !anti_break || max == 0 || max.saturating_sub(s.damage) > 2
+        }
+    });
+    let Some(slot) = slot else {
+        runtime::with(|rt| rt.modules.flamethrower = st);
+        return;
+    };
+    let target = near(game, distance).into_iter().find(|(i, kind, _)| {
+        let m = &game.mobs[*i];
+        ft::wanted(&list, kind) && (babies || m.extra.age >= 0) && m.fire_ticks <= 0
+    });
+    if let Some((i, _, _)) = target {
+        let m = &game.mobs[i];
+        let feet = [m.position.x.floor() as i32, m.position.y.floor() as i32, m.position.z.floor() as i32];
+        let under = [feet[0], feet[1] - 1, feet[2]];
+        if game.res.facts().is_air(game.world.block(feet[0], feet[1], feet[2])) {
+            let before = game.selected;
+            game.selected = slot;
+            game.remote_send_carried();
+            let seq = game.next_sequence();
+            game.send(S::UseItemOn(play::UseItemOn { hand: 0, pos: under, face: 1, cursor: [0.5, 1.0, 0.5], inside: false, world_border: false, sequence: seq }));
+            game.swing_arm();
+            game.send(S::Punch(Empty));
+            game.selected = before;
+            game.remote_send_carried();
+            st.lit.push((feet, now));
+            st.last = now;
+        }
+    }
+    runtime::with(|rt| rt.modules.flamethrower = st);
 }
 
 /// The mobs in reach: index into `game.mobs`, kind, distance from the eye.
