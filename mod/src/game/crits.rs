@@ -38,6 +38,8 @@ thread_local! {
     static SPOOFED: Cell<bool> = const { Cell::new(false) };
     /// A look went out this tick.
     static LOOKED: Cell<bool> = const { Cell::new(false) };
+    /// Attribute Swap: the slot to give back, and the ticks before.
+    static SWAP_BACK: Cell<Option<(i16, u32)>> = const { Cell::new(None) };
     /// Derp's spin, last tick.
     static SPUN: Cell<f32> = const { Cell::new(0.0) };
 }
@@ -186,8 +188,44 @@ fn strike(game: &Game<'_>) {
     }
 }
 
+/// Attribute Swap: the item for this blow taken in just before its Attack goes.
+fn attribute_swap(game: &Game<'_>, target: i32) {
+    use ::mors::core::modules::attribute_swap as asw;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(asw::ID) && !r.panicked()).then(|| (r.choice(asw::ID, "mode") == "slot", r.int(asw::ID, "slot") as usize, r.bool(asw::ID, "shield"), r.bool(asw::ID, "mace"), r.bool(asw::ID, "fire"), r.int(asw::ID, "back") as u32))
+    });
+    let Some((fixed, slot, shield, mace, fire, back)) = o else { return };
+    let held = game.selected;
+    let to = if fixed {
+        Some(slot.clamp(1, 9) - 1).filter(|&s| s != held)
+    } else {
+        let items: Vec<asw::Item> = (0..9)
+            .filter_map(|i| game.stack_in(i).map(|s| asw::Item { slot: i, id: s.item.to_string(), fire_aspect: s.enchantment_level("minecraft:fire_aspect") }))
+            .collect();
+        let mob = game.mobs.iter().find(|m| m.id as i32 == target);
+        let blow = asw::Blow {
+            target_blocking: mob.is_some_and(|m| m.extra.use_animation == horizon_core::use_animation::UseAnimation::Block),
+            target_burning: mob.is_some_and(|m| m.fire_ticks > 0),
+            falling: game.player.as_ref().map_or(0.0, |p| p.fall_distance),
+        };
+        asw::smart(&items, blow, held, shield, mace, fire)
+    };
+    let Some(to) = to else { return };
+    send(game, S::SetCarriedItem(play::SetCarriedItem { slot: to as i16 }), true);
+    SWAP_BACK.set(Some((held as i16, back)));
+}
+
 /// After the client's tick (Panic too): Jump's jump, the look Derp wants next tick.
 pub(in crate::game) fn tick_post(game: &mut Game<'_>) {
+    if let Some((slot, left)) = SWAP_BACK.get() {
+        if left == 0 {
+            SWAP_BACK.set(None);
+            send(game, S::SetCarriedItem(play::SetCarriedItem { slot }), true);
+        } else {
+            SWAP_BACK.set(Some((slot, left - 1)));
+        }
+    }
     let (panicked, derp_on) = runtime::with(|rt| (rt.registry.panicked(), rt.registry.is_on(derp::ID)));
     if game.player.is_none() || game.remote.is_none() {
         CRIT.with_borrow_mut(|c| *c = Crit::default());
@@ -225,6 +263,9 @@ pub(in crate::game) fn rewrite(game: &Game<'_>, packet: S) -> S {
 }
 
 fn changed(game: &Game<'_>, mut packet: S) -> S {
+    if let S::Attack(a) = &packet {
+        attribute_swap(game, a.id);
+    }
     if matches!(packet, S::ClientTickEnd(_)) {
         tick_end(game);
         return packet;

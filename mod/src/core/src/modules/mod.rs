@@ -11,6 +11,7 @@ pub mod anti_reduced_debug_info;
 pub mod anti_vanish;
 pub mod anti_void;
 pub mod arrow_dodge;
+pub mod attribute_swap;
 pub mod auto_armor;
 pub mod auto_bow;
 pub mod auto_break;
@@ -201,6 +202,7 @@ pub fn all() -> Vec<Info> {
         auto_armor::info(),
         offhand::info(),
         auto_weapon::info(),
+        attribute_swap::info(),
         anti_bot::info(),
         teams::info(),
         trigger_bot::info(),
