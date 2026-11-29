@@ -23,6 +23,55 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     enderman(game);
     exp(game);
     click(game);
+    ghost_hand(game);
+}
+
+/// Ghost Hand: a use press that meets no container opens the first one along the view within
+/// reach, through the blocks in front.
+fn ghost_hand(game: &mut Game<'_>) {
+    use ::mors::core::modules::ghost_hand as gh;
+    let on = runtime::with(|rt| rt.registry.is_on(gh::ID));
+    let down = game.right || game.agent_mouse_holds[1] || game.input_holds("key.use");
+    let pressed = runtime::with(|rt| !std::mem::replace(&mut rt.modules.ghost_down, down)) && down;
+    if !on || !pressed || game.station.is_some() || game.container.is_some() {
+        return;
+    }
+    let name = |game: &Game<'_>, p: [i32; 3]| game.pack.assets.registry.state(game.world.block(p[0], p[1], p[2])).map(|s| s.name.to_string()).unwrap_or_default();
+    if game.pick().is_some_and(|h| gh::container(&name(game, h.pos))) {
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    let look = horizon_client::gizmos::view_vector(game.pitch, game.yaw);
+    let reach = game.block_reach;
+    let mut last = [i32::MIN; 3];
+    let mut found = None;
+    let mut t = 0.0;
+    while t <= reach {
+        let p = [(eye[0] + look[0] * t).floor() as i32, (eye[1] + look[1] * t).floor() as i32, (eye[2] + look[2] * t).floor() as i32];
+        if p != last {
+            last = p;
+            if gh::container(&name(game, p)) {
+                found = Some(p);
+                break;
+            }
+        }
+        t += 0.05;
+    }
+    let Some(pos) = found else { return };
+    // The face toward the eye, on the larger axis of the way back.
+    let back = [eye[0] - (f64::from(pos[0]) + 0.5), eye[1] - (f64::from(pos[1]) + 0.5), eye[2] - (f64::from(pos[2]) + 0.5)];
+    let axis = (0..3).max_by(|&a, &b| back[a].abs().total_cmp(&back[b].abs())).unwrap_or(1);
+    let face = match (axis, back[axis] >= 0.0) {
+        (0, false) => 4,
+        (0, true) => 5,
+        (1, false) => 0,
+        (1, true) => 1,
+        (_, false) => 2,
+        _ => 3,
+    };
+    let seq = game.next_sequence();
+    game.send(S::UseItemOn(play::UseItemOn { hand: 0, pos, face, cursor: [0.5, 0.5, 0.5], inside: false, world_border: false, sequence: seq }));
+    game.swing_arm();
 }
 
 /// The server moved the player (a setback, or a teleport).

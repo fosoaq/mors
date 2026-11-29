@@ -51,6 +51,7 @@ pub mod flight;
 pub mod free_look;
 pub mod freecam;
 pub mod fullbright;
+pub mod ghost_hand;
 pub mod hand_view;
 pub mod high_jump;
 pub mod hitboxes;
@@ -478,6 +479,8 @@ pub struct States {
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
+    /// Ghost Hand: the use button was down last tick.
+    pub ghost_down: bool,
     /// Trident Boost: the spin attack ticks last tick.
     pub spin_was: i32,
     /// Crystal Aura: ticks to the next place and break.
