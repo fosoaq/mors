@@ -22,6 +22,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     vein(game);
     auto_break(game);
     echest(game);
+    packet_mine(game);
 }
 
 /// E-Chest Farmer: on the spot above the block looked at when it started, an ender chest placed
@@ -177,8 +178,90 @@ fn swing(game: &mut Game<'_>) {
     game.send(S::Punch(Empty));
 }
 
+thread_local! {
+    /// A dig packet of Mors' own is on its way (Packet Mine lets it through).
+    static OWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn action(game: &mut Game<'_>, action: i32, pos: [i32; 3], sequence: i32) {
+    OWN.set(true);
     game.send(S::PlayerAction(play::PlayerAction { action, pos, direction: 1, sequence }));
+    OWN.set(false);
+}
+
+/// Packet Mine: the game's own start of a dig is queued instead of sent, and its abort dropped.
+pub(in crate::game) fn packet_mine_outgoing(packet: &S) -> bool {
+    use ::mors::core::modules::packet_mine as pm;
+    let S::PlayerAction(a) = packet else { return false };
+    if OWN.get() || !matches!(a.action, START | ABORT) {
+        return false;
+    }
+    runtime::with(|rt| {
+        let r = &rt.registry;
+        if !r.is_on(pm::ID) || r.panicked() {
+            return false;
+        }
+        if a.action == START {
+            let max = r.int(pm::ID, "queue") as usize;
+            rt.modules.packet_mine.add(a.pos, max);
+        }
+        true
+    })
+}
+
+/// Packet Mine: the front of the queue dug by packets, whatever the player looks at.
+fn packet_mine(game: &mut Game<'_>) {
+    use ::mors::core::modules::packet_mine as pm;
+    let (on, range, mut st) = runtime::with(|rt| (rt.registry.is_on(pm::ID) && !rt.registry.panicked(), rt.registry.float(pm::ID, "range"), rt.modules.packet_mine.clone()));
+    if !on {
+        if !st.queue.is_empty() {
+            if st.done.is_some() {
+                action(game, ABORT, st.queue[0], 0);
+            }
+            runtime::with(|rt| rt.modules.packet_mine = pm::State::default());
+        }
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    // Gone or out of reach: off the queue.
+    while let Some(&p) = st.queue.first() {
+        if block_name(game, p).is_some() && nk::distance(eye, p) <= range {
+            break;
+        }
+        if st.done.take().is_some() && block_name(game, p).is_some() {
+            action(game, ABORT, p, 0);
+        }
+        st.queue.remove(0);
+    }
+    if let Some(&p) = st.queue.first() {
+        let progress = if game.creative { 1.0 } else { game.destroy_progress(p) };
+        match st.done {
+            None if progress > 0.0 => {
+                if progress >= 1.0 {
+                    break_now(game, p, true);
+                    st.queue.remove(0);
+                } else {
+                    let seq = game.next_sequence();
+                    action(game, START, p, seq);
+                    st.done = Some(progress);
+                }
+                swing(game);
+            }
+            None => {}
+            Some(d) => {
+                let d = d + progress;
+                if d >= 1.0 {
+                    break_now(game, p, false);
+                    st.done = None;
+                    st.queue.remove(0);
+                } else {
+                    st.done = Some(d);
+                }
+                swing(game);
+            }
+        }
+    }
+    runtime::with(|rt| rt.modules.packet_mine = st);
 }
 
 /// Breaks the block now: the start packet (and the finish one for a survival dig that is

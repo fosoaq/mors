@@ -79,6 +79,7 @@ pub mod notifier;
 pub mod nuker;
 pub mod offhand;
 pub mod packet_logger;
+pub mod packet_mine;
 pub mod parkour;
 pub mod plugin_scan;
 pub mod quiver;
@@ -298,6 +299,7 @@ pub fn all() -> Vec<Info> {
         no_mining_trace::info(),
         auto_break::info(),
         nuker::info(),
+        packet_mine::info(),
         vein_miner::info(),
         echest_farmer::info(),
         scaffold::info(),
@@ -485,6 +487,7 @@ pub struct States {
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
+    pub packet_mine: packet_mine::State,
     pub echest: echest_farmer::State,
     /// Book Bot: ticks to the next book, books written.
     pub book: (u32, u32),

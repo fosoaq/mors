@@ -778,6 +778,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         tnt_timer::draw(r, &tnts, view.camera, &mut scene);
         ::mors::core::modules::damage_particles::draw(r, &rt.modules.damage_particles, view.camera, now, &mut scene);
         ::mors::core::modules::break_indicators::draw(r, &rt.modules.break_indicators, &mut scene);
+        ::mors::core::modules::packet_mine::draw(r, &rt.modules.packet_mine, &mut scene);
         breadcrumbs::draw(r, &rt.modules.trail, &mut scene);
         logout_spots::draw(r, &rt.modules.logouts, &dim, now, &mut scene);
         if let Some((points, hit)) = &flight {
