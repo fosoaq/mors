@@ -32,6 +32,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     crate::game::mors_movement::physics(game);
     crate::game::remote::mors_net::tick(game);
     if runtime::with(|rt| rt.registry.panicked()) {
+        crate::game::remote::mors_crits::tick_post(game);
         return;
     }
     crate::game::mors_player::tick(game);
@@ -54,6 +55,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     crate::game::mors_gui::tick(game);
     crate::game::remote::mors_watch::tick(game);
     crate::game::remote::mors_server::tick(game);
+    // Last: Kill Aura's blows of this tick are held already.
+    crate::game::remote::mors_crits::tick_post(game);
 }
 
 /// A play packet from the server, before the game handles it.

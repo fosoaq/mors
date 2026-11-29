@@ -330,6 +330,28 @@ file = "crates/horizon-client/src/game/network/remote/mod.rs"
 name = "mors_net"
 source = "src/game/net.rs"
 
+[[native.module]]
+id = "crits"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_crits"
+source = "src/game/crits.rs"
+
+# Every play packet on its way to the server, after `net_send` let it go: Criticals' hop and the
+# look the server is told (Derp) are put on the moves.
+[[native.mixin]]
+id = "net_rewrite"
+kind = "MODIFY_ARG"
+target = "horizon_client::game::remote::wire::Game<'_>::send_play_body"
+selector = "r.session.send"
+require = 1
+ordinal = 0
+argument = 0
+helper = "src/mixins/rewrite.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "packet", ty = "horizon_protocol::packets::play::Serverbound", value = "$value" },
+]
+
 [[native.mixin]]
 id = "no_slow"
 kind = "AFTER_CALL"

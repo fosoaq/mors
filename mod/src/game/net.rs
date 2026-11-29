@@ -108,6 +108,7 @@ fn teleported(packet: &C) {
 
 /// Before the client's tick: a push still on the player is cut.
 pub(in crate::game) fn tick_pre(game: &mut Game<'_>) {
+    crate::game::remote::mors_crits::tick_pre(game);
     let Some(k) = KNOCK.with_borrow_mut(Option::take) else { return };
     let Some(p) = game.player.as_mut() else { return };
     let now = [p.velocity.x, p.velocity.y, p.velocity.z];
@@ -124,9 +125,6 @@ fn movement(packet: &S) -> bool {
 
 /// A packet on its way to the server: `Break(true)` keeps it from going.
 pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool> {
-    if runtime::with(|rt| rt.registry.is_on(::mors::core::modules::packet_logger::ID)) {
-        crate::game::mors_bus::packet_log(true, format!("{packet:?}"));
-    }
     if HELD.with_borrow(|h| h.flushing) {
         return ControlFlow::Continue(());
     }
@@ -140,6 +138,9 @@ pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool
         return ControlFlow::Break(true);
     }
     if no_interact(game, packet) {
+        return ControlFlow::Break(true);
+    }
+    if crate::game::remote::mors_crits::capture(game, packet) {
         return ControlFlow::Break(true);
     }
     // Packet Canceller: the packets named in its list never go.

@@ -129,6 +129,8 @@ pub mod middle_click;
 pub mod no_push;
 pub mod freeze;
 pub mod twerk;
+pub mod criticals;
+pub mod derp;
 pub mod tnt_timer;
 pub mod vein_miner;
 pub mod crosshair;
@@ -165,6 +167,7 @@ use crate::module::Info;
 pub fn all() -> Vec<Info> {
     vec![
         kill_aura::info(),
+        criticals::info(),
         keep_sprint::info(),
         surround::info(),
         auto_trap::info(),
@@ -244,6 +247,7 @@ pub fn all() -> Vec<Info> {
         potion_spoof::info(),
         middle_click::info(),
         twerk::info(),
+        derp::info(),
         exp_thrower::info(),
         chest_stealer::info(),
         inventory_tweaks::info(),
