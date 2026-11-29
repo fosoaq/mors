@@ -146,6 +146,7 @@ fn ask(pipe: &mut (impl Read + Write), opcode: u32, json: &str) -> io::Result<()
 
 #[cfg(unix)]
 mod ipc {
+    use std::os::fd::AsRawFd;
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     use std::os::unix::net::UnixStream;
     use std::path::{Path, PathBuf};
@@ -175,11 +176,48 @@ mod ipc {
         socket && path.parent().and_then(|p| std::fs::metadata(p).ok()).is_some_and(|m| m.uid() == me || m.uid() == 0)
     }
 
+    /// The user at the other end of a connected socket: who is really listening, whatever the
+    /// path has become since it was looked at.
+    #[cfg(target_os = "linux")]
+    pub fn peer(pipe: &UnixStream) -> Option<u32> {
+        /// `struct ucred`.
+        #[repr(C)]
+        #[derive(Default)]
+        struct Credentials {
+            pid: i32,
+            uid: u32,
+            gid: u32,
+        }
+        const SOL_SOCKET: i32 = 1;
+        const SO_PEERCRED: i32 = 17;
+        unsafe extern "C" {
+            fn getsockopt(socket: i32, level: i32, name: i32, value: *mut Credentials, len: *mut u32) -> i32;
+        }
+        let mut got = Credentials::default();
+        let full = std::mem::size_of::<Credentials>() as u32;
+        let mut len = full;
+        // SAFETY: the descriptor is open, and `value` has the `len` bytes the call may write.
+        let done = unsafe { getsockopt(pipe.as_raw_fd(), SOL_SOCKET, SO_PEERCRED, &mut got, &mut len) };
+        (done == 0 && len == full).then_some(got.uid)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn peer(pipe: &UnixStream) -> Option<u32> {
+        unsafe extern "C" {
+            fn getpeereid(socket: i32, uid: *mut u32, gid: *mut u32) -> i32;
+        }
+        let (mut uid, mut gid) = (0, 0);
+        // SAFETY: the descriptor is open, and both pointers are to a `uid_t` / `gid_t`.
+        let done = unsafe { getpeereid(pipe.as_raw_fd(), &mut uid, &mut gid) };
+        (done == 0).then_some(uid)
+    }
+
     pub fn open_in(folder: &Path) -> Option<Pipe> {
         (0..10)
             .map(|i| folder.join(format!("discord-ipc-{i}")))
             .filter(|p| ours(p, getuid()))
-            .find_map(|p| UnixStream::connect(p).ok())
+            // Nothing is said before the listener itself is known to be this user's.
+            .find_map(|p| UnixStream::connect(p).ok().filter(|c| peer(c) == Some(getuid())))
     }
 
     pub fn open() -> Option<Pipe> {
@@ -336,6 +374,7 @@ mod tests {
         std::fs::write(folder.join("discord-ipc-1"), "").unwrap();
         assert!(!ipc::ours(&folder.join("discord-ipc-0"), me) && !ipc::ours(&folder.join("discord-ipc-1"), me));
         let pipe = ipc::open_in(&folder).unwrap();
+        assert_eq!(ipc::peer(&pipe), Some(me));
         let (to, wanted) = mpsc::channel();
         let (status, said) = mpsc::channel();
         to.send(Activity { state: Some("second".into()), ..Default::default() }).unwrap();
