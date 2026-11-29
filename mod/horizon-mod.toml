@@ -729,3 +729,17 @@ cancellable = true
 target = "horizon_client::game::remote::break_prediction::Game<'_>::predict_break"
 helper = "src/mixins/no_ghost_break.rs"
 bindings = []
+
+# Item Highlight: a shade over listed items' icons, wherever item decorations are drawn.
+[[native.mixin]]
+id = "item_highlight"
+kind = "HEAD"
+target = "horizon_client::game::inventory_slots::Game<'_>::draw_item_decorations"
+helper = "src/mixins/item_highlight.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "batch", ty = "&mut HudBatch", value = "&mut *batch" },
+  { name = "stack", ty = "&horizon_client::items::ItemStack", value = "stack" },
+  { name = "x", ty = "f32", value = "x" },
+  { name = "y", ty = "f32", value = "y" },
+]
