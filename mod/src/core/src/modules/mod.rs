@@ -191,6 +191,7 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod damage;
 pub mod anticheat_detect;
 pub mod ghost_block;
 pub mod entity_control;
@@ -313,6 +314,7 @@ pub fn all() -> Vec<Info> {
         rotation::info(),
         no_fall::info(),
         anti_hunger::info(),
+        damage::info(),
         no_swing::info(),
         no_rotate::info(),
         no_slot_set::info(),

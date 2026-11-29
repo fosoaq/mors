@@ -10,6 +10,7 @@ const PLAYER: &str = "minecraft:player";
 
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
     anticheat();
+    damage(game);
     login(game);
     clock();
     flag_ticks(game);
@@ -139,6 +140,28 @@ fn derp_info(game: &mut Game<'_>) {
     }
     runtime::with(|rt| rt.modules.derping = true);
     game.send(S::ClientInformation(info));
+}
+
+/// Damage: one hurt of the amount asked, then off.
+fn damage(game: &mut Game<'_>) {
+    use ::mors::core::modules::damage as dm;
+    let Some((amount, hop)) = runtime::with(|rt| (rt.registry.is_on(dm::ID) && !rt.registry.panicked()).then(|| (rt.registry.int(dm::ID, "amount"), rt.registry.choice(dm::ID, "mode") == "hop"))) else { return };
+    if game.player.is_none() || game.remote.is_none() {
+        return;
+    }
+    let started = if hop {
+        crate::game::remote::mors_crits::fall_hop(dm::fall_for(amount))
+    } else {
+        crate::game::remote::mors_crits::burst(game, amount);
+        true
+    };
+    if started {
+        runtime::with(|rt| {
+            if let Some(i) = rt.registry.index(dm::ID) {
+                rt.registry.set_on(i, false);
+            }
+        });
+    }
 }
 
 /// Anticheat Detect: the guess told once a connection's first pings are in (or as it is turned on).

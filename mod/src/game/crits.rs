@@ -168,6 +168,29 @@ fn mace_kill(game: &Game<'_>, target: i32) -> bool {
     true
 }
 
+/// Damage: a hop by packets that lands from `fall` blocks (no blow held); false while one is busy.
+pub(in crate::game) fn fall_hop(fall: f64) -> bool {
+    CRIT.with_borrow_mut(|c| {
+        if c.hop.busy() {
+            return false;
+        }
+        c.held.clear();
+        c.hop.start_deep(fall, 0.0);
+        true
+    })
+}
+
+/// Damage's packets mode: a burst of tiny hops in one go, then the ground.
+pub(in crate::game) fn burst(game: &Game<'_>, amount: i64) {
+    let Some(p) = game.player.as_ref() else { return };
+    let (x, y, z) = (p.position.x, p.position.y, p.position.z);
+    for _ in 0..65 * amount {
+        send(game, S::MovePlayerPos(play::MovePlayerPos { x, y: y + 0.049, z, flags: 0 }), true);
+        send(game, S::MovePlayerPos(play::MovePlayerPos { x, y, z, flags: 0 }), true);
+    }
+    send(game, S::MovePlayerPos(play::MovePlayerPos { x, y, z, flags: 1 }), true);
+}
+
 /// Nothing solid over the head for a hop of `height`.
 fn room(game: &Game<'_>, height: f64) -> bool {
     let Some(p) = game.player.as_ref() else { return false };
