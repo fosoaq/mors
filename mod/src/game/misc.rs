@@ -223,6 +223,7 @@ fn anticheat() {
 
 /// A play packet before the game handles it.
 pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &play::Clientbound) {
+    HEARD.set(Some(std::time::Instant::now()));
     // Anticheat Detect: what the server sends every player after joining.
     match packet {
         C::Login(_) => runtime::with(|rt| rt.modules.anticheat.joined()),
@@ -816,4 +817,15 @@ pub(in crate::game) fn discord(game: &Game<'_>) {
             rt.registry.notify(kind, text);
         }
     });
+}
+
+thread_local! {
+    /// When the server last said anything.
+    static HEARD: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Seconds since a multiplayer server last sent a packet (the HUD's lag notifier).
+pub(in crate::game) fn silence(game: &Game<'_>) -> Option<f32> {
+    game.remote.as_ref().filter(|_| game.server_address().is_some())?;
+    HEARD.get().map(|t| t.elapsed().as_secs_f32())
 }

@@ -146,6 +146,11 @@ fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Vec<Draw>) {
                     batch.scale_since(start, at[0], at[1], scale, scale);
                 }
             }
+            Draw::Item { at, slot } => {
+                if let Some(stack) = game.stack_in(slot) {
+                    game.draw_item(batch, stack, at[0], at[1]);
+                }
+            }
             Draw::Clip(r) => clip = Some((batch.vertices.len(), r)),
             Draw::Unclip => {
                 if let Some((start, [x, y, w, h])) = clip.take() {
@@ -186,7 +191,44 @@ fn facts(game: &Game<'_>) -> Facts {
         totems: (0..36).filter_map(|i| game.stack_in(i)).chain(game.offhand.as_ref()).filter(|s| &*s.item == "minecraft:totem_of_undying").map(|s| s.count).sum(),
         server: game.server_address().map(str::to_owned),
         tps: if game.remote.is_some() && game.server_address().is_some() { runtime::with(|rt| rt.modules.tps) } else { None },
+        keys: keys(game),
+        target: target(game),
+        bag: (9..36).map(|i| game.stack_in(i).map(|s| s.count)).collect(),
+        // A server sends the time every second: three without anything is lag.
+        lag: crate::game::remote::mors_misc::silence(game).filter(|s| *s >= 3.0),
     }
+}
+
+fn keys(game: &Game<'_>) -> [bool; 7] {
+    use horizon_client::actions::Action;
+    let held = |a| game.keys.held(a);
+    // The mouse's buttons aren't in `keys`, and an agent's are held apart.
+    let mouse = |n: usize, binding| game.agent_mouse_holds[n] || game.input_holds(binding);
+    [held(Action::Forward), held(Action::Left), held(Action::Back), held(Action::Right), held(Action::Jump), mouse(0, "key.attack"), mouse(1, "key.use")]
+}
+
+/// Whom Kill Aura or TP Aura fights, else whom the crosshair is on.
+fn target(game: &Game<'_>) -> Option<(String, f32, f32)> {
+    let fought = runtime::with(|rt| {
+        use ::mors::core::modules::{kill_aura, tp_aura};
+        let aura = rt.registry.is_on(kill_aura::ID).then(|| rt.modules.kill_aura.striker.last).flatten();
+        aura.or_else(|| rt.modules.tp_aura.away().then_some(rt.modules.tp_aura.target))
+    });
+    let looked = || {
+        game.crosshair_entity(true).and_then(|p| match p.kind {
+            crate::game::remote_vehicles::PickKind::Mob(i) => game.mobs.get(i).map(|m| m.id),
+            _ => None,
+        })
+    };
+    let id = fought.or_else(looked)?;
+    let m = game.mobs.iter().find(|m| m.id == id && !m.removed && m.alive())?;
+    let p = game.player.as_ref()?;
+    let d = [m.position.x - p.position.x, m.position.y - p.position.y, m.position.z - p.position.z];
+    let name = match game.remote_player_name(id) {
+        Some(n) => ::mors::protected().and_then(|p| ::mors::core::modules::name_protect::replace(n, &p)).unwrap_or_else(|| n.to_owned()),
+        None => m.kind.id.trim_start_matches("minecraft:").replace('_', " "),
+    };
+    Some((name, m.health, (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32))
 }
 
 /// Durability left and the most, of an item that wears.

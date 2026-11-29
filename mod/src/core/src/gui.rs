@@ -28,6 +28,8 @@ pub enum Draw {
     Unclip,
     /// HUD text: scaled about its top left, with the game's shadow.
     Label { at: [f32; 2], text: String, color: Argb, scale: f32, shadow: bool },
+    /// The icon of the player's inventory slot (0..36), 16 × 16.
+    Item { at: [f32; 2], slot: usize },
 }
 
 impl Draw {
@@ -40,6 +42,7 @@ impl Draw {
             Draw::Clip(r) => Draw::Clip([r[0] + by[0], r[1] + by[1], r[2], r[3]]),
             Draw::Unclip => Draw::Unclip,
             Draw::Label { at, text, color, scale, shadow } => Draw::Label { at: add(at), text, color, scale, shadow },
+            Draw::Item { at, slot } => Draw::Item { at: add(at), slot },
         }
     }
 }

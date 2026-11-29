@@ -31,11 +31,15 @@ pub enum Kind {
     Totems,
     Server,
     Tps,
+    Keystrokes,
+    Target,
+    Inventory,
+    Lag,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 16] =
-        [Kind::Watermark, Kind::ModuleList, Kind::Notices, Kind::Coords, Kind::Fps, Kind::Ping, Kind::Speed, Kind::Facing, Kind::Clock, Kind::Radar, Kind::Potions, Kind::Armor, Kind::Durability, Kind::Totems, Kind::Server, Kind::Tps];
+    pub const ALL: [Kind; 20] =
+        [Kind::Watermark, Kind::ModuleList, Kind::Notices, Kind::Coords, Kind::Fps, Kind::Ping, Kind::Speed, Kind::Facing, Kind::Clock, Kind::Radar, Kind::Potions, Kind::Armor, Kind::Durability, Kind::Totems, Kind::Server, Kind::Tps, Kind::Keystrokes, Kind::Target, Kind::Inventory, Kind::Lag];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -55,6 +59,10 @@ impl Kind {
             Kind::Totems => "totems",
             Kind::Server => "server",
             Kind::Tps => "tps",
+            Kind::Keystrokes => "keystrokes",
+            Kind::Target => "target",
+            Kind::Inventory => "inventory",
+            Kind::Lag => "lag",
         }
     }
 
@@ -76,6 +84,10 @@ impl Kind {
             Kind::Totems => "Totems",
             Kind::Server => "Server",
             Kind::Tps => "TPS",
+            Kind::Keystrokes => "Keystrokes",
+            Kind::Target => "Target info",
+            Kind::Inventory => "Inventory",
+            Kind::Lag => "Lag notifier",
         }
     }
 
@@ -143,6 +155,14 @@ pub struct Facts {
     pub server: Option<String>,
     /// The server's ticks a second, as its time updates come.
     pub tps: Option<f32>,
+    /// Held now: forward, left, back, right, jump, attack, use.
+    pub keys: [bool; 7],
+    /// Who is fought or looked at: name, health, distance in blocks.
+    pub target: Option<(String, f32, f32)>,
+    /// The inventory's slots 9..36: how many each holds (none: empty).
+    pub bag: Vec<Option<u32>>,
+    /// Seconds the server has said nothing, once that is long.
+    pub lag: Option<f32>,
 }
 
 const LINE: f32 = 10.0;
@@ -347,7 +367,65 @@ pub fn content(kind: Kind, facts: &Facts, accent: u32, right: bool, measure: &dy
         Kind::Totems => pair("Totems", &facts.totems.to_string(), accent, measure),
         Kind::Server => pair("Server", facts.server.as_deref().unwrap_or("single player"), accent, measure),
         Kind::Tps => pair("TPS", &facts.tps.map_or("-".to_owned(), |t| format!("{t:.1}")), accent, measure),
+        Kind::Keystrokes => keystrokes(facts.keys, accent, measure),
+        Kind::Target => {
+            // Target info: name, distance and a health bar.
+            const W: f32 = 110.0;
+            let Some((name, health, distance)) = &facts.target else { return ([W, 26.0], Vec::new()) };
+            // A mob's most health isn't told: the bar is full at 20, or at what it has if more.
+            let share = (health / health.max(20.0)).clamp(0.0, 1.0);
+            let out = vec![
+                Draw::Rect { r: [0.0, 0.0, W, 26.0], radius: 3.0, color: PLATE },
+                Draw::Label { at: [5.0, 4.0], text: name.chars().take(16).collect(), color: TEXT, scale: 1.0, shadow: true },
+                Draw::Label { at: [5.0, 14.0], text: format!("{health:.1} HP  {distance:.1} m"), color: GRAY, scale: 1.0, shadow: true },
+                Draw::Rect { r: [5.0, 23.0, W - 10.0, 2.0], radius: 0.0, color: 0x40FF_FFFF },
+                Draw::Rect { r: [5.0, 23.0, (W - 10.0) * share, 2.0], radius: 0.0, color: wear(share) },
+            ];
+            ([W, 26.0], out)
+        }
+        Kind::Inventory => {
+            // The inventory: the 27 slots as the inventory screen lays them.
+            const CELL: f32 = 18.0;
+            let size = [CELL * 9.0 + 4.0, CELL * 3.0 + 4.0];
+            let mut out = vec![Draw::Rect { r: [0.0, 0.0, size[0], size[1]], radius: 3.0, color: PLATE }];
+            for (i, count) in facts.bag.iter().take(27).enumerate() {
+                let Some(count) = count else { continue };
+                let at = [2.0 + (i % 9) as f32 * CELL + 1.0, 2.0 + (i / 9) as f32 * CELL + 1.0];
+                out.push(Draw::Item { at, slot: 9 + i });
+                if *count > 1 {
+                    let text = count.to_string();
+                    let x = at[0] + 17.0 - measure(&text);
+                    out.push(Draw::Label { at: [x, at[1] + 9.0], text, color: TEXT, scale: 1.0, shadow: true });
+                }
+            }
+            (size, out)
+        }
+        Kind::Lag => match facts.lag {
+            Some(secs) => pair("Server silent for", &format!("{secs:.1} s"), BAD, measure),
+            None => ([90.0, LINE + 2.0], Vec::new()),
+        },
     }
+}
+
+/// Keystrokes: W over A S D, space under them, the mouse's two last; a held one in the accent.
+fn keystrokes(keys: [bool; 7], accent: u32, measure: &dyn Fn(&str) -> f32) -> ([f32; 2], Vec<Draw>) {
+    // (label, key, x, y, width), three keys of 18 across.
+    let caps: [(&str, usize, f32, f32, f32); 7] = [
+        ("W", 0, 20.0, 0.0, 18.0),
+        ("A", 1, 0.0, 20.0, 18.0),
+        ("S", 2, 20.0, 20.0, 18.0),
+        ("D", 3, 40.0, 20.0, 18.0),
+        ("Space", 4, 0.0, 40.0, 58.0),
+        ("LMB", 5, 0.0, 60.0, 28.0),
+        ("RMB", 6, 30.0, 60.0, 28.0),
+    ];
+    let mut out = Vec::new();
+    for (label, key, x, y, w) in caps {
+        let held = keys[key];
+        out.push(Draw::Rect { r: [x, y, w, 18.0], radius: 2.0, color: if held { alpha(accent, 0.8) } else { PLATE } });
+        out.push(Draw::Label { at: [x + (w - measure(label)) / 2.0, y + 5.0], text: label.to_owned(), color: TEXT, scale: 1.0, shadow: true });
+    }
+    ([58.0, 78.0], out)
 }
 
 /// The components placed, saved in the data folder (`hud.txt`).
@@ -499,24 +577,29 @@ impl Editor {
             out.push(Draw::Rect { r: [0.0, y.min(screen[1] - 1.0), screen[0], 1.0], radius: 0.0, color: alpha(accent, 0.55) });
         }
 
-        // The palette: components not on the screen yet, left middle.
+        // The palette: components not on the screen yet, left middle, in as many columns as
+        // the screen's height asks for.
         self.palette.clear();
         let missing: Vec<Kind> = Kind::ALL.into_iter().filter(|k| !layout.placed.iter().any(|p| p.kind == *k)).collect();
-        let rows = missing.len().max(1) as f32;
-        let ph = 18.0 + rows * 13.0;
+        let fit = (((screen[1] - 40.0) / 13.0) as usize).max(1);
+        let columns = missing.len().div_ceil(fit).max(1);
+        let rows = missing.len().div_ceil(columns).max(1);
+        let ph = 18.0 + rows as f32 * 13.0;
         let (px, py) = (6.0, ((screen[1] - ph) / 2.0).max(4.0));
-        out.push(Draw::Rect { r: [px, py, PALETTE_W, ph], radius: 4.0, color: 0xEE05_0507 });
+        let pw = PALETTE_W * columns as f32;
+        out.push(Draw::Rect { r: [px, py, pw, ph], radius: 4.0, color: 0xEE05_0507 });
         out.push(Draw::Text { at: [px + 6.0, py + 5.0], text: "Add".into(), color: TEXT });
-        out.push(Draw::Rect { r: [px, py + 15.0, PALETTE_W, 1.0], radius: 0.0, color: accent });
+        out.push(Draw::Rect { r: [px, py + 15.0, pw, 1.0], radius: 0.0, color: accent });
         if missing.is_empty() {
             out.push(Draw::Text { at: [px + 6.0, py + 19.0], text: "All are shown".into(), color: GRAY });
         }
         for (k, kind) in missing.into_iter().enumerate() {
-            let rr = [px, py + 17.0 + k as f32 * 13.0, PALETTE_W, 13.0];
+            let x = px + (k / rows) as f32 * PALETTE_W;
+            let rr = [x, py + 17.0 + (k % rows) as f32 * 13.0, PALETTE_W, 13.0];
             if contains(rr, mouse) {
                 out.push(Draw::Rect { r: rr, radius: 0.0, color: 0x18FF_FFFF });
             }
-            out.push(Draw::Text { at: [px + 6.0, rr[1] + 2.5], text: format!("+ {}", kind.name()), color: GRAY });
+            out.push(Draw::Text { at: [x + 6.0, rr[1] + 2.5], text: format!("+ {}", kind.name()), color: GRAY });
             self.palette.push((kind, rr));
         }
         let hint = "Drag to move (Shift: no snapping), right click to remove, Esc to leave";
@@ -600,6 +683,26 @@ fn outline(out: &mut Vec<Draw>, [x, y, w, h]: [f32; 4], color: Argb) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inventory_icons_keys_and_an_idle_lag_notifier() {
+        let measure = |t: &str| t.len() as f32 * 6.0;
+        let mut bag = vec![None; 27];
+        (bag[0], bag[26]) = (Some(12), Some(1));
+        let facts = Facts { bag, keys: [true, false, false, false, false, false, false], ..Facts::default() };
+        let (_, draws) = content(Kind::Inventory, &facts, 0x9aa8ffff, false, &measure);
+        let slots: Vec<usize> = draws.iter().filter_map(|d| match d { Draw::Item { slot, .. } => Some(*slot), _ => None }).collect();
+        assert_eq!(slots, vec![9, 35]);
+        // A count is written for stacks only.
+        assert!(draws.iter().any(|d| matches!(d, Draw::Label { text, .. } if text == "12")));
+        assert!(!draws.iter().any(|d| matches!(d, Draw::Label { text, .. } if text == "1")));
+        let (size, draws) = content(Kind::Keystrokes, &facts, 0x9aa8ffff, false, &measure);
+        let plates: Vec<Argb> = draws.iter().filter_map(|d| match d { Draw::Rect { color, .. } => Some(*color), _ => None }).collect();
+        assert_eq!((size, plates.iter().filter(|&&c| c != PLATE).count()), ([58.0, 78.0], 1));
+        assert!(content(Kind::Lag, &facts, 0, false, &measure).1.is_empty());
+        assert!(content(Kind::Target, &facts, 0, false, &measure).1.is_empty());
+    }
+
 
     fn measure(s: &str) -> f32 {
         s.chars().count() as f32 * 6.0
