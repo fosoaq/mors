@@ -198,6 +198,7 @@ pub mod boss_stack;
 pub mod item_highlight;
 pub mod item_scroller;
 pub mod better_inventory;
+pub mod admin_tools;
 pub mod auto_build;
 pub mod marker;
 pub mod multitask;
@@ -425,6 +426,7 @@ pub fn all() -> Vec<Info> {
         boss_stack::info(),
         item_highlight::info(),
         better_inventory::info(),
+        admin_tools::info(),
         no_bob::info(),
         dank_bobbing::info(),
         hand_view::info(),
@@ -593,6 +595,9 @@ pub struct States {
     pub auto_crafter: auto_crafter::State,
     pub boss_stack: boss_stack::Frame,
     pub item_scroller: item_scroller::State,
+    /// Admin Tools: the queued `/summon` commands and the ticks until the next one.
+    pub admin_queue: std::collections::VecDeque<String>,
+    pub admin_wait: u32,
     /// Multitask: the attack key was down last tick.
     pub multitask_down: bool,
     pub markers: marker::Marks,

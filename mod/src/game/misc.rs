@@ -40,6 +40,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     derp_info(game);
     book_bot(game);
     kick(game);
+    admin_tools(game);
 }
 
 /// Kick: leaves the server with the reason given, then turns itself off.
@@ -545,4 +546,84 @@ fn names(game: &Game<'_>) {
     if notify {
         runtime::with(|rt| rt.registry.notify(::mors::core::registry::NoticeKind::Info, format!("New names: {}", fresh.join(", "))));
     }
+}
+
+/// Admin Tools: one queued `/summon` command a tick, `delay` apart.
+fn admin_tools(game: &mut Game<'_>) {
+    use ::mors::core::modules::admin_tools as at;
+    let delay = runtime::with(|rt| {
+        if !rt.registry.is_on(at::ID) || rt.registry.panicked() {
+            rt.modules.admin_queue.clear();
+            return None;
+        }
+        Some(rt.registry.int(at::ID, "delay") as u32)
+    });
+    let Some(delay) = delay else { return };
+    let line = runtime::with(|rt| {
+        rt.modules.admin_wait = rt.modules.admin_wait.saturating_sub(1);
+        if rt.modules.admin_wait > 0 {
+            return None;
+        }
+        let line = rt.modules.admin_queue.pop_front();
+        if line.is_some() {
+            rt.modules.admin_wait = delay;
+        }
+        line
+    });
+    if let Some(line) = line.filter(|_| game.player.is_some()) {
+        let _ = game.send_chat(&line);
+    }
+}
+
+/// Admin Tools: `.admin storm` and `.admin strike` queue the fireballs; returns the reply lines.
+pub(in crate::game) fn admin_command(game: &Game<'_>, rest: &[&str]) -> Vec<String> {
+    use ::mors::core::modules::admin_tools as at;
+    if !runtime::with(|rt| rt.registry.is_on(at::ID)) {
+        return vec!["Admin Tools is off: turn it on first.".into()];
+    }
+    let Some(p) = game.player.as_ref() else { return vec!["Join a world first.".into()] };
+    let eye = game.eye_position().unwrap_or([p.position.x, p.position.y + 1.62, p.position.z]);
+    let look = horizon_client::gizmos::view_vector(game.pitch, game.yaw);
+    let rng = || {
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        f64::from(n % 10_000) / 10_000.0
+    };
+    let commands: Vec<String> = match rest.first().copied() {
+        Some("storm") => {
+            let s = runtime::with(|rt| {
+                let r = &rt.registry;
+                at::Storm {
+                    count: r.int(at::ID, "storm_count"),
+                    spread: r.float(at::ID, "storm_spread"),
+                    speed: r.float(at::ID, "storm_speed"),
+                    power: r.int(at::ID, "storm_power"),
+                    distance: r.float(at::ID, "storm_distance"),
+                    aim: r.choice(at::ID, "storm_aim"),
+                }
+            });
+            (0..s.count).map(|i| at::fireball_command([eye[0], eye[1], eye[2]], [f64::from(look[0]), f64::from(look[1]), f64::from(look[2])], i, s.count, &s, rng)).collect()
+        }
+        Some("strike") => {
+            let s = runtime::with(|rt| {
+                let r = &rt.registry;
+                at::Strike {
+                    count: r.int(at::ID, "strike_count"),
+                    radius: r.float(at::ID, "strike_radius"),
+                    height: r.float(at::ID, "strike_height"),
+                    speed: r.float(at::ID, "strike_speed"),
+                    power: r.int(at::ID, "strike_power"),
+                }
+            });
+            // The point looked at, or 32 blocks ahead.
+            let center = game
+                .clip_ray(eye, [f64::from(look[0]), f64::from(look[1]), f64::from(look[2])], 128.0)
+                .map(|h| [f64::from(h.pos[0]) + 0.5, f64::from(h.pos[1]) as f64 + 1.0, f64::from(h.pos[2]) + 0.5])
+                .unwrap_or([eye[0] + f64::from(look[0]) * 32.0, eye[1] + f64::from(look[1]) * 32.0, eye[2] + f64::from(look[2]) * 32.0]);
+            (0..s.count).map(|i| at::airstrike_command(center, i, &s, rng)).collect()
+        }
+        _ => return vec!["Use .admin storm or .admin strike (needs op on the server).".into()],
+    };
+    let n = commands.len();
+    runtime::with(|rt| rt.modules.admin_queue.extend(commands));
+    vec![format!("Admin Tools: queued {n} fireballs.")]
 }
