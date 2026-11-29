@@ -124,6 +124,26 @@ fn movement(packet: &S) -> bool {
 }
 
 /// A packet on its way to the server: `Break(true)` keeps it from going.
+thread_local! {
+    /// Offhand Interact's own use is on its way.
+    static OFFHAND_USE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Offhand Interact: a main hand's use on a block sent again with the off hand; true cancels the
+/// main hand's.
+fn offhand_interact(game: &Game<'_>, packet: &S) -> bool {
+    use ::mors::core::modules::offhand_interact as oi;
+    let S::UseItemOn(u) = packet else { return false };
+    if u.hand != 0 || OFFHAND_USE.get() || game.offhand.is_none() {
+        return false;
+    }
+    let Some(cancel) = runtime::with(|rt| (rt.registry.is_on(oi::ID) && !rt.registry.panicked()).then(|| rt.registry.bool(oi::ID, "cancel_main"))) else { return false };
+    OFFHAND_USE.set(true);
+    game.send(S::UseItemOn(play::UseItemOn { hand: 1, sequence: u.sequence + 1, ..u.clone() }));
+    OFFHAND_USE.set(false);
+    cancel
+}
+
 pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool> {
     if HELD.with_borrow(|h| h.flushing) {
         return ControlFlow::Continue(());
@@ -141,6 +161,9 @@ pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool
         return ControlFlow::Break(true);
     }
     if crate::game::remote::mors_build::ghost_outgoing(game, packet) {
+        return ControlFlow::Break(true);
+    }
+    if offhand_interact(game, packet) {
         return ControlFlow::Break(true);
     }
     if crate::game::remote::mors_dig::packet_mine_outgoing(packet) {
