@@ -188,6 +188,7 @@ pub mod elytra_recast;
 pub mod extinguish;
 pub mod terrain_speed;
 pub mod no_bob;
+pub mod silent_hotbar;
 pub mod skin_derp;
 pub mod smooth_camera;
 pub mod auto_f5;
@@ -425,6 +426,7 @@ pub fn all() -> Vec<Info> {
         nametags::info(),
         better_tooltips::info(),
         crosshair::info(),
+        silent_hotbar::info(),
         name_protect::info(),
         fake_coords::info(),
         fake_player::info(),
@@ -612,6 +614,7 @@ pub struct States {
     pub admin_wait: u32,
     pub burrow: Option<burrow::Run>,
     pub tp_aura: tp_aura::State,
+    pub silent_hotbar: silent_hotbar::State,
     pub highway: highway_builder::State,
     pub discord: discord_presence::State,
     pub notebot: notebot::State,

@@ -748,6 +748,24 @@ target = "horizon_client::game::remote::break_prediction::Game<'_>::predict_brea
 helper = "src/mixins/no_ghost_break.rs"
 bindings = []
 
+# Silent Hotbar: your slot shown while a module holds another; swapped only while the HUD draws.
+[[native.mixin]]
+id = "silent_hotbar_draw"
+kind = "HEAD"
+target = "horizon_client::game::Game::hud_layers_into"
+helper = "src/mixins/silent_hotbar_draw.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+
+[[native.mixin]]
+id = "silent_hotbar_drawn"
+kind = "RETURN"
+target = "horizon_client::game::Game::hud_layers_into"
+helper = "src/mixins/silent_hotbar_drawn.rs"
+bindings = [
+  { name = "_done", ty = "()", value = "$value" },
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+]
+
 # Item Highlight: a shade over listed items' icons, wherever item decorations are drawn.
 [[native.mixin]]
 id = "item_highlight"

@@ -23,8 +23,38 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+thread_local! {
+    /// Silent Hotbar: the slot really held, while the HUD draws another as selected.
+    static REAL_SLOT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Silent Hotbar: before the HUD draws, your own slot made the selected one.
+pub(in crate::game) fn silent_hotbar_swap(game: &mut Game<'_>) {
+    use ::mors::core::modules::silent_hotbar as sh;
+    let shown = runtime::try_with(|rt| rt.registry.is_on(sh::ID).then(|| rt.modules.silent_hotbar.shown(game.selected)).flatten()).flatten();
+    if let Some(slot) = shown {
+        REAL_SLOT.set(Some(game.selected));
+        game.selected = slot;
+    }
+}
+
+/// Silent Hotbar: the HUD drawn, the slot really held again.
+pub(in crate::game) fn silent_hotbar_restore(game: &mut Game<'_>) {
+    if let Some(slot) = REAL_SLOT.take() {
+        game.selected = slot;
+    }
+}
+
 /// After the client's tick.
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    let selected = game.selected;
+    runtime::with(|rt| rt.modules.silent_hotbar.modules_begin(selected));
+    modules_tick(game);
+    let selected = game.selected;
+    runtime::with(|rt| rt.modules.silent_hotbar.modules_end(selected));
+}
+
+fn modules_tick(game: &mut Game<'_>) {
     let mut store = store(game);
     runtime::with(|rt| rt.tick(&mut store, now_ms()));
     // Also after Panic: X-Ray gives the terrain back.
