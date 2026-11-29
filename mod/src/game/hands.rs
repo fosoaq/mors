@@ -15,11 +15,22 @@ fn charged(game: &Game<'_>) -> bool {
     game.hand_strength.scale(0.0, game.main_hand_attack_speed()) >= 1.0
 }
 
+/// Multitask: an attack press while an item is in use strikes (the game drops it).
+fn multitask(game: &mut Game<'_>) {
+    let on = runtime::with(|rt| rt.registry.is_on(::mors::core::modules::multitask::ID) && !rt.registry.panicked());
+    let down = game.agent_mouse_holds[0] || game.input_holds("key.attack");
+    let was = runtime::with(|rt| std::mem::replace(&mut rt.modules.multitask_down, down));
+    if on && down && !was && game.using.is_some() {
+        game.remote_start_attack();
+    }
+}
+
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
     rod(game);
     if game.player.is_none() || !game.playing() {
         return;
     }
+    multitask(game);
     fast_use(game);
     fast_break(game);
     quiver(game);

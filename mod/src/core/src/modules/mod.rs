@@ -193,6 +193,7 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod multitask;
 pub mod backtrack;
 pub mod inventory_tracker;
 pub mod no_ghost_blocks;
@@ -332,6 +333,7 @@ pub fn all() -> Vec<Info> {
         anti_hunger::info(),
         damage::info(),
         offhand_interact::info(),
+        multitask::info(),
         no_swing::info(),
         no_rotate::info(),
         no_slot_set::info(),
@@ -574,6 +576,8 @@ pub struct States {
     pub bounce_from: bool,
     pub inventory_tracker: inventory_tracker::State,
     pub backtrack: backtrack::State,
+    /// Multitask: the attack key was down last tick.
+    pub multitask_down: bool,
     pub target_lock: target_lock::State,
     pub instant_rebreak: instant_rebreak::State,
     pub packet_mine: packet_mine::State,
