@@ -367,6 +367,15 @@ fn changed(game: &Game<'_>, mut packet: S) -> S {
         vehicle_one_hit(game, a.id);
         crate::game::mors_world::lock_on(game, a.id as u32);
     }
+    // Build Height: the top face of a block at the build limit becomes its bottom face.
+    if let S::UseItemOn(u) = &mut packet
+        && u.face == 1
+        && u.pos[1] >= game.world.shape.max_y() - 1
+        && runtime::with(|rt| rt.registry.is_on(::mors::core::modules::build_height::ID) && !rt.registry.panicked())
+    {
+        u.face = 0;
+        u.cursor[1] = 0.0;
+    }
     if matches!(packet, S::ClientTickEnd(_)) {
         tick_end(game);
         return packet;

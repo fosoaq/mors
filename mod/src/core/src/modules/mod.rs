@@ -193,6 +193,7 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod build_height;
 pub mod offhand_interact;
 pub mod hide;
 pub mod damage;
@@ -347,6 +348,7 @@ pub fn all() -> Vec<Info> {
         echest_farmer::info(),
         scaffold::info(),
         air_place::info(),
+        build_height::info(),
         liquid_interact::info(),
         liquid_filler::info(),
         enderman_look::info(),
