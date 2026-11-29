@@ -34,6 +34,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     crate::game::remote::mors_combat::hitboxes(game);
     // Also after Panic: a trip under way comes back.
     crate::game::remote::mors_tp::tick(game);
+    // Also after Panic: the stand-in goes.
+    crate::game::remote::mors_misc::fake_player(game);
     if runtime::with(|rt| rt.registry.panicked()) {
         crate::game::remote::mors_crits::tick_post(game);
         return;

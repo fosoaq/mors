@@ -98,7 +98,7 @@ pub(in crate::game) fn capture(game: &Game<'_>, packet: &S) -> bool {
     }
     let S::Attack(a) = packet else { return false };
     // TP Aura's blow: a hop of ours would start from the player's own place, not the server's.
-    if runtime::with(|rt| rt.modules.tp_aura.away()) {
+    if runtime::with(|rt| rt.modules.tp_aura.away() || rt.modules.fake_player.is(a.id)) {
         return false;
     }
     if mace_kill(game, a.id) {

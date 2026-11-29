@@ -627,3 +627,116 @@ pub(in crate::game) fn admin_command(game: &Game<'_>, rest: &[&str]) -> Vec<Stri
     runtime::with(|rt| rt.modules.admin_queue.extend(commands));
     vec![format!("Admin Tools: queued {n} fireballs.")]
 }
+
+/// Fake Player: spawned, kept and removed by packets of our own, applied as the server's are.
+pub(in crate::game) fn fake_player(game: &mut Game<'_>) {
+    use ::mors::core::modules::fake_player as fp;
+    use horizon_protocol::packets::play::{self, Clientbound as C};
+    let (on, name, health, copy, follow, delay, entity) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(fp::ID) && !r.panicked(),
+            fp::name(r.text(fp::ID, "name")),
+            r.float(fp::ID, "health") as f32,
+            r.bool(fp::ID, "copy"),
+            r.choice(fp::ID, "mode") == "follow",
+            r.int(fp::ID, "delay") as usize,
+            rt.modules.fake_player.entity,
+        )
+    });
+    if game.player.is_none() || game.remote.is_none() {
+        // Another world or none: its entities are gone.
+        runtime::with(|rt| (rt.modules.fake_player.entity = None, rt.modules.fake_player.steps.clear()));
+        return;
+    }
+    let there = entity.is_some_and(|(id, _)| game.mobs.iter().any(|m| m.id as i32 == id && !m.removed));
+    if !on {
+        if let Some((id, uuid)) = entity {
+            let _ = game.apply_packet(C::RemoveEntities(play::RemoveEntities { ids: vec![id] }));
+            let _ = game.apply_packet(C::PlayerInfoRemove(play::PlayerInfoRemove { uuids: vec![uuid] }));
+            runtime::with(|rt| (rt.modules.fake_player.entity = None, rt.modules.fake_player.steps.clear()));
+        }
+        return;
+    }
+    let Some(p) = game.player.as_ref() else { return };
+    let now: fp::Step = ([p.position.x, p.position.y, p.position.z], game.yaw, game.pitch);
+    if !there {
+        spawn_fake(game, &name, now);
+        runtime::with(|rt| rt.modules.fake_player.steps.clear());
+        let Some((id, _)) = runtime::with(|rt| rt.modules.fake_player.entity) else { return };
+        let gear: Vec<Option<horizon_client::items::ItemStack>> = if copy {
+            let armor = |k: usize| game.armor[k].clone();
+            vec![game.held().cloned(), game.offhand.clone(), armor(3), armor(2), armor(1), armor(0)]
+        } else {
+            Vec::new()
+        };
+        if let Some(i) = game.mobs.iter().position(|m| m.id as i32 == id) {
+            game.mobs.update(i, |m| {
+                m.health = health;
+                for (slot, stack) in gear.iter().enumerate() {
+                    m.set_equipment_stack(slot, stack.clone());
+                }
+            });
+        }
+        return;
+    }
+    let Some((id, _)) = entity else { return };
+    if runtime::with(|rt| std::mem::take(&mut rt.modules.fake_player.struck)) {
+        let _ = game.apply_packet(C::HurtAnimation(play::HurtAnimation { id, yaw: game.yaw }));
+    }
+    if !follow {
+        return;
+    }
+    let Some((at, yaw, pitch)) = runtime::with(|rt| rt.modules.fake_player.follow(now, delay)) else { return };
+    let _ = game.apply_packet(C::EntityPositionSync(play::EntityPositionSync { id, path: play::PositionPath::Linear(at), yaw, pitch, on_ground: true }));
+    let _ = game.apply_packet(C::RotateHead(play::RotateHead { id, head_yaw: horizon_protocol::buf::pack_degrees(yaw) }));
+}
+
+fn spawn_fake(game: &mut Game<'_>, name: &str, (at, yaw, pitch): ::mors::core::modules::fake_player::Step) {
+    use ::mors::core::modules::fake_player as fp;
+    use horizon_protocol::packets::play::{self, Clientbound as C};
+    let Some(kind) = game.remote.as_ref().and_then(|r| {
+        let types = r.builtin.get("minecraft:entity_type")?;
+        (0..1024).find(|&i| types.name(i) == Some("minecraft:player"))
+    }) else {
+        return;
+    };
+    let made = runtime::with(|rt| {
+        rt.modules.fake_player.made += 1;
+        rt.modules.fake_player.made
+    });
+    let id = fp::FIRST_ID + made;
+    let uuid = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos()) | 1;
+    let info = play::PlayerInfo { uuid, name: Some(name.to_owned()), listed: Some(false), ..Default::default() };
+    // Add the player, not listed in the tab list.
+    let _ = game.apply_packet(C::PlayerInfoUpdate(play::PlayerInfoUpdate { actions: 1 | 8, entries: vec![info] }));
+    let turned = horizon_protocol::buf::pack_degrees(yaw);
+    let _ = game.apply_packet(C::AddEntity(play::AddEntity {
+        id,
+        uuid,
+        kind,
+        position: at,
+        velocity: [0.0; 3],
+        pitch: horizon_protocol::buf::pack_degrees(pitch),
+        yaw: turned,
+        head_yaw: turned,
+        data: 0,
+    }));
+    runtime::with(|rt| rt.modules.fake_player.entity = Some((id, uuid)));
+}
+
+/// Fake Player: a packet about the stand-in stays here (a blow on it only makes it flinch).
+pub(in crate::game) fn fake_player_outgoing(packet: &horizon_protocol::packets::play::Serverbound) -> bool {
+    use horizon_protocol::packets::play::Serverbound as S;
+    let id = match packet {
+        S::Attack(a) => a.id,
+        S::Interact(i) => i.id,
+        _ => return false,
+    };
+    let attack = matches!(packet, S::Attack(_));
+    runtime::with(|rt| {
+        let ours = rt.modules.fake_player.is(id);
+        rt.modules.fake_player.struck |= ours && attack;
+        ours
+    })
+}

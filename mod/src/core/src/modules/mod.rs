@@ -61,6 +61,7 @@ pub mod high_jump;
 pub mod hitboxes;
 pub mod hole_esp;
 pub mod fake_coords;
+pub mod fake_player;
 pub mod bed_plates;
 pub mod city_esp;
 pub mod hud;
@@ -421,6 +422,7 @@ pub fn all() -> Vec<Info> {
         crosshair::info(),
         name_protect::info(),
         fake_coords::info(),
+        fake_player::info(),
         fullbright::info(),
         no_render::info(),
         anti_blind::info(),
@@ -604,6 +606,7 @@ pub struct States {
     pub admin_wait: u32,
     pub burrow: Option<burrow::Run>,
     pub tp_aura: tp_aura::State,
+    pub fake_player: fake_player::State,
     /// Burrow: the jump key is held for the tick's input.
     pub burrow_jump: bool,
     /// Multitask: the attack key was down last tick.

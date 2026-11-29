@@ -148,6 +148,9 @@ pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool
     if HELD.with_borrow(|h| h.flushing) {
         return ControlFlow::Continue(());
     }
+    if crate::game::remote::mors_misc::fake_player_outgoing(packet) {
+        return ControlFlow::Break(true);
+    }
     if crate::game::remote::mors_inventory::xcarry(packet) {
         return ControlFlow::Break(true);
     }
