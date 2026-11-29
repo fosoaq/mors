@@ -708,3 +708,14 @@ ordinal = 0
 argument = 0
 helper = "src/mixins/fake_coords.rs"
 bindings = [{ name = "pos", ty = "[f64; 3]", value = "$value" }]
+
+# Extended Firework: the rocket's boost of the gliding player redone with Extended Firework's numbers.
+[[native.mixin]]
+id = "extended_firework"
+kind = "RETURN"
+target = "horizon_client::game::fireworks::Game<'_>::follow_own_player"
+helper = "src/mixins/extended_firework.rs"
+bindings = [
+  { name = "_done", ty = "()", value = "$value" },
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+]
