@@ -49,6 +49,7 @@ const HELP: &[(&str, &str)] = &[
     (".hud", "the HUD editor: move, add and remove its parts"),
     (".vclip / .hclip <blocks>", "move up (down) or ahead, up to 10 blocks"),
     (".inv <player>", "what a player was seen with (Inventory Tracker)"),
+    (".songs", "the songs Notebot can play"),
     (".admin storm|strike", "op-only fireball storm or airstrike (Admin Tools)"),
     (".marker box|sphere|remove|list", "boxes and spheres drawn in the world (Marker)"),
     (".profile save|load|list|delete [name]", "saved states, settings and binds"),

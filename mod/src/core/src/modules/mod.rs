@@ -78,6 +78,7 @@ pub mod name_protect;
 pub mod nametags;
 pub mod new_chunks;
 pub mod no_fall;
+pub mod notebot;
 pub mod no_jump_delay;
 pub mod no_render;
 pub mod no_slow;
@@ -263,6 +264,7 @@ pub fn all() -> Vec<Info> {
         auto_shoot::info(),
         bed_defender::info(),
         auto_build::info(),
+        notebot::info(),
         inventory_tracker::info(),
         ghost_block::info(),
         auto_web::info(),
@@ -606,6 +608,7 @@ pub struct States {
     pub admin_wait: u32,
     pub burrow: Option<burrow::Run>,
     pub tp_aura: tp_aura::State,
+    pub notebot: notebot::State,
     pub fake_player: fake_player::State,
     /// Burrow: the jump key is held for the tick's input.
     pub burrow_jump: bool,

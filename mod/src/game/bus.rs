@@ -36,6 +36,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     crate::game::remote::mors_tp::tick(game);
     // Also after Panic: the stand-in goes.
     crate::game::remote::mors_misc::fake_player(game);
+    crate::game::remote::mors_tune::tick(game);
     if runtime::with(|rt| rt.registry.panicked()) {
         crate::game::remote::mors_crits::tick_post(game);
         return;
@@ -175,6 +176,8 @@ pub(in crate::game) fn chat(game: &mut Game<'_>, message: &str) -> ControlFlow<(
                 }
             } else if let Some(v @ ("vclip" | "hclip")) = verb.as_deref() {
                 vec![clip(game, v == "vclip", words.next())]
+            } else if verb.as_deref() == Some("songs") {
+                crate::game::remote::mors_tune::songs(game)
             } else if verb.as_deref() == Some("admin") {
                 let rest: Vec<&str> = words.collect();
                 crate::game::remote::mors_misc::admin_command(game, &rest)

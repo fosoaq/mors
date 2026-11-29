@@ -250,6 +250,14 @@ fn action(game: &mut Game<'_>, action: i32, pos: [i32; 3], sequence: i32) {
     OWN.set(false);
 }
 
+/// A dig started and dropped at once (Notebot: that sounds a note block).
+pub(in crate::game) fn tap(game: &mut Game<'_>, pos: [i32; 3]) {
+    for code in [START, ABORT] {
+        let seq = game.next_sequence();
+        action(game, code, pos, seq);
+    }
+}
+
 /// Packet Mine: the game's own start of a dig is queued instead of sent, and its abort dropped.
 pub(in crate::game) fn packet_mine_outgoing(packet: &S) -> bool {
     use ::mors::core::modules::packet_mine as pm;
