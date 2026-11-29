@@ -155,6 +155,7 @@ pub mod twerk;
 pub mod criticals;
 pub mod crystal_aura;
 pub mod damage_particles;
+pub mod dank_bobbing;
 pub mod derp;
 pub mod tnt_timer;
 pub mod vein_miner;
@@ -184,6 +185,7 @@ pub mod teams;
 pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
+pub mod kick;
 pub mod auto_rod;
 pub mod light_overlay;
 pub mod trident_boost;
@@ -360,6 +362,7 @@ pub fn all() -> Vec<Info> {
         true_sight::info(),
         no_fov::info(),
         no_bob::info(),
+        dank_bobbing::info(),
         hand_view::info(),
         blur::info(),
         smooth_camera::info(),
@@ -377,6 +380,7 @@ pub fn all() -> Vec<Info> {
         base_guard::info(),
         plugin_scan::info(),
         anti_reduced_debug_info::info(),
+        kick::info(),
         flag_check::info(),
         name_collector::info(),
         message_aura::info(),

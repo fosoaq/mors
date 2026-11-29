@@ -35,6 +35,24 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     middle(game);
     derp_info(game);
     book_bot(game);
+    kick(game);
+}
+
+/// Kick: leaves the server with the reason given, then turns itself off.
+fn kick(game: &mut Game<'_>) {
+    use ::mors::core::modules::kick as k;
+    let reason = runtime::with(|rt| {
+        rt.registry.is_on(k::ID).then(|| {
+            let reason = rt.registry.text(k::ID, "reason").to_string();
+            if let Some(i) = rt.registry.index(k::ID) {
+                rt.registry.set_on(i, false);
+            }
+            reason
+        })
+    });
+    if let Some(reason) = reason {
+        let _ = game.disconnect(Some(horizon_client::text::Text::literal(reason)));
+    }
 }
 
 /// Book Bot: every `delay` ticks the first book and quill in the hotbar written (and signed).
