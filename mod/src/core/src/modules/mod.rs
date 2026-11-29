@@ -12,6 +12,7 @@ pub mod anti_vanish;
 pub mod anti_void;
 pub mod auto_armor;
 pub mod auto_bow;
+pub mod auto_break;
 pub mod auto_clicker;
 pub mod auto_eat;
 pub mod auto_farm;
@@ -107,6 +108,7 @@ pub mod auto_shearer;
 pub mod auto_nametag;
 pub mod auto_mount;
 pub mod auto_web;
+pub mod auto_wind_charge;
 pub mod self_trap;
 pub mod liquid_filler;
 pub mod packet_canceller;
@@ -223,6 +225,7 @@ pub fn all() -> Vec<Info> {
         reverse_step::info(),
         anti_void::info(),
         clutch::info(),
+        auto_wind_charge::info(),
         anti_bounce::info(),
         anchor::info(),
         auto_jump::info(),
@@ -278,6 +281,7 @@ pub fn all() -> Vec<Info> {
         fast_break::info(),
         speed_mine::info(),
         no_mining_trace::info(),
+        auto_break::info(),
         nuker::info(),
         vein_miner::info(),
         scaffold::info(),
@@ -462,6 +466,10 @@ pub struct States {
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
+    /// Auto Break holds the attack button.
+    pub auto_breaking: bool,
+    /// Auto Wind Charge: on the ground last tick.
+    pub was_grounded: bool,
     pub clutch: extinguish::Step,
     pub damage_particles: damage_particles::State,
     pub break_indicators: break_indicators::State,

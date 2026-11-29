@@ -14,6 +14,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     recast(game);
     extinguish(game);
     clutch(game);
+    wind_charge(game);
     if game.player.is_none() || !game.playing() {
         return;
     }
@@ -462,4 +463,37 @@ fn clutch(game: &mut Game<'_>) {
             }
         }
     }
+}
+
+/// Auto Wind Charge: the tick a jump leaves the ground, a hotbar wind charge thrown straight down.
+fn wind_charge(game: &mut Game<'_>) {
+    use ::mors::core::modules::auto_wind_charge as wc;
+    let (on, not_sneaking, was) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(wc::ID) && !r.panicked(), r.bool(wc::ID, "sneak"), rt.modules.was_grounded)
+    });
+    let Some(p) = game.player.as_ref() else { return };
+    let grounded = p.ground.on_ground;
+    runtime::with(|rt| rt.modules.was_grounded = grounded);
+    let jumped = was && !grounded && p.velocity.y > 0.2;
+    if !on || !jumped || !game.playing() || (not_sneaking && game.keys.held(horizon_client::actions::Action::Sneak)) {
+        return;
+    }
+    let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:wind_charge")) else { return };
+    // An item still cooling down would throw nothing.
+    let cooling = game.stack_in(slot).cloned().is_some_and(|st| {
+        let info = game.items().get(&st.item).cloned();
+        let group = horizon_client::cooldowns::group(&st, info.as_ref().and_then(|i| i.use_cooldown.as_ref()));
+        game.cooldowns.is_on_cooldown(&group)
+    });
+    if cooling {
+        return;
+    }
+    let before = game.selected;
+    game.selected = slot;
+    game.remote_send_carried();
+    let seq = game.next_sequence();
+    game.send(S::UseItem(play::UseItem { hand: 0, sequence: seq, yaw: game.yaw, pitch: 90.0 }));
+    game.selected = before;
+    game.remote_send_carried();
 }

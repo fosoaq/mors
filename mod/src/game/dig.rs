@@ -20,6 +20,20 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     nuker(game);
     farm(game);
     vein(game);
+    auto_break(game);
+}
+
+/// Auto Break: the attack button held while the crosshair is on a block, let go after.
+fn auto_break(game: &mut Game<'_>) {
+    use ::mors::core::modules::auto_break as ab;
+    let (on, held) = runtime::with(|rt| (rt.registry.is_on(ab::ID) && !rt.registry.panicked(), rt.modules.auto_breaking));
+    let aiming = on && game.playing() && game.pick().is_some() && game.crosshair_entity(true).is_none();
+    if aiming {
+        game.left = true;
+    } else if held {
+        game.left = false;
+    }
+    runtime::with(|rt| rt.modules.auto_breaking = aiming);
 }
 
 fn block_name(game: &Game<'_>, p: [i32; 3]) -> Option<String> {
