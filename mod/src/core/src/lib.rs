@@ -15,6 +15,7 @@ pub mod registry;
 pub mod runtime;
 pub mod scene;
 pub mod setting;
+pub mod title;
 pub mod world;
 
 pub use bind::{Bind, BindMode};

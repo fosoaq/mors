@@ -4,7 +4,8 @@
 use crate::game::Game;
 use ::mors::core::gui::{Draw, Outcome};
 use ::mors::core::hud_layout::{Facts, Layout};
-use ::mors::core::modules::{click_gui, hud};
+use ::mors::core::modules::{click_gui, hud, title_screen};
+use ::mors::core::title::{Choice, Facts as TitleFacts};
 use ::mors::core::runtime;
 use horizon_client::hud::HudBatch;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -55,9 +56,85 @@ fn open(game: &mut Game<'_>, editing: bool) {
     game.mod_screen_open(::mors::ID);
 }
 
+/// Whether Mors draws this screen as its main menu (not after Panic: then the game's own shows).
+pub(in crate::game) fn is_title(id: &str) -> bool {
+    id == "title" && runtime::with(|rt| rt.registry.is_on(title_screen::ID))
+}
+
+/// The main menu over the panorama (the game's own drawing is cancelled in `lib.rs`).
+fn title(game: &Game<'_>, batch: &mut HudBatch, screen: &mod_api::ScreenView<'_>) {
+    let player = game.options.player_name();
+    let size = [batch.width, batch.height];
+    let draws = {
+        let measure = |s: &str| game.native_text_width(batch, s);
+        runtime::with(|rt| {
+            let r = &rt.registry;
+            let facts = TitleFacts {
+                player,
+                version: runtime::VERSION.to_string(),
+                game: format!("Horizon {}", horizon_core::VANILLA_VERSION),
+                categories: ::mors::core::Category::ALL
+                    .into_iter()
+                    .map(|c| {
+                        let of: Vec<usize> = r.infos().filter(|(_, m)| m.category == c).map(|(i, _)| i).collect();
+                        let on = of.iter().filter(|i| r.state(**i).on).count();
+                        (c.name(), on, of.len())
+                    })
+                    .collect(),
+            };
+            // The HUD's accent, RGBA there.
+            let accent = r.color(hud::ID, "accent").rotate_right(8) | 0xFF00_0000;
+            let panels = r.bool(title_screen::ID, "panels");
+            rt.modules.title.frame(size, screen.mouse, accent, now_ms(), panels, &facts, &measure)
+        })
+    };
+    draw_all(game, batch, draws);
+}
+
+/// A left press on a button: its sound now, what it asks for on the next tick.
+fn title_press(game: &Game<'_>, at: [f32; 2], button: i32) {
+    if button != 0 {
+        return;
+    }
+    let sounds = runtime::with(|rt| {
+        let choice = rt.modules.title.press(at)?;
+        rt.modules.title_asked = Some(choice);
+        Some(rt.registry.bool(title_screen::ID, "sounds"))
+    });
+    if sounds == Some(true) {
+        let host: &dyn mod_api::ClientHost = game;
+        host.play_local_sound(&mod_api::SoundPlay::ui("mors:gui.main_menu_click"), 0);
+    }
+}
+
+/// What a main menu button asked for, run as the game's own button would.
+fn title_run(game: &mut Game<'_>) {
+    let Some(choice) = runtime::with(|rt| rt.modules.title_asked.take()) else { return };
+    let request = match choice {
+        Choice::Singleplayer => mod_api::TitleRequest::WorldList,
+        Choice::Multiplayer => mod_api::TitleRequest::ServerList,
+        Choice::Options => mod_api::TitleRequest::Options,
+        Choice::Mods => mod_api::TitleRequest::Mods,
+        Choice::Quit => mod_api::TitleRequest::Quit,
+        Choice::Vanilla => {
+            runtime::with(|rt| {
+                if let Some(i) = rt.registry.index(title_screen::ID) {
+                    rt.registry.set_on(i, false);
+                }
+            });
+            return;
+        }
+    };
+    let answer = game.request_title(request);
+    if answer != mod_api::NativeTitleResult::Queued {
+        log::warn!("Mors: the title screen refused {choice:?}: {answer:?}");
+    }
+}
+
 /// Each tick: the bind turned the module on: the menu opens and the module goes off again; the
 /// panels' places are saved once the menu is closed.
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    title_run(game);
     let asked = runtime::with(|rt| {
         let r = &mut rt.registry;
         let on = r.is_on(click_gui::ID);
@@ -296,6 +373,10 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch) {
 /// The screen has drawn itself: the menu or the HUD editor over it.
 pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mod_api::ScreenView<'_>) {
     crate::game::remote::mors_inventory::scroller_hover(game, batch, screen.mouse);
+    if is_title(screen.id) {
+        title(game, batch, screen);
+        return;
+    }
     if !ours(game) {
         return;
     }
@@ -342,6 +423,12 @@ fn size(_game: &Game<'_>) -> [f32; 2] {
 }
 
 pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, button: i32, canceled: &mut bool) {
+    if is_title(screen.id) {
+        // Every press: the game's own buttons are under ours, unseen.
+        *canceled = true;
+        title_press(game, screen.mouse, button);
+        return;
+    }
     crate::game::remote::mors_inventory::middle_click(game, button);
     if button == 0 {
         runtime::with(|rt| rt.modules.item_scroller.press());
@@ -388,7 +475,13 @@ pub(in crate::game) fn scrolled(game: &Game<'_>, screen: &mod_api::ScreenView<'_
     });
 }
 
-pub(in crate::game) fn key(game: &Game<'_>, key: &str, repeat: bool, canceled: &mut bool) {
+pub(in crate::game) fn key(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, key: &str, repeat: bool, canceled: &mut bool) {
+    // On the main menu the keys that would reach the hidden buttons under ours do nothing.
+    if is_title(screen.id) {
+        let reaches = ["tab", "enter", "keypad.enter", "space", "up", "down", "left", "right"];
+        *canceled |= key.strip_prefix("key.keyboard.").is_some_and(|k| reaches.contains(&k));
+        return;
+    }
     // Held Backspace repeats; other keys act once.
     if repeat && key != "key.keyboard.backspace" {
         if ours(game) {
