@@ -22,6 +22,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     fast_use(game);
     fast_break(game);
+    quiver(game);
     bow(game);
     weapon(game);
     trigger(game);
@@ -255,4 +256,85 @@ fn rod(game: &mut Game<'_>) {
     game.remote_send_carried();
     use_rod(game);
     set(Step::Cast(pull, before));
+}
+
+/// Quiver: a wanted tipped arrow put first, the bow drawn with the server told a look straight up,
+/// released after the charge; again until none is left, then off.
+fn quiver(game: &mut Game<'_>) {
+    use ::mors::core::modules::quiver::{self as qv, Step};
+    let (on, effects, missing, charge, step) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let effects: Vec<&'static str> = qv::EFFECTS.iter().copied().filter(|e| r.has(qv::ID, "effects", e)).collect();
+        (r.is_on(qv::ID) && !r.panicked(), effects, r.bool(qv::ID, "missing"), r.int(qv::ID, "charge") as u32, rt.modules.quiver)
+    });
+    let set = |s: Step| runtime::with(|rt| rt.modules.quiver = s);
+    let off = |why: &str| {
+        let why = why.to_string();
+        runtime::with(|rt| {
+            rt.modules.quiver = Step::Idle;
+            if let Some(i) = rt.registry.index(qv::ID) {
+                rt.registry.set_on(i, false);
+            }
+            rt.registry.notify(::mors::core::NoticeKind::Info, why);
+        });
+    };
+    if !on {
+        if let Step::Drawing { before, .. } | Step::Releasing { before } = step {
+            game.right = false;
+            game.selected = before;
+        }
+        if step != Step::Idle {
+            set(Step::Idle);
+        }
+        return;
+    }
+    match step {
+        Step::Drawing { before, ticks } => {
+            crate::game::remote::mors_crits::set_look(game.yaw, -90.0);
+            let drawn = game.using.map_or(0, |(_, t)| t);
+            if drawn >= charge || ticks > charge + 20 {
+                game.right = false;
+                set(Step::Releasing { before });
+            } else {
+                game.right = true;
+                set(Step::Drawing { before, ticks: ticks + 1 });
+            }
+        }
+        Step::Releasing { before } => {
+            crate::game::remote::mors_crits::set_look(game.yaw, -90.0);
+            if game.using.is_none() {
+                game.selected = before;
+                set(Step::Waiting(12));
+            }
+        }
+        Step::Waiting(n) => set(if n == 0 { Step::Idle } else { Step::Waiting(n - 1) }),
+        Step::Idle => {
+            let active: Vec<String> = game.potions.effects.list.iter().map(|e| e.id.to_string()).collect();
+            let has = |e: &str| active.iter().any(|a| a.trim_start_matches("minecraft:") == e);
+            let wanted = |s: &horizon_client::items::ItemStack| {
+                s.potion().is_some_and(|p| {
+                    let es = qv::effects_of(p);
+                    !es.is_empty() && es.iter().any(|e| effects.contains(e) && !(missing && has(e)))
+                })
+            };
+            let Some(bow) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:bow")) else {
+                off("Quiver: no bow in the hotbar");
+                return;
+            };
+            match crate::game::remote::mors_inventory::quiver_arrange(game, &wanted) {
+                None => off("Quiver: done"),
+                Some(false) => {}
+                Some(true) => {
+                    if game.using.is_some() || game.carried.is_some() {
+                        return;
+                    }
+                    let before = game.selected;
+                    game.selected = bow;
+                    crate::game::remote::mors_crits::set_look(game.yaw, -90.0);
+                    game.right = true;
+                    set(Step::Drawing { before, ticks: 0 });
+                }
+            }
+        }
+    }
 }

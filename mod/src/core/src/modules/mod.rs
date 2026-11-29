@@ -77,6 +77,7 @@ pub mod offhand;
 pub mod packet_logger;
 pub mod parkour;
 pub mod plugin_scan;
+pub mod quiver;
 pub mod reach;
 pub mod reverse_step;
 pub mod rotation;
@@ -207,6 +208,7 @@ pub fn all() -> Vec<Info> {
         bow_aimbot::info(),
         auto_clicker::info(),
         auto_bow::info(),
+        quiver::info(),
         auto_rod::info(),
         auto_log::info(),
         arrow_dodge::info(),
@@ -470,6 +472,7 @@ pub struct States {
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
+    pub quiver: quiver::Step,
     /// Auto Break holds the attack button.
     pub auto_breaking: bool,
     /// Auto Wind Charge: on the ground last tick.

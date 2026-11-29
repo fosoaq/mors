@@ -477,3 +477,22 @@ pub(in crate::game) fn keeps_in_menu(game: &Game<'_>, ops: &[(Option<usize>, i32
         _ => false,
     })
 }
+
+/// Quiver: the first arrow the bow would shoot (inventory order: the hotbar, then the rest) made
+/// a wanted one by swapping it there. Some(true): it is first; Some(false): a swap went out (or
+/// the inventory is still moving), wait; None: no wanted arrow, or the off hand holds an arrow.
+pub(in crate::game) fn quiver_arrange(game: &mut Game<'_>, wanted: &dyn Fn(&ItemStack) -> bool) -> Option<bool> {
+    let arrow = |s: &ItemStack| matches!(&*s.item, "minecraft:arrow" | "minecraft:tipped_arrow" | "minecraft:spectral_arrow");
+    if game.offhand.as_ref().is_some_and(arrow) {
+        return None;
+    }
+    let w = (0..SLOTS).find(|&i| game.stack_in(i).is_some_and(|s| arrow(s) && wanted(s)))?;
+    let first = (0..SLOTS).find(|&i| game.stack_in(i).is_some_and(arrow))?;
+    if first == w {
+        return Some(true);
+    }
+    if own_menu(game) && settled(game) {
+        put(game, w, first);
+    }
+    Some(false)
+}
