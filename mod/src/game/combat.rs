@@ -423,6 +423,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         return;
     }
     aura(game);
+    crystal(game);
     eat(game);
 }
 
@@ -507,4 +508,173 @@ pub(in crate::game) fn hitbox_pick(game: &Game<'_>, reach: f64) -> Option<Option
         }
     }
     Some(best)
+}
+
+/// Crystal Aura: the nearest enemy in range; crystals near it blown up, new ones placed on the
+/// obsidian or bedrock where they hurt it most and the player least.
+fn crystal(game: &mut Game<'_>) {
+    use ::mors::core::modules::crystal_aura as ca;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ca::ID) && !r.panicked()).then(|| {
+            (
+                [r.float(ca::ID, "target_range"), r.float(ca::ID, "place_range"), r.float(ca::ID, "break_range")],
+                [r.float(ca::ID, "min_damage"), r.float(ca::ID, "max_self")],
+                r.bool(ca::ID, "anti_suicide"),
+                [r.int(ca::ID, "place_delay") as u32, r.int(ca::ID, "break_delay") as u32],
+                [r.bool(ca::ID, "auto_switch"), r.bool(ca::ID, "rotate"), r.bool(ca::ID, "players"), r.bool(ca::ID, "mobs"), r.bool(ca::ID, "pause_eat")],
+            )
+        })
+    });
+    let Some(([target_range, place_range, break_range], [min_damage, max_self], anti_suicide, [place_delay, break_delay], [auto_switch, rotate, players, mobs, pause_eat])) = o else { return };
+    let (mut wait_place, mut wait_break) = runtime::with(|rt| rt.modules.crystal_wait);
+    wait_place = wait_place.saturating_sub(1);
+    wait_break = wait_break.saturating_sub(1);
+    let done = |p: u32, b: u32| runtime::with(|rt| rt.modules.crystal_wait = (p, b));
+    if !in_world(game, true) || (pause_eat && game.using.is_some()) {
+        done(wait_place, wait_break);
+        return;
+    }
+    let (Some(eye), Some(me)) = (game.eye_position(), game.player.as_ref().map(|p| (p.entity_id as i64, [p.position.x, p.position.y, p.position.z], f64::from(p.health.health() + p.health.absorption())))) else { return };
+    let (my_id, my_feet, health) = me;
+    let dist = |a: [f64; 3], b: [f64; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+    // The target: the nearest enemy.
+    let target = game
+        .mobs
+        .iter()
+        .filter(|m| !m.removed && m.alive() && m.id as i64 != my_id)
+        .filter(|m| {
+            if m.kind.id == PLAYER {
+                players
+                    && !crate::game::mors_world::not_target(game, m.id)
+                    && !game.remote_player_name(m.id).is_some_and(|n| {
+                        let uuid = game.remote_player_uuid(m.id).map(|u| format!("{u:032x}"));
+                        runtime::with(|rt| rt.registry.is_friend(n, uuid.as_deref()))
+                    })
+            } else {
+                mobs && m.is_enemy()
+            }
+        })
+        .map(|m| (m.id, [m.position.x, m.position.y, m.position.z], m.bounds()))
+        .filter(|(_, p, _)| dist(*p, my_feet) <= target_range)
+        .min_by(|a, b| dist(a.1, my_feet).total_cmp(&dist(b.1, my_feet)));
+    let Some((_, target_feet, target_box)) = target else {
+        done(wait_place, wait_break);
+        return;
+    };
+    let (lo, hi) = (target_box.min_position(), target_box.max_position());
+    let my_box = game.player.as_ref().map(|p| (p.bounds().min_position(), p.bounds().max_position()));
+    let Some((mlo, mhi)) = my_box else { return };
+    let tbox = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
+    let mbox = ([mlo.x, mlo.y, mlo.z], [mhi.x, mhi.y, mhi.z]);
+    // The player's own armor against a blast: points, toughness and the EPF of blast protection
+    // (2 a level) and protection (1 a level).
+    let (armor, toughness) = game.player.as_mut().map_or((0.0, 0.0), |p| (p.attribute("minecraft:armor").unwrap_or(0.0), p.attribute("minecraft:armor_toughness").unwrap_or(0.0)));
+    let epf: f64 = game.armor.iter().flatten().map(|a| f64::from(a.enchantment_level("minecraft:blast_protection") * 2 + a.enchantment_level("minecraft:protection"))).sum();
+    let resisted = game.potions.effects.get("resistance").map_or(0.0, |e| f64::from(e.amplifier + 1) * 0.2).min(1.0);
+    let hurt = |game: &Game<'_>, c: [f64; 3]| {
+        let t = ca::raw_damage(dist(c, target_feet), exposure(game, c, tbox.0, tbox.1));
+        let own = ca::after_armor(ca::raw_damage(dist(c, my_feet), exposure(game, c, mbox.0, mbox.1)), armor, toughness, epf) * (1.0 - resisted);
+        (t, own)
+    };
+    // Break: a crystal in reach whose blast passes the limits.
+    if wait_break == 0 {
+        let crystals: Vec<(u32, [f64; 3])> = game.crystals.iter().filter(|c| c.id != 0).map(|c| (c.id, [c.position.x, c.position.y, c.position.z])).collect();
+        let pick = crystals.into_iter().find(|&(_, c)| {
+            if dist(eye, c) > break_range {
+                return false;
+            }
+            let (t, own) = hurt(game, c);
+            t >= min_damage && own <= max_self && !(anti_suicide && own >= health)
+        });
+        if let Some((id, c)) = pick {
+            if rotate {
+                let (yaw, pitch) = ka::look_at(eye, [c[0], c[1] + 1.0, c[2]]);
+                crate::game::remote::mors_crits::set_look(yaw, pitch);
+            }
+            game.send(S::Attack(play::Attack { id: id as i32 }));
+            game.swing_arm();
+            game.send(S::Punch(Empty));
+            wait_break = break_delay;
+        }
+    }
+    // Place: obsidian or bedrock with air over it, no one in the crystal's room.
+    if wait_place == 0 {
+        let offhand = game.offhand.as_ref().is_some_and(|s| &*s.item == "minecraft:end_crystal");
+        let slot = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:end_crystal"));
+        let held = game.held().is_some_and(|s| &*s.item == "minecraft:end_crystal");
+        let best = (offhand || held || (auto_switch && slot.is_some())).then(|| {
+            let name = |x: i32, y: i32, z: i32| game.pack.assets.registry.state(game.world.block(x, y, z)).map(|s| s.name.to_string()).unwrap_or_default();
+            let air = |x: i32, y: i32, z: i32| game.res.facts().is_air(game.world.block(x, y, z));
+            let taken: Vec<([f64; 3], [f64; 3])> = game.mobs.iter().filter(|m| !m.removed).map(|m| {
+                let b = m.bounds();
+                let (a, z) = (b.min_position(), b.max_position());
+                ([a.x, a.y, a.z], [z.x, z.y, z.z])
+            }).chain(std::iter::once(mbox)).collect();
+            let (tx, ty, tz) = (target_feet[0].floor() as i32, target_feet[1].floor() as i32, target_feet[2].floor() as i32);
+            let mut spots = Vec::new();
+            for x in tx - 3..=tx + 3 {
+                for z in tz - 3..=tz + 3 {
+                    for y in ty - 2..=ty + 1 {
+                        let n = name(x, y, z);
+                        if n != "minecraft:obsidian" && n != "minecraft:bedrock" {
+                            continue;
+                        }
+                        if !air(x, y + 1, z) {
+                            continue;
+                        }
+                        let top = [f64::from(x) + 0.5, f64::from(y) + 1.0, f64::from(z) + 0.5];
+                        if dist(eye, top) > place_range {
+                            continue;
+                        }
+                        let room = ([f64::from(x), f64::from(y) + 1.0, f64::from(z)], [f64::from(x) + 1.0, f64::from(y) + 3.0, f64::from(z) + 1.0]);
+                        if taken.iter().any(|(a, b)| (0..3).all(|k| a[k] < room.1[k] && b[k] > room.0[k])) {
+                            continue;
+                        }
+                        let (t, own) = hurt(game, top);
+                        spots.push(ca::Spot { block: [x, y, z], target: t, own });
+                    }
+                }
+            }
+            ca::best(&spots, min_damage, max_self, anti_suicide, health)
+        }).flatten();
+        {
+            if let Some(best) = best {
+                let hand = if offhand && !held { 1 } else { 0 };
+                if hand == 0 && !held && let Some(s) = slot {
+                    game.selected = s;
+                }
+                game.remote_send_carried();
+                let p = best.block;
+                if rotate {
+                    let (yaw, pitch) = ka::look_at(eye, [f64::from(p[0]) + 0.5, f64::from(p[1]) + 1.0, f64::from(p[2]) + 0.5]);
+                    crate::game::remote::mors_crits::set_look(yaw, pitch);
+                }
+                let seq = game.next_sequence();
+                game.send(S::UseItemOn(play::UseItemOn { hand, pos: p, face: 1, cursor: [0.5, 1.0, 0.5], inside: false, world_border: false, sequence: seq }));
+                game.swing_arm();
+                game.send(S::Punch(Empty));
+                wait_place = place_delay;
+            }
+        }
+    }
+    done(wait_place, wait_break);
+}
+
+/// Crystal Aura: the share of the box `lo`..`hi` a blast at `c` sees (27 points through it).
+fn exposure(game: &Game<'_>, c: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> f64 {
+    let mut seen = 0;
+    let mut all = 0;
+    for fx in [0.1, 0.5, 0.9] {
+        for fy in [0.1, 0.5, 0.9] {
+            for fz in [0.1, 0.5, 0.9] {
+                all += 1;
+                let p = [lo[0] + (hi[0] - lo[0]) * fx, lo[1] + (hi[1] - lo[1]) * fy, lo[2] + (hi[2] - lo[2]) * fz];
+                if clear(game, c, p) {
+                    seen += 1;
+                }
+            }
+        }
+    }
+    f64::from(seen) / f64::from(all)
 }

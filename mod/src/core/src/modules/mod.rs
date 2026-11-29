@@ -145,6 +145,7 @@ pub mod no_push;
 pub mod freeze;
 pub mod twerk;
 pub mod criticals;
+pub mod crystal_aura;
 pub mod damage_particles;
 pub mod derp;
 pub mod tnt_timer;
@@ -190,6 +191,7 @@ pub fn all() -> Vec<Info> {
         kill_aura::info(),
         criticals::info(),
         keep_sprint::info(),
+        crystal_aura::info(),
         hitboxes::info(),
         surround::info(),
         auto_trap::info(),
@@ -474,6 +476,8 @@ pub struct States {
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
+    /// Crystal Aura: ticks to the next place and break.
+    pub crystal_wait: (u32, u32),
     pub quiver: quiver::Step,
     /// Auto Break holds the attack button.
     pub auto_breaking: bool,
