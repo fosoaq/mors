@@ -118,6 +118,7 @@ pub mod slippy;
 pub mod sound_blocker;
 pub mod no_fov;
 pub mod speed_mine;
+pub mod camera_clip;
 pub mod camera_tweaks;
 pub mod no_miss_cooldown;
 pub mod no_swing;
@@ -311,6 +312,8 @@ pub fn all() -> Vec<Info> {
         freecam::info(),
         free_look::info(),
         auto_f5::info(),
+        camera_tweaks::info(),
+        camera_clip::info(),
         anti_vanish::info(),
         staff::info(),
         base_guard::info(),

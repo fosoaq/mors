@@ -636,6 +636,26 @@ bindings = [
   { name = "reach", ty = "f64", value = "reach" },
 ]
 
+# Camera Tweaks: the third person distance, after the mods' own answers.
+[[native.mixin]]
+id = "camera_distance"
+kind = "RETURN"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_camera_distance"
+helper = "src/mixins/camera_distance.rs"
+bindings = [
+  { name = "_done", ty = "()", value = "$value" },
+  { name = "distance", ty = "&mut f32", value = "&mut *distance" },
+]
+
+# Camera Clip: the blocks have no shape for the camera's rays (`VisualRays` serves only the camera).
+[[native.mixin]]
+id = "camera_clip"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::perspective::<VisualRays<'_, '_> as RayWorld>::block_shape"
+helper = "src/mixins/camera_clip.rs"
+bindings = []
+
 # No Push: the entities' pushes skipped.
 [[native.mixin]]
 id = "no_push"
