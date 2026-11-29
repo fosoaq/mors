@@ -21,6 +21,112 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     farm(game);
     vein(game);
     auto_break(game);
+    echest(game);
+}
+
+/// E-Chest Farmer: on the spot above the block looked at when it started, an ender chest placed
+/// from the hotbar, then mined with a pickaxe without silk touch; until enough obsidian.
+fn echest(game: &mut Game<'_>) {
+    use ::mors::core::modules::echest_farmer as ef;
+    let (on, amount, mut st) = runtime::with(|rt| (rt.registry.is_on(ef::ID) && !rt.registry.panicked(), rt.registry.int(ef::ID, "amount") as u32, rt.modules.echest));
+    let save = |st: ef::State| runtime::with(|rt| rt.modules.echest = st);
+    let stop = |why: &str| {
+        let why = why.to_string();
+        runtime::with(|rt| {
+            rt.modules.echest = ef::State::default();
+            if let Some(i) = rt.registry.index(ef::ID) {
+                rt.registry.set_on(i, false);
+            }
+            rt.registry.notify(::mors::core::NoticeKind::Info, why);
+        });
+    };
+    if !on {
+        if let (Some(p), Some(_)) = (st.spot, st.dig) {
+            action(game, ABORT, p, 0);
+        }
+        if st.spot.is_some() {
+            save(ef::State::default());
+        }
+        return;
+    }
+    let spot = match st.spot {
+        Some(s) => s,
+        None => {
+            let Some(h) = game.pick() else {
+                stop("E-Chest Farmer: look at the block to farm on");
+                return;
+            };
+            let s = [h.pos[0], h.pos[1] + 1, h.pos[2]];
+            st.spot = Some(s);
+            s
+        }
+    };
+    if st.wait > 0 {
+        st.wait -= 1;
+        save(st);
+        return;
+    }
+    let obsidian: u32 = (0..36).filter_map(|i| game.stack_in(i)).filter(|s| &*s.item == "minecraft:obsidian").map(|s| s.count as u32).sum();
+    if obsidian >= amount {
+        stop("E-Chest Farmer: done");
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    if nk::distance(eye, spot) > 4.5 {
+        stop("E-Chest Farmer: the spot is out of reach");
+        return;
+    }
+    match block_name(game, spot).as_deref() {
+        Some("minecraft:ender_chest") => {
+            let pick = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| s.item.ends_with("_pickaxe") && s.enchantment_level("minecraft:silk_touch") == 0));
+            let Some(pick) = pick else {
+                stop("E-Chest Farmer: no pickaxe without silk touch in the hotbar");
+                return;
+            };
+            game.selected = pick;
+            game.remote_send_carried();
+            let progress = if game.creative { 1.0 } else { game.destroy_progress(spot) };
+            match st.dig {
+                None => {
+                    let seq = game.next_sequence();
+                    if progress >= 1.0 {
+                        break_now(game, spot, true);
+                        st.wait = 2;
+                    } else {
+                        action(game, START, spot, seq);
+                        st.dig = Some(progress);
+                    }
+                }
+                Some(done) => {
+                    let done = done + progress;
+                    if done >= 1.0 {
+                        break_now(game, spot, false);
+                        st.dig = None;
+                        st.wait = 2;
+                    } else {
+                        st.dig = Some(done);
+                    }
+                }
+            }
+            swing(game);
+        }
+        None => {
+            st.dig = None;
+            let Some(slot) = hotbar_with(game, "minecraft:ender_chest") else {
+                stop("E-Chest Farmer: no ender chests in the hotbar");
+                return;
+            };
+            game.selected = slot;
+            use_on(game, [spot[0], spot[1] - 1, spot[2]], 1);
+            swing(game);
+            st.wait = 3;
+        }
+        Some(_) => {
+            stop("E-Chest Farmer: the spot is taken by another block");
+            return;
+        }
+    }
+    save(st);
 }
 
 /// Auto Break: the attack button held while the crosshair is on a block, let go after.

@@ -42,6 +42,7 @@ pub mod breadcrumbs;
 pub mod chest_stealer;
 pub mod chest_swap;
 pub mod click_gui;
+pub mod echest_farmer;
 pub mod elytra_boost;
 pub mod elytra_fly;
 pub mod esp;
@@ -298,6 +299,7 @@ pub fn all() -> Vec<Info> {
         auto_break::info(),
         nuker::info(),
         vein_miner::info(),
+        echest_farmer::info(),
         scaffold::info(),
         air_place::info(),
         liquid_interact::info(),
@@ -483,6 +485,7 @@ pub struct States {
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
+    pub echest: echest_farmer::State,
     /// Book Bot: ticks to the next book, books written.
     pub book: (u32, u32),
     /// Ghost Hand: the use button was down last tick.
