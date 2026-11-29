@@ -677,6 +677,17 @@ argument = 3
 helper = "src/mixins/liquid_interact.rs"
 bindings = [{ name = "fluids", ty = "bool", value = "$value" }]
 
+# Trident Boost (out of water): `in_water_or_rain` answers true for this window's client.
+[[native.mixin]]
+id = "trident_dry"
+kind = "RETURN"
+target = "horizon_client::game::trident::Game<'_>::in_water_or_rain"
+helper = "src/mixins/trident_dry.rs"
+bindings = [
+  { name = "wet", ty = "bool", value = "$value" },
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+]
+
 # No Push: the entities' pushes skipped.
 [[native.mixin]]
 id = "no_push"

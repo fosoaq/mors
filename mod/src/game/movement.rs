@@ -271,6 +271,20 @@ fn terrain(game: &mut Game<'_>) {
     p.velocity.z /= f;
 }
 
+/// Trident Boost: the tick a riptide spin starts, its launch speed multiplied.
+fn trident_boost(game: &mut Game<'_>) {
+    use ::mors::core::modules::trident_boost as tb;
+    let (on, multiplier, was) = runtime::with(|rt| (rt.registry.is_on(tb::ID) && !rt.registry.panicked(), rt.registry.float(tb::ID, "multiplier"), rt.modules.spin_was));
+    let Some(p) = game.player.as_mut() else { return };
+    let spin = p.auto_spin_attack_ticks;
+    runtime::with(|rt| rt.modules.spin_was = spin);
+    if on && spin > was && spin >= 18 {
+        p.velocity.x *= multiplier;
+        p.velocity.y *= multiplier;
+        p.velocity.z *= multiplier;
+    }
+}
+
 /// Arrow Dodge: a projectile whose flight meets the player's box steps the player across it.
 fn arrow_dodge(game: &mut Game<'_>) {
     use ::mors::core::modules::arrow_dodge as ad;
@@ -411,6 +425,7 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     slippy(game);
     anti_bounce(game);
     arrow_dodge(game);
+    trident_boost(game);
     let playing = game.playing();
     let jump_held = playing && game.keys.held(Action::Jump);
     let sneak_held = playing && game.keys.held(Action::Sneak);

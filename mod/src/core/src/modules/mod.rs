@@ -176,6 +176,7 @@ pub mod mob_owners;
 pub mod keep_sprint;
 pub mod auto_rod;
 pub mod light_overlay;
+pub mod trident_boost;
 pub mod true_sight;
 pub mod tunnel_esp;
 pub mod blur;
@@ -229,6 +230,7 @@ pub fn all() -> Vec<Info> {
         elytra_fly::info(),
         elytra_boost::info(),
         elytra_recast::info(),
+        trident_boost::info(),
         boat_fly::info(),
         long_jump::info(),
         reverse_step::info(),
@@ -476,6 +478,8 @@ pub struct States {
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
+    /// Trident Boost: the spin attack ticks last tick.
+    pub spin_was: i32,
     /// Crystal Aura: ticks to the next place and break.
     pub crystal_wait: (u32, u32),
     pub quiver: quiver::Step,
