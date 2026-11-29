@@ -20,13 +20,13 @@ const UI_FONT: &[u8] = include_bytes!("../assets/fonts/Manrope-regular.ttf");
 const UI_FONT_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Manrope-semibold.ttf");
 const TOKEN_LINK: &str = "https://github.com/settings/personal-access-tokens/new";
 
-// OLED: true black, one cold accent.
+// OLED: true black, one warm accent: the black hole's disk (the title screen's NASA panorama).
 const BG: u32 = 0x000000;
 const PANEL: u32 = 0x0b0b0f;
 const LINE: u32 = 0x1c1d24;
 const INK: u32 = 0xeceef4;
 const DIM: u32 = 0x8a8d9a;
-const ACCENT: u32 = 0x9aa8ff;
+const ACCENT: u32 = 0xff9a4d;
 const BAD: u32 = 0xff6b7a;
 
 #[derive(PartialEq)]
@@ -236,7 +236,7 @@ fn button(id: &'static str, label: impl Into<SharedString>, primary: bool) -> gp
         .font_weight(FontWeight::SEMIBOLD)
         .child(label.into());
     if primary {
-        base.bg(rgb(ACCENT)).text_color(rgb(BG)).hover(|s| s.bg(rgb(0xb7c1ff)))
+        base.bg(rgb(ACCENT)).text_color(rgb(BG)).hover(|s| s.bg(rgb(0xffb27a)))
     } else {
         base.bg(rgb(PANEL))
             .border_1()

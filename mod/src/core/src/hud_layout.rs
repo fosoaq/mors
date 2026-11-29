@@ -248,15 +248,16 @@ pub fn content(kind: Kind, facts: &Facts, accent: u32, right: bool, measure: &dy
         Kind::Watermark => {
             // The name large in the accent, the version small beside it. The name is the title
             // screen's logo (Unbounded Bold), tinted, over a soft shadow.
-            let h = 14.0;
+            // The logo as tall as a line of text, the version's foot on its baseline.
+            let h = 8.0;
             let nw = (h / crate::title::LOGO_RATIO).round();
             let vw = measure(facts.version);
             let out = vec![
-                crate::title::picture(crate::title::LOGO_SMALL, [1.0, 2.0, nw, h], 0x6000_0000),
-                crate::title::picture(crate::title::LOGO_SMALL, [0.0, 1.0, nw, h], accent),
-                Draw::Label { at: [nw + 4.0, 8.0], text: facts.version.into(), color: GRAY, scale: 1.0, shadow: true },
+                crate::title::picture(crate::title::LOGO_SMALL, [1.0, 1.0, nw, h], 0x6000_0000),
+                crate::title::picture(crate::title::LOGO_SMALL, [0.0, 0.0, nw, h], accent),
+                Draw::Label { at: [nw + 3.0, 0.0], text: facts.version.into(), color: GRAY, scale: 1.0, shadow: true },
             ];
-            ([nw + 4.0 + vw, 18.0], out)
+            ([nw + 3.0 + vw, 9.0], out)
         }
         Kind::ModuleList => {
             // Widest first, a plate per name, the accent bar on the outer side.

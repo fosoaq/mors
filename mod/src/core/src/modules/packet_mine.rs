@@ -15,7 +15,7 @@ pub fn info() -> Info {
     Info::new(ID, "Packet Mine", Category::World, "Mines the blocks you click in the background.")
         .setting(Setting::float("range", "Range", 5.0, 1.0, 6.0, 0.1).unit(" m"))
         .setting(Setting::int("queue", "Queue", 5, 1, 20).help("How many blocks may wait."))
-        .setting(Setting::color("color", "Colour", 0x9aa8ffff))
+        .setting(Setting::color("color", "Colour", 0xff9a4dff))
 }
 
 /// The queue and the dig at its front.

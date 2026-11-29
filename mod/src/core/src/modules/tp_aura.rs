@@ -276,7 +276,7 @@ pub fn draw(r: &Registry, state: &State, scene: &mut Scene) {
         return;
     }
     for pair in state.path.windows(2) {
-        scene.add(Shape::Line { from: pair[0], to: pair[1], color: 0xFF9A_A8FF, width: 2.0 }, true);
+        scene.add(Shape::Line { from: pair[0], to: pair[1], color: 0xFFFF_9A4D, width: 2.0 }, true);
     }
     if let Some(at) = state.there() {
         scene.add(Shape::Line { from: at, to: [at[0], at[1] + 1.8, at[2]], color: 0xFFFF_FFFF, width: 3.0 }, true);

@@ -14,7 +14,7 @@ pub const ID: &str = "breadcrumbs";
 pub fn info() -> Info {
     Info::new(ID, "Breadcrumbs", Category::Render, "Leaves a trail where you walked.")
         .safe()
-        .setting(Setting::color("color", "Colour", 0x9aa8ffff))
+        .setting(Setting::color("color", "Colour", 0xff9a4dff))
         .setting(Setting::int("max", "Length", 1000, 50, 10000).unit("points"))
         .setting(Setting::float("spacing", "Spacing", 0.5, 0.1, 5.0, 0.1).unit(" m"))
         .setting(Setting::bool("fade", "Fade", true).help("Older parts fainter."))

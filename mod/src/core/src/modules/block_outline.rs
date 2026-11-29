@@ -13,7 +13,7 @@ pub const ID: &str = "block_outline";
 pub fn info() -> Info {
     Info::new(ID, "Block Outline", Category::Render, "Outlines the block you look at in your colour.")
         .safe()
-        .setting(Setting::color("color", "Colour", 0x9aa8ffff))
+        .setting(Setting::color("color", "Colour", 0xff9a4dff))
         .setting(Setting::int("fill", "Fill", 40, 0, 255))
         .setting(Setting::float("width", "Line width", 2.0, 1.0, 5.0, 0.5))
 }

@@ -11,5 +11,5 @@ pub fn info() -> Info {
         .setting(Setting::bool("watermark", "Watermark", true))
         .setting(Setting::bool("module_list", "Module list", true))
         .setting(Setting::bool("notices", "Notices", true))
-        .setting(Setting::color("accent", "Accent", 0x9aa8ffff))
+        .setting(Setting::color("accent", "Accent", 0xff9a4dff))
 }

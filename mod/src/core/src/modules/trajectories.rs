@@ -13,7 +13,7 @@ pub const ID: &str = "trajectories";
 pub fn info() -> Info {
     Info::new(ID, "Trajectories", Category::Render, "Shows where your bow, pearl or potion will land.")
         .safe()
-        .setting(Setting::color("color", "Colour", 0x9aa8ffff))
+        .setting(Setting::color("color", "Colour", 0xff9a4dff))
         .setting(Setting::color("hit", "Hit colour", 0xff5d6cff).help("When it would hit an entity."))
         .setting(Setting::bool("own_speed", "Own speed", true).help("Adds your movement, as the game does."))
         .setting(Setting::bool("always", "Always", false).help("Also a bow not drawn (at full power)."))
