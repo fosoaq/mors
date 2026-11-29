@@ -681,7 +681,7 @@ fn exposure(game: &Game<'_>, c: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> f64 {
 }
 
 /// The nearest enemy within `range` of the feet: (id, feet, box min, box max).
-fn enemy(game: &Game<'_>, range: f64, players: bool, mobs: bool) -> Option<(u32, [f64; 3], [f64; 3], [f64; 3])> {
+pub(in crate::game) fn enemy(game: &Game<'_>, range: f64, players: bool, mobs: bool) -> Option<(u32, [f64; 3], [f64; 3], [f64; 3])> {
     let me = game.player.as_ref()?;
     let (my_id, my) = (me.entity_id as i64, [me.position.x, me.position.y, me.position.z]);
     let dist = |a: [f64; 3]| ((a[0] - my[0]).powi(2) + (a[1] - my[1]).powi(2) + (a[2] - my[2]).powi(2)).sqrt();

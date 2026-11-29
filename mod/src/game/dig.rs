@@ -22,7 +22,38 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     vein(game);
     auto_break(game);
     echest(game);
+    city(game);
     packet_mine(game);
+}
+
+/// Auto City: with the dig queue empty, the side block of the nearest enemy's hole nearest to the
+/// player queued (not bedrock, in reach); off once that one is dug when it turns off after one.
+fn city(game: &mut Game<'_>) {
+    use ::mors::core::modules::auto_city as ac;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ac::ID) && !r.panicked() && rt.modules.packet_mine.queue.is_empty()).then(|| (r.float(ac::ID, "target_range"), r.float(ac::ID, "break_range"), r.bool(ac::ID, "turn_off"), r.bool(ac::ID, "mobs"), std::mem::take(&mut rt.modules.city_dug)))
+    });
+    let Some((target_range, break_range, turn_off, mobs, dug)) = o else { return };
+    if dug && turn_off {
+        runtime::with(|rt| {
+            if let Some(i) = rt.registry.index(ac::ID) {
+                rt.registry.set_on(i, false);
+            }
+        });
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    let Some((_, feet, _, _)) = crate::game::remote::mors_combat::enemy(game, target_range, true, mobs) else { return };
+    let feet = [feet[0].floor() as i32, (feet[1] + 0.1).floor() as i32, feet[2].floor() as i32];
+    let pick = ac::sides(feet, eye).into_iter().find(|&p| {
+        block_name(game, p).is_some_and(|n| n != "minecraft:bedrock" && n != "minecraft:barrier") && nk::distance(eye, p) <= break_range && game.destroy_progress(p) > 0.0
+    });
+    let Some(p) = pick else { return };
+    runtime::with(|rt| {
+        rt.modules.packet_mine.add(p, 20);
+        rt.modules.city_dug = true;
+    });
 }
 
 /// E-Chest Farmer: on the spot above the block looked at when it started, an ender chest placed
@@ -212,7 +243,13 @@ pub(in crate::game) fn packet_mine_outgoing(packet: &S) -> bool {
 /// Packet Mine: the front of the queue dug by packets, whatever the player looks at.
 fn packet_mine(game: &mut Game<'_>) {
     use ::mors::core::modules::packet_mine as pm;
-    let (on, range, mut st) = runtime::with(|rt| (rt.registry.is_on(pm::ID) && !rt.registry.panicked(), rt.registry.float(pm::ID, "range"), rt.modules.packet_mine.clone()));
+    let (on, range, mut st) = runtime::with(|rt| {
+        let r = &rt.registry;
+        // Auto City digs through this queue too.
+        let city = r.is_on(::mors::core::modules::auto_city::ID) || rt.modules.city_dug;
+        let range = if city { r.float(::mors::core::modules::auto_city::ID, "break_range").max(r.float(pm::ID, "range")) } else { r.float(pm::ID, "range") };
+        ((r.is_on(pm::ID) || city) && !r.panicked(), range, rt.modules.packet_mine.clone())
+    });
     if !on {
         if !st.queue.is_empty() {
             if st.done.is_some() {

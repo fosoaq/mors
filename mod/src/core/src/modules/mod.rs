@@ -14,6 +14,7 @@ pub mod arrow_dodge;
 pub mod attribute_swap;
 pub mod auto_armor;
 pub mod auto_bow;
+pub mod auto_city;
 pub mod auto_break;
 pub mod auto_clicker;
 pub mod auto_eat;
@@ -205,6 +206,7 @@ pub fn all() -> Vec<Info> {
         surround::info(),
         auto_trap::info(),
         hole_filler::info(),
+        auto_city::info(),
         self_trap::info(),
         auto_web::info(),
         self_web::info(),
@@ -491,6 +493,8 @@ pub struct States {
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
+    /// Auto City queued a block (it turns off once that is dug).
+    pub city_dug: bool,
     pub flamethrower: flamethrower::State,
     pub anchor_aura: anchor_aura::Step,
     pub packet_mine: packet_mine::State,
