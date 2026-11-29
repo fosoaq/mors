@@ -740,3 +740,80 @@ pub(in crate::game) fn fake_player_outgoing(packet: &horizon_protocol::packets::
         ours
     })
 }
+
+/// Discord Presence: what to show, put together twice a second and sent when it changed (no
+/// oftener than Discord takes it). Off or Panic closes the connection, which takes it down.
+pub(in crate::game) fn discord(game: &Game<'_>) {
+    use ::mors::core::modules::discord_presence as dp;
+    use ::mors::core::registry::NoticeKind;
+    /// Ticks between looks, and between changes.
+    const LOOK: u64 = 10;
+    const CHANGE: u32 = 300;
+    let on = runtime::with(|rt| {
+        let on = rt.registry.is_on(dp::ID) && !rt.registry.panicked();
+        if !on && (rt.modules.discord.link.is_some() || rt.modules.discord.told.is_some()) {
+            rt.modules.discord = Default::default();
+        }
+        rt.modules.discord.wait = rt.modules.discord.wait.saturating_sub(1);
+        // Its own count: this also runs in the menus.
+        rt.modules.discord.ticks += 1;
+        on && rt.modules.discord.ticks % LOOK == 1
+    });
+    if !on {
+        return;
+    }
+    let in_world = game.player.is_some();
+    let server = match game.server_address() {
+        _ if !in_world => String::new(),
+        Some(address) => address.to_owned(),
+        None => "single player".to_owned(),
+    };
+    let player = game.remote.as_ref().and_then(|r| r.players.get(&r.profile).cloned()).unwrap_or_default();
+    let dimension = if in_world { game.dim.id().to_owned() } else { "In the menus".to_owned() };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    runtime::with(|rt| {
+        let r = &rt.registry;
+        let id = dp::app_id(r.text(dp::ID, "app_id")).map(str::to_owned);
+        let facts = dp::Facts { server, dimension, player, modules: (0..r.len()).filter(|&i| r.state(i).on).count() };
+        let (line1, line2) = (dp::line(r.text(dp::ID, "line1"), &facts), dp::line(r.text(dp::ID, "line2"), &facts));
+        let timed = r.bool(dp::ID, "time");
+        let s = &mut rt.modules.discord;
+        let since = *s.since.get_or_insert(now);
+        let Some(id) = id else {
+            if s.told.is_none() {
+                s.told = Some(dp::Status::NoDiscord);
+                s.link = None;
+                rt.registry.notify(NoticeKind::Warn, "Discord Presence needs your application's ID: .set discord_presence app_id <digits>");
+            }
+            return;
+        };
+        let activity = dp::Activity { details: line1, state: line2, start: timed.then_some(since) };
+        match &s.link {
+            Some(link) if link.id == id => {
+                if activity != s.shown && s.wait == 0 {
+                    link.show(activity.clone());
+                    s.shown = activity;
+                    s.wait = CHANGE;
+                }
+            }
+            _ => {
+                s.link = Some(dp::Link::open(&id, activity.clone()));
+                s.shown = activity;
+                s.wait = CHANGE;
+                s.told = None;
+            }
+        }
+        // Each new state of the connection is told once.
+        if let Some(status) = s.link.as_ref().and_then(dp::Link::status)
+            && s.told.as_ref() != Some(&status)
+        {
+            s.told = Some(status.clone());
+            let (kind, text) = match status {
+                dp::Status::Shown => (NoticeKind::Good, "Discord Presence: shown.".to_owned()),
+                dp::Status::NoDiscord => (NoticeKind::Warn, "Discord Presence: no Discord app is running here.".to_owned()),
+                dp::Status::Refused(why) => (NoticeKind::Bad, format!("Discord Presence: Discord refused: {why}")),
+            };
+            rt.registry.notify(kind, text);
+        }
+    });
+}

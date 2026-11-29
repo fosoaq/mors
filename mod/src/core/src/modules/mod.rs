@@ -165,6 +165,7 @@ pub mod crystal_aura;
 pub mod damage_particles;
 pub mod dank_bobbing;
 pub mod derp;
+pub mod discord_presence;
 pub mod tnt_timer;
 pub mod vein_miner;
 pub mod crosshair;
@@ -462,6 +463,7 @@ pub fn all() -> Vec<Info> {
         pay_all::info(),
         auto_login::info(),
         auto_reconnect::info(),
+        discord_presence::info(),
         auto_disable::info(),
         notifier::info(),
         better_tab::info(),
@@ -608,6 +610,7 @@ pub struct States {
     pub admin_wait: u32,
     pub burrow: Option<burrow::Run>,
     pub tp_aura: tp_aura::State,
+    pub discord: discord_presence::State,
     pub notebot: notebot::State,
     pub fake_player: fake_player::State,
     /// Burrow: the jump key is held for the tick's input.

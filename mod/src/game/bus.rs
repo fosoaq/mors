@@ -37,6 +37,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     // Also after Panic: the stand-in goes.
     crate::game::remote::mors_misc::fake_player(game);
     crate::game::remote::mors_tune::tick(game);
+    // Also after Panic: it takes the activity down.
+    crate::game::remote::mors_misc::discord(game);
     if runtime::with(|rt| rt.registry.panicked()) {
         crate::game::remote::mors_crits::tick_post(game);
         return;
