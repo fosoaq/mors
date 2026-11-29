@@ -191,6 +191,7 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod ghost_block;
 pub mod entity_control;
 pub mod auto_shoot;
 pub mod mace_kill;
@@ -234,6 +235,7 @@ pub fn all() -> Vec<Info> {
         mace_kill::info(),
         auto_shoot::info(),
         bed_defender::info(),
+        ghost_block::info(),
         auto_web::info(),
         self_web::info(),
         no_miss_cooldown::info(),
@@ -539,6 +541,7 @@ pub struct States {
     pub shoot_wait: u32,
     /// Entity Control: mounts given a saddle on this client only.
     pub spoofed_saddles: Vec<u32>,
+    pub ghost_block: ghost_block::State,
     pub target_lock: target_lock::State,
     pub instant_rebreak: instant_rebreak::State,
     pub packet_mine: packet_mine::State,

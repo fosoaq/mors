@@ -14,6 +14,7 @@ const PLAYER: &str = "minecraft:player";
 const PENDING: u32 = 6;
 
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    ghosts(game);
     runtime::with(|rt| {
         rt.modules.placing.retain_mut(|(_, t)| {
             *t = t.saturating_sub(1);
@@ -37,6 +38,79 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     anti_anvil(game);
     anti_bed(game);
     bed_defender(game);
+}
+
+/// Ghost Block: a use with a block in hand or a left click on a ghost, kept from the server and
+/// done on this client alone (next tick, with the world at hand).
+pub(in crate::game) fn ghost_outgoing(game: &Game<'_>, packet: &S) -> bool {
+    use ::mors::core::modules::ghost_block as gb;
+    let Some((sneak_real, remove)) = runtime::with(|rt| (rt.registry.is_on(gb::ID) && !rt.registry.panicked()).then(|| (rt.registry.bool(gb::ID, "sneak_real"), rt.registry.bool(gb::ID, "break")))) else { return false };
+    match packet {
+        S::UseItemOn(u) => {
+            if sneak_real && game.keys.held(Action::Sneak) {
+                return false;
+            }
+            let stack = if u.hand == 1 { game.offhand.as_ref() } else { game.held() };
+            let Some(placed) = stack.and_then(|s| game.pack.assets.registry.default_state(&s.item)) else { return false };
+            if game.res.facts().is_air(placed) {
+                return false;
+            }
+            let d = DIRS[(u.face as usize).min(5)];
+            let on_ghost = runtime::with(|rt| rt.modules.ghost_block.ghosts.iter().any(|g| g.0 == u.pos));
+            let at = if open(game, u.pos) { u.pos } else { [u.pos[0] + d[0], u.pos[1] + d[1], u.pos[2] + d[2]] };
+            if !open(game, at) {
+                // A click on a ghost never reaches the server (it would build on air there).
+                return on_ghost;
+            }
+            // What is there now: the client puts its own guess of the block in after the send.
+            let was = state(game, at).0;
+            runtime::with(|rt| rt.modules.ghost_block.pending.push((at, Some((placed.0, was)))));
+            true
+        }
+        S::PlayerAction(a) if remove && a.action == 0 => {
+            let ghost = runtime::with(|rt| rt.modules.ghost_block.ghosts.iter().any(|g| g.0 == a.pos));
+            if ghost {
+                runtime::with(|rt| rt.modules.ghost_block.pending.push((a.pos, None)));
+            }
+            ghost
+        }
+        _ => false,
+    }
+}
+
+/// Ghost Block's writes, and every ghost undone when it is turned off (if it clears).
+fn ghosts(game: &mut Game<'_>) {
+    use ::mors::core::modules::ghost_block as gb;
+    let (on, clear, pending) = runtime::with(|rt| (rt.registry.is_on(gb::ID), rt.registry.bool(gb::ID, "clear"), std::mem::take(&mut rt.modules.ghost_block.pending)));
+    let mut st = runtime::with(|rt| std::mem::take(&mut rt.modules.ghost_block.ghosts));
+    let mut writes: Vec<([i32; 3], horizon_world::registry::BlockStateId)> = Vec::new();
+    for (p, s) in pending {
+        match s {
+            Some((s, was)) => {
+                if !st.iter().any(|g| g.0 == p) {
+                    st.push((p, was));
+                }
+                writes.push((p, horizon_world::registry::BlockStateId(s)));
+            }
+            None => {
+                if let Some(i) = st.iter().position(|g| g.0 == p) {
+                    let (_, was) = st.remove(i);
+                    writes.push((p, horizon_world::registry::BlockStateId(was)));
+                }
+            }
+        }
+    }
+    if !on && clear {
+        writes.extend(st.drain(..).map(|(p, was)| (p, horizon_world::registry::BlockStateId(was))));
+    } else if !on {
+        st.clear();
+    }
+    for (p, s) in writes {
+        game.with_player_block_edit(|g| {
+            let _ = g.world.set(p[0], p[1], p[2], s);
+        });
+    }
+    runtime::with(|rt| rt.modules.ghost_block.ghosts = st);
 }
 
 /// Anti Anvil: a falling anvil over the player's column: a block two over the feet.

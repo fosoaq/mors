@@ -16,6 +16,9 @@ pub fn info() -> Info {
         .setting(Setting::text("everyone_name", "Everyone's name", "Player").shown_when("everyone", &["on"]))
 }
 
+/// The most player list names Everyone hides.
+pub const MAX_EVERYONE: usize = 500;
+
 /// The pairs of `others` entries (`name` alone takes `fallback`), then of `everyone` with
 /// `everyone_alias`; added after the own name's and the friends'.
 pub fn more(pairs: &mut Vec<(String, String)>, others: &[String], fallback: &str, everyone: &[String], everyone_alias: &str) {
@@ -31,7 +34,8 @@ pub fn more(pairs: &mut Vec<(String, String)>, others: &[String], fallback: &str
             None => add(o, fallback),
         }
     }
-    for e in everyone {
+    // A server lists as many names as it likes: a bounded number, and no very short ones.
+    for e in everyone.iter().filter(|e| e.trim().len() >= 3).take(MAX_EVERYONE) {
         add(e, everyone_alias);
     }
     pairs.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
@@ -57,11 +61,23 @@ pub fn replace(text: &str, pairs: &[(String, String)]) -> Option<String> {
     if !pairs.iter().any(|(n, _)| text.contains(n.as_str())) {
         return None;
     }
-    let mut s = text.to_string();
-    for (n, a) in pairs {
-        s = s.replace(n.as_str(), a);
+    // One pass over the text, the longest name first at each place (pairs come longest first);
+    // an alias is never looked at again, so one can't grow into another.
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        match pairs.iter().find(|(n, _)| rest.starts_with(n.as_str())) {
+            Some((n, a)) => {
+                out.push_str(a);
+                rest = &rest[n.len()..];
+            }
+            None => {
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
     }
-    Some(s)
+    Some(out)
 }
 
 /// What Name Protect knows of the game: the player's own name.
@@ -75,6 +91,13 @@ pub struct State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aliases_stay() {
+        // An alias holding another name is left as it is.
+        let p = vec![("Steve".to_string(), "Alex Alex".to_string()), ("Alex".to_string(), "Steve".to_string())];
+        assert_eq!(replace("Steve and Alex", &p).as_deref(), Some("Alex Alex and Steve"));
+    }
 
     #[test]
     fn more_names() {

@@ -140,6 +140,9 @@ pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool
     if no_interact(game, packet) {
         return ControlFlow::Break(true);
     }
+    if crate::game::remote::mors_build::ghost_outgoing(game, packet) {
+        return ControlFlow::Break(true);
+    }
     if crate::game::remote::mors_dig::packet_mine_outgoing(packet) {
         return ControlFlow::Break(true);
     }
