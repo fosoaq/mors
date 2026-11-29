@@ -52,13 +52,15 @@ impl State {
         }
     }
 
-    /// A `minecraft:register` payload: channel names split by NUL.
+    /// A `minecraft:register` payload: channel names split by NUL. Only the namespaces the table
+    /// knows are kept (a server may register any number of channels).
     pub fn register(&mut self, data: &[u8]) {
         for name in data.split(|b| *b == 0).filter(|n| !n.is_empty()) {
-            let name = String::from_utf8_lossy(name);
-            let ns = name.split_once(':').map_or(&*name, |(n, _)| n).to_string();
-            if !self.channels.contains(&ns) {
-                self.channels.push(ns);
+            let ns = name.split(|b| *b == b':').next().unwrap_or(name);
+            if let Some(&known) = CHANNELS.iter().find(|k| k.as_bytes() == ns)
+                && !self.channels.iter().any(|c| c == known)
+            {
+                self.channels.push(known.to_string());
             }
         }
     }
@@ -85,6 +87,9 @@ fn counts_by(ids: &[i32], step: i64) -> bool {
 }
 
 const SHORT_MIN: i32 = i16::MIN as i32;
+
+/// The channel namespaces the table looks for.
+const CHANNELS: &[&str] = &["intave", "matrix"];
 
 enum Evidence {
     Channel(&'static str, u32),
@@ -196,6 +201,13 @@ mod tests {
         assert_eq!(guess(&["intave".into()], None, &[]), Some(("Intave", 95)));
         assert_eq!(guess(&["intave".into(), "matrix".into()], None, &[]), None);
         assert_eq!(guess(&[], None, &[1, 2, 3]), None);
+    }
+
+    #[test]
+    fn only_known_channels_kept() {
+        let mut st = State::default();
+        st.register(b"intave:movdebug\0foo:bar\0intave:x\0matrix:y");
+        assert_eq!(st.channels, ["intave", "matrix"]);
     }
 
     #[test]
