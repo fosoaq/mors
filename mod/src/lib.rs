@@ -177,8 +177,31 @@ impl mod_api::Hooks for Mod {
             _ => mod_api::Flow::Continue,
         }
     }
-    fn render_hand(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::RenderHandEvent<'_, '_>) -> mod_api::Flow {
-        if mors_core::runtime::try_with(|rt| mors_core::modules::no_render::hides(&rt.registry, "hand")) == Some(true) { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
+    fn render_hand(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderHandEvent<'_, '_>) -> mod_api::Flow {
+        use mors_core::modules::{hand_view, no_render};
+        let main = matches!(event.render.hand, mod_api::Hand::Main);
+        let Some((hidden, pose)) = mors_core::runtime::try_with(|rt| (no_render::hides(&rt.registry, "hand"), hand_view::pose(&rt.registry, main))) else {
+            return mod_api::Flow::Continue;
+        };
+        if hidden {
+            return mod_api::Flow::Cancel;
+        }
+        // Hand View: the hand's pose, on top of what other mods set.
+        if let Some(p) = pose {
+            let r = &mut *event.render;
+            for i in 0..3 {
+                r.translation[i] += p.translation[i];
+                r.rotation[i] += p.rotation[i];
+            }
+            r.scale *= p.scale;
+            if !p.swing {
+                r.swing = 0.0;
+            }
+            if !p.swap {
+                r.equip = 0.0;
+            }
+        }
+        mod_api::Flow::Continue
     }
     // Better Chat: the chat's history length, and each line received.
     fn chat_history_capacity(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::ChatHistoryCapacityEvent) -> Option<u32> {

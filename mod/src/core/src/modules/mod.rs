@@ -46,6 +46,7 @@ pub mod flight;
 pub mod free_look;
 pub mod freecam;
 pub mod fullbright;
+pub mod hand_view;
 pub mod high_jump;
 pub mod hitboxes;
 pub mod hole_esp;
@@ -305,6 +306,7 @@ pub fn all() -> Vec<Info> {
         true_sight::info(),
         no_fov::info(),
         no_bob::info(),
+        hand_view::info(),
         smooth_camera::info(),
         sound_blocker::info(),
         ambience::info(),
