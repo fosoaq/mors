@@ -9,6 +9,7 @@ use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
 const PLAYER: &str = "minecraft:player";
 
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    anticheat();
     login(game);
     clock();
     flag_ticks(game);
@@ -140,8 +141,35 @@ fn derp_info(game: &mut Game<'_>) {
     game.send(S::ClientInformation(info));
 }
 
+/// Anticheat Detect: the guess told once a connection's first pings are in (or as it is turned on).
+fn anticheat() {
+    use ::mors::core::modules::anticheat_detect as ad;
+    runtime::with(|rt| {
+        let st = &rt.modules.anticheat;
+        if !rt.registry.is_on(ad::ID) || st.told || st.capturing || st.transactions.len() < ad::TRANSACTIONS {
+            return;
+        }
+        let line = match st.guess() {
+            Some((name, certainty)) => format!("Anticheat: {name} ({certainty}%)"),
+            None => "Anticheat: none recognised".to_string(),
+        };
+        rt.modules.anticheat.told = true;
+        rt.registry.notify(::mors::core::NoticeKind::Info, line);
+    });
+}
+
 /// A play packet before the game handles it.
 pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &play::Clientbound) {
+    // Anticheat Detect: what the server sends every player after joining.
+    match packet {
+        C::Login(_) => runtime::with(|rt| rt.modules.anticheat.joined()),
+        C::Ping(p) => {
+            runtime::with(|rt| rt.modules.anticheat.ping(p.id));
+        }
+        C::KeepAlive(k) => runtime::with(|rt| rt.modules.anticheat.keep_alive(k.id)),
+        C::CustomPayload(c) if c.channel == "minecraft:register" => runtime::with(|rt| rt.modules.anticheat.register(&c.data)),
+        _ => {}
+    }
     // The HUD's TPS: game time gained against the clock between the server's time updates.
     if let C::SetTime(t) = packet {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);

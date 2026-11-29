@@ -191,6 +191,7 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod anticheat_detect;
 pub mod ghost_block;
 pub mod entity_control;
 pub mod auto_shoot;
@@ -403,6 +404,7 @@ pub fn all() -> Vec<Info> {
         staff::info(),
         base_guard::info(),
         plugin_scan::info(),
+        anticheat_detect::info(),
         anti_reduced_debug_info::info(),
         kick::info(),
         flag_check::info(),
@@ -542,6 +544,7 @@ pub struct States {
     /// Entity Control: mounts given a saddle on this client only.
     pub spoofed_saddles: Vec<u32>,
     pub ghost_block: ghost_block::State,
+    pub anticheat: anticheat_detect::State,
     pub target_lock: target_lock::State,
     pub instant_rebreak: instant_rebreak::State,
     pub packet_mine: packet_mine::State,
