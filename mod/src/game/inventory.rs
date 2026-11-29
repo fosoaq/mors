@@ -655,7 +655,7 @@ fn auto_crafter(game: &mut Game<'_>) {
         return;
     };
     let window = game.remote.as_ref().and_then(|r| r.menu.as_ref().filter(|(_, n)| n.trim_start_matches("minecraft:") == "crafting").map(|(id, _)| *id));
-    let Some(window) = window.filter(|_| game.container.is_some() && game.carried.is_none()) else { return };
+    let Some(window) = window.filter(|_| game.carried.is_none()) else { return };
     let result = game.remote.as_ref().and_then(|r| r.craft_result.as_ref()).map(|s| s.item.to_string());
     let mut st = runtime::with(|rt| std::mem::take(&mut rt.modules.auto_crafter));
     if st.window != Some(window) {
@@ -666,7 +666,8 @@ fn auto_crafter(game: &mut Game<'_>) {
     if st.wait > 0 {
         st.wait -= 1;
     } else if result.as_deref().is_some_and(listed) {
-        game.tweak_click(CONTAINER, 0, Input::QuickMove);
+        // The crafting result is internal slot 200 (the grid is 100..109).
+        game.tweak_click(200, 0, Input::QuickMove);
         st.misses = 0;
         st.wait = delay;
     } else if !wanted.is_empty() && st.misses < wanted.len() {
