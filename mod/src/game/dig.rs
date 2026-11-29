@@ -250,6 +250,42 @@ fn action(game: &mut Game<'_>, action: i32, pos: [i32; 3], sequence: i32) {
     OWN.set(false);
 }
 
+/// A tick of digging `pos`, as far as `done` says it is (1 is broken). Whether it broke now;
+/// None if it can't be dug at all.
+pub(in crate::game) fn work(game: &mut Game<'_>, pos: [i32; 3], done: &mut Option<([i32; 3], f32)>) -> Option<bool> {
+    let progress = if game.creative { 1.0 } else { game.destroy_progress(pos) };
+    if !(progress > 0.0) {
+        return None;
+    }
+    // Another block now: the dig before is given up.
+    if let Some((old, _)) = done.take_if(|d| d.0 != pos) {
+        action(game, ABORT, old, 0);
+    }
+    let broke = match done {
+        None if progress >= 1.0 => {
+            break_now(game, pos, true);
+            true
+        }
+        None => {
+            let seq = game.next_sequence();
+            action(game, START, pos, seq);
+            *done = Some((pos, progress));
+            false
+        }
+        Some((_, d)) => {
+            *d += progress;
+            let broke = *d >= 1.0;
+            if broke {
+                break_now(game, pos, false);
+                *done = None;
+            }
+            broke
+        }
+    };
+    swing(game);
+    Some(broke)
+}
+
 /// A dig started and dropped at once (Notebot: that sounds a note block).
 pub(in crate::game) fn tap(game: &mut Game<'_>, pos: [i32; 3]) {
     for code in [START, ABORT] {

@@ -49,6 +49,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     crate::game::remote::mors_hands::tick(game);
     crate::game::remote::mors_dig::tick(game);
     crate::game::remote::mors_build::tick(game);
+    crate::game::remote::mors_road::tick(game);
     crate::game::remote::mors_animals::tick(game);
     crate::game::remote::mors_aim::tick(game);
     crate::game::remote::mors_misc::tick(game);

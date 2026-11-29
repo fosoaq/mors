@@ -215,6 +215,7 @@ pub mod extended_firework;
 pub mod build_height;
 pub mod offhand_interact;
 pub mod hide;
+pub mod highway_builder;
 pub mod damage;
 pub mod anticheat_detect;
 pub mod ghost_block;
@@ -265,6 +266,7 @@ pub fn all() -> Vec<Info> {
         auto_shoot::info(),
         bed_defender::info(),
         auto_build::info(),
+        highway_builder::info(),
         notebot::info(),
         inventory_tracker::info(),
         ghost_block::info(),
@@ -610,6 +612,7 @@ pub struct States {
     pub admin_wait: u32,
     pub burrow: Option<burrow::Run>,
     pub tp_aura: tp_aura::State,
+    pub highway: highway_builder::State,
     pub discord: discord_presence::State,
     pub notebot: notebot::State,
     pub fake_player: fake_player::State,

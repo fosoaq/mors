@@ -39,6 +39,11 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
     }
     snap(&mut keys);
     auto_walk(game, &mut keys);
+    // Highway Builder walks while the road ahead is built.
+    if runtime::with(|rt| rt.modules.highway.walk && rt.registry.is_on(::mors::core::modules::highway_builder::ID)) && game.playing() {
+        (keys.forward, keys.backward, keys.left, keys.right) = (true, false, false, false);
+        keys.analog = None;
+    }
     let (on, omni, water) =
         runtime::with(|rt| (rt.registry.is_on(sprint::ID), rt.registry.bool(sprint::ID, "omni"), rt.registry.bool(sprint::ID, "water")));
     let wet = game.player.as_ref().is_some_and(|p| p.fluids.was_touching_water);

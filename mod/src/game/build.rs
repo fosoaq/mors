@@ -297,7 +297,7 @@ fn state(game: &Game<'_>, p: [i32; 3]) -> horizon_world::registry::BlockStateId 
 }
 
 /// A block a new one may go into (air, grass, fluids...).
-fn open(game: &Game<'_>, p: [i32; 3]) -> bool {
+pub(in crate::game) fn open(game: &Game<'_>, p: [i32; 3]) -> bool {
     let s = state(game, p);
     game.res.facts().is_air(s) || game.res.facts().get(s).replaceable
 }
@@ -306,7 +306,7 @@ fn solid(game: &Game<'_>, p: [i32; 3]) -> bool {
     !open(game, p)
 }
 
-fn listed(list: &[String], item: &str) -> bool {
+pub(in crate::game) fn listed(list: &[String], item: &str) -> bool {
     let short = item.strip_prefix("minecraft:").unwrap_or(item);
     list.iter().any(|l| {
         let l = l.trim();
@@ -315,7 +315,7 @@ fn listed(list: &[String], item: &str) -> bool {
 }
 
 /// A full solid block's item (what Scaffold builds with).
-fn full_block(game: &Game<'_>, item: &str) -> bool {
+pub(in crate::game) fn full_block(game: &Game<'_>, item: &str) -> bool {
     let Some(s) = game.pack.assets.registry.default_state(item) else { return false };
     let f = game.res.facts().get(s);
     f.full_collision
@@ -325,7 +325,7 @@ fn full_block(game: &Game<'_>, item: &str) -> bool {
 }
 
 /// The hotbar slot to build with: the held one if it fits, else the first that does.
-fn block_slot(game: &Game<'_>, fits: impl Fn(&str) -> bool) -> Option<usize> {
+pub(in crate::game) fn block_slot(game: &Game<'_>, fits: impl Fn(&str) -> bool) -> Option<usize> {
     let ok = |i: usize| game.stack_in(i).is_some_and(|s| fits(&s.item));
     if ok(game.selected) {
         return Some(game.selected);
@@ -357,7 +357,7 @@ const DIRS: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 
 
 /// Places the held block at `p`: against a neighbour's face, or into `p` itself with `air`.
 /// Whether a packet went out.
-fn place(game: &mut Game<'_>, p: [i32; 3], air: bool, swing: bool, rotate: bool) -> bool {
+pub(in crate::game) fn place(game: &mut Game<'_>, p: [i32; 3], air: bool, swing: bool, rotate: bool) -> bool {
     if !open(game, p) || pending(p) {
         return false;
     }
@@ -404,7 +404,7 @@ fn take(game: &mut Game<'_>, slot: usize, from: &mut Option<usize>) {
     }
 }
 
-fn feet(game: &Game<'_>) -> [i32; 3] {
+pub(in crate::game) fn feet(game: &Game<'_>) -> [i32; 3] {
     let p = game.player.as_ref().map(|p| p.position).unwrap_or_default();
     [p.x.floor() as i32, (p.y + 0.2).floor() as i32, p.z.floor() as i32]
 }
