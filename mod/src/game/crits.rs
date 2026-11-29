@@ -366,6 +366,7 @@ fn changed(game: &Game<'_>, mut packet: S) -> S {
         super_knockback(game);
         vehicle_one_hit(game, a.id);
         crate::game::mors_world::lock_on(game, a.id as u32);
+        crate::game::remote::mors_net::backtrack_hit(game, a.id as u32);
     }
     // Build Height: the top face of a block at the build limit becomes its bottom face.
     if let S::UseItemOn(u) = &mut packet

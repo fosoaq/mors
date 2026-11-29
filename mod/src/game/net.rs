@@ -256,6 +256,7 @@ fn cancel(game: &mut Game<'_>) {
 
 /// After the client's tick (also after Panic: Blink lets its packets go).
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    backtrack_release(game);
     let (on, end, pulse, limit) = runtime::with(|rt| {
         let r = &rt.registry;
         (r.is_on(blink::ID), r.choice(blink::ID, "end"), r.int(blink::ID, "pulse") as u32, r.int(blink::ID, "limit") as usize)
@@ -333,6 +334,96 @@ fn no_interact(game: &Game<'_>, packet: &S) -> bool {
 
 /// A play packet from the server before the game applies it: `true` drops it (Packet
 /// Canceller's incoming list, No Slot Set).
+#[derive(Default)]
+struct Backtrack {
+    /// Held packets and when they came (ms), oldest first.
+    held: std::collections::VecDeque<(u64, C)>,
+    /// Held packets are being applied: they pass.
+    releasing: bool,
+}
+
+thread_local! {
+    static BACKTRACK: RefCell<Backtrack> = RefCell::new(Backtrack::default());
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Backtrack: the player hit, if it is still on: alive, within range, hit within the window.
+fn backtrack_active(game: &Game<'_>) -> Option<u64> {
+    use ::mors::core::modules::backtrack as bt;
+    let (range, delay, window, target) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(bt::ID) && !r.panicked()).then(|| (r.float(bt::ID, "range"), r.int(bt::ID, "delay") as u64, r.int(bt::ID, "window") as u64, rt.modules.backtrack.target))
+    })?;
+    let (id, at) = target?;
+    if now_ms() > at + window {
+        return None;
+    }
+    let me = game.player.as_ref()?.position;
+    let m = game.mobs.iter().find(|m| m.id == id && !m.removed && m.alive())?;
+    let d = ((m.position.x - me.x).powi(2) + (m.position.y - me.y).powi(2) + (m.position.z - me.z).powi(2)).sqrt();
+    (d <= range).then_some(delay)
+}
+
+/// The held packets applied, in order: all of them, or those older than `older` ms.
+fn backtrack_flush(game: &mut Game<'_>, older: Option<u64>) {
+    let now = now_ms();
+    loop {
+        let next = BACKTRACK.with_borrow_mut(|b| match b.held.front() {
+            Some((t, _)) if older.is_none_or(|d| *t + d <= now) => b.held.pop_front().map(|(_, p)| p),
+            _ => None,
+        });
+        let Some(packet) = next else { break };
+        BACKTRACK.with_borrow_mut(|b| b.releasing = true);
+        let _ = game.apply_packet(packet);
+        BACKTRACK.with_borrow_mut(|b| b.releasing = false);
+    }
+}
+
+/// Backtrack: true holds the packet back; a teleport or the player's death lets the held ones
+/// through first.
+fn backtrack_hold(game: &mut Game<'_>, packet: &C) -> bool {
+    if BACKTRACK.with_borrow(|b| b.releasing) {
+        return false;
+    }
+    let held = BACKTRACK.with_borrow(|b| !b.held.is_empty());
+    let flush_first = matches!(packet, C::PlayerPosition(_) | C::Respawn(_) | C::Login(_) | C::Disconnect(_)) || matches!(packet, C::SetHealth(h) if h.health <= 0.0);
+    if flush_first {
+        if held {
+            backtrack_flush(game, None);
+        }
+        return false;
+    }
+    if matches!(packet, C::KeepAlive(_) | C::Ping(_) | C::SystemChat(_) | C::PlayerChat(_) | C::DisguisedChat(_)) {
+        return false;
+    }
+    if !held && backtrack_active(game).is_none() {
+        return false;
+    }
+    BACKTRACK.with_borrow_mut(|b| b.held.push_back((now_ms(), packet.clone())));
+    true
+}
+
+/// Backtrack, each tick: the held packets older than the delay go; all of them once it stops.
+fn backtrack_release(game: &mut Game<'_>) {
+    if BACKTRACK.with_borrow(|b| b.held.is_empty()) {
+        return;
+    }
+    let older = backtrack_active(game);
+    backtrack_flush(game, older);
+}
+
+/// Backtrack: the player hit.
+pub(in crate::game) fn backtrack_hit(game: &Game<'_>, id: u32) {
+    let mobs = runtime::with(|rt| rt.registry.bool(::mors::core::modules::backtrack::ID, "mobs"));
+    if game.mobs.iter().any(|m| m.id == id && (m.kind.id == "minecraft:player" || (mobs && m.is_enemy()))) {
+        let now = now_ms();
+        runtime::with(|rt| rt.modules.backtrack.target = Some((id, now)));
+    }
+}
+
 pub(in crate::game) fn incoming(game: &mut Game<'_>, packet: &C) -> bool {
     use ::mors::core::modules::{no_slot_set, packet_canceller as pc, packet_logger as pl};
     let (panicked, slot, cancel_any) = runtime::with(|rt| {
@@ -341,6 +432,9 @@ pub(in crate::game) fn incoming(game: &mut Game<'_>, packet: &C) -> bool {
     });
     if panicked {
         return false;
+    }
+    if backtrack_hold(game, packet) {
+        return true;
     }
     if cancel_any {
         let debug = format!("{packet:?}");
