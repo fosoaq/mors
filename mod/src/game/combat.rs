@@ -193,9 +193,9 @@ fn bullets(game: &Game<'_>, eye: [f64; 3], s: &ka::Settings) -> Vec<(ka::Bullet,
 }
 
 /// The blow on entity `id`: the look first when aiming, then as the crosshair strikes one.
-fn strike(game: &mut Game<'_>, id: u32, distance: f64, aim: Option<[f64; 3]>) {
-    if let Some(to) = aim {
-        face(game, to);
+fn strike(game: &mut Game<'_>, id: u32, distance: f64, aim: Option<([f64; 3], bool)>) {
+    if let Some((to, silent)) = aim {
+        face(game, to, silent);
     }
     if !game.remote_attack_entity(id as i32, distance) {
         return;
@@ -204,14 +204,20 @@ fn strike(game: &mut Game<'_>, id: u32, distance: f64, aim: Option<[f64; 3]>) {
     game.send(S::Punch(Empty));
 }
 
-/// The look turned to `to` (and told to the server at once).
-fn face(game: &mut Game<'_>, to: [f64; 3]) {
+/// The look turned to `to` and told to the server at once, before the blow; `silent`: only the
+/// server's look turns (`mors_crits::set_look`), the player's own comes back with the next move.
+fn face(game: &mut Game<'_>, to: [f64; 3], silent: bool) {
     let Some(eye) = game.eye_position() else { return };
     let (yaw, pitch) = ka::look_at(eye, to);
-    game.yaw = ka::unwrap_yaw(game.yaw, yaw);
-    game.pitch = pitch.clamp(-90.0, 90.0);
+    let (yaw, pitch) = (ka::unwrap_yaw(game.yaw, yaw), pitch.clamp(-90.0, 90.0));
+    if silent {
+        crate::game::remote::mors_crits::set_look(yaw, pitch);
+    } else {
+        game.yaw = yaw;
+        game.pitch = pitch;
+    }
     let on_ground = game.player.as_ref().is_some_and(|p| p.ground.on_ground);
-    game.send(S::MovePlayerRot(play::MovePlayerRot { yaw: game.yaw, pitch: game.pitch, flags: u8::from(on_ground) }));
+    game.send(S::MovePlayerRot(play::MovePlayerRot { yaw, pitch, flags: u8::from(on_ground) }));
 }
 
 /// Auto switch: the best weapon in the hand while fighting, the slot before back after.
@@ -259,7 +265,7 @@ fn aura(game: &mut Game<'_>) {
     if s.rotate == ka::Rotate::Always
         && let Some((_, middle)) = target.and_then(|id| targets.iter().find(|(t, _)| t.id == id))
     {
-        face(game, *middle);
+        face(game, *middle, s.silent);
     }
     let armed = armed(game, &s);
     let mut struck = false;
@@ -268,7 +274,7 @@ fn aura(game: &mut Game<'_>) {
         let around: Vec<ka::Bullet> = flying.iter().map(|(b, _)| *b).collect();
         for id in runtime::with(|rt| rt.modules.kill_aura.bullets.step(&s, &around)) {
             if let Some((b, middle)) = flying.iter().find(|(b, _)| b.id == id) {
-                strike(game, id, b.distance, (s.rotate != ka::Rotate::None).then_some(*middle));
+                strike(game, id, b.distance, (s.rotate != ka::Rotate::None).then_some((*middle, s.silent)));
                 runtime::with(|rt| rt.modules.kill_aura.bullets.hit(id));
                 struck = true;
             }
@@ -282,7 +288,7 @@ fn aura(game: &mut Game<'_>) {
     if let ka::Act::Attack(id) = act
         && let Some((t, middle)) = targets.iter().find(|(t, _)| t.id == id)
     {
-        strike(game, id, t.distance, (s.rotate != ka::Rotate::None).then_some(*middle));
+        strike(game, id, t.distance, (s.rotate != ka::Rotate::None).then_some((*middle, s.silent)));
         struck = true;
         for other in ka::others(&s, id, &plain) {
             if let Some((t, _)) = targets.iter().find(|(t, _)| t.id == other) {

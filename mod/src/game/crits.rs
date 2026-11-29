@@ -14,6 +14,8 @@ struct Crit {
     hop: cr::Hop,
     /// The blow held back (its Attack, then its swing).
     held: Vec<S>,
+    /// The silent look the blow was aimed with: the moves keep telling it until the blow goes.
+    held_look: Option<(f32, f32)>,
     /// The sprint stopped for the blow, to start again after it.
     sprint_back: bool,
     /// Jump, Mini jump: the speed to give the player after this tick.
@@ -47,7 +49,6 @@ fn now() -> u64 {
 }
 
 /// The server is told `yaw`, `pitch` this tick (silent rotations); the camera doesn't turn.
-#[allow(dead_code)]
 pub(in crate::game) fn set_look(yaw: f32, pitch: f32) {
     LOOK.set(Some((yaw, pitch)));
 }
@@ -117,6 +118,7 @@ pub(in crate::game) fn capture(game: &Game<'_>, packet: &S) -> bool {
     }
     CRIT.with_borrow_mut(|c| {
         c.held = vec![packet.clone()];
+        c.held_look = LOOK.get();
         c.from_y = game.player.as_ref().map_or(0.0, |p| p.position.y);
         c.hop.start(mode == "packet", height);
         c.jump = match mode {
@@ -167,7 +169,10 @@ pub(in crate::game) fn tick_pre(game: &mut Game<'_>) {
 
 /// The held blow goes: the sprint stopped first (a sprinting blow is never critical).
 fn strike(game: &Game<'_>) {
-    let held = CRIT.with_borrow_mut(|c| std::mem::take(&mut c.held));
+    let held = CRIT.with_borrow_mut(|c| {
+        c.held_look = None;
+        std::mem::take(&mut c.held)
+    });
     if held.is_empty() {
         return;
     }
@@ -270,7 +275,8 @@ fn tick_end(game: &Game<'_>) {
         send(game, S::MovePlayerPos(play::MovePlayerPos { x, y: y + dy, z, flags: u8::from(ground) }), true);
     }
     if (LOOK.get().is_some() || SPOOFED.get()) && !LOOKED.get() {
-        let ground = game.player.as_ref().is_some_and(|p| p.ground.on_ground);
+        // Mid-hop the server must keep seeing the player off the ground.
+        let ground = game.player.as_ref().is_some_and(|p| p.ground.on_ground) && !CRIT.with_borrow(|c| c.hop.airborne());
         send(game, S::MovePlayerRot(play::MovePlayerRot { yaw: game.yaw, pitch: game.pitch, flags: u8::from(ground) }), true);
     }
     LOOK.set(None);
@@ -279,7 +285,9 @@ fn tick_end(game: &Game<'_>) {
 
 /// The look the server is told: the wanted one, or the player's own after a spoofed one.
 fn look(game: &Game<'_>, packet: S) -> S {
-    let (yaw, pitch, spoofed) = match LOOK.get() {
+    // A held blow's silent look stays until the blow goes.
+    let wanted = LOOK.get().or_else(|| CRIT.with_borrow(|c| c.held_look.filter(|_| !c.held.is_empty())));
+    let (yaw, pitch, spoofed) = match wanted {
         Some((y, p)) => (y, p, true),
         None if SPOOFED.get() => (game.yaw, game.pitch, false),
         None => return packet,

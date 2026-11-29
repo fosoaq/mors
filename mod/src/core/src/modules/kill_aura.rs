@@ -31,6 +31,7 @@ pub fn info() -> Info {
         .setting(Setting::bool("auto_switch", "Auto switch", false).help("Takes the hotbar's best weapon for the fight."))
         .setting(Setting::bool("swap_back", "Swap back", true).help("The slot held before comes back after the fight.").shown_when("auto_switch", &["on"]))
         .setting(Setting::choice("rotate", "Rotate", ROTATIONS, "none").help("Turn the view to the target: never, for each blow, or all the fight."))
+        .setting(Setting::bool("silent", "Silent", true).help("Only the server sees the turn; your view stays.").shown_when("rotate", &["hit", "always"]))
         .setting(Setting::bool("only_click", "Only on click", false).help("Only while the attack button is held."))
         .setting(Setting::bool("only_look", "Only on look", false).help("Only the target under the crosshair."))
         .setting(Setting::bool("pause_use", "Pause on use", false).help("Not while eating, drinking or blocking."))
@@ -67,6 +68,7 @@ impl Settings {
                 "always" => Rotate::Always,
                 _ => Rotate::None,
             },
+            silent: r.bool(ID, "silent"),
             only_click: r.bool(ID, "only_click"),
             only_look: r.bool(ID, "only_look"),
             pause_use: r.bool(ID, "pause_use"),
@@ -123,6 +125,8 @@ pub struct Settings {
     pub auto_switch: bool,
     pub swap_back: bool,
     pub rotate: Rotate,
+    /// The turn is told to the server only (the camera stays).
+    pub silent: bool,
     pub only_click: bool,
     pub only_look: bool,
     pub pause_use: bool,
@@ -162,6 +166,7 @@ impl Default for Settings {
             auto_switch: false,
             swap_back: true,
             rotate: Rotate::None,
+            silent: true,
             only_click: false,
             only_look: false,
             pause_use: false,
