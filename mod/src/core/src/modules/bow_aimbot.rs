@@ -22,7 +22,14 @@ pub fn speed(ticks: u32) -> f64 {
 /// The pitch that drops an arrow of speed `v` onto a point `x` away and `y` higher (gravity
 /// 0.05 a tick), the flat shot of the two; none out of reach.
 pub fn pitch(x: f64, y: f64, v: f64) -> Option<f32> {
-    let g = 0.05;
+    pitch_with(x, y, v, 0.05)
+}
+
+/// `pitch` for a projectile falling `g` a tick; a straight line without gravity.
+pub fn pitch_with(x: f64, y: f64, v: f64, g: f64) -> Option<f32> {
+    if g <= 0.0 {
+        return (x > 0.0 || y != 0.0).then(|| -(y.atan2(x)).to_degrees() as f32);
+    }
     let v2 = v * v;
     let root = v2 * v2 - g * (g * x * x + 2.0 * y * v2);
     if root < 0.0 || x <= 0.0 {

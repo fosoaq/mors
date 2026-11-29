@@ -1164,22 +1164,29 @@ mod tests {
         for now in [1000, 1100, 1200] {
             frame(&mut g, &r, now);
         }
-        let j = g
-            .hits
-            .iter()
-            .find_map(|(_, h)| match *h {
+        // A long panel may put the settings below its fold: scroll the panel itself to them
+        // (a scroll over the rows could land on a slider and change it instead).
+        let panel = g.panel_rects.iter().rposition(|rr| inside(*rr, at)).expect("the module's panel");
+        let switch = |g: &ClickGui| {
+            g.hits.iter().find_map(|(_, h)| match *h {
                 Hit::Setting(a, j) if a == i && r.info(i).settings[j].kind == Kind::Bool => Some(j),
                 _ => None,
             })
-            .expect("a switch of the module in view");
+        };
+        for now in 1200..1400 {
+            if switch(&g).is_some() {
+                break;
+            }
+            g.panels[panel].scroll += 18.0;
+            frame(&mut g, &r, now * 10);
+        }
+        let j = switch(&g).expect("a switch of the module in view");
         let before = r.state(i).values[j].clone();
         let at = spot(&g, |h| *h == Hit::Setting(i, j));
         g.press(&mut r, at, 0);
         assert_ne!(r.state(i).values[j], before, "a switch flips");
-        // A long module's bind row may sit below the panel's fold: scroll its panel down to it
-        // (a scroll over the rows could land on a slider and change it instead).
-        let panel = g.panel_rects.iter().rposition(|rr| inside(*rr, at)).expect("the module's panel");
-        for now in 1300..1500 {
+        // A long module's bind row may sit below the panel's fold: scroll down to it too.
+        for now in 1400..1600 {
             if g.hits.iter().any(|(_, h)| *h == Hit::Bind(i)) {
                 break;
             }

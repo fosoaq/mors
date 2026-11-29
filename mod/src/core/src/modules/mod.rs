@@ -191,6 +191,7 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod auto_shoot;
 pub mod mace_kill;
 pub mod target_lock;
 pub mod vehicle_one_hit;
@@ -230,6 +231,7 @@ pub fn all() -> Vec<Info> {
         anti_bed::info(),
         vehicle_one_hit::info(),
         mace_kill::info(),
+        auto_shoot::info(),
         bed_defender::info(),
         auto_web::info(),
         self_web::info(),
@@ -531,6 +533,8 @@ pub struct States {
     pub bed_aura: bed_aura::Step,
     pub anti_bed: anti_bed::State,
     pub auto_brewer: auto_brewer::Step,
+    /// Auto Shoot: ticks to the next throw.
+    pub shoot_wait: u32,
     pub target_lock: target_lock::State,
     pub instant_rebreak: instant_rebreak::State,
     pub packet_mine: packet_mine::State,

@@ -20,6 +20,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     aim(game);
     bow(game);
+    shoot(game);
     enderman(game);
     exp(game);
     click(game);
@@ -284,6 +285,55 @@ fn bow(game: &mut Game<'_>) {
         game.yaw = yaw;
         game.pitch = pitch;
     }
+}
+
+/// Auto Shoot: the first listed throwable in the hotbar thrown at the nearest target, its look in
+/// the UseItem packet.
+fn shoot(game: &mut Game<'_>) {
+    use ::mors::core::modules::auto_shoot as sh;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        rt.modules.shoot_wait = rt.modules.shoot_wait.saturating_sub(1);
+        let fighting = r.is_on(::mors::core::modules::kill_aura::ID) && rt.modules.kill_aura.striker.last.is_some();
+        (r.is_on(sh::ID) && !r.panicked() && rt.modules.shoot_wait == 0 && !(fighting && r.bool(sh::ID, "not_fighting"))).then(|| {
+            let kinds: Vec<&'static str> = aa::TARGETS.iter().copied().filter(|k| r.has(sh::ID, "targets", k)).collect();
+            let items: Vec<&'static str> = sh::ITEMS.iter().copied().filter(|k| r.has(sh::ID, "items", k)).collect();
+            (kinds, items, r.float(sh::ID, "range"), r.int(sh::ID, "fov") as f32, r.int(sh::ID, "delay") as u32)
+        })
+    });
+    let Some((kinds, items, range, fov, delay)) = o else { return };
+    if game.using.is_some() || !combat_ready(game) {
+        return;
+    }
+    let Some((slot, item)) = (0..9).find_map(|i| {
+        game.stack_in(i).and_then(|s| {
+            let short = s.item.trim_start_matches("minecraft:");
+            items.contains(&short).then(|| (i, s.item.to_string()))
+        })
+    }) else { return };
+    let Some(eye) = game.eye_position() else { return };
+    let Some(t) = targets(game, &kinds, range, fov, false).into_iter().next() else { return };
+    let (v, g) = sh::ballistics(&item);
+    let flight = t.distance / v;
+    let c = [(t.min[0] + t.max[0]) / 2.0, (t.min[1] + t.max[1]) / 2.0, (t.min[2] + t.max[2]) / 2.0];
+    let to = [c[0] + t.velocity[0] * flight, c[1], c[2] + t.velocity[2] * flight];
+    let (yaw, _) = aa::angles(eye, to);
+    let x = ((to[0] - eye[0]).powi(2) + (to[2] - eye[2]).powi(2)).sqrt();
+    let Some(pitch) = ba::pitch_with(x, to[1] - eye[1], v, g) else { return };
+    let before = game.selected;
+    game.selected = slot;
+    game.remote_send_carried();
+    let seq = game.next_sequence();
+    game.send(S::UseItem(play::UseItem { hand: 0, sequence: seq, yaw, pitch }));
+    game.swing_arm();
+    game.selected = before;
+    game.remote_send_carried();
+    runtime::with(|rt| rt.modules.shoot_wait = delay);
+}
+
+/// No screen open, alive, in a world.
+fn combat_ready(game: &Game<'_>) -> bool {
+    game.player.is_some() && game.remote.is_some() && game.playing() && !game.spectator()
 }
 
 fn enderman(game: &mut Game<'_>) {
