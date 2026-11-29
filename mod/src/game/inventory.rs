@@ -60,6 +60,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     if !settled(game) {
         return;
     }
+    auto_smelter(game);
     if !game.creative {
         chest_swap_tick(game);
         auto_armor(game);
@@ -495,4 +496,47 @@ pub(in crate::game) fn quiver_arrange(game: &mut Game<'_>, wanted: &dyn Fn(&Item
         put(game, w, first);
     }
     Some(false)
+}
+
+/// Auto Smelter: with a furnace open, one shift click a settled tick: the output out, then fuel,
+/// then something to smelt in.
+fn auto_smelter(game: &mut Game<'_>) {
+    use ::mors::core::modules::auto_smelter as sm;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(sm::ID) && !r.panicked()).then(|| (r.list(sm::ID, "fuel").to_vec(), r.list(sm::ID, "smelt").to_vec(), r.bool(sm::ID, "off"), r.bool(sm::ID, "close")))
+    });
+    let Some((fuel, smelt, off, close)) = o else { return };
+    let open = game.container.is_some()
+        && game.carried.is_none()
+        && game.remote.as_ref().is_some_and(|r| r.menu.as_ref().is_some_and(|(_, n)| sm::furnace(n)));
+    if !open {
+        return;
+    }
+    let find = |list: &[String]| (0..SLOTS).find(|&i| game.stack_in(i).is_some_and(|s| listed(list, &item(s))));
+    let step = sm::next(game.slot_view(CONTAINER).is_none(), game.slot_view(CONTAINER + 1).is_none(), game.slot_view(CONTAINER + 2).is_some(), find(&fuel), find(&smelt));
+    match step {
+        sm::Move::TakeOutput => {
+            game.tweak_click(CONTAINER + 2, 0, Input::QuickMove);
+        }
+        sm::Move::Put(slot) => {
+            game.tweak_click(slot, 0, Input::QuickMove);
+        }
+        sm::Move::Done => {
+            let nothing_left = find(&smelt).is_none() && game.slot_view(CONTAINER).is_none();
+            if nothing_left && close {
+                game.close_container();
+                game.set_screen(Screen::Playing);
+                game.capture(true);
+            }
+            if nothing_left && off {
+                runtime::with(|rt| {
+                    if let Some(i) = rt.registry.index(sm::ID) {
+                        rt.registry.set_on(i, false);
+                    }
+                    rt.registry.notify(::mors::core::NoticeKind::Info, "Auto Smelter: nothing left to smelt");
+                });
+            }
+        }
+    }
 }

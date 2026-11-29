@@ -27,6 +27,7 @@ pub mod auto_reconnect;
 pub mod auto_replenish;
 pub mod auto_respawn;
 pub mod auto_sign;
+pub mod auto_smelter;
 pub mod auto_tool;
 pub mod auto_totem;
 pub mod auto_walk;
@@ -308,6 +309,7 @@ pub fn all() -> Vec<Info> {
         auto_shearer::info(),
         auto_nametag::info(),
         auto_farm::info(),
+        auto_smelter::info(),
         auto_sign::info(),
         book_bot::info(),
         timer::info(),
