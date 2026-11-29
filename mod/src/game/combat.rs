@@ -419,3 +419,70 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     aura(game);
     eat(game);
 }
+
+/// Hitboxes: the ids whose boxes the crosshair's pick grows (`mixins/hitboxes.rs`), each tick.
+pub(in crate::game) fn hitboxes(game: &Game<'_>) {
+    use ::mors::core::modules::hitboxes as hb;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        let held = game.held().and_then(|st| hb::weapon_kind(&st.item));
+        let armed = !r.bool(hb::ID, "weapon_only") || held.is_some_and(|w| r.has(hb::ID, "weapons", w));
+        (r.is_on(hb::ID) && !r.panicked() && armed).then(|| {
+            (r.float(hb::ID, "expand"), r.bool(hb::ID, "players"), r.bool(hb::ID, "hostile"), r.bool(hb::ID, "passive"), r.bool(hb::ID, "ignore_friends"))
+        })
+    });
+    let mut grown = Vec::new();
+    let mut expand = 0.0;
+    if let Some((e, players, hostile, passive, friends)) = o {
+        expand = e;
+        let me = game.player.as_ref().map(|p| p.entity_id as i64);
+        for m in &game.mobs {
+            if m.removed || Some(m.id as i64) == me {
+                continue;
+            }
+            let wanted = if m.kind.id == PLAYER {
+                players
+                    && !crate::game::mors_world::not_target(game, m.id)
+                    && !(friends && game.remote_player_name(m.id).is_some_and(|n| {
+                        let uuid = game.remote_player_uuid(m.id).map(|u| format!("{u:032x}"));
+                        runtime::with(|rt| rt.registry.is_friend(n, uuid.as_deref()))
+                    }))
+            } else if m.is_enemy() {
+                hostile
+            } else {
+                passive
+            };
+            if wanted {
+                grown.push(m.id);
+            }
+        }
+        grown.sort_unstable();
+    }
+    runtime::with(|rt| rt.modules.hitboxes = hb::State { expand, grown });
+}
+
+/// Hitboxes: `Game::mob_hit_within` as the game does it, with the grown boxes; None while no box
+/// grows (the game's own pick then runs).
+pub(in crate::game) fn hitbox_pick(game: &Game<'_>, reach: f64) -> Option<Option<(usize, f64, [f64; 3])>> {
+    use horizon_core::geometry::Vec3;
+    let grown = runtime::try_with(|rt| (rt.modules.hitboxes.expand > 0.0 && !rt.modules.hitboxes.grown.is_empty()).then(|| (rt.modules.hitboxes.expand, rt.modules.hitboxes.grown.clone())))??;
+    let Some((eye, dir)) = game.aim() else { return Some(None) };
+    let skipped = [game.riding, game.remote_camera_id()];
+    let mut best: Option<(usize, f64, [f64; 3])> = None;
+    for (i, m) in game.mobs.iter().enumerate() {
+        if m.removed || m.extra.spectator || skipped.contains(&Some(m.id)) {
+            continue;
+        }
+        let mut b = m.bounds();
+        if grown.0 > 0.0 && grown.1.binary_search(&m.id).is_ok() {
+            b = b.inflate(Vec3::new(grown.0, grown.0, grown.0));
+        }
+        if let Some(t) = crate::game::ray_box(eye, dir, reach, b)
+            && best.is_none_or(|x| t < x.1)
+        {
+            let point = Vec3::new(eye[0] + dir[0] * t, eye[1] + dir[1] * t, eye[2] + dir[2] * t);
+            best = Some((i, t, crate::game::hand::interact_location(point, m.position)));
+        }
+    }
+    Some(best)
+}

@@ -590,6 +590,52 @@ ordinal = 0
 helper = "src/mixins/no_bob.rs"
 bindings = [{ name = "bob", ty = "f32", value = "$value" }]
 
+# Slippy: the friction a block gives the local player (every friction read passes here).
+[[native.mixin]]
+id = "slippy"
+kind = "HEAD"
+target = "horizon_client::game::native_surface::friction"
+helper = "src/mixins/slippy.rs"
+bindings = [
+  { name = "entity", ty = "u32", value = "entity" },
+  { name = "kind", ty = "&str", value = "kind" },
+  { name = "state", ty = "BlockStateId", value = "state" },
+  { name = "friction", ty = "&mut f32", value = "&mut *friction" },
+]
+
+# Anti Drop: the drop key's drop, and menu clicks that would throw a kept item, refused.
+[[native.mixin]]
+id = "anti_drop_held"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::remote::input::Game<'_>::remote_drop_body"
+helper = "src/mixins/anti_drop_held.rs"
+bindings = [{ name = "game", ty = "&Game<'_>", value = "&*self" }]
+
+[[native.mixin]]
+id = "anti_drop_menu"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::remote::menus::Game<'_>::remote_menu_ops_body"
+helper = "src/mixins/anti_drop_menu.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "ops", ty = "&[(Option<usize>, i32, Input)]", value = "ops" },
+]
+
+# Hitboxes: the crosshair's mob pick done again with the grown boxes (the loop's `m` can't be
+# captured: a pattern binding).
+[[native.mixin]]
+id = "hitboxes"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::Game<'_>::mob_hit_within"
+helper = "src/mixins/hitboxes.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "reach", ty = "f64", value = "reach" },
+]
+
 # No Push: the entities' pushes skipped.
 [[native.mixin]]
 id = "no_push"

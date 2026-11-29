@@ -271,6 +271,36 @@ fn terrain(game: &mut Game<'_>) {
     p.velocity.z /= f;
 }
 
+/// Slippy: the friction its hook gives the player (`mixins/slippy.rs`), and the block states it
+/// slides on, built again when the lists change.
+fn slippy(game: &mut Game<'_>) {
+    use ::mors::core::modules::slippy as sl;
+    let (on, friction, mode, list) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let mode = r.choice(sl::ID, "list_mode").to_string();
+        let list = r.list(sl::ID, if mode == "whitelist" { "allowed" } else { "ignored" }).to_vec();
+        (r.is_on(sl::ID) && !r.panicked(), r.float(sl::ID, "friction") as f32, mode, list)
+    });
+    let me = game.player.as_ref().map_or(u32::MAX, |p| p.entity_id as u32);
+    let key = (mode, list);
+    let rebuild = on && runtime::with(|rt| rt.modules.slippy.built.as_ref() != Some(&key));
+    let states = rebuild.then(|| {
+        let registry = &game.pack.assets.registry;
+        (0..registry.len() as u32)
+            .map(|i| registry.state(horizon_world::registry::BlockStateId(i)).is_some_and(|s| sl::slides(&key.0, &key.1, &s.name)))
+            .collect::<Vec<bool>>()
+    });
+    runtime::with(|rt| {
+        let s = &mut rt.modules.slippy;
+        s.friction = on.then_some(friction);
+        s.me = me;
+        if let Some(states) = states {
+            s.states = states;
+            s.built = Some(key);
+        }
+    });
+}
+
 /// Boat Fly: the ridden boat's speed set from the keys.
 fn boat_fly(game: &mut Game<'_>) {
     use ::mors::core::modules::boat_fly as bf;
@@ -322,6 +352,7 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     target_strafe(game);
     boat_fly(game);
     terrain(game);
+    slippy(game);
     let playing = game.playing();
     let jump_held = playing && game.keys.held(Action::Jump);
     let sneak_held = playing && game.keys.held(Action::Sneak);

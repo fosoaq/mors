@@ -31,6 +31,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     crate::game::mors_render::xray_tick(game);
     crate::game::mors_movement::physics(game);
     crate::game::remote::mors_net::tick(game);
+    crate::game::remote::mors_combat::hitboxes(game);
     if runtime::with(|rt| rt.registry.panicked()) {
         crate::game::remote::mors_crits::tick_post(game);
         return;

@@ -47,6 +47,7 @@ pub mod free_look;
 pub mod freecam;
 pub mod fullbright;
 pub mod high_jump;
+pub mod hitboxes;
 pub mod hole_esp;
 pub mod hud;
 pub mod inventory_move;
@@ -113,6 +114,7 @@ pub mod exp_thrower;
 pub mod auto_disable;
 pub mod enderman_look;
 pub mod click_tp;
+pub mod slippy;
 pub mod sound_blocker;
 pub mod no_fov;
 pub mod speed_mine;
@@ -142,6 +144,7 @@ pub mod no_status_effects;
 pub mod potion_spoof;
 pub mod no_interact;
 pub mod anchor;
+pub mod anti_drop;
 pub mod anti_exploit;
 pub mod better_tooltips;
 pub mod elytra_recast;
@@ -169,6 +172,7 @@ pub fn all() -> Vec<Info> {
         kill_aura::info(),
         criticals::info(),
         keep_sprint::info(),
+        hitboxes::info(),
         surround::info(),
         auto_trap::info(),
         hole_filler::info(),
@@ -197,6 +201,7 @@ pub fn all() -> Vec<Info> {
         no_push::info(),
         no_slow::info(),
         terrain_speed::info(),
+        slippy::info(),
         jesus::info(),
         elytra_fly::info(),
         elytra_boost::info(),
@@ -249,6 +254,7 @@ pub fn all() -> Vec<Info> {
         twerk::info(),
         derp::info(),
         exp_thrower::info(),
+        anti_drop::info(),
         chest_stealer::info(),
         inventory_tweaks::info(),
         auto_replenish::info(),
@@ -425,6 +431,8 @@ pub struct States {
     pub auto_rod: auto_rod::Step,
     /// Better Chat: the local time as its stamp shows it (the game side sets it each tick).
     pub clock: String,
+    pub slippy: slippy::State,
+    pub hitboxes: hitboxes::State,
     /// Ticks counted by the server modules' game side.
     pub server_ticks: u64,
 }

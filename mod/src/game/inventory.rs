@@ -448,3 +448,32 @@ fn chest_stealer(game: &mut Game<'_>) {
     };
     game.tweak_click(CONTAINER + next, 0, Input::QuickMove);
 }
+
+/// Anti Drop's settings, while it is on and not bypassed by sneaking.
+fn anti_drop(game: &Game<'_>) -> Option<(bool, Vec<String>)> {
+    use ::mors::core::modules::anti_drop as ad;
+    let o = runtime::try_with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ad::ID) && !r.panicked()).then(|| (r.bool(ad::ID, "all"), r.list(ad::ID, "items").to_vec(), r.bool(ad::ID, "sneak_bypass")))
+    })??;
+    let sneaking = game.has_shift_down() || game.keys.held(horizon_client::actions::Action::Sneak);
+    (!(o.2 && sneaking)).then_some((o.0, o.1))
+}
+
+/// Anti Drop: whether the drop key's drop of the held stack is refused.
+pub(in crate::game) fn keeps_held(game: &Game<'_>) -> bool {
+    let Some((all, list)) = anti_drop(game) else { return false };
+    game.stack_in(game.selected).is_some_and(|s| ::mors::core::modules::anti_drop::keeps(all, &list, &item(s)))
+}
+
+/// Anti Drop: whether these menu clicks would drop a kept item (a throw from its slot, or the
+/// carried stack clicked outside the menu).
+pub(in crate::game) fn keeps_in_menu(game: &Game<'_>, ops: &[(Option<usize>, i32, Input)]) -> bool {
+    let Some((all, list)) = anti_drop(game) else { return false };
+    let kept = |s: &ItemStack| ::mors::core::modules::anti_drop::keeps(all, &list, &item(s));
+    ops.iter().any(|&(slot, _, input)| match (slot, input) {
+        (Some(i), Input::Throw) => game.slot_view(i).is_some_and(|s| kept(&s)),
+        (None, Input::Pickup) => game.carried.as_ref().is_some_and(|s| kept(s)),
+        _ => false,
+    })
+}
