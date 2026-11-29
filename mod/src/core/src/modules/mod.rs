@@ -44,7 +44,6 @@ pub mod breadcrumbs;
 pub mod chest_stealer;
 pub mod chest_swap;
 pub mod click_gui;
-pub mod title_screen;
 pub mod echest_farmer;
 pub mod elytra_boost;
 pub mod elytra_fly;
@@ -481,16 +480,12 @@ pub fn all() -> Vec<Info> {
         hud::info(),
         hide::info(),
         click_gui::info(),
-        title_screen::info(),
     ]
 }
 
 /// What modules remember between ticks.
 #[derive(Default)]
 pub struct States {
-    pub title: crate::title::State,
-    /// A title screen button pressed, run on the next tick.
-    pub title_asked: Option<crate::title::Choice>,
     pub auto_totem: auto_totem::Keeper,
     pub auto_respawn: auto_respawn::Timer,
     pub auto_eat: auto_eat::Eater,

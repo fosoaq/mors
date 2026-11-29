@@ -233,7 +233,7 @@ jobs:
         run: |
           L=/d/w/deps/horizon-launcher/horizon-launcher.exe
           mkdir -p /d/w/stage/mors
-          (cd mod && cp -R horizon-mod.toml Cargo.toml src assets README.md LICENSE NOTICE.md /d/w/stage/mors/)
+          (cd mod && cp -R horizon-mod.toml Cargo.toml src README.md LICENSE /d/w/stage/mors/)
           "$L" native-build D:/w/stage --version "$BASE" --trust-native-code 2>&1 | tee /d/w/build.log || {
             echo "== native build failed; its log:"; tail -120 /d/w/hl/native/build.log || true; exit 1; }
           build=$(grep -o 'native-[0-9a-f]\{7\}-[0-9a-f]*' /d/w/build.log | tail -1)

@@ -531,7 +531,6 @@ target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_key_
 helper = "src/mixins/gui_key.rs"
 bindings = [
   { name = "game", ty = "&Game<'_>", value = "self" },
-  { name = "screen", ty = "&ScreenView<'_>", value = "screen" },
   { name = "key", ty = "&str", value = "key" },
   { name = "repeat", ty = "bool", value = "repeat" },
   { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
