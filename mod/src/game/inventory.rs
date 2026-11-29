@@ -61,6 +61,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         return;
     }
     auto_smelter(game);
+    auto_brewer(game);
     if !game.creative {
         chest_swap_tick(game);
         auto_armor(game);
@@ -536,6 +537,107 @@ fn auto_smelter(game: &mut Game<'_>) {
                     }
                     rt.registry.notify(::mors::core::NoticeKind::Info, "Auto Smelter: nothing left to smelt");
                 });
+            }
+        }
+    }
+}
+
+/// Moves one item of the stack in `from` onto `to`, the rest back.
+fn put_one(game: &mut Game<'_>, from: usize, to: usize) -> bool {
+    game.tweak_click(from, 0, Input::Pickup) && game.tweak_click(to, 1, Input::Pickup) && {
+        if game.carried.is_some() {
+            game.tweak_click(from, 0, Input::Pickup);
+        }
+        true
+    }
+}
+
+/// Auto Brewer: with a brewing stand open (bottles 0-2, ingredient 3, fuel 4), one move a settled
+/// tick: the bottles out, water bottles in, then each ingredient once the last is used up.
+fn auto_brewer(game: &mut Game<'_>) {
+    use ::mors::core::modules::auto_brewer::{self as ab, Step};
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ab::ID) && !r.panicked())
+            .then(|| (ab::ingredients(r.choice(ab::ID, "potion"), r.choice(ab::ID, "modifier"), r.choice(ab::ID, "form")), r.bool(ab::ID, "off"), r.bool(ab::ID, "close"), rt.modules.auto_brewer))
+    });
+    let set = |s: Step| runtime::with(|rt| rt.modules.auto_brewer = s);
+    let Some((recipe, off, close)) = o.map(|(r, o, c, _)| (r, o, c)) else {
+        set(Step::Take);
+        return;
+    };
+    let step = runtime::with(|rt| rt.modules.auto_brewer);
+    let open = game.container.is_some()
+        && game.remote.as_ref().is_some_and(|r| r.menu.as_ref().is_some_and(|(_, n)| n.trim_start_matches("minecraft:") == "brewing_stand"));
+    if !open {
+        set(Step::Take);
+        return;
+    }
+    if game.carried.is_some() {
+        return;
+    }
+    let out = |game: &mut Game<'_>, why: &str| {
+        if close {
+            game.close_container();
+            game.set_screen(Screen::Playing);
+            game.capture(true);
+        }
+        let why = why.to_owned();
+        runtime::with(|rt| {
+            if off && let Some(i) = rt.registry.index(ab::ID) {
+                rt.registry.set_on(i, false);
+            }
+            rt.registry.notify(::mors::core::NoticeKind::Info, &format!("Auto Brewer: {why}"));
+        });
+        set(Step::Take);
+    };
+    let find = |game: &Game<'_>, want: &dyn Fn(&ItemStack) -> bool| (0..SLOTS).find(|&i| game.stack_in(i).is_some_and(want));
+    let named = |name: &'static str| move |s: &ItemStack| s.item.trim_start_matches("minecraft:") == name;
+    match step {
+        Step::Take => match (0..3).find(|&i| game.slot_view(CONTAINER + i).is_some()) {
+            Some(i) => {
+                game.tweak_click(CONTAINER + i, 0, Input::QuickMove);
+            }
+            None => set(Step::Fill),
+        },
+        Step::Fill => {
+            let water = |s: &ItemStack| &*s.item == "minecraft:potion" && s.potion().is_some_and(|p| p.trim_start_matches("minecraft:") == "water");
+            match (0..3).find(|&i| game.slot_view(CONTAINER + i).is_none()) {
+                Some(i) => match find(game, &water) {
+                    Some(from) => {
+                        put(game, from, CONTAINER + i);
+                    }
+                    None if i == 0 => out(game, "no water bottles left"),
+                    None => set(Step::Add(0)),
+                },
+                None => set(Step::Add(0)),
+            }
+        }
+        Step::Add(k) => {
+            // The stand's brew time and fuel left (`BrewingStandBlockEntity.dataAccess`).
+            let (brewing, fuel) = match game.container.and_then(|key| game.world.block_entities.get(&key)) {
+                Some(horizon_client::containers::BlockEntity::Brewing(b)) => (b.brew_time > 0, b.fuel),
+                _ => (false, 0),
+            };
+            if brewing || game.slot_view(CONTAINER + 3).is_some() {
+                return;
+            }
+            if fuel == 0 && game.slot_view(CONTAINER + 4).is_none() {
+                if let Some(from) = find(game, &named("blaze_powder")) {
+                    put_one(game, from, CONTAINER + 4);
+                    return;
+                }
+            }
+            let Some(&next) = recipe.get(k) else {
+                set(Step::Take);
+                return;
+            };
+            match find(game, &named(next)) {
+                Some(from) => {
+                    put_one(game, from, CONTAINER + 3);
+                    set(Step::Add(k + 1));
+                }
+                None => out(game, &format!("no {} left", next.replace('_', " "))),
             }
         }
     }

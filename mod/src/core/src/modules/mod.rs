@@ -29,6 +29,7 @@ pub mod auto_replenish;
 pub mod auto_respawn;
 pub mod auto_sign;
 pub mod auto_smelter;
+pub mod auto_brewer;
 pub mod auto_tool;
 pub mod auto_totem;
 pub mod auto_walk;
@@ -333,6 +334,7 @@ pub fn all() -> Vec<Info> {
         auto_nametag::info(),
         auto_farm::info(),
         auto_smelter::info(),
+        auto_brewer::info(),
         auto_sign::info(),
         book_bot::info(),
         timer::info(),
@@ -516,6 +518,7 @@ pub struct States {
     pub anchor_aura: anchor_aura::Step,
     pub bed_aura: bed_aura::Step,
     pub anti_bed: anti_bed::State,
+    pub auto_brewer: auto_brewer::Step,
     pub packet_mine: packet_mine::State,
     pub echest: echest_farmer::State,
     /// Book Bot: ticks to the next book, books written.
