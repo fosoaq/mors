@@ -30,6 +30,9 @@ pub enum Draw {
     Label { at: [f32; 2], text: String, color: Argb, scale: f32, shadow: bool },
     /// The icon of the player's inventory slot (0..36), 16 × 16.
     Item { at: [f32; 2], slot: usize },
+    /// Part of a picture (a mod texture, `mors:gui/...`) mapped onto a quad: corners clockwise
+    /// from the top left, each with its picture coordinates (0..1); `tint` is ARGB.
+    Picture { name: &'static str, quad: [[f32; 2]; 4], uv: [[f32; 2]; 4], tint: Argb },
 }
 
 impl Draw {
@@ -43,6 +46,7 @@ impl Draw {
             Draw::Unclip => Draw::Unclip,
             Draw::Label { at, text, color, scale, shadow } => Draw::Label { at: add(at), text, color, scale, shadow },
             Draw::Item { at, slot } => Draw::Item { at: add(at), slot },
+            Draw::Picture { name, quad, uv, tint } => Draw::Picture { name, quad: quad.map(add), uv, tint },
         }
     }
 }

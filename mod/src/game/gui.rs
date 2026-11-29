@@ -42,7 +42,8 @@ fn ensure_layout(game: &Game<'_>) {
     runtime::with(|rt| rt.modules.hud_layout = Some(layout));
 }
 
-fn open(game: &mut Game<'_>, editing: bool) {
+/// The menu (or the HUD editor) set up to show: its places read, the HUD's layout loaded.
+pub(in crate::game) fn prepare(game: &Game<'_>, editing: bool) {
     let places = std::fs::read_to_string(data_file(game, "gui.txt")).ok();
     ensure_layout(game);
     runtime::with(|rt| {
@@ -52,7 +53,33 @@ fn open(game: &mut Game<'_>, editing: bool) {
         rt.modules.gui.opened_now();
         rt.modules.gui.editing = editing;
     });
+}
+
+fn open(game: &mut Game<'_>, editing: bool) {
+    prepare(game, editing);
     game.mod_screen_open(::mors::ID);
+}
+
+/// The menu hosted by the title screen (the game opens no mod screen over the title).
+pub(in crate::game) fn title_overlay(game: &Game<'_>) -> bool {
+    game.title.is_some() && game.mod_screen().is_none() && runtime::try_with(|rt| rt.modules.title.overlay.is_some()) == Some(true)
+}
+
+/// The title's menu closed: its places saved.
+fn close_title_overlay(game: &Game<'_>) {
+    let text = runtime::with(|rt| {
+        rt.modules.title.overlay = None;
+        rt.modules.gui.editing = false;
+        std::mem::take(&mut rt.modules.gui.moved).then(|| rt.modules.gui.save())
+    });
+    if let Some(text) = text {
+        write(game, "gui.txt", &text);
+    }
+}
+
+/// Whether the menu takes input now: on Mors' own screen or over the title.
+fn active(game: &Game<'_>) -> bool {
+    ours(game) || title_overlay(game)
 }
 
 /// Each tick: the bind turned the module on: the menu opens and the module goes off again; the
@@ -133,7 +160,7 @@ fn rounded(game: &Game<'_>, batch: &mut HudBatch, [x, y, w, h]: [f32; 4], radius
 }
 
 /// The core's draws, in order.
-fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Vec<Draw>) {
+pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Vec<Draw>) {
     let mut clip: Option<(usize, [f32; 4])> = None;
     for d in draws {
         match d {
@@ -151,6 +178,7 @@ fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Vec<Draw>) {
                     game.draw_item(batch, stack, at[0], at[1]);
                 }
             }
+            Draw::Picture { name, quad, uv, tint } => picture(game, batch, name, quad, uv, tint),
             Draw::Clip(r) => clip = Some((batch.vertices.len(), r)),
             Draw::Unclip => {
                 if let Some((start, [x, y, w, h])) = clip.take() {
@@ -159,6 +187,22 @@ fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Vec<Draw>) {
             }
         }
     }
+}
+
+/// Part of a picture on a quad. `HudBatch::picture` draws a whole one in a rect and binds its
+/// texture to that run; an empty rect of it starts the run, and the quad joins the same run.
+fn picture(game: &Game<'_>, batch: &mut HudBatch, name: &str, quad: [[f32; 2]; 4], uv: [[f32; 2]; 4], tint: u32) {
+    let [a, red, green, blue] = tint.to_be_bytes();
+    let abgr = horizon_client::hud::rgba(red, green, blue, a);
+    let start = batch.vertices.len();
+    batch.picture(&game.gui.atlas, name, 0.0, 0.0, 0.0, 0.0, abgr);
+    if batch.vertices.len() == start {
+        return;
+    }
+    let Some(&(_, blend)) = batch.blends.last() else { return };
+    let at = batch.vertices.len();
+    batch.quad(quad, uv, abgr);
+    batch.blend_since(at, blend);
 }
 
 /// What the HUD's components show now.
@@ -296,9 +340,18 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch) {
 /// The screen has drawn itself: the menu or the HUD editor over it.
 pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mod_api::ScreenView<'_>) {
     crate::game::remote::mors_inventory::scroller_hover(game, batch, screen.mouse);
+    if crate::game::mors_title::is_title(screen.id) {
+        crate::game::mors_title::render(game, batch, screen);
+        return;
+    }
     if !ours(game) {
         return;
     }
+    menu(game, batch, screen.mouse);
+}
+
+/// The menu, or the HUD editor, over whatever was drawn.
+pub(in crate::game) fn menu(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2]) {
     let size = [batch.width, batch.height];
     SIZE.set(size);
     let editing = runtime::with(|rt| rt.modules.gui.editing);
@@ -308,24 +361,32 @@ pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mo
         runtime::with(|rt| {
             let accent = rt.registry.color(hud::ID, "accent");
             let layout = rt.modules.hud_layout.clone().unwrap_or_default();
-            rt.modules.hud_editor.frame(&layout, drawn, size, screen.mouse, accent, &measure)
+            rt.modules.hud_editor.frame(&layout, drawn, size, mouse, accent, &measure)
         })
     } else {
         let measure = |s: &str| game.native_text_width(batch, s);
         runtime::with(|rt| {
             let accent = rt.registry.color(hud::ID, "accent");
             let (registry, gui) = (&rt.registry, &mut rt.modules.gui);
-            gui.frame(registry, size, screen.mouse, accent, now_ms(), &measure)
+            gui.frame(registry, size, mouse, accent, now_ms(), &measure)
         })
     };
     draw_all(game, batch, draws);
 }
 
 fn act(game: &Game<'_>, canceled: &mut bool, f: impl FnOnce(&mut runtime::Runtime) -> Outcome) {
-    if !ours(game) {
+    if !active(game) {
         return;
     }
     let out = runtime::with(f);
+    if title_overlay(game) {
+        // Over the title everything is the menu's; Esc (or the menu's bind) closes it.
+        *canceled = true;
+        if out.close || runtime::with(|rt| std::mem::take(&mut rt.modules.gui.close_asked)) {
+            close_title_overlay(game);
+        }
+        return;
+    }
     // Closing (Esc) is left to the game: not cancelled, its Esc closes the screen.
     if out.used && !out.close {
         *canceled = true;
@@ -342,6 +403,10 @@ fn size(_game: &Game<'_>) -> [f32; 2] {
 }
 
 pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, button: i32, canceled: &mut bool) {
+    if crate::game::mors_title::is_title(screen.id) && !title_overlay(game) {
+        crate::game::mors_title::pressed(game, screen, button, canceled);
+        return;
+    }
     crate::game::remote::mors_inventory::middle_click(game, button);
     if button == 0 {
         runtime::with(|rt| rt.modules.item_scroller.press());
@@ -388,10 +453,14 @@ pub(in crate::game) fn scrolled(game: &Game<'_>, screen: &mod_api::ScreenView<'_
     });
 }
 
-pub(in crate::game) fn key(game: &Game<'_>, key: &str, repeat: bool, canceled: &mut bool) {
+pub(in crate::game) fn key(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, key: &str, repeat: bool, canceled: &mut bool) {
+    if crate::game::mors_title::is_title(screen.id) && !title_overlay(game) {
+        crate::game::mors_title::key(key, canceled);
+        return;
+    }
     // Held Backspace repeats; other keys act once.
     if repeat && key != "key.keyboard.backspace" {
-        if ours(game) {
+        if active(game) {
             *canceled = true;
         }
         return;

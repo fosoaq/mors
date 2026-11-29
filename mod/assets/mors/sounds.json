@@ -1,0 +1,7 @@
+{
+  "gui.morse": {
+    "sounds": [
+      "mors:gui/morse"
+    ]
+  }
+}

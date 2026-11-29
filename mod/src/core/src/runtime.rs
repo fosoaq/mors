@@ -203,7 +203,8 @@ impl Runtime {
         }
         let modules = r
             .infos()
-            .filter(|(i, m)| m.id != "hud" && r.state(*i).on && !r.state(*i).hidden)
+            // The HUD and the title screen are always on: not worth a line.
+            .filter(|(i, m)| m.id != "hud" && m.id != crate::modules::title_screen::ID && r.state(*i).on && !r.state(*i).hidden)
             .map(|(_, m)| m.name)
             .collect();
         let notices = if r.bool("hud", "notices") {

@@ -15,6 +15,8 @@ capabilities = ["registries"]
 game = "26.3"
 horizon = "ae632edf48f6cae3ba52a5c81523ec712488c9cc"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+# The title screen's last server button joins it (`TitleRequest::Connect`).
+world_control = true
 
 # ---- The event bus: one row per game hook; the core dispatches inside the crate.
 [[native.module]]
@@ -467,6 +469,13 @@ file = "crates/horizon-client/src/game.rs"
 name = "mors_gui"
 source = "src/game/gui.rs"
 
+# The title screen: Mors' main menu drawn over the game's, through the hooks above.
+[[native.module]]
+id = "title"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_title"
+source = "src/game/title.rs"
+
 [[native.mixin]]
 id = "gui_render"
 kind = "HEAD"
@@ -531,6 +540,7 @@ target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_key_
 helper = "src/mixins/gui_key.rs"
 bindings = [
   { name = "game", ty = "&Game<'_>", value = "self" },
+  { name = "screen", ty = "&ScreenView<'_>", value = "screen" },
   { name = "key", ty = "&str", value = "key" },
   { name = "repeat", ty = "bool", value = "repeat" },
   { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },

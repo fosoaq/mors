@@ -226,7 +226,10 @@ pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &play::Clientbound) {
     HEARD.set(Some(std::time::Instant::now()));
     // Anticheat Detect: what the server sends every player after joining.
     match packet {
-        C::Login(_) => runtime::with(|rt| rt.modules.anticheat.joined()),
+        C::Login(_) => {
+            runtime::with(|rt| rt.modules.anticheat.joined());
+            crate::game::mors_title::joined(game);
+        }
         C::Ping(p) => {
             runtime::with(|rt| rt.modules.anticheat.ping(p.id));
         }

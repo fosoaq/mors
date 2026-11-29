@@ -22,6 +22,32 @@ impl mod_api::Hooks for Mod {
     fn entity_outline(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::EntityOutlineEvent<'_>) {}
     // The click GUI: Mors' screen is drawn and clicked through these hooks' native twins.
     fn screen_render_post(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::ScreenRenderPostEvent<'_>) {}
+    // The main menu's buttons, asked for by a click, done through the title (also with no world).
+    fn render_frame_post(&self, host: &mut dyn mod_api::ClientHost, _event: &mut mod_api::RenderFramePostEvent) {
+        use mors_core::title::Choice as C;
+        use mod_api::TitleRequest as R;
+        let asked = mors_core::runtime::try_with(|rt| rt.modules.title_asked.take().map(|c| (c, rt.modules.title.address.clone())));
+        let Some(Some((choice, address))) = asked else { return };
+        let request = match choice {
+            C::Singleplayer => R::WorldList,
+            C::Multiplayer => R::ServerList,
+            C::LastServer => match address {
+                Some(a) => R::Connect(a),
+                None => return,
+            },
+            C::Options => R::Options,
+            C::Quit => R::Quit,
+            C::Mods => R::Mods,
+            C::Modules | C::Hud | C::Profiles | C::Accounts => return,
+        };
+        let _ = host.request_title(request);
+    }
+    // The main menu: the game's own title drawing is skipped, Mors' is drawn after it.
+    fn screen_render_pre(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenRenderPreEvent<'_>) -> mod_api::Flow {
+        let ours = event.screen.id == "title"
+            && mors_core::runtime::try_with(|rt| rt.registry.is_on(mors_core::modules::title_screen::ID) && !rt.registry.panicked()) == Some(true);
+        if ours { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
+    }
     fn screen_mouse_button_pressed_pre(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> mod_api::Flow {
         mod_api::Flow::Continue
     }
