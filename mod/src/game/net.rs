@@ -151,6 +151,10 @@ pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool
     if crate::game::remote::mors_inventory::xcarry(packet) {
         return ControlFlow::Break(true);
     }
+    // TP Aura: while the server's player is away, the game's own moves would drag it back.
+    if movement(packet) && crate::game::remote::mors_tp::holds_moves() {
+        return ControlFlow::Break(true);
+    }
     if movement(packet) && runtime::with(|rt| rt.registry.is_on(::mors::core::modules::freeze::ID)) {
         return ControlFlow::Break(true);
     }

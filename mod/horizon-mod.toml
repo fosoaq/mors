@@ -283,6 +283,12 @@ name = "mors_combat"
 source = "src/game/combat.rs"
 
 [[native.module]]
+id = "tp"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_tp"
+source = "src/game/tp.rs"
+
+[[native.module]]
 id = "hands"
 file = "crates/horizon-client/src/game/network/remote/mod.rs"
 name = "mors_hands"

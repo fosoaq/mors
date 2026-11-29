@@ -32,6 +32,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     crate::game::mors_movement::physics(game);
     crate::game::remote::mors_net::tick(game);
     crate::game::remote::mors_combat::hitboxes(game);
+    // Also after Panic: a trip under way comes back.
+    crate::game::remote::mors_tp::tick(game);
     if runtime::with(|rt| rt.registry.panicked()) {
         crate::game::remote::mors_crits::tick_post(game);
         return;
@@ -70,6 +72,7 @@ pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &horizon_protocol::pa
     }
     crate::game::mors_camera::packet(packet);
     crate::game::remote::mors_net::packet(game, packet);
+    crate::game::remote::mors_tp::packet(packet);
     crate::game::remote::mors_aim::packet(game, packet);
     crate::game::remote::mors_misc::packet(game, packet);
     crate::game::mors_world::packet(game, packet);

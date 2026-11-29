@@ -879,6 +879,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         tracers::draw(r, &es, &view, &mut scene);
         STORAGE.with_borrow(|s| storage_esp::draw(r, s, &view, &mut scene));
         FOUND.with_borrow(|f| block_esp::draw(r, f, &view, &mut scene));
+        ::mors::core::modules::tp_aura::draw(r, &rt.modules.tp_aura, &mut scene);
         waypoints::draw(r, &rt.modules.waypoints.book, game.dim.id(), &view, &mut scene);
         match &protect {
             Some(p) => {

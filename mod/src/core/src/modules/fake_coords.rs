@@ -38,7 +38,7 @@ impl State {
             x ^= x << 17;
             x
         };
-        let mut span = |n: f64| ((next() % (2 * n as u64 + 1)) as f64 - n);
+        let mut span = |n: f64| (next() % (2 * n as u64 + 1)) as f64 - n;
         let offset = [span(20_000.0) * REGION, span(40.0), span(20_000.0) * REGION];
         let frozen = [span(10_000_000.0), span(100.0) + 100.0, span(10_000_000.0)];
         State { offset, anchor: at, frozen, drawn: true }

@@ -231,6 +231,7 @@ pub mod boat_fly;
 pub mod book_bot;
 pub mod portals;
 pub mod target_strafe;
+pub mod tp_aura;
 
 use crate::module::Info;
 
@@ -243,6 +244,7 @@ pub fn all() -> Vec<Info> {
         super_knockback::info(),
         crystal_aura::info(),
         anchor_aura::info(),
+        tp_aura::info(),
         bed_aura::info(),
         hitboxes::info(),
         backtrack::info(),
@@ -601,6 +603,7 @@ pub struct States {
     pub admin_queue: std::collections::VecDeque<String>,
     pub admin_wait: u32,
     pub burrow: Option<burrow::Run>,
+    pub tp_aura: tp_aura::State,
     /// Burrow: the jump key is held for the tick's input.
     pub burrow_jump: bool,
     /// Multitask: the attack key was down last tick.

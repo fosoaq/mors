@@ -97,6 +97,10 @@ pub(in crate::game) fn capture(game: &Game<'_>, packet: &S) -> bool {
             });
     }
     let S::Attack(a) = packet else { return false };
+    // TP Aura's blow: a hop of ours would start from the player's own place, not the server's.
+    if runtime::with(|rt| rt.modules.tp_aura.away()) {
+        return false;
+    }
     if mace_kill(game, a.id) {
         CRIT.with_borrow_mut(|c| {
             c.held = vec![packet.clone()];
@@ -430,6 +434,7 @@ fn clamped(mut packet: S) -> S {
 /// (a server takes one position between two tick ends): the hop's move the game didn't send, the
 /// look if no move carried it.
 fn tick_end(game: &Game<'_>) {
+    crate::game::remote::mors_tp::tick_end(game);
     if let Some((dy, ground)) = CRIT.with_borrow_mut(|c| c.hop.tick_end(now()))
         && let Some(p) = game.player.as_ref()
     {

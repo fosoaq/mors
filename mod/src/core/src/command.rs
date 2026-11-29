@@ -38,6 +38,7 @@ const HELP: &[(&str, &str)] = &[
     (".t <module>", "turn a module on or off"),
     (".set <module> <setting> <value>", "change a setting"),
     (".settings <module>", "a module's settings"),
+    (".on / .off <module>", "turn a module on or off"),
     (".bind <module> <key|none> [hold]", "bind a key or mouse button"),
     (".binds", "every bind"),
     (".modules [category]", "the modules, on ones marked"),
@@ -64,6 +65,12 @@ pub fn run(r: &mut Registry, store: &mut dyn Store, line: &str) -> Vec<String> {
         "help" | "?" | "h" => Ok(HELP.iter().map(|(c, w)| format!("{c}  {w}")).collect()),
         "t" | "toggle" => module_arg(r, &rest).map(|i| {
             r.toggle(i);
+            vec![format!("{} {}", r.info(i).name, if r.state(i).on { "on" } else { "off" })]
+        }),
+        "on" | "off" => module_arg(r, &rest).map(|i| {
+            if r.state(i).on != (verb == "on") {
+                r.toggle(i);
+            }
             vec![format!("{} {}", r.info(i).name, if r.state(i).on { "on" } else { "off" })]
         }),
         "set" => set(r, &rest),
