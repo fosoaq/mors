@@ -34,6 +34,54 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     pay(game);
     middle(game);
     derp_info(game);
+    book_bot(game);
+}
+
+/// Book Bot: every `delay` ticks the first book and quill in the hotbar written (and signed).
+fn book_bot(game: &mut Game<'_>) {
+    use ::mors::core::modules::book_bot as bb;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(bb::ID) && !r.panicked()).then(|| {
+            (r.choice(bb::ID, "mode").to_string(), r.int(bb::ID, "pages") as usize, r.int(bb::ID, "characters") as usize, r.int(bb::ID, "delay") as u32, r.bool(bb::ID, "sign"), r.text(bb::ID, "title").to_string(), r.bool(bb::ID, "count"), rt.modules.book, rt.modules.server_ticks)
+        })
+    });
+    let Some((mode, pages, chars, delay, sign, base, count, (wait, written), tick)) = o else {
+        runtime::with(|rt| rt.modules.book = (0, 0));
+        return;
+    };
+    if wait > 0 {
+        runtime::with(|rt| rt.modules.book.0 = wait - 1);
+        return;
+    }
+    let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:writable_book")) else {
+        runtime::with(|rt| {
+            if let Some(i) = rt.registry.index(bb::ID) {
+                rt.registry.set_on(i, false);
+            }
+            rt.registry.notify(::mors::core::NoticeKind::Info, format!("Book Bot: {written} books written, no book and quill left"));
+            rt.modules.book = (0, 0);
+        });
+        return;
+    };
+    let text = match mode.as_str() {
+        "file" => match std::fs::read_to_string(game.native_data_dir(::mors::ID).join("book.txt")) {
+            Ok(t) => bb::text_pages(&t, pages),
+            Err(_) => {
+                runtime::with(|rt| {
+                    if let Some(i) = rt.registry.index(bb::ID) {
+                        rt.registry.set_on(i, false);
+                    }
+                    rt.registry.notify(::mors::core::NoticeKind::Warn, "Book Bot: no book.txt in Mors' folder");
+                });
+                return;
+            }
+        },
+        m => bb::random_pages(tick ^ u64::from(written) << 32, pages, chars, m == "ascii"),
+    };
+    let title = sign.then(|| bb::title(&base, count, written + 1));
+    game.send(S::EditBook(play::EditBook { slot: slot as i32, pages: text, title }));
+    runtime::with(|rt| rt.modules.book = (delay, written + 1));
 }
 
 /// Skin Derp and Hand Derp: the client information the server is told, changed every few ticks;

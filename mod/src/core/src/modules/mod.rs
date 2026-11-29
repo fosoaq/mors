@@ -182,6 +182,7 @@ pub mod true_sight;
 pub mod tunnel_esp;
 pub mod blur;
 pub mod boat_fly;
+pub mod book_bot;
 pub mod portals;
 pub mod target_strafe;
 
@@ -308,6 +309,7 @@ pub fn all() -> Vec<Info> {
         auto_nametag::info(),
         auto_farm::info(),
         auto_sign::info(),
+        book_bot::info(),
         timer::info(),
         xray::info(),
         esp::info(),
@@ -479,6 +481,8 @@ pub struct States {
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
+    /// Book Bot: ticks to the next book, books written.
+    pub book: (u32, u32),
     /// Ghost Hand: the use button was down last tick.
     pub ghost_down: bool,
     /// Trident Boost: the spin attack ticks last tick.
