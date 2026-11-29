@@ -169,6 +169,10 @@ impl Runtime {
         if self.registry.take_dirty() {
             self.unsaved = Some(0);
         }
+        // Panic turns everything off for this run only: saved, it would last past it.
+        if self.registry.panicked() {
+            self.unsaved = None;
+        }
         if let Some(ticks) = self.unsaved.as_mut() {
             *ticks += 1;
             if *ticks >= SAVE_AFTER {
@@ -255,6 +259,31 @@ mod tests {
         let mut again = Runtime::new();
         again.tick(&mut store, 0);
         assert!(!again.registry.bool("hud", "watermark"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn panic_is_never_saved() {
+        let dir = std::env::temp_dir().join(format!("mors-rt-panic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut store = FsStore::new(&dir);
+        let mut rt = Runtime::new();
+        rt.tick(&mut store, 0);
+        let sprint = rt.registry.index("sprint").unwrap();
+        rt.registry.set_on(sprint, true);
+        for t in 0..SAVE_AFTER * 2 {
+            rt.tick(&mut store, u64::from(t));
+        }
+        let saved = store.read("default").unwrap();
+        rt.registry.panic();
+        for t in 0..SAVE_AFTER * 3 {
+            rt.tick(&mut store, u64::from(t));
+        }
+        // The next start is as it was before.
+        assert_eq!(store.read("default").unwrap(), saved);
+        let mut again = Runtime::new();
+        again.tick(&mut store, 0);
+        assert!(again.registry.is_on("sprint"));
         fs::remove_dir_all(dir).unwrap();
     }
 
