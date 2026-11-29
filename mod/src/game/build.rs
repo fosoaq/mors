@@ -33,6 +33,42 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     liquids(game);
     self_web(game);
     spawn_proof(game);
+    anvils(game);
+}
+
+/// Self Anvil: an anvil two blocks over the head, then off. Auto Anvil: one over the nearest
+/// enemy's head every `delay` ticks.
+fn anvils(game: &mut Game<'_>) {
+    use ::mors::core::modules::self_anvil as sa;
+    let list: Vec<String> = sa::ANVILS.iter().map(|s| s.to_string()).collect();
+    let (own, auto) = runtime::with(|rt| (rt.registry.is_on(sa::ID), rt.registry.is_on(sa::AUTO)));
+    if own {
+        let f = feet(game);
+        if build(game, &[[f[0], f[1] + 2, f[2]]], &list, 1, true, true) > 0 || !open(game, [f[0], f[1] + 2, f[2]]) {
+            turn_off(sa::ID);
+        }
+    }
+    if !auto {
+        return;
+    }
+    let (range, height, delay, friends, wait) = runtime::with(|rt| {
+        let r = &rt.registry;
+        rt.modules.anvil_wait = rt.modules.anvil_wait.saturating_sub(1);
+        (r.float(sa::AUTO, "range"), r.int(sa::AUTO, "height") as i32, r.int(sa::AUTO, "delay") as u32, r.bool(sa::AUTO, "friends"), rt.modules.anvil_wait)
+    });
+    if wait > 0 {
+        return;
+    }
+    let Some(eye) = game.eye_position() else { return };
+    let target = players(game, friends)
+        .into_iter()
+        .map(|(f, _)| [f[0], f[1] + 1 + height, f[2]])
+        .filter(|&p| nk::distance(eye, p) <= range && open(game, p))
+        .min_by(|a, b| nk::distance(eye, *a).total_cmp(&nk::distance(eye, *b)));
+    let Some(spot) = target else { return };
+    if build(game, &[spot], &list, 1, true, true) > 0 {
+        runtime::with(|rt| rt.modules.anvil_wait = delay);
+    }
 }
 
 fn state(game: &Game<'_>, p: [i32; 3]) -> horizon_world::registry::BlockStateId {

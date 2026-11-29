@@ -118,6 +118,7 @@ pub mod auto_nametag;
 pub mod auto_mount;
 pub mod auto_web;
 pub mod auto_wind_charge;
+pub mod self_anvil;
 pub mod self_trap;
 pub mod liquid_filler;
 pub mod packet_canceller;
@@ -208,6 +209,8 @@ pub fn all() -> Vec<Info> {
         hole_filler::info(),
         auto_city::info(),
         self_trap::info(),
+        self_anvil::info(),
+        self_anvil::auto_info(),
         auto_web::info(),
         self_web::info(),
         no_miss_cooldown::info(),
@@ -493,6 +496,8 @@ pub struct States {
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
+    /// Auto Anvil: ticks to the next anvil.
+    pub anvil_wait: u32,
     /// Auto City queued a block (it turns off once that is dug).
     pub city_dug: bool,
     pub flamethrower: flamethrower::State,
