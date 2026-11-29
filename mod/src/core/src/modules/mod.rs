@@ -163,6 +163,7 @@ pub mod no_status_effects;
 pub mod potion_spoof;
 pub mod no_interact;
 pub mod anchor;
+pub mod anchor_aura;
 pub mod anti_drop;
 pub mod anti_bounce;
 pub mod anti_exploit;
@@ -198,6 +199,7 @@ pub fn all() -> Vec<Info> {
         criticals::info(),
         keep_sprint::info(),
         crystal_aura::info(),
+        anchor_aura::info(),
         hitboxes::info(),
         surround::info(),
         auto_trap::info(),
@@ -487,6 +489,7 @@ pub struct States {
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
+    pub anchor_aura: anchor_aura::Step,
     pub packet_mine: packet_mine::State,
     pub echest: echest_farmer::State,
     /// Book Bot: ticks to the next book, books written.
