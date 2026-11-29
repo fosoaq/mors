@@ -393,6 +393,21 @@ fn boat_fly(game: &mut Game<'_>) {
     });
 }
 
+/// Block Bounce: the tick a jump leaves a bouncy block, more speed up.
+fn block_bounce(game: &mut Game<'_>) {
+    use ::mors::core::modules::block_bounce as bb;
+    let Some(motion) = runtime::with(|rt| (rt.registry.is_on(bb::ID) && !rt.registry.panicked()).then(|| rt.registry.float(bb::ID, "motion"))) else { return };
+    let Some((pos, grounded, vy)) = game.player.as_ref().map(|p| (p.position, p.ground.on_ground, p.velocity.y)) else { return };
+    let under = game.world.block(pos.x.floor() as i32, (pos.y - 0.01).floor() as i32, pos.z.floor() as i32);
+    let bouncy = grounded && game.pack.assets.registry.state(under).is_some_and(|s| bb::bouncy(&s.name));
+    let was = runtime::with(|rt| std::mem::replace(&mut rt.modules.bounce_from, bouncy));
+    if was && !grounded && vy > 0.3
+        && let Some(p) = game.player.as_mut()
+    {
+        p.velocity.y += motion;
+    }
+}
+
 /// Auto Wasp: while gliding, the velocity set toward the nearest target (or friend).
 fn auto_wasp(game: &mut Game<'_>) {
     use ::mors::core::modules::auto_wasp as aw;
@@ -522,6 +537,7 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     boat_fly(game);
     entity_control(game);
     auto_wasp(game);
+    block_bounce(game);
     terrain(game);
     slippy(game);
     anti_bounce(game);

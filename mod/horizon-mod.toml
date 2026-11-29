@@ -719,3 +719,13 @@ bindings = [
   { name = "_done", ty = "()", value = "$value" },
   { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
 ]
+
+# No Ghost Blocks: the client's own guess of a block broken is skipped (a skipped placement guess left
+# the server's block unshown: Horizon applies it through the guess).
+[[native.mixin]]
+id = "no_ghost_break"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::remote::break_prediction::Game<'_>::predict_break"
+helper = "src/mixins/no_ghost_break.rs"
+bindings = []

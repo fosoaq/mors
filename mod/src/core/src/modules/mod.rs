@@ -193,6 +193,8 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod no_ghost_blocks;
+pub mod block_bounce;
 pub mod auto_wasp;
 pub mod extended_firework;
 pub mod build_height;
@@ -279,6 +281,7 @@ pub fn all() -> Vec<Info> {
         elytra_boost::info(),
         extended_firework::info(),
         auto_wasp::info(),
+        block_bounce::info(),
         elytra_recast::info(),
         trident_boost::info(),
         boat_fly::info(),
@@ -353,6 +356,7 @@ pub fn all() -> Vec<Info> {
         scaffold::info(),
         air_place::info(),
         build_height::info(),
+        no_ghost_blocks::info(),
         liquid_interact::info(),
         liquid_filler::info(),
         enderman_look::info(),
@@ -562,6 +566,8 @@ pub struct States {
     pub ghost_block: ghost_block::State,
     pub anticheat: anticheat_detect::State,
     pub fake_coords: fake_coords::State,
+    /// Block Bounce: last tick on the ground over a bouncy block.
+    pub bounce_from: bool,
     pub target_lock: target_lock::State,
     pub instant_rebreak: instant_rebreak::State,
     pub packet_mine: packet_mine::State,
