@@ -1175,6 +1175,14 @@ mod tests {
         let at = spot(&g, |h| *h == Hit::Setting(i, j));
         g.press(&mut r, at, 0);
         assert_ne!(r.state(i).values[j], before, "a switch flips");
+        // A long module's bind row may sit below the panel's fold: scroll down to it.
+        for now in 1300..1340 {
+            if g.hits.iter().any(|(_, h)| *h == Hit::Bind(i)) {
+                break;
+            }
+            g.scroll(&mut r, at, -1.0);
+            frame(&mut g, &r, now * 10);
+        }
         let bind = spot(&g, |h| *h == Hit::Bind(i));
         g.press(&mut r, bind, 0);
         assert!(g.capturing());

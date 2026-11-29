@@ -10,6 +10,7 @@ pub mod anti_levitation;
 pub mod anti_reduced_debug_info;
 pub mod anti_vanish;
 pub mod anti_void;
+pub mod arrow_dodge;
 pub mod auto_armor;
 pub mod auto_bow;
 pub mod auto_break;
@@ -208,6 +209,7 @@ pub fn all() -> Vec<Info> {
         auto_bow::info(),
         auto_rod::info(),
         auto_log::info(),
+        arrow_dodge::info(),
         sprint::info(),
         inventory_move::info(),
         portals::info(),

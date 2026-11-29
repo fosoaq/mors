@@ -271,6 +271,43 @@ fn terrain(game: &mut Game<'_>) {
     p.velocity.z /= f;
 }
 
+/// Arrow Dodge: a projectile whose flight meets the player's box steps the player across it.
+fn arrow_dodge(game: &mut Game<'_>) {
+    use ::mors::core::modules::arrow_dodge as ad;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ad::ID) && !r.panicked()).then(|| (r.float(ad::ID, "speed"), r.float(ad::ID, "distance"), r.bool(ad::ID, "ground"), r.bool(ad::ID, "all"), r.int(ad::ID, "steps") as u32))
+    });
+    let Some((speed, margin, ground, all, steps)) = o else { return };
+    let Some(p) = game.player.as_ref() else { return };
+    let (lo, hi) = (p.bounds().min_position(), p.bounds().max_position());
+    let (min, max) = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
+    let centre = [p.position.x, p.position.y + 0.9, p.position.z];
+    let threat = game
+        .creatures
+        .projectiles
+        .iter()
+        .filter(|s| s.id != 0 && (all || matches!(s.kind, horizon_client::projectiles::ProjectileKind::Arrow { .. })))
+        .map(|s| ad::Shot { position: [s.position.x, s.position.y, s.position.z], velocity: [s.velocity.x, s.velocity.y, s.velocity.z] })
+        .filter(|s| s.velocity.iter().map(|v| v * v).sum::<f64>() > 0.01)
+        .filter_map(|s| ad::hits(s, min, max, margin, steps).map(|t| (t, s)))
+        .min_by_key(|(t, _)| *t);
+    let Some((_, shot)) = threat else { return };
+    let feet = p.position;
+    let safe = |d: [f64; 2]| {
+        !ground || {
+            let (x, z) = ((feet.x + d[0] * 1.0).floor() as i32, (feet.z + d[1] * 1.0).floor() as i32);
+            let y = (feet.y - 0.5).floor() as i32;
+            (0..3).any(|k| solid(game, x, y - k, z))
+        }
+    };
+    let Some(dir) = ad::sides(shot, centre).into_iter().find(|d| safe(*d)) else { return };
+    if let Some(p) = game.player.as_mut() {
+        p.velocity.x = dir[0] * speed;
+        p.velocity.z = dir[1] * speed;
+    }
+}
+
 /// Anti Bounce: the upward throw a slime block gives on landing taken away (a jump keeps its own).
 fn anti_bounce(game: &mut Game<'_>) {
     use ::mors::core::modules::anti_bounce as ab;
@@ -373,6 +410,7 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     terrain(game);
     slippy(game);
     anti_bounce(game);
+    arrow_dodge(game);
     let playing = game.playing();
     let jump_held = playing && game.keys.held(Action::Jump);
     let sneak_held = playing && game.keys.held(Action::Sneak);
