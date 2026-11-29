@@ -204,6 +204,27 @@ fn super_knockback(game: &Game<'_>) {
     send(game, S::PlayerCommand(play::PlayerCommand { id, action: 1, data: 0 }), true);
 }
 
+/// Vehicle One Hit: a blow on a boat or a minecart sent `hits` - 1 more times ahead of it.
+fn vehicle_one_hit(game: &Game<'_>, target: i32) {
+    use ::mors::core::modules::vehicle_one_hit as vo;
+    let Some(hits) = runtime::with(|rt| (rt.registry.is_on(vo::ID) && !rt.registry.panicked()).then(|| rt.registry.int(vo::ID, "hits"))) else { return };
+    let id = target as u32;
+    if !(game.boats.iter().any(|b| b.id == id) || game.carts.iter().any(|c| c.id == id)) {
+        return;
+    }
+    REPEATING.set(true);
+    for _ in 1..hits {
+        send(game, S::Attack(play::Attack { id: target }), true);
+        send(game, S::Punch(horizon_protocol::packets::Empty), true);
+    }
+    REPEATING.set(false);
+}
+
+thread_local! {
+    /// Vehicle One Hit's own blows are going (none of the blow modules act on them).
+    static REPEATING: Cell<bool> = const { Cell::new(false) };
+}
+
 /// Attribute Swap: the item for this blow taken in just before its Attack goes.
 fn attribute_swap(game: &Game<'_>, target: i32) {
     use ::mors::core::modules::attribute_swap as asw;
@@ -279,9 +300,13 @@ pub(in crate::game) fn rewrite(game: &Game<'_>, packet: S) -> S {
 }
 
 fn changed(game: &Game<'_>, mut packet: S) -> S {
-    if let S::Attack(a) = &packet {
+    if let S::Attack(a) = &packet
+        && !REPEATING.get()
+    {
         attribute_swap(game, a.id);
         super_knockback(game);
+        vehicle_one_hit(game, a.id);
+        crate::game::mors_world::lock_on(game, a.id as u32);
     }
     if matches!(packet, S::ClientTickEnd(_)) {
         tick_end(game);

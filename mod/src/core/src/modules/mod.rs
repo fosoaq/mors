@@ -191,6 +191,9 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod target_lock;
+pub mod vehicle_one_hit;
+pub mod instant_rebreak;
 pub mod auto_rod;
 pub mod light_overlay;
 pub mod trident_boost;
@@ -224,6 +227,7 @@ pub fn all() -> Vec<Info> {
         self_anvil::auto_info(),
         anti_anvil::info(),
         anti_bed::info(),
+        vehicle_one_hit::info(),
         bed_defender::info(),
         auto_web::info(),
         self_web::info(),
@@ -234,6 +238,7 @@ pub fn all() -> Vec<Info> {
         auto_weapon::info(),
         attribute_swap::info(),
         anti_bot::info(),
+        target_lock::info(),
         teams::info(),
         trigger_bot::info(),
         aim_assist::info(),
@@ -338,6 +343,7 @@ pub fn all() -> Vec<Info> {
         auto_farm::info(),
         auto_smelter::info(),
         auto_brewer::info(),
+        instant_rebreak::info(),
         auto_sign::info(),
         book_bot::info(),
         timer::info(),
@@ -523,6 +529,8 @@ pub struct States {
     pub bed_aura: bed_aura::Step,
     pub anti_bed: anti_bed::State,
     pub auto_brewer: auto_brewer::Step,
+    pub target_lock: target_lock::State,
+    pub instant_rebreak: instant_rebreak::State,
     pub packet_mine: packet_mine::State,
     pub echest: echest_farmer::State,
     /// Book Bot: ticks to the next book, books written.

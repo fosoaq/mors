@@ -24,6 +24,29 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     echest(game);
     city(game);
     packet_mine(game);
+    rebreak(game);
+}
+
+/// Instant Rebreak: the block the player last started digging, broken again by its finish alone
+/// whenever something stands there again.
+fn rebreak(game: &mut Game<'_>) {
+    use ::mors::core::modules::instant_rebreak as ir;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ir::ID) && !r.panicked()).then(|| (r.int(ir::ID, "delay") as u32, r.bool(ir::ID, "pickaxe"), rt.modules.instant_rebreak))
+    });
+    let Some((delay, pickaxe, mut st)) = o else { return };
+    let Some(pos) = st.pos else { return };
+    if st.wait > 0 {
+        st.wait -= 1;
+    } else if block_name(game, pos).is_some() && !(pickaxe && !game.held().is_some_and(|h| h.item.ends_with("_pickaxe"))) {
+        let Some(eye) = game.eye_position() else { return };
+        if nk::distance(eye, pos) <= 6.0 {
+            dig_step(game, pos, true);
+            st.wait = delay;
+        }
+    }
+    runtime::with(|rt| rt.modules.instant_rebreak.wait = st.wait);
 }
 
 /// Auto City: with the dig queue empty, the side block of the nearest enemy's hole nearest to the
@@ -231,6 +254,9 @@ fn action(game: &mut Game<'_>, action: i32, pos: [i32; 3], sequence: i32) {
 pub(in crate::game) fn packet_mine_outgoing(packet: &S) -> bool {
     use ::mors::core::modules::packet_mine as pm;
     let S::PlayerAction(a) = packet else { return false };
+    if !OWN.get() && a.action == START {
+        runtime::with(|rt| rt.modules.instant_rebreak.pos = Some(a.pos));
+    }
     if OWN.get() || !matches!(a.action, START | ABORT) {
         return false;
     }

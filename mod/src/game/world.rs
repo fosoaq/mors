@@ -65,7 +65,55 @@ pub(in crate::game) fn teammate(game: &Game<'_>, id: u32) -> bool {
 
 /// A mob the attacking modules leave alone: a bot (Anti Bot) or a teammate (Teams).
 pub(in crate::game) fn not_target(game: &Game<'_>, id: u32) -> bool {
-    is_bot(game, id) || teammate(game, id)
+    is_bot(game, id) || teammate(game, id) || unlocked(game, id)
+}
+
+/// Target Lock: a player the lock keeps out of the attacking modules' way.
+fn unlocked(game: &Game<'_>, id: u32) -> bool {
+    use ::mors::core::modules::target_lock as tl;
+    if !game.mobs.iter().any(|m| m.id == id && m.kind.id == "minecraft:player") {
+        return false;
+    }
+    runtime::with(|rt| {
+        let r = &rt.registry;
+        if !r.is_on(tl::ID) || r.panicked() {
+            return false;
+        }
+        if r.choice(tl::ID, "mode") == "filter" {
+            let name = game.remote_player_name(id).unwrap_or_default();
+            return !tl::passes(r.list(tl::ID, "names"), r.choice(tl::ID, "filter") == "whitelist", name);
+        }
+        let now = now_ms();
+        let range = r.float(tl::ID, "range");
+        let me = game.player.as_ref().map(|p| p.position);
+        let near = |lid: u32| {
+            game.mobs.iter().find(|m| m.id == lid).zip(me).is_some_and(|(m, p)| {
+                let d = [m.position.x - p.x, m.position.y - p.y, m.position.z - p.z];
+                (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() <= range
+            })
+        };
+        rt.modules.target_lock.locked.retain(|&(lid, until)| until > now && near(lid));
+        if rt.modules.target_lock.locked.is_empty() {
+            return r.bool(tl::ID, "none_unlocked");
+        }
+        !rt.modules.target_lock.locked.iter().any(|l| l.0 == id)
+    })
+}
+
+/// Target Lock: the player the player hits is locked on.
+pub(in crate::game) fn lock_on(game: &Game<'_>, id: u32) {
+    use ::mors::core::modules::target_lock as tl;
+    if !game.mobs.iter().any(|m| m.id == id && m.kind.id == "minecraft:player") {
+        return;
+    }
+    let now = now_ms();
+    runtime::with(|rt| {
+        let r = &rt.registry;
+        if r.is_on(tl::ID) && r.choice(tl::ID, "mode") == "temporary" {
+            let until = now + r.int(tl::ID, "time") as u64 * 1000;
+            rt.modules.target_lock.lock(id, until);
+        }
+    });
 }
 
 /// Stash Finder: chunks with enough storage blocks, reported once each, every 5 seconds.
@@ -756,6 +804,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         rt.registry.is_on(ce::ID).then(|| (rt.registry.float(ce::ID, "range"), rt.registry.bool(ce::ID, "mobs")))
     })
     .and_then(|(range, mobs)| crate::game::remote::mors_dig::city_sides(game, range, range, mobs).first().copied());
+    let rebreak = runtime::with(|rt| rt.modules.instant_rebreak.pos).filter(|p| !game.res.facts().is_air(game.world.block(p[0], p[1], p[2])));
     let tnts: Vec<([f64; 3], u32)> = game.tnts.iter().map(|t| ([lerp(t.previous.x, t.position.x, partial), lerp(t.previous.y, t.position.y, partial), lerp(t.previous.z, t.position.z, partial)], t.fuse.max(0) as u32)).collect();
     runtime::with(|rt| {
         let r = &rt.registry;
@@ -791,6 +840,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         }
         HOLES.with_borrow(|(_, h)| hole_esp::draw(r, h, &mut scene));
         ::mors::core::modules::city_esp::draw(r, city, &mut scene);
+        ::mors::core::modules::instant_rebreak::draw(r, rebreak, &mut scene);
         VOIDS.with_borrow(|(_, v)| void_esp::draw(r, v, &mut scene));
         LIGHTS.with_borrow(|(_, l)| ::mors::core::modules::light_overlay::draw(r, l, &mut scene));
         TUNNELS.with_borrow(|(_, t)| ::mors::core::modules::tunnel_esp::draw(r, t, &mut scene));
