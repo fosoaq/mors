@@ -146,6 +146,7 @@ fn ask(pipe: &mut (impl Read + Write), opcode: u32, json: &str) -> io::Result<()
 
 #[cfg(unix)]
 mod ipc {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
     use std::os::unix::net::UnixStream;
     use std::path::{Path, PathBuf};
 
@@ -163,8 +164,22 @@ mod ipc {
         roots.iter().flat_map(|r| ["", "app/com.discordapp.Discord", "snap.discord"].map(|s| r.join(s))).collect()
     }
 
+    unsafe extern "C" {
+        safe fn getuid() -> u32;
+    }
+
+    /// A socket of this user's own, in a folder of theirs or the system's. `/tmp` is open to
+    /// everyone on the machine: another user's socket there would be told what we play.
+    pub fn ours(path: &Path, me: u32) -> bool {
+        let socket = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_socket() && m.uid() == me);
+        socket && path.parent().and_then(|p| std::fs::metadata(p).ok()).is_some_and(|m| m.uid() == me || m.uid() == 0)
+    }
+
     pub fn open_in(folder: &Path) -> Option<Pipe> {
-        (0..10).find_map(|i| UnixStream::connect(folder.join(format!("discord-ipc-{i}"))).ok())
+        (0..10)
+            .map(|i| folder.join(format!("discord-ipc-{i}")))
+            .filter(|p| ours(p, getuid()))
+            .find_map(|p| UnixStream::connect(p).ok())
     }
 
     pub fn open() -> Option<Pipe> {
@@ -178,10 +193,19 @@ mod ipc {
 
 #[cfg(windows)]
 mod ipc {
+    use std::os::windows::fs::OpenOptionsExt;
+
     pub type Pipe = std::fs::File;
 
+    /// `SECURITY_IDENTIFICATION`: whoever holds the pipe may learn who asks, never act as them.
+    /// Pipe names are the machine's, and who serves one isn't checked here (that takes the
+    /// Windows API): another user of the same PC could take the name first and read the activity.
+    const IDENTIFY_ONLY: u32 = 0x0001_0000;
+
     pub fn open() -> Option<Pipe> {
-        (0..10).find_map(|i| std::fs::OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\discord-ipc-{i}")).ok())
+        (0..10).find_map(|i| {
+            std::fs::OpenOptions::new().read(true).write(true).security_qos_flags(IDENTIFY_ONLY).open(format!(r"\\.\pipe\discord-ipc-{i}")).ok()
+        })
     }
 }
 
@@ -303,6 +327,14 @@ mod tests {
             }
             got
         });
+        use std::os::unix::fs::MetadataExt;
+        let me = std::fs::metadata(&folder).unwrap().uid();
+        let socket = folder.join("discord-ipc-3");
+        // Another user's socket, a link to one and a plain file are all passed by.
+        assert!(ipc::ours(&socket, me) && !ipc::ours(&socket, me + 1));
+        std::os::unix::fs::symlink(&socket, folder.join("discord-ipc-0")).unwrap();
+        std::fs::write(folder.join("discord-ipc-1"), "").unwrap();
+        assert!(!ipc::ours(&folder.join("discord-ipc-0"), me) && !ipc::ours(&folder.join("discord-ipc-1"), me));
         let pipe = ipc::open_in(&folder).unwrap();
         let (to, wanted) = mpsc::channel();
         let (status, said) = mpsc::channel();
