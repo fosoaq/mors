@@ -32,6 +32,7 @@ pub mod better_tab;
 pub mod blink;
 pub mod block_esp;
 pub mod block_outline;
+pub mod break_indicators;
 pub mod breadcrumbs;
 pub mod chest_stealer;
 pub mod chest_swap;
@@ -136,6 +137,7 @@ pub mod no_push;
 pub mod freeze;
 pub mod twerk;
 pub mod criticals;
+pub mod damage_particles;
 pub mod derp;
 pub mod tnt_timer;
 pub mod vein_miner;
@@ -294,6 +296,8 @@ pub fn all() -> Vec<Info> {
         breadcrumbs::info(),
         trajectories::info(),
         tnt_timer::info(),
+        damage_particles::info(),
+        break_indicators::info(),
         mob_owners::info(),
         hole_esp::info(),
         light_overlay::info(),
@@ -452,6 +456,8 @@ pub struct States {
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
+    pub damage_particles: damage_particles::State,
+    pub break_indicators: break_indicators::State,
     /// Ticks counted by the server modules' game side.
     pub server_ticks: u64,
 }

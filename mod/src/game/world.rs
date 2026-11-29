@@ -352,6 +352,11 @@ pub(in crate::game) fn packet(game: &Game<'_>, packet: &horizon_protocol::packet
     {
         runtime::with(|rt| rt.modules.true_sight.flags(d.id as u32, flags));
     }
+    // Break Indicators: the server's block breaking stages.
+    if let C::BlockDestruction(b) = packet {
+        let now = now_ms();
+        runtime::with(|rt| rt.modules.break_indicators.update(b.id, b.pos, b.progress, now));
+    }
     let dim = game.dim.id().to_owned();
     match packet {
         C::BlockUpdate(u) if flowing(u.state as u32) => runtime::with(|rt| rt.modules.new_chunks.flowed(&dim, u.pos[0], u.pos[2])),
@@ -705,6 +710,7 @@ pub(in crate::game) fn tick(game: &Game<'_>) {
     lights_tick(game);
     tunnels_tick(game);
     stashes_tick(game);
+    damage_tick(game);
     let Some(eye) = view(game).map(|v| v.camera) else {
         GLOW.with_borrow_mut(HashMap::clear);
         return;
@@ -770,6 +776,8 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         }
         item_esp::draw(r, &dropped, view.camera, &mut scene);
         tnt_timer::draw(r, &tnts, view.camera, &mut scene);
+        ::mors::core::modules::damage_particles::draw(r, &rt.modules.damage_particles, view.camera, now, &mut scene);
+        ::mors::core::modules::break_indicators::draw(r, &rt.modules.break_indicators, &mut scene);
         breadcrumbs::draw(r, &rt.modules.trail, &mut scene);
         logout_spots::draw(r, &rt.modules.logouts, &dim, now, &mut scene);
         if let Some((points, hit)) = &flight {
@@ -893,4 +901,23 @@ pub(in crate::game) fn true_sight_frame(game: &mut Game<'_>) {
     if !seen.is_empty() {
         runtime::try_with(|rt| rt.modules.true_sight.hidden.extend(seen.iter().map(|s| s.1)));
     }
+}
+
+/// Damage Particles: each tick's healths against the last; Break Indicators' stale breaks.
+fn damage_tick(game: &Game<'_>) {
+    use ::mors::core::modules::damage_particles as dp;
+    let (on, heals, duration) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(dp::ID) && !r.panicked(), r.bool(dp::ID, "heals"), (r.float(dp::ID, "duration") * 1000.0) as u64)
+    });
+    let seen: Vec<(u32, f32, [f64; 3])> = if on {
+        entities(game, 1.0).iter().filter(|e| e.alive || e.health <= 0.0).map(|e| (e.id, e.health, [e.position[0], e.max[1], e.position[2]])).collect()
+    } else {
+        Vec::new()
+    };
+    let now = now_ms();
+    runtime::with(|rt| {
+        rt.modules.damage_particles.tick(&seen, on, heals, now, duration);
+        rt.modules.break_indicators.expire(now);
+    });
 }
