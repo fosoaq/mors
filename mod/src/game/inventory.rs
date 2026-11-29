@@ -63,6 +63,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     auto_smelter(game);
     auto_brewer(game);
     auto_crafter(game);
+    item_scroller(game);
     if !game.creative {
         chest_swap_tick(game);
         auto_armor(game);
@@ -678,4 +679,38 @@ fn auto_crafter(game: &mut Game<'_>) {
         st.wait = delay.max(1);
     }
     runtime::with(|rt| rt.modules.auto_crafter = st);
+}
+
+/// Item Scroller: the slots under the points dragged through since the last frame.
+pub(in crate::game) fn scroller_hover(game: &Game<'_>, batch: &horizon_client::hud::HudBatch, _mouse: [f32; 2]) {
+    use ::mors::core::modules::item_scroller as is;
+    let points = runtime::with(|rt| if rt.registry.is_on(is::ID) { rt.modules.item_scroller.take_points() } else { Vec::new() });
+    if points.is_empty() || !matches!(game.screen, Screen::Inventory) {
+        return;
+    }
+    let slots: Vec<(usize, bool)> = points.iter().filter_map(|&(at, shift)| game.slot_at(batch, at[0], at[1]).map(|s| (s, shift))).collect();
+    runtime::with(|rt| slots.into_iter().for_each(|(s, shift)| rt.modules.item_scroller.hover(s, shift)));
+}
+
+/// Item Scroller: the cursor dragged with a button down.
+pub(in crate::game) fn scroller_drag(game: &Game<'_>, at: [f32; 2], modifiers: u32) {
+    let shift = game.has_shift_down() || modifiers & 1 != 0;
+    runtime::with(|rt| rt.modules.item_scroller.drag(at, shift));
+}
+
+/// Item Scroller: one passed slot shift-clicked a tick.
+fn item_scroller(game: &mut Game<'_>) {
+    use ::mors::core::modules::item_scroller as is;
+    let open = matches!(game.screen, Screen::Inventory);
+    let slot = runtime::with(|rt| {
+        if !open || !rt.registry.is_on(is::ID) || rt.registry.panicked() {
+            rt.modules.item_scroller.clear();
+            return None;
+        }
+        let delay = rt.registry.int(is::ID, "delay") as u32;
+        rt.modules.item_scroller.next(delay)
+    });
+    if let Some(slot) = slot.filter(|_| game.carried.is_none()) {
+        game.tweak_click(slot, 0, Input::QuickMove);
+    }
 }

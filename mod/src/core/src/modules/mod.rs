@@ -196,6 +196,7 @@ pub mod kick;
 pub mod auto_crafter;
 pub mod boss_stack;
 pub mod item_highlight;
+pub mod item_scroller;
 pub mod auto_build;
 pub mod marker;
 pub mod multitask;
@@ -340,6 +341,7 @@ pub fn all() -> Vec<Info> {
         damage::info(),
         offhand_interact::info(),
         auto_crafter::info(),
+        item_scroller::info(),
         multitask::info(),
         no_swing::info(),
         no_rotate::info(),
@@ -588,6 +590,7 @@ pub struct States {
     pub backtrack: backtrack::State,
     pub auto_crafter: auto_crafter::State,
     pub boss_stack: boss_stack::Frame,
+    pub item_scroller: item_scroller::State,
     /// Multitask: the attack key was down last tick.
     pub multitask_down: bool,
     pub markers: marker::Marks,

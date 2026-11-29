@@ -253,6 +253,7 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch) {
 
 /// The screen has drawn itself: the menu or the HUD editor over it.
 pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mod_api::ScreenView<'_>) {
+    crate::game::remote::mors_inventory::scroller_hover(game, batch, screen.mouse);
     if !ours(game) {
         return;
     }
@@ -300,6 +301,11 @@ fn size(_game: &Game<'_>) -> [f32; 2] {
 
 pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, button: i32, canceled: &mut bool) {
     crate::game::remote::mors_inventory::middle_click(game, button);
+    if button == 0 {
+        runtime::with(|rt| rt.modules.item_scroller.press());
+        // The slot pressed on is the sweep's first (the game's own shift-click moves it).
+        crate::game::remote::mors_inventory::scroller_drag(game, screen.mouse, 0);
+    }
     let button = button.clamp(0, 255) as u8;
     let screen_size = size(game);
     act(game, canceled, |rt| {
@@ -313,10 +319,12 @@ pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>
 }
 
 pub(in crate::game) fn released(game: &Game<'_>, canceled: &mut bool) {
+    runtime::with(|rt| rt.modules.item_scroller.release());
     act(game, canceled, |rt| if rt.modules.gui.editing { rt.modules.hud_editor.release() } else { rt.modules.gui.release() });
 }
 
 pub(in crate::game) fn dragged(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, modifiers: u32, canceled: &mut bool) {
+    crate::game::remote::mors_inventory::scroller_drag(game, screen.mouse, modifiers);
     let screen_size = size(game);
     act(game, canceled, |rt| {
         if rt.modules.gui.editing {
