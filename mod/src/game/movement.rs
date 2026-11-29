@@ -393,6 +393,54 @@ fn boat_fly(game: &mut Game<'_>) {
     });
 }
 
+/// Auto Wasp: while gliding, the velocity set toward the nearest target (or friend).
+fn auto_wasp(game: &mut Game<'_>) {
+    use ::mors::core::modules::auto_wasp as aw;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(aw::ID) && !r.panicked()).then(|| {
+            (
+                [r.float(aw::ID, "range"), r.float(aw::ID, "horizontal"), r.float(aw::ID, "vertical"), r.float(aw::ID, "offset")],
+                [r.bool(aw::ID, "avoid_landing"), r.bool(aw::ID, "predict"), r.bool(aw::ID, "friends"), r.bool(aw::ID, "mobs")],
+            )
+        })
+    });
+    let Some(([range, horizontal, vertical, offset], [avoid, predict, friends, mobs])) = o else { return };
+    let Some(me) = game.player.as_ref().filter(|p| p.fall_flying).map(|p| (p.entity_id as i64, [p.position.x, p.position.y, p.position.z])) else { return };
+    let dist = |a: [f64; 3]| ((a[0] - me.1[0]).powi(2) + (a[1] - me.1[1]).powi(2) + (a[2] - me.1[2]).powi(2)).sqrt();
+    let target = game
+        .mobs
+        .iter()
+        .filter(|m| !m.removed && m.alive() && m.id as i64 != me.0)
+        .filter(|m| {
+            if m.kind.id == "minecraft:player" {
+                let name = game.remote_player_name(m.id).map(str::to_owned);
+                let uuid = game.remote_player_uuid(m.id).map(|u| format!("{u:032x}"));
+                let friend = name.is_some_and(|n| runtime::with(|rt| rt.registry.is_friend(&n, uuid.as_deref())));
+                friend == friends && !crate::game::mors_world::not_target(game, m.id)
+            } else {
+                mobs && !friends && m.is_enemy()
+            }
+        })
+        .map(|m| ([m.position.x, m.position.y, m.position.z], [m.velocity.x, m.velocity.y, m.velocity.z], m.on_ground))
+        .filter(|t| dist(t.0) <= range)
+        .min_by(|a, b| dist(a.0).total_cmp(&dist(b.0)));
+    let Some((mut to, v, grounded)) = target else { return };
+    if predict {
+        to = [to[0] + v[0], to[1] + v[1], to[2] + v[2]];
+    }
+    to[1] += offset;
+    if avoid && grounded {
+        to[1] = to[1].max(to[1] - offset + 1.25);
+    }
+    let vel = aw::toward(me.1, to, horizontal, vertical);
+    if let Some(p) = game.player.as_mut() {
+        p.velocity.x = vel[0];
+        p.velocity.y = vel[1];
+        p.velocity.z = vel[2];
+    }
+}
+
 /// Entity Control: the ridden mount saddled on this client (so it steers), and moved at the
 /// speed asked while the movement keys are held; flying with jump and sprint.
 fn entity_control(game: &mut Game<'_>) {
@@ -473,6 +521,7 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     target_strafe(game);
     boat_fly(game);
     entity_control(game);
+    auto_wasp(game);
     terrain(game);
     slippy(game);
     anti_bounce(game);

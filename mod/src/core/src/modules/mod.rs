@@ -193,6 +193,7 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod auto_wasp;
 pub mod extended_firework;
 pub mod build_height;
 pub mod offhand_interact;
@@ -277,6 +278,7 @@ pub fn all() -> Vec<Info> {
         elytra_fly::info(),
         elytra_boost::info(),
         extended_firework::info(),
+        auto_wasp::info(),
         elytra_recast::info(),
         trident_boost::info(),
         boat_fly::info(),
