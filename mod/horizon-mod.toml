@@ -665,6 +665,18 @@ target = "horizon_client::game::debug_keys::Game<'_>::reduced_debug_info"
 helper = "src/mixins/anti_reduced_debug.rs"
 bindings = []
 
+# Liquid Interact: `clip_ray` (the crosshair's block ray) asks for fluids too.
+[[native.mixin]]
+id = "liquid_interact"
+kind = "MODIFY_ARG"
+target = "horizon_client::game::Game<'_>::clip_ray"
+selector = "self.clip_ray_fluids"
+require = 1
+ordinal = 0
+argument = 3
+helper = "src/mixins/liquid_interact.rs"
+bindings = [{ name = "fluids", ty = "bool", value = "$value" }]
+
 # No Push: the entities' pushes skipped.
 [[native.mixin]]
 id = "no_push"

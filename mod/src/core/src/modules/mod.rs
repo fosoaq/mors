@@ -59,6 +59,7 @@ pub mod inventory_tweaks;
 pub mod item_esp;
 pub mod jesus;
 pub mod kill_aura;
+pub mod liquid_interact;
 pub mod logout_spots;
 pub mod long_jump;
 pub mod macros;
@@ -286,6 +287,7 @@ pub fn all() -> Vec<Info> {
         vein_miner::info(),
         scaffold::info(),
         air_place::info(),
+        liquid_interact::info(),
         liquid_filler::info(),
         enderman_look::info(),
         spawn_proofer::info(),
