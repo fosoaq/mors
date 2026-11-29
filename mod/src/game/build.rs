@@ -38,6 +38,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     anti_anvil(game);
     anti_bed(game);
     bed_defender(game);
+    auto_build(game);
 }
 
 /// Ghost Block: a use with a block in hand or a left click on a ghost, kept from the server and
@@ -166,6 +167,58 @@ fn anti_bed(game: &mut Game<'_>) {
     runtime::with(|rt| rt.modules.anti_bed = st);
     let spots: Vec<[i32; 3]> = (0..3).filter(|&i| cells[i]).map(|i| [f[0], f[1] + i as i32, f[2]]).filter(|&p| open(game, p)).collect();
     build(game, &spots, &["string".to_string()], 3, true, true);
+}
+
+/// Auto Build: the cells fixed where it was turned on, built a few a tick; a portal lit after.
+fn auto_build(game: &mut Game<'_>) {
+    use ::mors::core::modules::auto_build as ab;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ab::ID) && !r.panicked()).then(|| (r.choice(ab::ID, "mode") == "portal", r.bool(ab::ID, "light"), r.int(ab::ID, "size") as i32, r.list(ab::ID, "blocks").to_vec(), r.int(ab::ID, "per_tick") as usize))
+    });
+    let Some((portal, light, size, list, per_tick)) = o else {
+        runtime::with(|rt| rt.modules.auto_build = None);
+        return;
+    };
+    let plan = runtime::with(|rt| rt.modules.auto_build.clone());
+    let (cells, light_at) = match plan {
+        Some(p) => p,
+        None => {
+            let f = feet(game);
+            let p = if portal {
+                let (cells, at) = ab::portal(f, ab::facing(game.yaw));
+                (cells, light.then_some(at))
+            } else {
+                (ab::platform(f, size), None)
+            };
+            runtime::with(|rt| rt.modules.auto_build = Some(p.clone()));
+            p
+        }
+    };
+    let blocks: Vec<String> = if portal { vec!["obsidian".to_string()] } else { list };
+    let open_cells: Vec<[i32; 3]> = cells.iter().copied().filter(|&c| open(game, c)).collect();
+    if !open_cells.is_empty() {
+        if build(game, &open_cells, &blocks, per_tick, true, true) == 0 && block_slot(game, |i| listed(&blocks, i)).is_none() {
+            runtime::with(|rt| rt.registry.notify(::mors::core::NoticeKind::Bad, "Auto Build: no blocks to build with"));
+            turn_off(ab::ID);
+        }
+        return;
+    }
+    // Built: light the portal from the inside of its bottom.
+    if let Some(at) = light_at
+        && let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:flint_and_steel"))
+    {
+        let before = game.selected;
+        game.selected = slot;
+        game.remote_send_carried();
+        let seq = game.next_sequence();
+        game.send(S::UseItemOn(play::UseItemOn { hand: 0, pos: at, face: 1, cursor: [0.5, 1.0, 0.5], inside: false, world_border: false, sequence: seq }));
+        game.swing_arm();
+        game.send(S::Punch(Empty));
+        game.selected = before;
+        game.remote_send_carried();
+    }
+    turn_off(ab::ID);
 }
 
 /// Bed Defender: the nearest bed within reach walled in.

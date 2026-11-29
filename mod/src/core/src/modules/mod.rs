@@ -193,6 +193,7 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod auto_build;
 pub mod marker;
 pub mod multitask;
 pub mod backtrack;
@@ -251,6 +252,7 @@ pub fn all() -> Vec<Info> {
         mace_kill::info(),
         auto_shoot::info(),
         bed_defender::info(),
+        auto_build::info(),
         inventory_tracker::info(),
         ghost_block::info(),
         auto_web::info(),
@@ -583,6 +585,8 @@ pub struct States {
     pub markers: marker::Marks,
     /// Marker's file was read.
     pub markers_loaded: bool,
+    /// Auto Build: the cells to build and the block to light, fixed when it starts.
+    pub auto_build: Option<(Vec<[i32; 3]>, Option<[i32; 3]>)>,
     pub target_lock: target_lock::State,
     pub instant_rebreak: instant_rebreak::State,
     pub packet_mine: packet_mine::State,
