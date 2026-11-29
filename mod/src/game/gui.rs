@@ -167,7 +167,7 @@ fn facts(game: &Game<'_>) -> Facts {
         notices: hud.notices,
         fps: game.fps.round().max(0.0) as u32,
         ping: own.and_then(|u| crate::game::remote::mors_watch::tab(game, u)).map(|t| t.0.max(0) as u32),
-        pos: player.map(|p| [p.position.x, p.position.y, p.position.z]),
+        pos: player.map(|p| ::mors::fake_place([p.position.x, p.position.y, p.position.z])),
         dim: game.dim.id().to_owned(),
         speed: player.map_or(0.0, |p| (p.velocity.x * p.velocity.x + p.velocity.z * p.velocity.z).sqrt() * 20.0),
         yaw: game.yaw,

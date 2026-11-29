@@ -11,6 +11,7 @@ const PLAYER: &str = "minecraft:player";
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
     anticheat();
     damage(game);
+    fake_coords(game);
     login(game);
     clock();
     flag_ticks(game);
@@ -140,6 +141,22 @@ fn derp_info(game: &mut Game<'_>) {
     }
     runtime::with(|rt| rt.modules.derping = true);
     game.send(S::ClientInformation(info));
+}
+
+/// Fake Coords: a new draw each time it is turned on, anchored where the player is.
+fn fake_coords(game: &Game<'_>) {
+    use ::mors::core::modules::fake_coords as fc;
+    let (on, drawn) = runtime::with(|rt| (rt.registry.is_on(fc::ID), rt.modules.fake_coords.drawn));
+    if !on {
+        if drawn {
+            runtime::with(|rt| rt.modules.fake_coords.drawn = false);
+        }
+        return;
+    }
+    let Some(p) = game.player.as_ref().filter(|_| !drawn) else { return };
+    let at = [p.position.x, p.position.y, p.position.z];
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
+    runtime::with(|rt| rt.modules.fake_coords = fc::State::draw(seed, at));
 }
 
 /// Damage: one hurt of the amount asked, then off.

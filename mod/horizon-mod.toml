@@ -696,3 +696,15 @@ cancellable = true
 target = "horizon_client::game::remote::tick_entities::Game<'_>::remote_pushes_body"
 helper = "src/mixins/no_push.rs"
 bindings = []
+
+# Fake Coords: the F3 screen's position lines are made for the place Fake Coords shows.
+[[native.mixin]]
+id = "fake_coords"
+kind = "MODIFY_ARG"
+target = "horizon_client::game::debug_lines::Game<'_>::debug_entry_lines"
+selector = "overlay::position"
+require = 1
+ordinal = 0
+argument = 0
+helper = "src/mixins/fake_coords.rs"
+bindings = [{ name = "pos", ty = "[f64; 3]", value = "$value" }]

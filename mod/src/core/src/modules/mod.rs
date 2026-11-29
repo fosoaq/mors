@@ -60,6 +60,7 @@ pub mod hand_view;
 pub mod high_jump;
 pub mod hitboxes;
 pub mod hole_esp;
+pub mod fake_coords;
 pub mod bed_plates;
 pub mod city_esp;
 pub mod hud;
@@ -385,6 +386,7 @@ pub fn all() -> Vec<Info> {
         better_tooltips::info(),
         crosshair::info(),
         name_protect::info(),
+        fake_coords::info(),
         fullbright::info(),
         no_render::info(),
         anti_blind::info(),
@@ -549,6 +551,7 @@ pub struct States {
     pub spoofed_saddles: Vec<u32>,
     pub ghost_block: ghost_block::State,
     pub anticheat: anticheat_detect::State,
+    pub fake_coords: fake_coords::State,
     pub target_lock: target_lock::State,
     pub instant_rebreak: instant_rebreak::State,
     pub packet_mine: packet_mine::State,

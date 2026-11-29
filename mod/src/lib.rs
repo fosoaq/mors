@@ -297,6 +297,20 @@ thread_local! {
 }
 
 /// Name Protect's names and replacements, while it is on.
+/// Fake Coords: the place to show for the real place `p` (itself while it is off).
+pub fn fake_place(p: [f64; 3]) -> [f64; 3] {
+    use mors_core::modules::fake_coords as fc;
+    mors_core::runtime::try_with(|rt| {
+        let r = &rt.registry;
+        let st = rt.modules.fake_coords;
+        if !r.is_on(fc::ID) || r.panicked() || !st.drawn {
+            return p;
+        }
+        st.apply(p, r.choice(fc::ID, "mode"), r.bool(fc::ID, "fake_y"), [r.float(fc::ID, "x"), r.float(fc::ID, "y"), r.float(fc::ID, "z")])
+    })
+    .unwrap_or(p)
+}
+
 pub fn protected() -> Option<Vec<(String, String)>> {
     use mors_core::modules::name_protect as np;
     mors_core::runtime::try_with(|rt| {
