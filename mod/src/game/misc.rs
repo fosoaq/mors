@@ -12,6 +12,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     anticheat();
     damage(game);
     fake_coords(game);
+    track_inventories(game);
     login(game);
     clock();
     flag_ticks(game);
@@ -141,6 +142,27 @@ fn derp_info(game: &mut Game<'_>) {
     }
     runtime::with(|rt| rt.modules.derping = true);
     game.send(S::ClientInformation(info));
+}
+
+/// Inventory Tracker: the other players' hands and armor, twice a second.
+fn track_inventories(game: &Game<'_>) {
+    use ::mors::core::modules::inventory_tracker as it;
+    use horizon_items::equipment::{ARMOR, MAINHAND, OFFHAND};
+    if !runtime::with(|rt| rt.registry.is_on(it::ID) && rt.modules.server_ticks % 10 == 0) {
+        return;
+    }
+    let me = game.player.as_ref().map(|p| p.entity_id as i64);
+    let mut seen: Vec<(String, Vec<String>)> = Vec::new();
+    for m in game.mobs.iter().filter(|m| !m.removed && m.kind.id == "minecraft:player" && Some(m.id as i64) != me) {
+        let Some(name) = game.remote_player_name(m.id) else { continue };
+        let items: Vec<String> = [MAINHAND, OFFHAND].into_iter().chain(ARMOR).filter_map(|s| m.extra.equipment.get(s)).map(|s| s.item.to_string()).collect();
+        seen.push((name.to_string(), items));
+    }
+    runtime::with(|rt| {
+        for (name, items) in seen {
+            rt.modules.inventory_tracker.saw(&name, items);
+        }
+    });
 }
 
 /// Fake Coords: a new draw each time it is turned on, anchored where the player is.

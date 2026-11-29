@@ -47,6 +47,7 @@ const HELP: &[(&str, &str)] = &[
     (".wp add|remove|show|hide|list [name] [x y z]", "waypoints of this world"),
     (".hud", "the HUD editor: move, add and remove its parts"),
     (".vclip / .hclip <blocks>", "move up (down) or ahead, up to 10 blocks"),
+    (".inv <player>", "what a player was seen with (Inventory Tracker)"),
     (".profile save|load|list|delete [name]", "saved states, settings and binds"),
     (".panic", "Mors off until the game restarts"),
     ("..text", "send .text to chat"),

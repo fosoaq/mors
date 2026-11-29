@@ -193,6 +193,7 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod inventory_tracker;
 pub mod no_ghost_blocks;
 pub mod block_bounce;
 pub mod auto_wasp;
@@ -246,6 +247,7 @@ pub fn all() -> Vec<Info> {
         mace_kill::info(),
         auto_shoot::info(),
         bed_defender::info(),
+        inventory_tracker::info(),
         ghost_block::info(),
         auto_web::info(),
         self_web::info(),
@@ -568,6 +570,7 @@ pub struct States {
     pub fake_coords: fake_coords::State,
     /// Block Bounce: last tick on the ground over a bouncy block.
     pub bounce_from: bool,
+    pub inventory_tracker: inventory_tracker::State,
     pub target_lock: target_lock::State,
     pub instant_rebreak: instant_rebreak::State,
     pub packet_mine: packet_mine::State,
