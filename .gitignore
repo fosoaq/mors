@@ -2,3 +2,4 @@
 /mod/target/
 /mod/.horizon/
 .DS_Store
+/mod/src/core/target/
