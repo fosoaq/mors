@@ -370,12 +370,35 @@ pub(in crate::game) fn typed(game: &Game<'_>, c: char, canceled: &mut bool) {
 /// The game's menu blur behind the menu (not behind the HUD editor, which shows the game as it is).
 pub(in crate::game) fn blur(game: &Game<'_>, radius: &mut Option<f32>) {
     if !ours(game) {
+        screens_blur(game, radius);
         return;
     }
     let ask = runtime::with(|rt| {
         (!rt.modules.gui.editing && rt.registry.bool(click_gui::ID, "blur")).then(|| rt.registry.float(click_gui::ID, "blur_radius") as f32)
     });
     if let Some(r) = ask {
+        *radius = Some(r.clamp(1.0, 64.0));
+    }
+}
+
+/// Blur: the game's menu blur behind the other screens it names.
+fn screens_blur(game: &Game<'_>, radius: &mut Option<f32>) {
+    use ::mors::core::modules::blur as bl;
+    if game.player.is_none() || game.title.is_some() || game.screen == crate::game::Screen::Playing {
+        return;
+    }
+    let kind = if matches!(game.screen, crate::game::Screen::Inventory | crate::game::Screen::Creative) || game.station.is_some() || game.container.is_some() {
+        bl::Kind::Inventory
+    } else if game.screen == crate::game::Screen::Chat {
+        bl::Kind::Chat
+    } else {
+        bl::Kind::Other
+    };
+    let ask = runtime::try_with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(bl::ID) && !r.panicked() && r.bool(bl::ID, bl::option(kind))).then(|| r.float(bl::ID, "radius") as f32)
+    });
+    if let Some(Some(r)) = ask {
         *radius = Some(r.clamp(1.0, 64.0));
     }
 }

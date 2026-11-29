@@ -121,6 +121,7 @@ pub mod no_fov;
 pub mod speed_mine;
 pub mod camera_clip;
 pub mod camera_tweaks;
+pub mod no_mining_trace;
 pub mod no_miss_cooldown;
 pub mod no_swing;
 pub mod no_rotate;
@@ -130,6 +131,7 @@ pub mod message_aura;
 pub mod pay_all;
 pub mod auto_login;
 pub mod middle_click;
+pub mod no_pitch_limit;
 pub mod no_push;
 pub mod freeze;
 pub mod twerk;
@@ -153,6 +155,7 @@ pub mod elytra_recast;
 pub mod extinguish;
 pub mod terrain_speed;
 pub mod no_bob;
+pub mod skin_derp;
 pub mod smooth_camera;
 pub mod auto_f5;
 pub mod teams;
@@ -163,6 +166,7 @@ pub mod auto_rod;
 pub mod light_overlay;
 pub mod true_sight;
 pub mod tunnel_esp;
+pub mod blur;
 pub mod boat_fly;
 pub mod portals;
 pub mod target_strafe;
@@ -256,6 +260,8 @@ pub fn all() -> Vec<Info> {
         middle_click::info(),
         twerk::info(),
         derp::info(),
+        skin_derp::info(),
+        skin_derp::hand_info(),
         exp_thrower::info(),
         anti_drop::info(),
         chest_stealer::info(),
@@ -264,6 +270,7 @@ pub fn all() -> Vec<Info> {
         auto_tool::info(),
         fast_break::info(),
         speed_mine::info(),
+        no_mining_trace::info(),
         nuker::info(),
         vein_miner::info(),
         scaffold::info(),
@@ -307,12 +314,14 @@ pub fn all() -> Vec<Info> {
         no_fov::info(),
         no_bob::info(),
         hand_view::info(),
+        blur::info(),
         smooth_camera::info(),
         sound_blocker::info(),
         ambience::info(),
         zoom::info(),
         freecam::info(),
         free_look::info(),
+        no_pitch_limit::info(),
         auto_f5::info(),
         camera_tweaks::info(),
         camera_clip::info(),
@@ -441,6 +450,8 @@ pub struct States {
     pub slippy: slippy::State,
     pub hitboxes: hitboxes::State,
     pub true_sight: true_sight::State,
+    /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
+    pub derping: bool,
     /// Ticks counted by the server modules' game side.
     pub server_ticks: u64,
 }

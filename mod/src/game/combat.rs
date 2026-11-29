@@ -471,12 +471,28 @@ pub(in crate::game) fn hitboxes(game: &Game<'_>) {
 /// grows (the game's own pick then runs).
 pub(in crate::game) fn hitbox_pick(game: &Game<'_>, reach: f64) -> Option<Option<(usize, f64, [f64; 3])>> {
     use horizon_core::geometry::Vec3;
-    let grown = runtime::try_with(|rt| (rt.modules.hitboxes.expand > 0.0 && !rt.modules.hitboxes.grown.is_empty()).then(|| (rt.modules.hitboxes.expand, rt.modules.hitboxes.grown.clone())))??;
+    use ::mors::core::modules::no_mining_trace as nmt;
+    // No Mining Trace: the mobs it passes through aren't met at all.
+    let held = game.held().map(|st| st.item.to_string());
+    let trace = runtime::try_with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(nmt::ID) && !r.panicked()).then(|| (r.bool(nmt::ID, "pickaxe"), r.list(nmt::ID, "keep").to_vec()))
+    })
+    .flatten()
+    .filter(|(pickaxe, _)| !pickaxe || held.as_deref().is_some_and(|h| h.ends_with("_pickaxe")));
+    let grown = runtime::try_with(|rt| (rt.modules.hitboxes.expand > 0.0 && !rt.modules.hitboxes.grown.is_empty()).then(|| (rt.modules.hitboxes.expand, rt.modules.hitboxes.grown.clone())))
+        .flatten()
+        .or_else(|| trace.is_some().then(|| (0.0, Vec::new())))?;
     let Some((eye, dir)) = game.aim() else { return Some(None) };
     let skipped = [game.riding, game.remote_camera_id()];
     let mut best: Option<(usize, f64, [f64; 3])> = None;
     for (i, m) in game.mobs.iter().enumerate() {
         if m.removed || m.extra.spectator || skipped.contains(&Some(m.id)) {
+            continue;
+        }
+        if let Some((pickaxe, keep)) = &trace
+            && nmt::passes(*pickaxe, keep, held.as_deref(), &m.kind.id)
+        {
             continue;
         }
         let mut b = m.bounds();

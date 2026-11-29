@@ -261,7 +261,17 @@ fn changed(game: &Game<'_>, mut packet: S) -> S {
             c.sent = [c.sent[1], Some(s)];
         });
     }
-    look(game, packet)
+    clamped(look(game, packet))
+}
+
+/// The pitch the server is told stays within ±90° (No Pitch Limit's view goes past it).
+fn clamped(mut packet: S) -> S {
+    match &mut packet {
+        S::MovePlayerPosRot(m) => m.pitch = m.pitch.clamp(-90.0, 90.0),
+        S::MovePlayerRot(m) => m.pitch = m.pitch.clamp(-90.0, 90.0),
+        _ => {}
+    }
+    packet
 }
 
 /// The client's tick ends: what this tick still owes the server goes before its `ClientTickEnd`

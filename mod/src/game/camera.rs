@@ -182,6 +182,18 @@ pub(in crate::game) fn turn(game: &Game<'_>, x: f64, y: f64) -> bool {
     })
 }
 
+/// No Pitch Limit: the turn `Entity.turn` makes (0.15° a unit), the pitch left unclamped.
+pub(in crate::game) fn unlimited_turn(game: &mut Game<'_>, x: f64, y: f64) -> bool {
+    use ::mors::core::modules::no_pitch_limit as npl;
+    let on = runtime::try_with(|rt| rt.registry.is_on(npl::ID) && !rt.registry.panicked()) == Some(true);
+    if !on || !game.playing() || game.player.is_none() || game.riding.is_some() {
+        return false;
+    }
+    game.yaw += (x * 0.15) as f32;
+    game.pitch = (game.pitch + (y * 0.15) as f32).clamp(-270.0, 270.0);
+    true
+}
+
 /// The camera of this frame: the flying one, moved by the keys held since the last frame; or
 /// the head turned from the body (circling the player in third person).
 pub(in crate::game) fn pose(game: &Game<'_>, position: &mut [f64; 3], yaw: &mut f32, pitch: &mut f32) {

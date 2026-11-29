@@ -33,6 +33,45 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     aura(game);
     pay(game);
     middle(game);
+    derp_info(game);
+}
+
+/// Skin Derp and Hand Derp: the client information the server is told, changed every few ticks;
+/// the real one again once both are off.
+fn derp_info(game: &mut Game<'_>) {
+    use ::mors::core::modules::skin_derp as sd;
+    let Some(real) = game.remote.as_ref().filter(|r| r.joined).map(|r| r.sent_info.clone()) else { return };
+    let (skin, hand, was, tick) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let off = r.panicked();
+        (
+            (r.is_on(sd::ID) && !off).then(|| (r.int(sd::ID, "delay").max(1) as u64, r.choice(sd::ID, "mode").to_string())),
+            (r.is_on(sd::HAND) && !off).then(|| r.int(sd::HAND, "delay").max(1) as u64),
+            rt.modules.derping,
+            rt.modules.server_ticks,
+        )
+    });
+    if skin.is_none() && hand.is_none() {
+        if was {
+            runtime::with(|rt| rt.modules.derping = false);
+            game.send(S::ClientInformation(real));
+        }
+        return;
+    }
+    let skin_due = skin.as_ref().is_some_and(|(d, _)| tick % d == 0);
+    let hand_due = hand.is_some_and(|d| tick % d == 0);
+    if !skin_due && !hand_due {
+        return;
+    }
+    let mut info = real;
+    if let Some((d, mode)) = &skin {
+        info.model_customisation = sd::layers(mode, tick / d);
+    }
+    if let Some(d) = hand {
+        info.main_hand = ((tick / d) % 2) as i32;
+    }
+    runtime::with(|rt| rt.modules.derping = true);
+    game.send(S::ClientInformation(info));
 }
 
 /// A play packet before the game handles it.
