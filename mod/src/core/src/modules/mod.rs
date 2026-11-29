@@ -199,6 +199,7 @@ pub mod item_highlight;
 pub mod item_scroller;
 pub mod better_inventory;
 pub mod admin_tools;
+pub mod burrow;
 pub mod auto_build;
 pub mod marker;
 pub mod multitask;
@@ -427,6 +428,7 @@ pub fn all() -> Vec<Info> {
         item_highlight::info(),
         better_inventory::info(),
         admin_tools::info(),
+        burrow::info(),
         no_bob::info(),
         dank_bobbing::info(),
         hand_view::info(),
@@ -598,6 +600,9 @@ pub struct States {
     /// Admin Tools: the queued `/summon` commands and the ticks until the next one.
     pub admin_queue: std::collections::VecDeque<String>,
     pub admin_wait: u32,
+    pub burrow: Option<burrow::Run>,
+    /// Burrow: the jump key is held for the tick's input.
+    pub burrow_jump: bool,
     /// Multitask: the attack key was down last tick.
     pub multitask_down: bool,
     pub markers: marker::Marks,

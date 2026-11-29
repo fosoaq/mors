@@ -17,6 +17,10 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
     if crate::game::mors_camera::keys(&mut keys) {
         return keys;
     }
+    // Burrow: its automatic jump.
+    if runtime::with(|rt| rt.modules.burrow_jump) {
+        keys.jump = true;
+    }
     // Inventory Move: the game holds the keys behind a screen but gives the player none.
     if behind_screen(game) {
         let (jump, sneak, sprint) = runtime::with(|rt| {

@@ -3,7 +3,7 @@
 // game's own `UseItemOn`: against a solid neighbour's face when there is one (as a player
 // clicks), or on the spot itself (air place: the server places into a replaceable block).
 use crate::game::Game;
-use ::mors::core::modules::{self_web as sw, spawn_proofer as sp, auto_web as aw, liquid_filler as lf, self_trap as st, air_place as ap, auto_trap as at, hole_filler as hf, nuker as nk, scaffold as sc, surround as su};
+use ::mors::core::modules::{burrow as bu, self_web as sw, spawn_proofer as sp, auto_web as aw, liquid_filler as lf, self_trap as st, air_place as ap, auto_trap as at, hole_filler as hf, nuker as nk, scaffold as sc, surround as su};
 use ::mors::core::runtime;
 use horizon_client::actions::Action;
 use horizon_protocol::packets::play::{self, Serverbound as S};
@@ -39,6 +39,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     anti_bed(game);
     bed_defender(game);
     auto_build(game);
+    burrow(game);
 }
 
 /// Ghost Block: a use with a block in hand or a left click on a ghost, kept from the server and
@@ -800,4 +801,80 @@ fn spawn_proof(game: &mut Game<'_>) {
     if build(game, &spots, &list, per_tick, false, true) > 0 {
         runtime::with(|rt| rt.modules.spawn_proofer.wait = delay);
     }
+}
+
+/// Burrow: jump; once high enough the player's own cell gets the block, then the rubberband.
+fn burrow(game: &mut Game<'_>) {
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        if !r.is_on(bu::ID) || r.panicked() {
+            rt.modules.burrow = None;
+            rt.modules.burrow_jump = false;
+            return None;
+        }
+        Some((r.choice(bu::ID, "block"), r.bool(bu::ID, "automatic"), r.float(bu::ID, "trigger"), r.float(bu::ID, "rubberband"), r.bool(bu::ID, "only_in_holes"), r.bool(bu::ID, "center"), rt.modules.burrow))
+    });
+    let Some((block, automatic, trigger, rubber, only_holes, center, run)) = o else { return };
+    let fail = |why: &str| {
+        runtime::with(|rt| rt.registry.notify(::mors::core::NoticeKind::Info, &format!("Burrow: {why}")));
+        turn_off(bu::ID);
+    };
+    let Some(p) = game.player.as_ref().map(|p| (p.position, p.ground.on_ground)) else { return };
+    let cell = feet(game);
+    let Some(run) = run else {
+        // Starting: the cell must be free, the head clear, a block at hand.
+        if !open(game, cell) {
+            return fail("already burrowed");
+        }
+        if !(open(game, [cell[0], cell[1] + 2, cell[2]]) && open(game, [cell[0], cell[1] + 3, cell[2]])) {
+            return fail("not enough room above");
+        }
+        let in_hole = [[1, 0], [-1, 0], [0, 1], [0, -1]].iter().all(|d| solid(game, [cell[0] + d[0], cell[1], cell[2] + d[1]]));
+        if only_holes && !in_hole {
+            return fail("not in a hole");
+        }
+        let fits = |i: &str| bu::fits(block, i) && full_or_container(game, i);
+        if block_slot(game, fits).is_none() {
+            return fail("no block to use in the hotbar");
+        }
+        runtime::with(|rt| rt.modules.burrow = Some(bu::Run { cell, high: 0 }));
+        if let Some(pl) = game.player.as_mut() {
+            if center {
+                pl.position.x = f64::from(cell[0]) + 0.5;
+                pl.position.z = f64::from(cell[2]) + 0.5;
+            }
+        }
+        runtime::with(|rt| rt.modules.burrow_jump = automatic);
+        return;
+    };
+    let mut run = run;
+    let go = run.tick(p.0.y, trigger);
+    runtime::with(|rt| rt.modules.burrow = Some(run));
+    if !go {
+        return;
+    }
+    let item = |i: &str| bu::fits(block, i) && full_or_container(game, i);
+    let Some(slot) = block_slot(game, item) else { return fail("no block to use in the hotbar") };
+    let before = game.selected;
+    game.selected = slot;
+    let placed = place(game, run.cell, true, true, false);
+    if game.selected != before {
+        game.selected = before;
+        game.remote_send_carried();
+    }
+    if placed {
+        if let Some(pl) = game.player.as_mut() {
+            pl.position.y += rubber;
+        }
+    }
+    runtime::with(|rt| {
+        rt.modules.burrow = None;
+        rt.modules.burrow_jump = false;
+    });
+    turn_off(bu::ID);
+}
+
+/// A block item that can be put down (any block for Held's sake is the caller's choice).
+fn full_or_container(game: &Game<'_>, item: &str) -> bool {
+    game.pack.assets.registry.default_state(item).is_some()
 }
