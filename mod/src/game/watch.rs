@@ -179,7 +179,7 @@ fn invisible(game: &Game<'_>, me: [f64; 3], now: f64) -> Vec<av::Event> {
     let Some(r) = game.remote.as_ref().filter(|_| on) else { return Vec::new() };
     let mut out = Vec::new();
     for m in game.mobs.iter().filter(|m| !m.removed && m.alive() && m.kind.id == "minecraft:player") {
-        if !(m.invisible || m.has_effect("minecraft:invisibility")) {
+        if !crate::game::mors_world::really_invisible(m) {
             continue;
         }
         let dist = ((m.position.x - me[0]).powi(2) + (m.position.y - me[1]).powi(2) + (m.position.z - me[2]).powi(2)).sqrt();

@@ -159,6 +159,7 @@ pub mod mob_owners;
 pub mod keep_sprint;
 pub mod auto_rod;
 pub mod light_overlay;
+pub mod true_sight;
 pub mod tunnel_esp;
 pub mod boat_fly;
 pub mod portals;
@@ -300,6 +301,7 @@ pub fn all() -> Vec<Info> {
         fullbright::info(),
         no_render::info(),
         anti_blind::info(),
+        true_sight::info(),
         no_fov::info(),
         no_bob::info(),
         smooth_camera::info(),
@@ -433,6 +435,7 @@ pub struct States {
     pub clock: String,
     pub slippy: slippy::State,
     pub hitboxes: hitboxes::State,
+    pub true_sight: true_sight::State,
     /// Ticks counted by the server modules' game side.
     pub server_ticks: u64,
 }

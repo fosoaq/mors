@@ -343,6 +343,15 @@ pub(in crate::game) fn packet(game: &Game<'_>, packet: &horizon_protocol::packet
             .state(horizon_world::registry::BlockStateId(state))
             .is_some_and(|s| new_chunks::flowing(&s.name, s.properties.get("level").map(String::as_str)))
     };
+    // True Sight: the invisible flag as the server has it.
+    if let C::SetEntityData(d) = packet
+        && let Some(flags) = d.values.iter().find_map(|(i, _, v)| match (i, v) {
+            (0, horizon_protocol::entity_data::Value::Byte(b)) => Some(*b),
+            _ => None,
+        })
+    {
+        runtime::with(|rt| rt.modules.true_sight.flags(d.id as u32, flags));
+    }
     let dim = game.dim.id().to_owned();
     match packet {
         C::BlockUpdate(u) if flowing(u.state as u32) => runtime::with(|rt| rt.modules.new_chunks.flowed(&dim, u.pos[0], u.pos[2])),
@@ -481,7 +490,7 @@ pub(in crate::game) fn entities(game: &Game<'_>, partial: f64) -> Vec<Entity> {
                 max: [hi.x + d[0], hi.y + d[1], hi.z + d[2]],
                 health: m.health,
                 max_health: m.kind.max_health,
-                invisible: m.invisible || m.has_effect("minecraft:invisibility"),
+                invisible: really_invisible(m),
                 spectator: m.extra.spectator,
                 alive: m.alive(),
                 ping: tab.map(|t| t.0),
@@ -844,4 +853,44 @@ pub(in crate::game) fn labels(game: &Game<'_>, batch: &mut HudBatch) {
             }
         }
     });
+}
+
+/// Whether a mob is invisible, True Sight's showing aside.
+pub(in crate::game) fn really_invisible(m: &horizon_client::mobs::Mob) -> bool {
+    m.invisible || m.has_effect("minecraft:invisibility") || runtime::try_with(|rt| rt.modules.true_sight.is_hidden(m.id)) == Some(true)
+}
+
+/// True Sight, each frame before the draw: the invisible flag cleared on the mobs it shows, and
+/// set back on those it no longer shows.
+pub(in crate::game) fn true_sight_frame(game: &mut Game<'_>) {
+    use ::mors::core::modules::true_sight as ts;
+    let Some((on, players, mobs)) = runtime::try_with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ts::ID) && !r.panicked(), r.bool(ts::ID, "players"), r.bool(ts::ID, "mobs"))
+    }) else {
+        return;
+    };
+    let Some(hidden) = runtime::try_with(|rt| rt.modules.true_sight.hidden.clone()) else { return };
+    if !on && hidden.is_empty() {
+        return;
+    }
+    let mut seen = Vec::new();
+    let mut give_back = Vec::new();
+    for (i, m) in game.mobs.iter().enumerate() {
+        let wanted = on && if m.kind.id == "minecraft:player" { players } else { mobs };
+        if m.invisible && wanted {
+            seen.push((i, m.id));
+        } else if !m.invisible && !wanted && hidden.contains(&m.id) {
+            give_back.push(i);
+        }
+    }
+    for &(i, _) in &seen {
+        game.mobs.update(i, |m| m.invisible = false);
+    }
+    for i in give_back {
+        game.mobs.update(i, |m| m.invisible = true);
+    }
+    if !seen.is_empty() {
+        runtime::try_with(|rt| rt.modules.true_sight.hidden.extend(seen.iter().map(|s| s.1)));
+    }
 }
