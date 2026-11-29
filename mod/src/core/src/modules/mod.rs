@@ -191,6 +191,7 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod entity_control;
 pub mod auto_shoot;
 pub mod mace_kill;
 pub mod target_lock;
@@ -268,6 +269,7 @@ pub fn all() -> Vec<Info> {
         elytra_recast::info(),
         trident_boost::info(),
         boat_fly::info(),
+        entity_control::info(),
         long_jump::info(),
         reverse_step::info(),
         anti_void::info(),
@@ -535,6 +537,8 @@ pub struct States {
     pub auto_brewer: auto_brewer::Step,
     /// Auto Shoot: ticks to the next throw.
     pub shoot_wait: u32,
+    /// Entity Control: mounts given a saddle on this client only.
+    pub spoofed_saddles: Vec<u32>,
     pub target_lock: target_lock::State,
     pub instant_rebreak: instant_rebreak::State,
     pub packet_mine: packet_mine::State,

@@ -393,6 +393,57 @@ fn boat_fly(game: &mut Game<'_>) {
     });
 }
 
+/// Entity Control: the ridden mount saddled on this client (so it steers), and moved at the
+/// speed asked while the movement keys are held; flying with jump and sprint.
+fn entity_control(game: &mut Game<'_>) {
+    use ::mors::core::modules::entity_control as ec;
+    let o = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ec::ID) && !r.panicked()).then(|| {
+            (r.bool(ec::ID, "saddle"), r.bool(ec::ID, "speed"), r.float(ec::ID, "speed_value") / 20.0, r.bool(ec::ID, "ground"), r.bool(ec::ID, "water"), r.bool(ec::ID, "fly"), r.float(ec::ID, "vertical"))
+        })
+    });
+    let riding = game.riding.and_then(|id| game.mobs.iter().position(|m| m.id == id && ec::rideable(&m.kind.id)));
+    // Saddles given back: off, or no longer on that mount.
+    let keep = o.as_ref().is_some_and(|o| o.0);
+    let spoofed = runtime::with(|rt| std::mem::take(&mut rt.modules.spoofed_saddles));
+    let mut still = Vec::new();
+    for id in spoofed {
+        let here = riding.is_some_and(|i| game.mobs[i].id == id);
+        if keep && here {
+            still.push(id);
+        } else if let Some(i) = game.mobs.iter().position(|m| m.id == id) {
+            game.mobs.update(i, |m| m.extra.set_saddled(false));
+        }
+    }
+    let Some(((saddle, speed, per_tick, ground, water, fly, vertical), i)) = o.zip(riding) else {
+        runtime::with(|rt| rt.modules.spoofed_saddles = still);
+        return;
+    };
+    if saddle && !game.mobs[i].extra.saddled() {
+        game.mobs.update(i, |m| m.extra.set_saddled(true));
+        still.push(game.mobs[i].id);
+    }
+    runtime::with(|rt| rt.modules.spoofed_saddles = still);
+    let playing = game.playing();
+    let held = |a: Action| playing && game.keys.held(a);
+    let (fwd, back, left, right, up, down) = (held(Action::Forward), held(Action::Back), held(Action::Left), held(Action::Right), held(Action::Jump), held(Action::Sprint));
+    let input = [f32::from(u8::from(left)) - f32::from(u8::from(right)), f32::from(u8::from(fwd)) - f32::from(u8::from(back))];
+    let m = &game.mobs[i];
+    let wet = m.fluids.in_water;
+    let fast = speed && (fwd || back || left || right) && (!ground || m.on_ground) && (water || !wet);
+    let dir = moves::heading(game.yaw, input);
+    game.mobs.update(i, |m| {
+        if fast {
+            m.velocity.x = dir.0 * per_tick;
+            m.velocity.z = dir.1 * per_tick;
+        }
+        if fly {
+            m.velocity.y = if up { vertical } else if down { -vertical } else { 0.0 };
+        }
+    });
+}
+
 /// Target Strafe: walking forward in a fight circles Kill Aura's target.
 fn target_strafe(game: &mut Game<'_>) {
     use ::mors::core::modules::{kill_aura, target_strafe as ts};
@@ -421,6 +472,7 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     anchor(game);
     target_strafe(game);
     boat_fly(game);
+    entity_control(game);
     terrain(game);
     slippy(game);
     anti_bounce(game);
