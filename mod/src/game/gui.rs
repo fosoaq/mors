@@ -241,7 +241,7 @@ fn components(game: &Game<'_>, batch: &HudBatch) -> Vec<(usize, [f32; 4], Vec<Dr
 
 /// The HUD while playing (not under the editor, which draws its own).
 pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch) {
-    let shown = runtime::with(|rt| rt.registry.is_on(hud::ID) && !rt.registry.panicked());
+    let shown = runtime::with(|rt| rt.registry.is_on(hud::ID) && !rt.registry.panicked() && !rt.registry.is_on(::mors::core::modules::hide::ID));
     let editing = ours(game) && runtime::with(|rt| rt.modules.gui.editing);
     if !shown || editing {
         return;

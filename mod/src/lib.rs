@@ -154,7 +154,7 @@ impl mod_api::Hooks for Mod {
         if event.layer == "minecraft:crosshair" {
             let style = mors_core::runtime::try_with(|rt| {
                 let r = &rt.registry;
-                (r.is_on(ch::ID) && !r.panicked()).then(|| {
+                (r.is_on(ch::ID) && !r.panicked() && !r.is_on(mors_core::modules::hide::ID)).then(|| {
                     (r.choice(ch::ID, "style"), r.float(ch::ID, "length") as f32, r.float(ch::ID, "gap") as f32, r.float(ch::ID, "thickness") as f32, r.color(ch::ID, "color"), r.bool(ch::ID, "outline").then(|| r.color(ch::ID, "outline_color")))
                 })
             });

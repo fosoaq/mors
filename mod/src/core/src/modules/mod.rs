@@ -193,6 +193,7 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod hide;
 pub mod damage;
 pub mod anticheat_detect;
 pub mod ghost_block;
@@ -429,6 +430,7 @@ pub fn all() -> Vec<Info> {
         packet_canceller::info(),
         anti_exploit::info(),
         hud::info(),
+        hide::info(),
         click_gui::info(),
     ]
 }

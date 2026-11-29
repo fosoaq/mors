@@ -809,8 +809,12 @@ pub(in crate::game) fn tick(game: &Game<'_>) {
         return;
     };
     let es = entities(game, 1.0);
-    let glow: HashMap<u32, u32> =
-        runtime::with(|rt| es.iter().filter_map(|e| esp::outline(&rt.registry, e, eye).map(|c| (e.id, c))).collect());
+    let glow: HashMap<u32, u32> = runtime::with(|rt| {
+        if rt.registry.is_on(::mors::core::modules::hide::ID) {
+            return HashMap::new();
+        }
+        es.iter().filter_map(|e| esp::outline(&rt.registry, e, eye).map(|c| (e.id, c))).collect()
+    });
     GLOW.with_borrow_mut(|g| *g = glow);
 }
 
@@ -853,7 +857,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
     let tnts: Vec<([f64; 3], u32)> = game.tnts.iter().map(|t| ([lerp(t.previous.x, t.position.x, partial), lerp(t.previous.y, t.position.y, partial), lerp(t.previous.z, t.position.z, partial)], t.fuse.max(0) as u32)).collect();
     runtime::with(|rt| {
         let r = &rt.registry;
-        if r.panicked() {
+        if r.panicked() || r.is_on(::mors::core::modules::hide::ID) {
             return;
         }
         esp::draw(r, &es, view.camera, &mut scene);
@@ -927,7 +931,9 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
     }
     submit(&lines, &mut |part| draw.lines(part).is_ok());
     submit(&quads, &mut |part| draw.quads(part).is_ok());
-    owner_labels(game, partial, &mut scene);
+    if !runtime::with(|rt| rt.registry.is_on(::mors::core::modules::hide::ID)) {
+        owner_labels(game, partial, &mut scene);
+    }
     LABELS.with_borrow_mut(|l| *l = (scene.labels, Some(view)));
 }
 
