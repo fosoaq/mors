@@ -194,6 +194,7 @@ pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
 pub mod auto_crafter;
+pub mod boss_stack;
 pub mod auto_build;
 pub mod marker;
 pub mod multitask;
@@ -417,6 +418,7 @@ pub fn all() -> Vec<Info> {
         anti_blind::info(),
         true_sight::info(),
         no_fov::info(),
+        boss_stack::info(),
         no_bob::info(),
         dank_bobbing::info(),
         hand_view::info(),
@@ -583,6 +585,7 @@ pub struct States {
     pub inventory_tracker: inventory_tracker::State,
     pub backtrack: backtrack::State,
     pub auto_crafter: auto_crafter::State,
+    pub boss_stack: boss_stack::Frame,
     /// Multitask: the attack key was down last tick.
     pub multitask_down: bool,
     pub markers: marker::Marks,

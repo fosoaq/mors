@@ -56,8 +56,30 @@ impl mod_api::Hooks for Mod {
         };
         if hides(what) { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
     }
-    fn customize_boss_event_progress(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::CustomizeBossEventProgressEvent<'_>) -> mod_api::Flow {
-        if hides("boss_bar") { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
+    fn customize_boss_event_progress(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::CustomizeBossEventProgressEvent<'_>) -> mod_api::Flow {
+        if hides("boss_bar") {
+            return mod_api::Flow::Cancel;
+        }
+        // Boss Stack: same titles drawn once, the bars closer.
+        use mors_core::modules::boss_stack as bs;
+        let key = format!("{:?}", event.bar.name);
+        let answer = mors_core::runtime::try_with(|rt| {
+            let r = &rt.registry;
+            if !r.is_on(bs::ID) || r.panicked() {
+                rt.modules.boss_stack.finish();
+                return None;
+            }
+            let (stack, spacing) = (r.bool(bs::ID, "stack"), r.int(bs::ID, "spacing") as i32);
+            Some(rt.modules.boss_stack.bar(event.bar.uuid, key, [event.x, event.y], stack, spacing))
+        })
+        .flatten();
+        match answer {
+            Some(a) => {
+                event.increment = a.increment;
+                if a.cancel { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
+            }
+            None => mod_api::Flow::Continue,
+        }
     }
     fn render_fog(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderFogEvent<'_>) {
         if hides("fog") {

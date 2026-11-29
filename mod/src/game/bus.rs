@@ -254,6 +254,16 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut 
         crate::game::mors_world::labels(game, batch);
         crate::game::remote::mors_watch::hud(game, batch, corners);
         crate::game::remote::mors_server::hud(game, batch, corners);
+        // Boss Stack: how many bars each stacked one stands for, beside it.
+        let counts = runtime::with(|rt| {
+            let on = rt.registry.is_on(::mors::core::modules::boss_stack::ID);
+            if on { rt.modules.boss_stack.labels() } else { Vec::new() }
+        });
+        for ([x, y], n) in counts {
+            let label = format!("×{n}");
+            let w = game.native_text_width(batch, &label);
+            game.native_text(batch, &label, [x as f32 - 4.0 - w, y as f32 - 2.0], 0xFFFF_FFFF, true);
+        }
     }
     crate::game::mors_gui::hud(game, batch);
 }
