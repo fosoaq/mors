@@ -108,6 +108,7 @@ pub mod waypoints;
 pub mod xray;
 pub mod zoom;
 pub mod scaffold;
+pub mod super_knockback;
 pub mod surround;
 pub mod hole_filler;
 pub mod auto_trap;
@@ -124,6 +125,7 @@ pub mod liquid_filler;
 pub mod packet_canceller;
 pub mod aim_assist;
 pub mod bow_aimbot;
+pub mod anti_anvil;
 pub mod anti_blind;
 pub mod exp_thrower;
 pub mod auto_disable;
@@ -201,6 +203,7 @@ pub fn all() -> Vec<Info> {
         kill_aura::info(),
         criticals::info(),
         keep_sprint::info(),
+        super_knockback::info(),
         crystal_aura::info(),
         anchor_aura::info(),
         hitboxes::info(),
@@ -211,6 +214,7 @@ pub fn all() -> Vec<Info> {
         self_trap::info(),
         self_anvil::info(),
         self_anvil::auto_info(),
+        anti_anvil::info(),
         auto_web::info(),
         self_web::info(),
         no_miss_cooldown::info(),

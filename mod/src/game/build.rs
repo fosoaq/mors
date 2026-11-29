@@ -34,6 +34,24 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     self_web(game);
     spawn_proof(game);
     anvils(game);
+    anti_anvil(game);
+}
+
+/// Anti Anvil: a falling anvil over the player's column: a block two over the feet.
+fn anti_anvil(game: &mut Game<'_>) {
+    use ::mors::core::modules::anti_anvil as aa;
+    let (on, list) = runtime::with(|rt| (rt.registry.is_on(aa::ID) && !rt.registry.panicked(), rt.registry.list(aa::ID, "blocks").to_vec()));
+    if !on {
+        return;
+    }
+    let f = feet(game);
+    let falling = game.falling.iter().any(|b| {
+        let (x, y, z) = (b.position.x.floor() as i32, b.position.y.floor() as i32, b.position.z.floor() as i32);
+        x == f[0] && z == f[2] && y > f[1] + 1 && y < f[1] + 16 && game.pack.assets.registry.state(b.state).is_some_and(|s| s.name.ends_with("anvil"))
+    });
+    if falling {
+        build(game, &[[f[0], f[1] + 2, f[2]]], &list, 1, true, true);
+    }
 }
 
 /// Self Anvil: an anvil two blocks over the head, then off. Auto Anvil: one over the nearest

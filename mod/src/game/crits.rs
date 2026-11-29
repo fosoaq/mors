@@ -188,6 +188,22 @@ fn strike(game: &Game<'_>) {
     }
 }
 
+/// Super Knockback: the sprint stopped and started again just before the Attack goes.
+fn super_knockback(game: &Game<'_>) {
+    use ::mors::core::modules::super_knockback as sk;
+    let (on, moving) = runtime::with(|rt| (rt.registry.is_on(sk::ID) && !rt.registry.panicked(), rt.registry.bool(sk::ID, "moving")));
+    if !on {
+        return;
+    }
+    let walking = game.player.as_ref().is_some_and(|p| p.velocity.x.abs() + p.velocity.z.abs() > 0.01);
+    if moving && !walking {
+        return;
+    }
+    let id = game.remote.as_ref().map_or(0, |r| r.entity_id);
+    send(game, S::PlayerCommand(play::PlayerCommand { id, action: 2, data: 0 }), true);
+    send(game, S::PlayerCommand(play::PlayerCommand { id, action: 1, data: 0 }), true);
+}
+
 /// Attribute Swap: the item for this blow taken in just before its Attack goes.
 fn attribute_swap(game: &Game<'_>, target: i32) {
     use ::mors::core::modules::attribute_swap as asw;
@@ -265,6 +281,7 @@ pub(in crate::game) fn rewrite(game: &Game<'_>, packet: S) -> S {
 fn changed(game: &Game<'_>, mut packet: S) -> S {
     if let S::Attack(a) = &packet {
         attribute_swap(game, a.id);
+        super_knockback(game);
     }
     if matches!(packet, S::ClientTickEnd(_)) {
         tick_end(game);
