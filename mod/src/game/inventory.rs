@@ -62,6 +62,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     auto_smelter(game);
     auto_brewer(game);
+    auto_crafter(game);
     if !game.creative {
         chest_swap_tick(game);
         auto_armor(game);
@@ -641,4 +642,39 @@ fn auto_brewer(game: &mut Game<'_>) {
             }
         }
     }
+}
+
+/// Auto Crafter: with a crafting table open, each listed item's recipe placed by the recipe book
+/// in turn, a result shift-clicked out.
+fn auto_crafter(game: &mut Game<'_>) {
+    use ::mors::core::modules::auto_crafter as ac;
+    let Some((list, max, delay)) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(ac::ID) && !r.panicked()).then(|| (r.list(ac::ID, "items").to_vec(), r.bool(ac::ID, "max"), r.int(ac::ID, "delay") as u32))
+    }) else {
+        return;
+    };
+    let window = game.remote.as_ref().and_then(|r| r.menu.as_ref().filter(|(_, n)| n.trim_start_matches("minecraft:") == "crafting").map(|(id, _)| *id));
+    let Some(window) = window.filter(|_| game.container.is_some() && game.carried.is_none()) else { return };
+    let result = game.remote.as_ref().and_then(|r| r.craft_result.as_ref()).map(|s| s.item.to_string());
+    let mut st = runtime::with(|rt| std::mem::take(&mut rt.modules.auto_crafter));
+    if st.window != Some(window) {
+        st = ac::State { recipes: std::mem::take(&mut st.recipes), window: Some(window), ..Default::default() };
+    }
+    let wanted = st.wanted(&list);
+    let listed = |item: &str| wanted.iter().any(|w| w.1 == item);
+    if st.wait > 0 {
+        st.wait -= 1;
+    } else if result.as_deref().is_some_and(listed) {
+        game.tweak_click(CONTAINER, 0, Input::QuickMove);
+        st.misses = 0;
+        st.wait = delay;
+    } else if !wanted.is_empty() && st.misses < wanted.len() {
+        let (recipe, _) = wanted[st.next % wanted.len()].clone();
+        game.send(horizon_protocol::packets::play::Serverbound::PlaceRecipe(horizon_protocol::packets::recipes::PlaceRecipe { container: window, recipe, use_max: max }));
+        st.next = (st.next + 1) % wanted.len();
+        st.misses += 1;
+        st.wait = delay.max(1);
+    }
+    runtime::with(|rt| rt.modules.auto_crafter = st);
 }

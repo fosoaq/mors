@@ -193,6 +193,7 @@ pub mod stash_finder;
 pub mod mob_owners;
 pub mod keep_sprint;
 pub mod kick;
+pub mod auto_crafter;
 pub mod auto_build;
 pub mod marker;
 pub mod multitask;
@@ -336,6 +337,7 @@ pub fn all() -> Vec<Info> {
         anti_hunger::info(),
         damage::info(),
         offhand_interact::info(),
+        auto_crafter::info(),
         multitask::info(),
         no_swing::info(),
         no_rotate::info(),
@@ -580,6 +582,7 @@ pub struct States {
     pub bounce_from: bool,
     pub inventory_tracker: inventory_tracker::State,
     pub backtrack: backtrack::State,
+    pub auto_crafter: auto_crafter::State,
     /// Multitask: the attack key was down last tick.
     pub multitask_down: bool,
     pub markers: marker::Marks,

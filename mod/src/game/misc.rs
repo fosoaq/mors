@@ -230,6 +230,29 @@ pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &play::Clientbound) {
         }
         C::KeepAlive(k) => runtime::with(|rt| rt.modules.anticheat.keep_alive(k.id)),
         C::CustomPayload(c) if c.channel == "minecraft:register" => runtime::with(|rt| rt.modules.anticheat.register(&c.data)),
+        // Auto Crafter: the recipe book's crafting recipes and what each makes.
+        C::RecipeBookAdd(p) => {
+            use horizon_protocol::packets::recipes::{RecipeDisplay as D, SlotDisplay as Sd};
+            let items = game.remote.as_ref().and_then(|r| r.builtin.get("minecraft:item"));
+            let entries: Vec<(i32, String)> = p
+                .entries
+                .iter()
+                .filter_map(|e| {
+                    let result = match &e.display {
+                        D::Shaped { result, .. } | D::Shapeless { result, .. } => result,
+                        _ => return None,
+                    };
+                    let id = match result {
+                        Sd::Item(i) => *i,
+                        Sd::ItemStack(s) => s.item,
+                        _ => return None,
+                    };
+                    items.and_then(|i| i.name(id)).map(|n| (e.id, n.to_string()))
+                })
+                .collect();
+            runtime::with(|rt| rt.modules.auto_crafter.add(p.replace, entries));
+        }
+        C::RecipeBookRemove(p) => runtime::with(|rt| rt.modules.auto_crafter.remove(&p.ids)),
         _ => {}
     }
     // The HUD's TPS: game time gained against the clock between the server's time updates.
