@@ -305,7 +305,9 @@ pub fn protected() -> Option<Vec<(String, String)>> {
             return None;
         }
         let friends: Vec<String> = if r.bool(np::ID, "friends") { r.friends().iter().map(|f| f.name.clone()).collect() } else { Vec::new() };
-        let p = np::pairs(&rt.modules.name_protect.own, r.text(np::ID, "name"), &friends, r.text(np::ID, "friend_name"));
+        let mut p = np::pairs(&rt.modules.name_protect.own, r.text(np::ID, "name"), &friends, r.text(np::ID, "friend_name"));
+        let everyone: &[String] = if r.bool(np::ID, "everyone") { &rt.modules.name_protect.listed } else { &[] };
+        np::more(&mut p, r.list(np::ID, "others"), "Hidden", everyone, r.text(np::ID, "everyone_name"));
         (!p.is_empty()).then_some(p)
     })
     .flatten()

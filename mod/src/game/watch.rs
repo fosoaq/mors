@@ -75,6 +75,14 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         let own = r.profile_name.clone();
         runtime::with(|rt| rt.modules.name_protect.own = own);
     }
+    // Name Protect's Everyone: the player list's names, now and then.
+    if let Some(r) = game.remote.as_ref()
+        && runtime::with(|rt| rt.modules.server_ticks % 20 == 0 && rt.registry.is_on(::mors::core::modules::name_protect::ID))
+    {
+        let own = r.profile_name.clone();
+        let listed: Vec<String> = r.tab_players.values().map(|p| p.name.clone()).filter(|n| !n.is_empty() && *n != own).collect();
+        runtime::with(|rt| rt.modules.name_protect.listed = listed);
+    }
     if !on() {
         reset();
         return;
