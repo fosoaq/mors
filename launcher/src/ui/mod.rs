@@ -135,6 +135,8 @@ pub struct Launcher {
     pub log_search: Field,
     pub log_follow: bool,
     pub toast: Option<(String, Instant)>,
+    /// A newer launcher, downloaded and waiting for a restart.
+    pub launcher_ready: Option<(String, std::path::PathBuf)>,
 }
 
 impl Launcher {
@@ -190,7 +192,9 @@ impl Launcher {
             log_search: Field::new(cx, "Search the log", false),
             log_follow: true,
             toast: None,
+            launcher_ready: None,
         };
+        mors_launcher::selfupdate::clean_up(&this.home);
         this.open_from_env();
         if this.needs_token {
             window.focus(&this.token.focus, cx);
@@ -376,6 +380,7 @@ impl Launcher {
             }
             Event::Release { version, installed } => self.newest = Some((version, installed)),
             Event::Releases(list) => self.releases = list,
+            Event::LauncherReady(v, path) => self.launcher_ready = Some((v, path)),
             Event::Installed(v) => self.installed = v,
             Event::Pid(pid) => self.pid = pid,
             Event::Playing(p) => {
@@ -586,6 +591,21 @@ impl Launcher {
             .child(div().mr(px(22.)).child(logo(15.)))
             .child(div().flex().gap(px(2.)).children(tabs))
             .child(div().flex_1())
+            .children(self.launcher_ready.clone().map(|(v, path)| {
+                link("restart", i18n::trf("Launcher {v} is ready: restart", &[("v", &v)]))
+                    .text_color(rgb(ACCENT))
+                    .mr(px(8.))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if this.playing {
+                            this.toast(tr("Close the game first: the launcher keeps an eye on it.").into_owned());
+                            return;
+                        }
+                        match mors_launcher::selfupdate::restart_into(&path) {
+                            Ok(()) => cx.quit(),
+                            Err(e) => this.toast(e),
+                        }
+                    }))
+            }))
             .child(chip)
             .child(
                 div()

@@ -15,5 +15,6 @@ pub mod home;
 pub mod i18n;
 pub mod keychain;
 pub mod manifest;
+pub mod selfupdate;
 pub mod settings;
 pub mod stats;

@@ -35,6 +35,18 @@ pub struct Manifest {
     pub build: String,
     pub package: FileRef,
     pub cli: Cli,
+    /// The Mors launcher of this release (launchers before 0.2.0 don't read it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launcher: Option<LauncherRef>,
+}
+
+/// The launcher itself: its version and the archive holding it (`program` inside it: the app on
+/// macOS, the program elsewhere).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct LauncherRef {
+    pub version: String,
+    pub archive: FileRef,
+    pub program: String,
 }
 
 pub const FORMAT: u32 = 1;
@@ -101,6 +113,7 @@ mod tests {
             build: "native-ae632ed-x".into(),
             package: file.clone(),
             cli: Cli { version: "0.2.107".into(), archive: file, program: "Horizon.app/x".into() },
+            launcher: None,
         })
         .unwrap()
     }

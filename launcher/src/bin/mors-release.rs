@@ -5,6 +5,7 @@
 //!       the public one written to launcher/mors.pub, which the launcher is built with.
 //!   mors-release package --versions DIR --build TAG --base-name NAME --cli-app PATH
 //!                        --cli-version VER --version VER --out DIR [--no-sign yes]
+//!                        [--launcher-app PATH --launcher-version VER]
 //!       From a Horizon launcher's versions folder: the native build TAG (Mors in it) and its
 //!       developer base, the base renamed NAME (a Nightly-style tag). Writes the package, the
 //!       archive of Horizon's own signed launcher program, the manifest and its signature.
@@ -183,6 +184,26 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
         format!("{app_name}/horizon-launcher")
     };
 
+    // The launcher itself, when given: `--launcher-app` (Mors.app on macOS; elsewhere a folder
+    // holding the program) and `--launcher-version`.
+    let launcher = match (flags.get("launcher-app"), flags.get("launcher-version")) {
+        (Some(app), Some(lv)) => {
+            let app = PathBuf::from(app);
+            let name = app.file_name().ok_or("--launcher-app has no name")?.to_string_lossy().into_owned();
+            let archive_path = out.join(format!("mors-launcher-{lv}-{platform}.tar.gz"));
+            println!("packing {} …", archive_path.display());
+            archive::pack(&archive_path, &[Folder { source: &app, name: &name, skip: &[], replace: &[] }])?;
+            let program = if cfg!(target_os = "macos") {
+                name
+            } else if cfg!(windows) {
+                format!("{name}/mors-launcher.exe")
+            } else {
+                format!("{name}/mors-launcher")
+            };
+            Some(manifest::LauncherRef { version: lv.clone(), archive: file_ref(&archive_path)?, program })
+        }
+        _ => None,
+    };
     let manifest = Manifest {
         format: manifest::FORMAT,
         version: version.to_owned(),
@@ -192,6 +213,7 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
         build: build.to_owned(),
         package: file_ref(&package)?,
         cli: Cli { version: cli_version.to_owned(), archive: file_ref(&cli_archive)?, program },
+        launcher,
     };
     let bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
     let manifest_path = out.join(manifest::name(platform));

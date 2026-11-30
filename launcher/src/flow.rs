@@ -36,6 +36,8 @@ pub enum Event {
     Pid(Option<u32>),
     /// Mors' releases, newest first.
     Releases(Vec<github::Release>),
+    /// A newer launcher is downloaded and waits here: its version and where it is.
+    LauncherReady(String, std::path::PathBuf),
     /// The step is over.
     Done(Result<(), String>),
 }
@@ -153,6 +155,13 @@ fn chosen(
     let manifest = manifest::verify(&bytes, &signature, manifest::PUBLIC_KEY)?;
     if manifest.platform != manifest::platform() {
         return Err(format!("The release is for {}, not {}.", manifest.platform, manifest::platform()));
+    }
+    // A newer launcher in the same signed manifest: ready it in the background.
+    if let Some(l) = manifest.launcher.as_ref().filter(|l| crate::selfupdate::newer(&l.version)) {
+        match crate::selfupdate::stage(home, token, &release, l) {
+            Ok(path) => say(tx, Event::LauncherReady(l.version.clone(), path)),
+            Err(e) => say(tx, Event::Log(e)),
+        }
     }
     if tag.is_none() {
         let installed = home

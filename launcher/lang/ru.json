@@ -138,5 +138,7 @@
   "Unpacking…": "Распаковываем…",
   "Waiting for the sign-in in your browser…": "Ждём входа в браузере…",
   "Downloading Mors {v}…": "Скачиваем Mors {v}…",
-  "Downloading Horizon's program {v}…": "Скачиваем программу Horizon {v}…"
+  "Downloading Horizon's program {v}…": "Скачиваем программу Horizon {v}…",
+  "Launcher {v} is ready: restart": "Лаунчер {v} готов: перезапустить",
+  "Close the game first: the launcher keeps an eye on it.": "Сначала закрой игру: лаунчер за ней следит."
 }
