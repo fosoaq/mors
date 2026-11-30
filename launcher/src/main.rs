@@ -14,24 +14,89 @@ const FONTS: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/Onest-semibold.ttf"),
 ];
 
+macro_rules! icons {
+    ($($name:literal,)*) => {
+        const ICON_NAMES: &[&str] = &[$($name),*];
+        const ICONS: &[&[u8]] = &[$(include_bytes!(concat!("../assets/icons/", $name, ".svg"))),*];
+    };
+}
+
+// Lucide's (ISC, assets/icons/LICENSE-lucide.txt) and a few of the launcher's own.
+icons! {
+        "arrow-down-up",
+        "arrow-up-right",
+        "box",
+        "check",
+        "chevron-down",
+        "chevron-left",
+        "chevron-right",
+        "circle-help",
+        "clock",
+        "close",
+        "compass",
+        "copy",
+        "database",
+        "download",
+        "earth",
+        "external-link",
+        "eye",
+        "file",
+        "folder-input",
+        "folder-open",
+        "folder-output",
+        "folder",
+        "gamepad-2",
+        "gear",
+        "globe",
+        "hammer",
+        "hard-drive",
+        "heart",
+        "history",
+        "image",
+        "info",
+        "keyboard",
+        "layers",
+        "list-filter",
+        "log-out",
+        "maximize-2",
+        "minimize-2",
+        "monitor",
+        "more",
+        "network",
+        "package",
+        "palette",
+        "play",
+        "plus",
+        "puzzle",
+        "refresh-cw",
+        "refresh",
+        "scroll-text",
+        "search",
+        "server",
+        "share-2",
+        "shield",
+        "shirt",
+        "sliders-horizontal",
+        "sparkles",
+        "square-arrow-out-up-right",
+        "star",
+        "sun",
+        "trash-2",
+        "user-plus",
+        "user",
+        "x",
+        "zoom-in",
+        "zoom-out",
+}
+
 /// The icons, built into the program.
 struct Assets;
 
 impl gpui::AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        let bytes: &'static [u8] = match path {
-            "icons/gear.svg" => include_bytes!("../assets/icons/gear.svg"),
-            "icons/chevron-down.svg" => include_bytes!("../assets/icons/chevron-down.svg"),
-            "icons/chevron-left.svg" => include_bytes!("../assets/icons/chevron-left.svg"),
-            "icons/chevron-right.svg" => include_bytes!("../assets/icons/chevron-right.svg"),
-            "icons/more.svg" => include_bytes!("../assets/icons/more.svg"),
-            "icons/refresh.svg" => include_bytes!("../assets/icons/refresh.svg"),
-            "icons/star.svg" => include_bytes!("../assets/icons/star.svg"),
-            "icons/close.svg" => include_bytes!("../assets/icons/close.svg"),
-            "icons/search.svg" => include_bytes!("../assets/icons/search.svg"),
-            "icons/check.svg" => include_bytes!("../assets/icons/check.svg"),
-            _ => return Ok(None),
-        };
+        let Some(name) = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg")) else { return Ok(None) };
+        let Some(i) = ICON_NAMES.iter().position(|n| *n == name) else { return Ok(None) };
+        let bytes = ICONS[i];
         Ok(Some(Cow::Borrowed(bytes)))
     }
 

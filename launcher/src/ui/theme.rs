@@ -1,9 +1,11 @@
 //! The look: OLED black, three raised shades instead of borders, one amber accent (the black hole's
 //! disk), Onest for every word and Unbounded for the MORS logo. Sentence case everywhere.
 
-use gpui::{div, prelude::*, px, rgb, rgba, svg, Div, FontWeight, SharedString, Stateful, Svg};
+use gpui::{div, prelude::*, px, rgb, rgba, svg, AppContext, Div, FontWeight, SharedString, Stateful, Svg};
 
 pub const BG: u32 = 0x000000;
+/// The window's bar and the pages' column around the page.
+pub const CHROME: u32 = 0x0a0a0c;
 /// Fields, lists, menus.
 pub const S1: u32 = 0x0e0e10;
 /// Selected rows, chips, quiet buttons.
@@ -210,4 +212,129 @@ pub fn progress(share: f32, width: f32) -> Div {
 
 pub fn dim_rgba(color: u32, alpha: u8) -> gpui::Rgba {
     rgba(color << 8 | alpha as u32)
+}
+
+/// A square button with only an icon (its words in a tooltip).
+pub fn icon_button(id: impl Into<SharedString>, name: &'static str, size: f32) -> Stateful<Div> {
+    div()
+        .id(gpui::ElementId::Name(id.into()))
+        .size(px(size))
+        .flex_none()
+        .rounded(px(size * 0.26))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(S2)))
+        .child(icon(name, (size * 0.5).round(), DIM))
+}
+
+/// A filled button with an icon before its words.
+pub fn icon_text_button(id: impl Into<SharedString>, name: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(gpui::ElementId::Name(id.into()))
+        .h(px(34.))
+        .px(px(12.))
+        .rounded(px(9.))
+        .bg(rgb(S1))
+        .text_color(rgb(INK))
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(13.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(S2)))
+        .child(icon(name, 15., DIM))
+        .child(label.into())
+}
+
+/// A choice that opens a menu: its value and a chevron.
+pub fn dropdown(id: impl Into<SharedString>, value: impl Into<SharedString>, open: bool) -> Stateful<Div> {
+    div()
+        .id(gpui::ElementId::Name(id.into()))
+        .h(px(34.))
+        .min_w(px(150.))
+        .pl(px(12.))
+        .pr(px(10.))
+        .rounded(px(9.))
+        .bg(rgb(if open { S3 } else { S2 }))
+        .text_color(rgb(INK))
+        .text_size(px(13.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(10.))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(S3)))
+        .child(value.into())
+        .child(icon("chevron-down", 12., FAINT))
+}
+
+/// A key as a keycap: `R`, `Right Shift`, `Mouse 4`.
+pub fn keycap(label: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .px(px(7.))
+        .h(px(22.))
+        .min_w(px(22.))
+        .rounded(px(6.))
+        .bg(rgb(S2))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(11.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(INK))
+        .child(label.into())
+}
+
+/// A number with its name over it (the Play page's facts).
+pub fn fact(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .child(text(12., FAINT).child(label.into()))
+        .child(text(17., INK).font_weight(FontWeight::SEMIBOLD).child(value.into()))
+}
+
+/// A small word on a shade, beside a name (Native, Modrinth, a category).
+pub fn pill(label: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(11.))
+        .text_color(rgb(DIM))
+        .bg(rgb(S2))
+        .rounded(px(6.))
+        .px(px(7.))
+        .py(px(1.))
+        .child(label.into())
+}
+
+/// The words a control shows on hover.
+pub struct Tip(pub SharedString);
+
+impl gpui::Render for Tip {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(300.))
+            .px(px(10.))
+            .py(px(7.))
+            .rounded(px(8.))
+            .bg(rgb(S2))
+            .shadow_lg()
+            .font_family(UI)
+            .text_size(px(12.))
+            .line_height(px(17.))
+            .text_color(rgb(INK))
+            .child(self.0.clone())
+    }
+}
+
+/// `el` with `words` shown on hover.
+pub fn tip<E: gpui::StatefulInteractiveElement>(el: E, words: impl Into<SharedString>) -> E {
+    let words: SharedString = words.into();
+    el.tooltip(move |_, cx| cx.new(|_| Tip(words.clone())).into())
 }

@@ -97,10 +97,21 @@ impl Cli {
 
     /// Starts `args`, handing each printed line to `each` until the program ends.
     fn stream(&self, args: &[&str], each: &mut dyn FnMut(Line)) -> Result<(String, String, bool), String> {
+        self.stream_with_pid(args, each, &mut |_| {})
+    }
+
+    /// `stream`, telling `pid` the program's process id once it runs.
+    fn stream_with_pid(
+        &self,
+        args: &[&str],
+        each: &mut dyn FnMut(Line),
+        pid: &mut dyn FnMut(u32),
+    ) -> Result<(String, String, bool), String> {
         let mut child = self
             .command(args)
             .spawn()
             .map_err(|e| format!("Horizon's launcher program did not start: {e}"))?;
+        pid(child.id());
         let (tx, rx) = mpsc::channel();
         let out = child.stdout.take().unwrap();
         let err = child.stderr.take().unwrap();
@@ -158,9 +169,14 @@ impl Cli {
     }
 
     /// Device-code sign-in: `on_code(link, code)` once the code is known; the account's name.
-    pub fn sign_in(&self, on_code: &mut dyn FnMut(&str, &str), log: &mut dyn FnMut(String)) -> Result<String, String> {
+    pub fn sign_in(
+        &self,
+        on_code: &mut dyn FnMut(&str, &str),
+        log: &mut dyn FnMut(String),
+        on_pid: &mut dyn FnMut(u32),
+    ) -> Result<String, String> {
         let mut name = None;
-        let (out, err, ok) = self.stream(&["account", "sign-in"], &mut |line| match line {
+        let (out, err, ok) = self.stream_with_pid(&["account", "sign-in"], &mut |line| match line {
             Line::Err(s) => {
                 if let Some((link, code)) = device_code(&s) {
                     on_code(&link, &code);
@@ -174,7 +190,7 @@ impl Cli {
                 }
                 log(s);
             }
-        })?;
+        }, on_pid)?;
         match (ok, name) {
             (true, Some(name)) => Ok(name),
             (true, None) => Ok(String::new()),
@@ -317,6 +333,18 @@ pub fn stop(pid: u32) {
     #[cfg(windows)]
     {
         let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).status();
+    }
+}
+
+/// Stops one program (not its group): a sign-in that waits for the browser.
+pub fn stop_one(pid: u32) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+    }
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).status();
     }
 }
 

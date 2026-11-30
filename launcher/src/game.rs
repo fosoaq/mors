@@ -40,6 +40,19 @@ pub fn screenshots(instance_home: &Path) -> Vec<Shot> {
     shots
 }
 
+/// A small copy of `shot` for the grid (JPEG, 480 wide), made once and kept in `cache`.
+pub fn thumb(cache: &Path, shot: &Shot) -> Option<PathBuf> {
+    let stem = shot.name.rsplit_once('.').map_or(shot.name.as_str(), |(s, _)| s);
+    let out = cache.join(format!("{stem}-{}.jpg", shot.size));
+    if out.is_file() {
+        return Some(out);
+    }
+    let small = image::open(&shot.path).ok()?.thumbnail(480, 300).to_rgb8();
+    fs::create_dir_all(cache).ok()?;
+    small.save_with_format(&out, image::ImageFormat::Jpeg).ok()?;
+    Some(out)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Info,
@@ -147,6 +160,16 @@ pub fn skin(cache: &Path, uuid: &str) -> Option<Vec<u8>> {
     }
 }
 
+thread_local! {
+    static SLIM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the account's skin has slim arms (as Mojang's profile said when it was fetched).
+pub fn skin_slim(cache: &Path, uuid: &str) -> bool {
+    let uuid: String = uuid.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    cache.join(format!("{uuid}-slim")).is_file()
+}
+
 fn fetch_skin(uuid: &str) -> Option<Vec<u8>> {
     use base64_lite::decode;
     #[derive(serde::Deserialize)]
@@ -168,6 +191,12 @@ fn fetch_skin(uuid: &str) -> Option<Vec<u8>> {
     let textures = profile.properties.iter().find(|p| p.name == "textures")?;
     let json: serde_json::Value = serde_json::from_slice(&decode(&textures.value)?).ok()?;
     let url = json["textures"]["SKIN"]["url"].as_str()?;
+    // Slim arms: noted beside the cached skin for the Wardrobe's player.
+    if json["textures"]["SKIN"]["metadata"]["model"].as_str() == Some("slim") {
+        SLIM.with(|s| s.set(true));
+    } else {
+        SLIM.with(|s| s.set(false));
+    }
     // Only Mojang's own texture host.
     if !url.starts_with("http://textures.minecraft.net/") && !url.starts_with("https://textures.minecraft.net/") {
         return None;
@@ -180,6 +209,11 @@ fn fetch_skin(uuid: &str) -> Option<Vec<u8>> {
     )
     .ok()?;
     Some(skin)
+}
+
+/// Standard base64 (a server's picture, Mojang's profile properties).
+pub fn base64(text: &str) -> Option<Vec<u8>> {
+    base64_lite::decode(text)
 }
 
 /// Standard base64, enough for Mojang's profile properties.

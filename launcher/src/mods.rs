@@ -24,6 +24,8 @@ pub struct Item {
     pub note: String,
     pub on: bool,
     pub path: Option<std::path::PathBuf>,
+    /// Its project on Modrinth, for the picture and the page.
+    pub project: Option<String>,
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -36,7 +38,14 @@ pub fn installed(cli: &Cli) -> Result<Vec<Item>, String> {
     let mods: Value = serde_json::from_str(&cli.run_quiet(&["mods", "list", "--instance", INSTANCE, "--json"])?)
         .map_err(|e| format!("The mod list did not read: {e}"))?;
     for m in mods.as_array().into_iter().flatten() {
+        // Packs the browser installed show in the pack list below, with their switches.
+        let kind = m.get("kind").map(|k| k.to_string().to_lowercase()).unwrap_or_default();
+        if kind.contains("pack") || kind.contains("shader") {
+            continue;
+        }
+        let modrinth = m.get("source").map(|v| v.to_string().to_lowercase().contains("modrinth")).unwrap_or(false);
         out.push(Item {
+            project: Some(s(m, "project")).filter(|p| modrinth && !p.is_empty()),
             what: What::Mod,
             id: s(m, "slug"),
             title: s(m, "title"),
@@ -57,6 +66,7 @@ pub fn installed(cli: &Cli) -> Result<Vec<Item>, String> {
             note: s(p, "description"),
             on: p.get("enabled").and_then(Value::as_bool).unwrap_or(false),
             path: p.get("path").and_then(Value::as_str).map(Into::into),
+            project: None,
         });
     }
     Ok(out)

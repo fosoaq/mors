@@ -34,6 +34,8 @@ pub enum Event {
     Instance(cli::Instance),
     /// The running game's process group, to stop it.
     Pid(Option<u32>),
+    /// The sign-in program while it waits for the browser, so it can be cancelled.
+    SignInPid(Option<u32>),
     /// Mors' releases, newest first.
     Releases(Vec<github::Release>),
     /// A newer launcher is downloaded and waits here: its version and where it is.
@@ -157,7 +159,8 @@ fn chosen(
         return Err(format!("The release is for {}, not {}.", manifest.platform, manifest::platform()));
     }
     // A newer launcher in the same signed manifest: ready it in the background.
-    if let Some(l) = manifest.launcher.as_ref().filter(|l| crate::selfupdate::newer(&l.version)) {
+    let auto = crate::settings::Settings::load(home).launcher_auto;
+    if let Some(l) = manifest.launcher.as_ref().filter(|l| auto && crate::selfupdate::newer(&l.version)) {
         match crate::selfupdate::stage(home, token, &release, l) {
             Ok(path) => say(tx, Event::LauncherReady(l.version.clone(), path)),
             Err(e) => say(tx, Event::Log(e)),
@@ -312,6 +315,7 @@ pub fn sign_in(home: &Home, tx: &Tx) {
         cli.sign_in(
             &mut |link, code| say(tx, Event::Code(link.to_owned(), code.to_owned())),
             &mut |l| say(tx, Event::Log(l)),
+            &mut |pid| say(tx, Event::SignInPid(Some(pid))),
         )?;
         account(&cli, tx);
         Ok(())

@@ -1,7 +1,7 @@
 //! A one-line text field: typing, Backspace, paste, Escape clears, Enter submits.
 
 use super::theme::*;
-use gpui::{div, prelude::*, px, rgb, App, FocusHandle, KeyDownEvent, SharedString, Stateful, Div, Window};
+use gpui::{div, prelude::*, px, rgb, AnimationExt, App, FocusHandle, KeyDownEvent, SharedString, Stateful, Div, Window};
 
 pub struct Field {
     pub text: String,
@@ -72,6 +72,14 @@ impl Field {
         } else {
             self.text.clone().into()
         };
+        let empty = self.text.is_empty();
+        let words = div()
+            .flex_none()
+            .whitespace_nowrap()
+            .text_size(px(13.))
+            .when(self.secret, |d| d.font_family(MONO))
+            .text_color(rgb(if empty { FAINT } else { INK }))
+            .child(shown);
         div()
             .id(id)
             .track_focus(&self.focus)
@@ -88,13 +96,23 @@ impl Field {
             .child(
                 div()
                     .flex_1()
-                    .whitespace_nowrap()
+                    .min_w(px(0.))
                     .overflow_hidden()
-                    .text_size(px(13.))
-                    .when(self.secret, |d| d.font_family(MONO))
-                    .text_color(rgb(if self.text.is_empty() { FAINT } else { INK }))
-                    .child(shown),
+                    .flex()
+                    .items_center()
+                    // The caret stands where the next letter goes: before the hint, after the words.
+                    .when(focused && empty, |d| d.child(caret(id)))
+                    .child(words)
+                    .when(focused && !empty, |d| d.child(caret(id))),
             )
-            .when(focused, |d| d.child(div().w(px(1.5)).h(px(16.)).bg(rgb(ACCENT))))
     }
+}
+
+/// The blinking caret.
+fn caret(id: &'static str) -> impl IntoElement {
+    div().flex_none().w(px(1.5)).h(px(16.)).mx(px(1.)).bg(rgb(ACCENT)).with_animation(
+        gpui::ElementId::Name(format!("{id}-caret").into()),
+        gpui::Animation::new(std::time::Duration::from_millis(1060)).repeat(),
+        |d, t| d.opacity(if t < 0.55 { 1. } else { 0. }),
+    )
 }

@@ -42,6 +42,8 @@ pub struct Settings {
     pub profiles_auto: bool,
     /// Mors plays (off: plain Horizon on the same base, from the Mods page).
     pub mors_on: bool,
+    /// A newer launcher downloads by itself and waits for a restart.
+    pub launcher_auto: bool,
 }
 
 impl Default for Settings {
@@ -55,6 +57,7 @@ impl Default for Settings {
             keep_versions: 2,
             profiles_auto: true,
             mors_on: true,
+            launcher_auto: true,
         }
     }
 }

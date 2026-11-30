@@ -1,19 +1,37 @@
-//! The Wardrobe and the Shop: the account's figure, what it wears, what it owns, what is for sale.
+//! The Wardrobe and the Shop: the account's player in 3D wearing what it wears (drag to turn it,
+//! a card under the pointer tries its item on), a row per part of the body with what is on it
+//! and what the account owns for it, and the Shop. Horizon's cosmetics code draws the player.
 
 use super::{t, theme::*, Launcher};
-use gpui::{div, img, prelude::*, px, rgb, ClickEvent, Context, FontWeight, Image, ImageFormat, ObjectFit, SharedString};
+use gpui::{div, img, prelude::*, px, rgb, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, RenderImage, SharedString};
+use horizon_cosmetics::preview::Camera;
 use mors_launcher::{
     cli::Cli,
     cosmetics::{self, Catalogue, Entry, Me, Session},
     game,
     i18n::{self, tr},
 };
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
+
+/// The player's view, in points.
+const VIEW_W: f32 = 300.;
+const VIEW_H: f32 = 400.;
+
+/// The parts of the body, as Horizon's Wardrobe lists them.
+const SLOTS: [(&str, &str, &str); 8] = [
+    ("head", "Head", "Hats, helmets, crowns"),
+    ("back", "Back", "Capes, wings, backpacks"),
+    ("torso", "Shirt", "On the body and the arms"),
+    ("shoulder", "Shoulder pet", "Sits on the shoulder"),
+    ("companion", "Companion", "Follows you around"),
+    ("trail", "Trail", "Left behind as you move"),
+    ("aura", "Aura", "Around you"),
+    ("name_tag", "Name tag", "Under your name"),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum WardrobeTab {
-    Worn,
-    Mine,
+    Wardrobe,
     Shop,
 }
 
@@ -23,14 +41,44 @@ pub struct WardrobeState {
     pub session: Option<Session>,
     pub me: Option<Me>,
     pub catalogue: Option<Catalogue>,
-    pub figure: Option<Arc<Image>>,
+    pub skin: Option<(Arc<horizon_cosmetics::Texture>, bool)>,
+    pub models: HashMap<String, Arc<horizon_cosmetics::Item>>,
+    pub loading_models: std::collections::HashSet<String>,
+    pub camera: Camera,
+    pub drag: Option<gpui::Point<gpui::Pixels>>,
+    /// The slot whose choices are open.
+    pub open_slot: Option<&'static str>,
+    /// A card under the pointer: its item tried on.
+    pub trying: Option<(String, String)>,
+    pub picture: Option<Arc<RenderImage>>,
+    pub old_pictures: Vec<Arc<RenderImage>>,
+    /// What the picture shows (to draw again only on a change).
+    pub drawn: Option<String>,
     pub loading: bool,
     pub error: Option<String>,
 }
 
 impl Default for WardrobeState {
     fn default() -> Self {
-        WardrobeState { tab: WardrobeTab::Worn, for_uuid: None, session: None, me: None, catalogue: None, figure: None, loading: false, error: None }
+        WardrobeState {
+            tab: WardrobeTab::Wardrobe,
+            for_uuid: None,
+            session: None,
+            me: None,
+            catalogue: None,
+            skin: None,
+            models: HashMap::new(),
+            loading_models: Default::default(),
+            camera: Camera::HOME,
+            drag: None,
+            open_slot: None,
+            trying: None,
+            picture: None,
+            old_pictures: Vec::new(),
+            drawn: None,
+            loading: false,
+            error: None,
+        }
     }
 }
 
@@ -52,22 +100,25 @@ impl Launcher {
         self.wardrobe.loading = true;
         self.wardrobe.error = None;
         cx.spawn(async move |this, cx| {
-            let (figure, catalogue, signed) = cx
+            let (skin, catalogue, signed) = cx
                 .background_executor()
                 .spawn(async move {
-                    let figure = game::skin(&cache, &account.uuid).and_then(|s| cosmetics::figure(&s).ok());
+                    let slim = game::skin_slim(&cache, &account.uuid);
+                    let skin = game::skin(&cache, &account.uuid).and_then(|s| cosmetics::skin_texture(&s));
+                    let slim = slim || game::skin_slim(&cache, &account.uuid);
                     let catalogue = cosmetics::catalogue();
                     let signed = cli
                         .game_session(&account.uuid)
                         .and_then(|g| cosmetics::sign_in(&g.name, &g.uuid, &g.access_token))
                         .and_then(|s| cosmetics::me(&s).map(|me| (s, me)));
-                    (figure, catalogue, signed)
+                    (skin.map(|s| (Arc::new(s), slim)), catalogue, signed)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let w = &mut this.wardrobe;
                 w.loading = false;
-                w.figure = figure.map(|b| Arc::new(Image::from_bytes(ImageFormat::Png, b)));
+                w.skin = skin;
+                w.drawn = None;
                 match catalogue {
                     Ok(c) => w.catalogue = Some(c),
                     Err(e) => w.error = Some(e),
@@ -101,33 +152,167 @@ impl Launcher {
         .detach();
     }
 
-    pub fn wardrobe_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// An item's model, once it is here (asked for the first time it is wanted).
+    fn model(&mut self, e: &Entry, cx: &mut Context<Self>) -> Option<Arc<horizon_cosmetics::Item>> {
+        if let Some(m) = self.wardrobe.models.get(&e.id) {
+            return Some(m.clone());
+        }
+        if !self.wardrobe.loading_models.insert(e.id.clone()) {
+            return None;
+        }
+        let cache = self.home.root.join("cosmetics");
+        let entry = e.clone();
+        cx.spawn(async move |this, cx| {
+            let id = entry.id.clone();
+            let r = cx.background_executor().spawn(async move { cosmetics::item(&cache, &entry) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(item) = r {
+                    this.wardrobe.models.insert(id, Arc::new(item));
+                    this.wardrobe.drawn = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        None
+    }
+
+    /// What the player wears in the view: each slot's item, the tried one in its slot.
+    fn outfit(&mut self, cx: &mut Context<Self>) -> (Vec<Arc<horizon_cosmetics::Item>>, String) {
+        let (Some(cat), Some(me)) = (self.wardrobe.catalogue.clone(), self.wardrobe.me.clone()) else { return (Vec::new(), String::new()) };
+        let mut worn = me.equipped.clone();
+        if let Some((slot, id)) = self.wardrobe.trying.clone() {
+            worn.insert(slot, id);
+        }
+        let mut items = Vec::new();
+        let mut key = String::new();
+        for (slot, id) in worn {
+            if slot == "name_tag" || slot == "emote" {
+                continue;
+            }
+            if let Some(e) = cat.items.iter().find(|e| e.id == id) {
+                if let Some(m) = self.model(e, cx) {
+                    key.push_str(&id);
+                    key.push(',');
+                    items.push(m);
+                }
+            }
+        }
+        (items, key)
+    }
+
+    /// Draws the player again when what it shows changed.
+    fn wardrobe_picture(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        for old in self.wardrobe.old_pictures.drain(..) {
+            let _ = window.drop_image(old);
+        }
+        let (skin, slim) = self.wardrobe.skin.clone()?;
+        let (items, key) = self.outfit(cx);
+        let c = self.wardrobe.camera;
+        let scale = window.scale_factor();
+        let key = format!("{key}|{:.1},{:.1},{:.2}|{scale}", c.yaw, c.pitch, c.zoom);
+        if self.wardrobe.drawn.as_deref() != Some(key.as_str()) || self.wardrobe.picture.is_none() {
+            let (w, h) = ((VIEW_W * scale) as u32, (VIEW_H * scale) as u32);
+            let bgra = cosmetics::render(&skin, slim, &items, &c, w, h);
+            let frame = image::Frame::new(image::RgbaImage::from_raw(w, h, bgra)?);
+            let picture = Arc::new(RenderImage::new(vec![frame]));
+            if let Some(old) = self.wardrobe.picture.replace(picture) {
+                self.wardrobe.old_pictures.push(old);
+            }
+            self.wardrobe.drawn = Some(key);
+        }
+        self.wardrobe.picture.clone()
+    }
+
+    pub fn wardrobe_page(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
         let uuid = self.current_account().map(|a| a.uuid.clone());
         if uuid.is_some() && self.wardrobe.for_uuid != uuid && !self.wardrobe.loading {
             self.wardrobe_load(cx);
         }
         let name = self.current_account().map(|a| a.name.clone()).unwrap_or_default();
         let visible = self.wardrobe.me.as_ref().map(|m| m.visible).unwrap_or(true);
+        let picture = self.wardrobe_picture(window, cx);
+        let dragging = self.wardrobe.drag.is_some();
+        let view = div()
+            .id("w-view")
+            .w(px(VIEW_W))
+            .h(px(VIEW_H))
+            .when(dragging, |d| d.cursor_grabbing())
+            .when(!dragging, |d| d.cursor_grab())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    this.wardrobe.drag = Some(ev.position);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                let Some(from) = this.wardrobe.drag else { return };
+                if ev.pressed_button != Some(MouseButton::Left) {
+                    this.wardrobe.drag = None;
+                    return;
+                }
+                let (dx, dy) = (f32::from(ev.position.x - from.x), f32::from(ev.position.y - from.y));
+                this.wardrobe.camera = this.wardrobe.camera.dragged(dx, dy);
+                this.wardrobe.drag = Some(ev.position);
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.wardrobe.drag = None;
+                    cx.notify();
+                }),
+            )
+            .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
+                let steps = match ev.delta {
+                    gpui::ScrollDelta::Lines(p) => p.y,
+                    gpui::ScrollDelta::Pixels(p) => f32::from(p.y) / 40.,
+                };
+                this.wardrobe.camera = this.wardrobe.camera.zoomed(steps);
+                cx.notify();
+            }))
+            .child(match picture {
+                Some(p) => img(p).w(px(VIEW_W)).h(px(VIEW_H)).into_any_element(),
+                None => div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(text(12.5, FAINT).child(if self.wardrobe.loading { t("Opening your Wardrobe…") } else { t("No skin to show yet.") }))
+                    .into_any_element(),
+            });
         let stage = div()
-            .w(px(340.))
+            .w(px(VIEW_W + 28.))
             .flex_none()
-            .my(px(20.))
-            .ml(px(32.))
+            .my(px(18.))
+            .ml(px(28.))
             .rounded(px(16.))
             .bg(rgb(S1))
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
-            .gap(px(18.))
-            .child(match &self.wardrobe.figure {
-                Some(f) => img(f.clone()).w(px(128.)).h(px(256.)).object_fit(ObjectFit::Contain).into_any_element(),
-                None => div().w(px(128.)).h(px(256.)).rounded(px(8.)).bg(rgb(S2)).into_any_element(),
-            })
+            .pt(px(6.))
+            .pb(px(16.))
+            .gap(px(10.))
+            .relative()
+            .child(
+                tip(icon_button("w-home", "refresh-cw", 30.), t("Turn back"))
+                    .absolute()
+                    .top(px(10.))
+                    .right(px(10.))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.wardrobe.camera = Camera::HOME;
+                        cx.notify();
+                    })),
+            )
+            .child(view)
             .child(text(15., INK).font_weight(FontWeight::MEDIUM).child(name))
+            .child(text(11.5, FAINT).child(t("Drag to turn · scroll to come closer")))
             .when(self.wardrobe.me.is_some(), |d| {
                 d.child(
                     div()
+                        .pt(px(4.))
                         .flex()
                         .items_center()
                         .gap(px(8.))
@@ -137,30 +322,31 @@ impl Launcher {
                         .child(text(12.5, DIM).child(t("Others see my cosmetics"))),
                 )
             });
-        let owned = self.wardrobe.me.as_ref().map(|m| m.owned.len()).unwrap_or(0);
         let tabs = div()
             .flex()
             .items_center()
             .gap(px(2.))
-            .child(tab("w-worn", t("Worn"), self.wardrobe.tab == WardrobeTab::Worn).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.wardrobe.tab = WardrobeTab::Worn;
-                cx.notify();
-            })))
-            .child(tab("w-mine", format!("{} {owned}", tr("Mine")), self.wardrobe.tab == WardrobeTab::Mine).on_click(cx.listener(
+            .child(tab("w-wardrobe", t("Wardrobe"), self.wardrobe.tab == WardrobeTab::Wardrobe).child(icon("shirt", 14., DIM)).on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
-                    this.wardrobe.tab = WardrobeTab::Mine;
+                    this.wardrobe.tab = WardrobeTab::Wardrobe;
                     cx.notify();
                 },
             )))
-            .child(tab("w-shop", t("Shop"), self.wardrobe.tab == WardrobeTab::Shop).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.wardrobe.tab = WardrobeTab::Shop;
-                cx.notify();
-            })))
+            .child(tab("w-shop", t("Shop"), self.wardrobe.tab == WardrobeTab::Shop).child(icon("sparkles", 14., DIM)).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.wardrobe.tab = WardrobeTab::Shop;
+                    cx.notify();
+                },
+            )))
             .child(div().flex_1())
-            .child(link("w-refresh", t("Refresh")).child(icon("refresh", 14., DIM)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .child(tip(icon_button("w-refresh", "refresh-cw", 32.), t("Refresh")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.wardrobe.for_uuid = None;
                 cx.notify();
             })));
+        let body = match self.wardrobe.tab {
+            WardrobeTab::Wardrobe => self.wardrobe_slots(cx).into_any_element(),
+            WardrobeTab::Shop => self.shop_view(cx).into_any_element(),
+        };
         div()
             .size_full()
             .flex()
@@ -169,123 +355,250 @@ impl Launcher {
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .pl(px(28.))
-                    .pr(px(48.))
-                    .pt(px(24.))
+                    .pl(px(24.))
+                    .pr(px(36.))
+                    .pt(px(22.))
                     .flex()
                     .flex_col()
-                    .gap(px(18.))
+                    .gap(px(16.))
                     .child(tabs)
-                    .child(div().id("w-body").flex_1().min_h(px(0.)).overflow_y_scroll().child(self.wardrobe_body(cx))),
+                    .child(div().id("w-body").flex_1().min_h(px(0.)).overflow_y_scroll().pb(px(24.)).child(body)),
             )
     }
 
-    fn wardrobe_body(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// Before anything can be shown: no account, still loading, or a failure.
+    fn wardrobe_blocked(&self) -> Option<gpui::AnyElement> {
         if self.current_account().is_none() {
-            return text(13., DIM).child(t("Sign in to use cosmetics.")).into_any_element();
+            return Some(text(13., DIM).child(t("Sign in to use cosmetics.")).into_any_element());
         }
         if self.wardrobe.loading {
-            return text(13., DIM).child(t("Opening your Wardrobe…")).into_any_element();
+            return Some(text(13., DIM).child(t("Opening your Wardrobe…")).into_any_element());
         }
-        let mut col = div().flex().flex_col().gap(px(14.));
+        if self.wardrobe.catalogue.is_none() {
+            return Some(text(12.5, BAD).child(self.wardrobe.error.clone().map(|e| tr(&e).into_owned()).unwrap_or_default()).into_any_element());
+        }
+        None
+    }
+
+    fn wardrobe_slots(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if let Some(b) = self.wardrobe_blocked() {
+            return b;
+        }
+        let cat = self.wardrobe.catalogue.clone().unwrap_or_default();
+        let me = self.wardrobe.me.clone().unwrap_or_default();
+        let mut col = div().flex().flex_col().gap(px(4.));
         if let Some(e) = &self.wardrobe.error {
-            col = col.child(text(12.5, BAD).child(tr(e).into_owned()));
+            col = col.child(text(12.5, BAD).pb(px(6.)).child(tr(e).into_owned()));
         }
-        let (Some(cat), me) = (self.wardrobe.catalogue.clone(), self.wardrobe.me.clone()) else {
-            return col.into_any_element();
-        };
-        let me = me.unwrap_or_default();
         if me.claim.here() {
             col = col.child(
                 div()
+                    .mb(px(8.))
+                    .p(px(14.))
+                    .rounded(px(12.))
+                    .bg(dim_rgba(ACCENT, 0x18))
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(text(13., INK).child(t("The founder set is free for you.")))
+                    .child(icon("sparkles", 16., ACCENT))
+                    .child(text(13., INK).flex_1().child(t("The founder set is free for you.")))
                     .child(button("w-claim", t("Take it")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.wardrobe_do(cx, cosmetics::claim);
                     }))),
             );
         }
-        let entries: Vec<Entry> = match self.wardrobe.tab {
-            WardrobeTab::Worn => cat.items.iter().filter(|e| me.equipped.get(&e.slot) == Some(&e.id)).cloned().collect(),
-            WardrobeTab::Mine => cat.items.iter().filter(|e| me.owned.contains(&e.id)).cloned().collect(),
-            WardrobeTab::Shop => cat.items.iter().filter(|e| !e.prices.is_empty()).cloned().collect(),
-        };
-        if entries.is_empty() {
-            let words = match self.wardrobe.tab {
-                WardrobeTab::Worn => "Nothing worn. Put something on under Mine.",
-                WardrobeTab::Mine => "You don't own any cosmetics yet. The Shop has them.",
-                WardrobeTab::Shop => "Nothing is on sale right now.",
+        for (slot, label, note) in SLOTS {
+            let owned: Vec<Entry> = cat.items.iter().filter(|e| e.slot == slot && me.owned.contains(&e.id)).cloned().collect();
+            let worn = me.equipped.get(slot).and_then(|id| cat.items.iter().find(|e| &e.id == id)).cloned();
+            let open = self.wardrobe.open_slot == Some(slot);
+            let worn_name: SharedString = match &worn {
+                Some(e) => e.name(lang()).to_owned().into(),
+                None => t("Nothing"),
             };
-            return col.child(text(13., FAINT).child(t(words))).into_any_element();
+            let mut row = div().flex().flex_col().rounded(px(12.)).when(open, |d| d.bg(rgb(S1)));
+            row = row.child(
+                div()
+                    .id(gpui::ElementId::Name(format!("slot-{slot}").into()))
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .px(px(14.))
+                    .py(px(11.))
+                    .rounded(px(12.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(S1)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(text(13.5, INK).font_weight(FontWeight::MEDIUM).child(t(label)))
+                            .child(text(12., FAINT).child(t(note))),
+                    )
+                    .child(text(13., if worn.is_some() { ACCENT } else { DIM }).child(worn_name))
+                    .child(text(12., FAINT).w(px(70.)).text_right().child(i18n::trf("{n} owned", &[("n", &owned.len().to_string())])))
+                    .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., FAINT))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.wardrobe.open_slot = if this.wardrobe.open_slot == Some(slot) { None } else { Some(slot) };
+                        cx.notify();
+                    })),
+            );
+            if open {
+                let mut cards = owned.into_iter().map(|e| self.cosmetic_card(e, &me, cx).into_any_element()).collect::<Vec<_>>();
+                let any_worn = worn.is_some();
+                cards.insert(
+                    0,
+                    div()
+                        .id(gpui::ElementId::Name(format!("off-{slot}").into()))
+                        .rounded(px(12.))
+                        .bg(rgb(if any_worn { S2 } else { S3 }))
+                        .p(px(14.))
+                        .min_h(px(96.))
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .items_center()
+                        .gap(px(6.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(S3)))
+                        .child(icon("x", 18., DIM))
+                        .child(text(12.5, DIM).child(t("Nothing")))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.wardrobe_do(cx, move |s| cosmetics::equip(s, slot, None));
+                        }))
+                        .into_any_element(),
+                );
+                row = row.child(
+                    div()
+                        .px(px(14.))
+                        .pb(px(14.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .child(div().grid().grid_cols(3).gap(px(8.)).children(cards))
+                        .child(div().flex().child(link(format!("more-{slot}"), t("Get more in the Shop")).child(icon("arrow-up-right", 13., DIM)).on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.wardrobe.tab = WardrobeTab::Shop;
+                                cx.notify();
+                            }),
+                        ))),
+                );
+            }
+            col = col.child(row);
         }
-        let cards = entries.into_iter().map(|e| self.cosmetic_card(e, &me, cx)).collect::<Vec<_>>();
-        col.child(div().grid().grid_cols(3).gap(px(8.)).children(cards)).into_any_element()
+        col.into_any_element()
     }
 
     fn cosmetic_card(&mut self, e: Entry, me: &Me, cx: &mut Context<Self>) -> impl IntoElement {
         let worn = me.equipped.get(&e.slot) == Some(&e.id);
-        let owned = me.owned.contains(&e.id);
-        let shop = self.wardrobe.tab == WardrobeTab::Shop;
-        let (slot, id) = (e.slot.clone(), e.id.clone());
-        let action: gpui::AnyElement = if shop {
-            if owned {
-                text(12.5, FAINT).child(t("Yours")).into_any_element()
-            } else {
-                button(format!("buy-{}", e.id), e.price().unwrap_or_else(|| tr("Buy").into_owned()))
-                    .on_click(|_: &ClickEvent, _, cx| cx.open_url(cosmetics::SHOP_URL))
-                    .into_any_element()
-            }
-        } else if worn {
-            link(format!("off-{}", e.id), t("Take it off"))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    let slot = slot.clone();
-                    this.wardrobe_do(cx, move |s| cosmetics::equip(s, &slot, None));
-                }))
-                .into_any_element()
-        } else {
-            button(format!("on-{}", e.id), t("Put on"))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    let (slot, id) = (slot.clone(), id.clone());
-                    this.wardrobe_do(cx, move |s| cosmetics::equip(s, &slot, Some(&id)));
-                }))
-                .into_any_element()
-        };
+        let (slot, id, slot2, id2) = (e.slot.clone(), e.id.clone(), e.slot.clone(), e.id.clone());
         let line: Option<SharedString> = e.line(lang()).map(|l| l.to_owned().into());
         div()
+            .id(gpui::ElementId::Name(format!("card-{}", e.id).into()))
             .rounded(px(12.))
-            .bg(rgb(if worn { S2 } else { S1 }))
+            .bg(rgb(if worn { S3 } else { S2 }))
             .p(px(14.))
+            .min_h(px(96.))
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(6.))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(S3)))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                let now = hovered.then(|| (slot2.clone(), id2.clone()));
+                if this.wardrobe.trying != now {
+                    this.wardrobe.trying = now;
+                    cx.notify();
+                }
+            }))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(text(13.5, INK).font_weight(FontWeight::MEDIUM).child(e.name(lang()).to_owned()))
+                    .child(text(13., INK).font_weight(FontWeight::MEDIUM).flex_1().child(e.name(lang()).to_owned()))
                     .when(worn, |d| d.child(icon("check", 14., ACCENT))),
             )
-            .child(text(12., DIM).child(slot_words(&e.slot)))
-            .when_some(line, |d, l| d.child(text(12., FAINT).child(l)))
-            .child(div().flex().pt(px(4.)).child(action))
+            .when_some(line, |d, l| d.child(text(11.5, FAINT).line_clamp(3).child(l)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let (slot, id) = (slot.clone(), id.clone());
+                this.wardrobe.trying = None;
+                if worn {
+                    this.wardrobe_do(cx, move |s| cosmetics::equip(s, &slot, None));
+                } else {
+                    this.wardrobe_do(cx, move |s| cosmetics::equip(s, &slot, Some(&id)));
+                }
+            }))
     }
-}
 
-fn slot_words(slot: &str) -> SharedString {
-    let key = match slot {
-        "back" => "Back",
-        "head" => "Head",
-        "face" => "Face",
-        "body" | "torso" => "Body",
-        "pet" | "companion" => "Companion",
-        "aura" => "Aura",
-        "name_tag" => "Name tag",
-        "emote" => "Emote",
-        "trail" => "Trail",
-        other => return other.to_owned().into(),
-    };
-    t(key)
+    fn shop_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if let Some(b) = self.wardrobe_blocked() {
+            return b;
+        }
+        let cat = self.wardrobe.catalogue.clone().unwrap_or_default();
+        let me = self.wardrobe.me.clone().unwrap_or_default();
+        let items: Vec<Entry> = cat.items.iter().filter(|e| e.for_sale()).cloned().collect();
+        let mut col = div().flex().flex_col().gap(px(14.));
+        col = col.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(text(12.5, if cat.sales { DIM } else { WARN }).flex_1().child(if cat.sales {
+                    t("Paid on Horizon's website; what you buy shows here and in the game.")
+                } else {
+                    t("Horizon's shop isn't selling right now: these are the prices it will have.")
+                }))
+                .child(icon_text_button("shop-site", "external-link", t("Open the shop")).on_click(|_: &ClickEvent, _, cx| cx.open_url(cosmetics::SHOP_URL))),
+        );
+        if items.is_empty() {
+            return col.child(text(13., FAINT).child(t("Nothing is on sale right now."))).into_any_element();
+        }
+        let cards = items
+            .into_iter()
+            .map(|e| {
+                let owned = me.owned.contains(&e.id);
+                let (slot, id) = (e.slot.clone(), e.id.clone());
+                let slot_name = SLOTS.iter().find(|s| s.0 == e.slot).map(|s| t(s.1)).unwrap_or_else(|| e.slot.clone().into());
+                div()
+                    .id(gpui::ElementId::Name(format!("shop-{}", e.id).into()))
+                    .rounded(px(12.))
+                    .bg(rgb(S1))
+                    .p(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .hover(|s| s.bg(rgb(S2)))
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        let now = hovered.then(|| (slot.clone(), id.clone()));
+                        if this.wardrobe.trying != now {
+                            this.wardrobe.trying = now;
+                            cx.notify();
+                        }
+                    }))
+                    .child(text(13.5, INK).font_weight(FontWeight::MEDIUM).child(e.name(lang()).to_owned()))
+                    .child(text(11.5, DIM).child(slot_name))
+                    .when_some(e.line(lang()).map(|l| l.to_owned()), |d, l| d.child(text(11.5, FAINT).line_clamp(3).child(l)))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .pt(px(4.))
+                            .child(if owned {
+                                text(12.5, GOOD).child(t("Yours")).into_any_element()
+                            } else {
+                                button(format!("buy-{}", e.id), e.price().unwrap_or_else(|| tr("Buy").into_owned()))
+                                    .on_click(|_: &ClickEvent, _, cx| cx.open_url(cosmetics::SHOP_URL))
+                                    .into_any_element()
+                            }),
+                    )
+            })
+            .collect::<Vec<_>>();
+        col.child(text(11.5, FAINT).child(t("Hover a card to try it on.")))
+            .child(div().grid().grid_cols(3).gap(px(8.)).children(cards))
+            .into_any_element()
+    }
 }

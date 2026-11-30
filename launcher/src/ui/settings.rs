@@ -1,82 +1,241 @@
-//! Settings, over any page: sections on the left, a search that finds rows across them, every
-//! change saved at once.
+//! Settings, over any page: sections on the left with their icons, a search that finds rows across
+//! them, every change saved at once. The launcher's own (settings.json) beside the game's, which
+//! Horizon's program keeps (`settings`, `game-args`, `instance launch`, `data`, `storage`).
 
-use super::{field::Key, t, theme::*, Launcher, TOKEN_LINK};
+use super::{field::Key, t, theme::*, Launcher, REPO_LINK, TOKEN_LINK};
 use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Window};
 use mors_launcher::{
     cli, flow,
     i18n::{self, tr, trf},
     keychain,
     settings::{Language, WhilePlaying},
+    stats,
 };
+use serde_json::Value;
 
-pub const SECTIONS: [&str; 8] = ["Accounts", "Updates", "Game", "Launcher", "Data", "Storage", "GitHub access", "About"];
+pub const SECTIONS: [(&str, &str); 9] = [
+    ("General", "sliders-horizontal"),
+    ("Accounts", "user"),
+    ("Updates", "refresh-cw"),
+    ("Game", "gamepad-2"),
+    ("Network", "globe"),
+    ("Storage", "hard-drive"),
+    ("Data & privacy", "shield"),
+    ("GitHub access", "keyboard"),
+    ("About", "info"),
+];
+pub const ACCOUNTS: usize = 1;
 
-#[derive(Clone, Copy)]
+/// What Horizon's program keeps, read when Settings opens.
+#[derive(Default)]
+pub struct CliSettings {
+    pub loaded: bool,
+    pub settings: Option<Value>,
+    pub launch: Option<Value>,
+    pub data: Option<Value>,
+    pub storage: Option<Value>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Row {
+    Language,
+    WhilePlaying,
     Accounts,
     AutoInstall,
+    LauncherAuto,
+    ProfilesAuto,
     KeepVersions,
+    Prune,
     CheckNow,
-    WhilePlaying,
     GameArgs,
-    Language,
-    Ping,
+    Architecture,
+    Wrapper,
+    Env,
+    PreLaunch,
+    PostExit,
+    Shortcut,
+    Proxy,
+    Disk,
+    CacheLimit,
     Folder,
+    Ping,
+    Collection,
     Token,
     About,
 }
 
 impl Row {
+    const ALL: [Row; 24] = [
+        Row::Language,
+        Row::WhilePlaying,
+        Row::Accounts,
+        Row::AutoInstall,
+        Row::LauncherAuto,
+        Row::ProfilesAuto,
+        Row::KeepVersions,
+        Row::Prune,
+        Row::CheckNow,
+        Row::GameArgs,
+        Row::Architecture,
+        Row::Wrapper,
+        Row::Env,
+        Row::PreLaunch,
+        Row::PostExit,
+        Row::Shortcut,
+        Row::Proxy,
+        Row::Disk,
+        Row::CacheLimit,
+        Row::Folder,
+        Row::Ping,
+        Row::Collection,
+        Row::Token,
+        Row::About,
+    ];
+
     fn section(self) -> usize {
         match self {
-            Row::Accounts => 0,
-            Row::AutoInstall | Row::KeepVersions | Row::CheckNow => 1,
-            Row::WhilePlaying | Row::GameArgs => 2,
-            Row::Language => 3,
-            Row::Ping => 4,
-            Row::Folder => 5,
-            Row::Token => 6,
-            Row::About => 7,
+            Row::Language | Row::WhilePlaying => 0,
+            Row::Accounts => 1,
+            Row::AutoInstall | Row::LauncherAuto | Row::ProfilesAuto | Row::KeepVersions | Row::Prune | Row::CheckNow => 2,
+            Row::GameArgs | Row::Architecture | Row::Wrapper | Row::Env | Row::PreLaunch | Row::PostExit | Row::Shortcut => 3,
+            Row::Proxy => 4,
+            Row::Disk | Row::CacheLimit | Row::Folder => 5,
+            Row::Ping | Row::Collection => 6,
+            Row::Token => 7,
+            Row::About => 8,
         }
     }
 
     fn words(self) -> (&'static str, &'static str) {
         match self {
-            Row::Accounts => ("Microsoft accounts", "The one that plays, the others, adding and signing out"),
-            Row::AutoInstall => ("Install new versions by themselves", "A new Mors installs in the background while the launcher is open"),
-            Row::KeepVersions => ("Versions kept after an update", "The one in use is always kept"),
-            Row::CheckNow => ("Check for updates now", "The launcher also checks every five minutes"),
-            Row::WhilePlaying => ("While the game runs", "What the launcher's window does"),
-            Row::GameArgs => ("Game arguments", "Passed to the game as they are; Enter saves"),
             Row::Language => ("Language", "The launcher's; the game has its own"),
+            Row::WhilePlaying => ("While the game runs", "What the launcher's window does"),
+            Row::Accounts => ("Microsoft accounts", "The one that plays, the others, adding and signing out"),
+            Row::AutoInstall => ("Install new versions of Mors by themselves", "In the background while the launcher is open"),
+            Row::LauncherAuto => ("Download launcher updates by themselves", "A new launcher waits for a restart; it never restarts by itself"),
+            Row::ProfilesAuto => ("Keep the profiles from Mors up to date", "A profile you changed is never overwritten"),
+            Row::KeepVersions => ("Versions kept after an update", "The one in use is always kept"),
+            Row::Prune => ("Delete old game builds", "Horizon's program removes builds no one uses after an install"),
+            Row::CheckNow => ("Check for updates now", "The launcher also checks every five minutes"),
+            Row::GameArgs => ("Game arguments", "Passed to the game as they are; Enter saves"),
+            Row::Architecture => ("Game architecture", "Auto picks your computer's own"),
+            Row::Wrapper => ("Wrapper command", "The game runs through it, for example nice -n 5; Enter saves"),
+            Row::Env => ("Environment variables", "NAME=value NAME2=value; Enter saves"),
+            Row::PreLaunch => ("Before the game starts", "A shell command; the game starts only if it succeeds; Enter saves"),
+            Row::PostExit => ("After the game exits", "A shell command; Enter saves"),
+            Row::Shortcut => ("Desktop shortcut", "An app on the desktop that plays Mors in one click"),
+            Row::Proxy => ("Proxy", "http://host:port or socks5://host:port for the launcher's downloads; empty for none; Enter saves"),
+            Row::Disk => ("Disk space", "What Horizon's program keeps and can clear"),
+            Row::CacheLimit => ("Cache limit", "Older caches go once they take more than this"),
+            Row::Folder => ("Data folder", "Mors' builds, Minecraft's files, downloads and the game's worlds"),
             Row::Ping => (
                 "Count me in as playing now",
                 "While you play, the game sends Horizon an anonymous ping once a minute, so launchers can show how many play. It holds a random number made at start, the Horizon version and your OS; never your account, servers or anything you do.",
             ),
-            Row::Folder => ("Data folder", "Mors' builds, Minecraft's files, downloads and the game's instance"),
+            Row::Collection => ("Horizon's data collection", "Off until you allow a kind; nothing leaves without it"),
             Row::Token => ("GitHub token", "Needed while Mors' repository is private"),
             Row::About => ("Versions", "The launcher, Horizon's program, fonts and their licences"),
         }
     }
 
-    const ALL: [Row; 11] = [
-        Row::Accounts,
-        Row::AutoInstall,
-        Row::KeepVersions,
-        Row::CheckNow,
-        Row::WhilePlaying,
-        Row::GameArgs,
-        Row::Language,
-        Row::Ping,
-        Row::Folder,
-        Row::Token,
-        Row::About,
-    ];
+    /// The dropdown it opens, if any.
+    fn menu_key(self) -> &'static str {
+        match self {
+            Row::Language => "language",
+            Row::WhilePlaying => "while",
+            Row::KeepVersions => "keep",
+            Row::Architecture => "arch",
+            Row::CacheLimit => "cache",
+            _ => "",
+        }
+    }
 }
 
 impl Launcher {
+    fn settings_cli(&self) -> Option<cli::Cli> {
+        let c = self.home.load().cli.filter(|c| c.present())?;
+        Some(cli::Cli::new(c.program, &self.home))
+    }
+
+    /// Reads what Horizon's program keeps (once per opening, and after a change).
+    pub fn load_cli_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = self.settings_cli() else { return };
+        self.cli_settings.loaded = true;
+        cx.spawn(async move |this, cx| {
+            let (s, l, d, st) = cx
+                .background_executor()
+                .spawn(async move {
+                    let json = |args: &[&str]| c.run_quiet(args).ok().and_then(|o| serde_json::from_str::<Value>(&o).ok());
+                    (
+                        json(&["settings", "--json"]),
+                        json(&["instance", "launch", cli::INSTANCE, "--json"]),
+                        json(&["data", "status", "--json"]),
+                        json(&["storage", "--json"]),
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let cs = &mut this.cli_settings;
+                cs.settings = s.or(cs.settings.take());
+                cs.launch = l.or(cs.launch.take());
+                cs.data = d.or(cs.data.take());
+                cs.storage = st.or(cs.storage.take());
+                let get = |v: &Option<Value>, k: &str| v.as_ref().and_then(|v| v[k].as_str()).unwrap_or_default().to_owned();
+                if this.game_args.text.is_empty() {
+                    this.game_args.text = get(&this.cli_settings.settings, "game_args");
+                }
+                if this.proxy.text.is_empty() {
+                    this.proxy.text = get(&this.cli_settings.settings, "proxy");
+                }
+                if this.wrapper.text.is_empty() {
+                    this.wrapper.text = get(&this.cli_settings.launch, "wrapper");
+                }
+                if this.pre_launch.text.is_empty() {
+                    this.pre_launch.text = get(&this.cli_settings.launch, "pre_launch");
+                }
+                if this.post_exit.text.is_empty() {
+                    this.post_exit.text = get(&this.cli_settings.launch, "post_exit");
+                }
+                if this.env_vars.text.is_empty() {
+                    if let Some(Value::Object(env)) = this.cli_settings.launch.as_ref().map(|l| l["env"].clone()) {
+                        this.env_vars.text = env.iter().map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or_default())).collect::<Vec<_>>().join(" ");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Runs one of Horizon's program's setting commands, then reads them again.
+    fn cli_set(&mut self, args: Vec<String>, saved: &'static str, cx: &mut Context<Self>) {
+        let Some(c) = self.settings_cli() else {
+            self.toast(tr("Install Mors first.").into_owned());
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+                    c.run_quiet(&a)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match r {
+                    Ok(_) => this.toast(tr(saved).into_owned()),
+                    Err(e) => this.toast(e),
+                }
+                this.load_cli_settings(cx);
+            });
+        })
+        .detach();
+    }
+
     pub fn settings_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.cli_settings.loaded {
+            self.load_cli_settings(cx);
+        }
         let q = self.settings_search.text.trim().to_lowercase();
         let rows: Vec<Row> = Row::ALL
             .into_iter()
@@ -85,31 +244,41 @@ impl Launcher {
                     return r.section() == self.settings_section;
                 }
                 let (a, b) = r.words();
-                format!("{} {} {}", tr(a), tr(b), tr(SECTIONS[r.section()])).to_lowercase().contains(&q)
+                format!("{} {} {} {a} {b}", tr(a), tr(b), tr(SECTIONS[r.section()].0)).to_lowercase().contains(&q)
             })
             .collect();
-        let nav = SECTIONS.iter().enumerate().map(|(i, s)| {
-            let on = q.is_empty() && i == self.settings_section;
-            div()
-                .id(("sec", i))
-                .px(px(10.))
-                .py(px(7.))
-                .rounded(px(8.))
-                .text_size(px(13.))
-                .cursor_pointer()
-                .text_color(rgb(if on { INK } else { DIM }))
-                .when(on, |d| d.bg(rgb(S2)))
-                .hover(|s| s.text_color(rgb(INK)))
-                .child(t(s))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.settings_section = i;
-                    this.settings_search.text.clear();
-                    cx.notify();
-                }))
-        }).collect::<Vec<_>>();
-        let title: SharedString = if q.is_empty() { t(SECTIONS[self.settings_section]) } else { t("Found") };
+        let nav = SECTIONS
+            .iter()
+            .enumerate()
+            .map(|(i, (s, ic))| {
+                let on = q.is_empty() && i == self.settings_section;
+                div()
+                    .id(("sec", i))
+                    .h(px(34.))
+                    .px(px(10.))
+                    .rounded(px(9.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .text_size(px(13.))
+                    .cursor_pointer()
+                    .text_color(rgb(if on { INK } else { DIM }))
+                    .when(on, |d| d.bg(rgb(S2)))
+                    .hover(|s| s.text_color(rgb(INK)).bg(rgb(S2)))
+                    .child(icon(ic, 15., if on { ACCENT } else { FAINT }))
+                    .child(t(s))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.settings_section = i;
+                        this.settings_search.text.clear();
+                        this.settings_menu = None;
+                        cx.notify();
+                    }))
+            })
+            .collect::<Vec<_>>();
+        let title: SharedString = if q.is_empty() { t(SECTIONS[self.settings_section].0) } else { t("Found") };
         let body = rows.iter().map(|&r| self.setting_row(r, window, cx)).collect::<Vec<_>>();
         let nothing = body.is_empty();
+        let height = (f32::from(window.viewport_size().height) - 80.).min(620.);
         div()
             .absolute()
             .top_0()
@@ -121,8 +290,8 @@ impl Launcher {
             .child(
                 div()
                     .id("settings")
-                    .w(px(900.))
-                    .h(px(580.))
+                    .w(px(920.))
+                    .h(px(height))
                     .rounded(px(18.))
                     .bg(rgb(S1))
                     .shadow_lg()
@@ -132,11 +301,11 @@ impl Launcher {
                     .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| cx.stop_propagation())
                     .child(
                         div()
-                            .w(px(230.))
+                            .w(px(232.))
                             .flex_none()
                             .bg(rgb(0x0b0b0d))
-                            .pt(px(20.))
-                            .px(px(14.))
+                            .pt(px(18.))
+                            .px(px(12.))
                             .flex()
                             .flex_col()
                             .gap(px(2.))
@@ -165,28 +334,20 @@ impl Launcher {
                             .min_w(px(0.))
                             .relative()
                             .px(px(34.))
-                            .pt(px(24.))
+                            .pt(px(22.))
                             .pb(px(24.))
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
-                            .gap(px(6.))
+                            .gap(px(4.))
                             .child(
-                                div()
-                                    .id("settings-close")
+                                tip(icon_button("settings-close", "x", 32.), t("Close · Esc"))
                                     .absolute()
                                     .top(px(14.))
-                                    .right(px(16.))
-                                    .size(px(30.))
-                                    .rounded(px(8.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(S2)))
-                                    .child(icon("close", 15., DIM))
+                                    .right(px(14.))
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                         this.settings_open = false;
+                                        this.settings_menu = None;
                                         cx.notify();
                                     })),
                             )
@@ -195,6 +356,77 @@ impl Launcher {
                             .children(body),
                     ),
             )
+    }
+
+    /// A dropdown in a setting row: its value, and when open its choices (label, chosen, what a click does).
+    fn setting_choice(
+        &mut self,
+        row: Row,
+        value: SharedString,
+        choices: Vec<(SharedString, bool, Box<dyn Fn(&mut Launcher, &mut Context<Launcher>)>)>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let key = row.menu_key();
+        let open = self.settings_menu == Some(key);
+        let mut wrap = div().relative().child(dropdown(format!("sd-{key}"), value, open).min_w(px(190.)).on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                this.settings_menu = if this.settings_menu == Some(key) { None } else { Some(key) };
+                cx.notify();
+            },
+        )));
+        if open {
+            let items = choices
+                .into_iter()
+                .enumerate()
+                .map(|(i, (label, chosen, act))| {
+                    menu_item(format!("sdi-{key}-{i}"))
+                        .child(label)
+                        .child(div().flex_1())
+                        .when(chosen, |d| d.child(icon("check", 14., ACCENT)))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            act(this, cx);
+                            this.settings_menu = None;
+                            cx.notify();
+                        }))
+                })
+                .collect::<Vec<_>>();
+            wrap = wrap.child(gpui::deferred(div().absolute().top(px(38.)).right_0().child(menu(220.).occlude().children(items))).with_priority(2));
+        }
+        wrap.into_any_element()
+    }
+
+    /// A one-line field in a setting row; Enter runs `save`.
+    fn setting_field(
+        &mut self,
+        id: &'static str,
+        which: fn(&mut Launcher) -> &mut super::field::Field,
+        save: fn(&mut Launcher, &mut Context<Launcher>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        div()
+            .w(px(280.))
+            .child(
+                which(self)
+                    .view(id, window, None)
+                    .bg(rgb(BG))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        window.focus(&which(this).focus, cx);
+                        cx.notify();
+                    }))
+                    .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
+                        match which(this).key(ev, cx) {
+                            Key::Enter => {
+                                save(this, cx);
+                                cx.stop_propagation();
+                            }
+                            Key::Changed => cx.stop_propagation(),
+                            Key::Ignored => {}
+                        }
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
     }
 
     fn setting_row(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -210,7 +442,51 @@ impl Launcher {
         let line = |control: gpui::AnyElement| {
             div().w_full().flex().items_center().gap(px(18.)).py(px(10.)).text_size(px(13.)).child(label).child(control).into_any_element()
         };
+        let cli_bool = |this: &Launcher, k: &str| this.cli_settings.settings.as_ref().and_then(|s| s[k].as_bool()).unwrap_or(true);
         match row {
+            Row::Language => {
+                let cur = self.settings.language;
+                let label = |l: Language| -> SharedString {
+                    match l {
+                        Language::System => t("As the system"),
+                        Language::En => "English".into(),
+                        Language::Ru => "Русский".into(),
+                    }
+                };
+                let choices = [Language::System, Language::En, Language::Ru]
+                    .into_iter()
+                    .map(|l| {
+                        let act: Box<dyn Fn(&mut Launcher, &mut Context<Launcher>)> = Box::new(move |this, _| {
+                            this.settings.language = l;
+                            i18n::set_language(l);
+                            this.save_settings();
+                        });
+                        (label(l), l == cur, act)
+                    })
+                    .collect();
+                line(self.setting_choice(row, label(cur), choices, cx))
+            }
+            Row::WhilePlaying => {
+                let cur = self.settings.while_playing;
+                let label = |w: WhilePlaying| -> SharedString {
+                    match w {
+                        WhilePlaying::Minimize => t("Minimize the window"),
+                        WhilePlaying::Hide => t("Hide the window"),
+                        WhilePlaying::Stay => t("Keep it open"),
+                    }
+                };
+                let choices = [WhilePlaying::Stay, WhilePlaying::Minimize, WhilePlaying::Hide]
+                    .into_iter()
+                    .map(|w| {
+                        let act: Box<dyn Fn(&mut Launcher, &mut Context<Launcher>)> = Box::new(move |this, _| {
+                            this.settings.while_playing = w;
+                            this.save_settings();
+                        });
+                        (label(w), w == cur, act)
+                    })
+                    .collect();
+                line(self.setting_choice(row, label(cur), choices, cx))
+            }
             Row::Accounts => self.accounts_rows(cx),
             Row::AutoInstall => line(
                 switch("s-auto", self.settings.auto_install)
@@ -221,92 +497,142 @@ impl Launcher {
                     }))
                     .into_any_element(),
             ),
-            Row::KeepVersions => line(
-                button("s-keep", self.settings.keep_versions.to_string())
+            Row::LauncherAuto => line(
+                switch("s-launcher-auto", self.settings.launcher_auto)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.settings.keep_versions = this.settings.keep_versions % 5 + 1;
+                        this.settings.launcher_auto = !this.settings.launcher_auto;
                         this.save_settings();
                         cx.notify();
                     }))
                     .into_any_element(),
             ),
+            Row::ProfilesAuto => line(
+                switch("s-profiles-auto", self.settings.profiles_auto)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.settings.profiles_auto = !this.settings.profiles_auto;
+                        this.save_settings();
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            ),
+            Row::KeepVersions => {
+                let cur = self.settings.keep_versions;
+                let choices = [1usize, 2, 3, 5]
+                    .into_iter()
+                    .map(|n| {
+                        let act: Box<dyn Fn(&mut Launcher, &mut Context<Launcher>)> = Box::new(move |this, cx| {
+                            this.settings.keep_versions = n;
+                            this.save_settings();
+                            this.cli_set(vec!["settings".into(), "keep-versions".into(), n.to_string()], "Saved.", cx);
+                        });
+                        (SharedString::from(n.to_string()), n == cur, act)
+                    })
+                    .collect();
+                line(self.setting_choice(row, cur.to_string().into(), choices, cx))
+            }
+            Row::Prune => {
+                let on = cli_bool(self, "prune_old_versions");
+                line(
+                    switch("s-prune", on)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.cli_set(vec!["settings".into(), "prune-old-versions".into(), if on { "off" } else { "on" }.into()], "Saved.", cx);
+                        }))
+                        .into_any_element(),
+                )
+            }
             Row::CheckNow => line(
-                button("s-check", t("Check"))
+                icon_text_button("s-check", "refresh-cw", t("Check"))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.check_now(cx);
                         this.toast(tr("Asking GitHub…").into_owned());
                     }))
                     .into_any_element(),
             ),
-            Row::WhilePlaying => {
-                let label = match self.settings.while_playing {
-                    WhilePlaying::Minimize => "Minimize the window",
-                    WhilePlaying::Hide => "Hide the window",
-                    WhilePlaying::Stay => "Keep it open",
+            Row::GameArgs => line(self.setting_field("s-args", |l| &mut l.game_args, |this, cx| {
+                let v = this.game_args.text.clone();
+                this.cli_set(vec!["game-args".into(), v], "Saved. The game starts with them next time.", cx);
+            }, window, cx)),
+            Row::Architecture => {
+                let cur = self.cli_settings.settings.as_ref().and_then(|s| s["game_architecture"].as_str()).unwrap_or("auto").to_owned();
+                let label = |a: &str| -> SharedString {
+                    match a {
+                        "arm64" => "Apple silicon (arm64)".into(),
+                        "x64" => "Intel (x64)".into(),
+                        _ => t("Auto"),
+                    }
                 };
-                line(
-                    button("s-while", t(label))
-                        .child(icon("chevron-down", 12., FAINT))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.settings.while_playing = match this.settings.while_playing {
-                                WhilePlaying::Minimize => WhilePlaying::Hide,
-                                WhilePlaying::Hide => WhilePlaying::Stay,
-                                WhilePlaying::Stay => WhilePlaying::Minimize,
-                            };
-                            this.save_settings();
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                )
+                let choices = ["auto", "arm64", "x64"]
+                    .into_iter()
+                    .map(|a| {
+                        let act: Box<dyn Fn(&mut Launcher, &mut Context<Launcher>)> = Box::new(move |this, cx| {
+                            this.cli_set(vec!["settings".into(), "game-architecture".into(), a.into()], "Saved.", cx);
+                        });
+                        (label(a), a == cur, act)
+                    })
+                    .collect();
+                line(self.setting_choice(row, label(&cur), choices, cx))
             }
-            Row::GameArgs => line(
-                div()
-                    .w(px(260.))
-                    .child(
-                        self.game_args
-                            .view("s-args", window, None)
-                            .bg(rgb(BG))
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                window.focus(&this.game_args.focus, cx);
-                                this.load_game_args(cx);
-                                cx.notify();
-                            }))
-                            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                                match this.game_args.key(ev, cx) {
-                                    Key::Enter => {
-                                        this.save_game_args(cx);
-                                        cx.stop_propagation();
-                                    }
-                                    Key::Changed => cx.stop_propagation(),
-                                    Key::Ignored => {}
-                                }
-                                cx.notify();
-                            })),
-                    )
+            Row::Wrapper => line(self.setting_field("s-wrapper", |l| &mut l.wrapper, |this, cx| {
+                let v = this.wrapper.text.clone();
+                this.cli_set(vec!["instance".into(), "launch".into(), cli::INSTANCE.into(), "--wrapper".into(), v], "Saved.", cx);
+            }, window, cx)),
+            Row::Env => line(self.setting_field("s-env", |l| &mut l.env_vars, |this, cx| {
+                let v = this.env_vars.text.clone();
+                this.cli_set(vec!["instance".into(), "launch".into(), cli::INSTANCE.into(), "--env".into(), v], "Saved.", cx);
+            }, window, cx)),
+            Row::PreLaunch => line(self.setting_field("s-pre", |l| &mut l.pre_launch, |this, cx| {
+                let v = this.pre_launch.text.clone();
+                this.cli_set(vec!["instance".into(), "launch".into(), cli::INSTANCE.into(), "--pre-launch".into(), v], "Saved.", cx);
+            }, window, cx)),
+            Row::PostExit => line(self.setting_field("s-post", |l| &mut l.post_exit, |this, cx| {
+                let v = this.post_exit.text.clone();
+                this.cli_set(vec!["instance".into(), "launch".into(), cli::INSTANCE.into(), "--post-exit".into(), v], "Saved.", cx);
+            }, window, cx)),
+            Row::Shortcut => line(
+                icon_text_button("s-shortcut", "monitor", t("Make it"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.cli_set(vec!["instance".into(), "shortcut".into(), cli::INSTANCE.into()], "The shortcut is on the desktop.", cx);
+                    }))
                     .into_any_element(),
             ),
-            Row::Language => {
-                let label = match self.settings.language {
-                    Language::System => tr("As the system").into_owned(),
-                    Language::En => "English".into(),
-                    Language::Ru => "Русский".into(),
+            Row::Proxy => line(self.setting_field("s-proxy", |l| &mut l.proxy, |this, cx| {
+                let v = this.proxy.text.trim().to_owned();
+                let v = if v.is_empty() { "default".to_owned() } else { v };
+                this.cli_set(vec!["settings".into(), "proxy".into(), v], "Saved.", cx);
+            }, window, cx)),
+            Row::Disk => self.disk_rows(cx),
+            Row::CacheLimit => {
+                let cur = self.cli_settings.settings.as_ref().and_then(|s| s["cache_limit_gib"].as_u64()).unwrap_or(25);
+                let label = |n: u64| -> SharedString {
+                    if n == 0 {
+                        t("No limit")
+                    } else {
+                        trf("{n} GB", &[("n", &n.to_string())]).into()
+                    }
                 };
-                line(
-                    button("s-lang", label)
-                        .child(icon("chevron-down", 12., FAINT))
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.settings.language = match this.settings.language {
-                                Language::System => Language::En,
-                                Language::En => Language::Ru,
-                                Language::Ru => Language::System,
-                            };
-                            i18n::set_language(this.settings.language);
-                            this.save_settings();
-                            window.refresh();
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                )
+                let choices = [10u64, 25, 50, 100, 0]
+                    .into_iter()
+                    .map(|n| {
+                        let act: Box<dyn Fn(&mut Launcher, &mut Context<Launcher>)> = Box::new(move |this, cx| {
+                            this.cli_set(vec!["settings".into(), "cache-limit-gib".into(), n.to_string()], "Saved.", cx);
+                        });
+                        (label(n), n == cur, act)
+                    })
+                    .collect();
+                line(self.setting_choice(row, label(cur), choices, cx))
+            }
+            Row::Folder => {
+                let root = self.home.root.clone();
+                let open = root.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .py(px(10.))
+                    .child(div().flex_1().min_w(px(0.)).child(two_lines(t(title), Some(root.display().to_string().into()))))
+                    .child(icon_text_button("s-folder", "folder-open", t("Open")).on_click(move |_: &ClickEvent, _, cx| cx.open_with_system(&open)))
+                    .child(icon_text_button("s-move", "folder-input", t("Move…")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.move_data(cx))))
+                    .into_any_element()
             }
             Row::Ping => line(
                 switch("s-ping", self.settings.ping)
@@ -317,17 +643,7 @@ impl Launcher {
                     }))
                     .into_any_element(),
             ),
-            Row::Folder => {
-                let root = self.home.root.clone();
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(18.))
-                    .py(px(10.))
-                    .child(div().flex_1().min_w(px(0.)).child(two_lines(t(title), Some(root.display().to_string().into()))))
-                    .child(link("s-folder", t("Open")).on_click(move |_: &ClickEvent, _, cx| cx.open_with_system(&root)))
-                    .into_any_element()
-            }
+            Row::Collection => self.collection_rows(cx),
             Row::Token => {
                 let has = keychain::get(&self.home).is_some();
                 div()
@@ -348,39 +664,137 @@ impl Launcher {
                     .child(link("s-token-new", t("Make one on GitHub")).on_click(|_: &ClickEvent, _, cx| cx.open_url(TOKEN_LINK)))
                     .into_any_element()
             }
-            Row::About => {
-                let state = self.home.load();
-                let lines = [
-                    trf("Launcher {v}", &[("v", env!("CARGO_PKG_VERSION"))]),
-                    match &self.installed {
-                        Some(v) => trf("Mors {v}", &[("v", v)]),
-                        None => tr("Mors is not installed").into_owned(),
-                    },
-                    match &state.cli {
-                        Some(c) => trf("Horizon's program {v}", &[("v", &c.version)]),
-                        None => String::new(),
-                    },
-                    match &state.client {
-                        Some(c) => trf("Horizon {v}", &[("v", &c.horizon[..c.horizon.len().min(7)])]),
-                        None => String::new(),
-                    },
-                    tr("Fonts: Onest and Unbounded, SIL Open Font License").into_owned(),
-                    tr("Mors is free software under the GPL 3.0 or later").into_owned(),
-                ];
+            Row::About => self.about_rows(cx),
+        }
+    }
+
+    fn disk_rows(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let rows = self.cli_settings.storage.as_ref().and_then(|s| s["rows"].as_array().cloned()).unwrap_or_default();
+        let total = self.cli_settings.storage.as_ref().and_then(|s| s["total_bytes"].as_u64()).unwrap_or(0);
+        let mut col = div()
+            .py(px(10.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(two_lines(t("Disk space"), Some(trf("Horizon's program keeps {size} it can clear", &[("size", &bytes(total))]).into())));
+        if rows.is_empty() {
+            col = col.child(text(12.5, FAINT).child(t("Reading…")));
+        }
+        for r in rows {
+            let cat = r["category"].as_str().unwrap_or_default().to_owned();
+            let size = r["bytes"].as_u64().unwrap_or(0);
+            let name = match cat.as_str() {
+                "build-files" => "Build files",
+                "prebuilt-games" => "Prebuilt games",
+                "spare-game-builds" => "Spare game builds",
+                "rust-compiler" => "Rust compiler",
+                "other-caches" => "Other caches",
+                _ => "Other",
+            };
+            let c2 = cat.clone();
+            col = col.child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .py(px(10.))
-                    .children(lines.into_iter().filter(|l| !l.is_empty()).map(|l| text(13., DIM).child(l)))
-                    .into_any_element()
-            }
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(10.))
+                    .bg(rgb(BG))
+                    .child(text(13., INK).flex_1().child(t(name)))
+                    .child(text(12.5, DIM).child(bytes(size)))
+                    .child(
+                        link(format!("clear-{cat}"), t("Clear"))
+                            .when(size == 0, |d| d.opacity(0.3))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                if this.playing {
+                                    this.toast(tr("Close the game first.").into_owned());
+                                    return;
+                                }
+                                this.cli_set(vec!["storage".into(), "--clear".into(), c2.clone()], "Cleared what could be cleared.", cx);
+                            })),
+                    ),
+            );
         }
+        col.into_any_element()
+    }
+
+    fn collection_rows(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let choices = self.cli_settings.data.as_ref().map(|d| d["choices"].clone()).unwrap_or(Value::Null);
+        let mut col = div().py(px(10.)).flex().flex_col().gap(px(6.)).child(two_lines(
+            t("Horizon's data collection"),
+            Some(t("Off until you allow a kind; nothing leaves without it")),
+        ));
+        for (kind, words, note) in [
+            ("performance", "Performance", "Frame times and load times, no names"),
+            ("crashes", "Crash reports", "What the game printed when it crashed, paths taken out"),
+            ("bugs", "Bug reports", "Only the ones you write and send"),
+            ("benchmarks", "Benchmarks", "Results of benchmark runs you start"),
+        ] {
+            let on = choices[kind].as_bool().unwrap_or(false);
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(18.))
+                    .py(px(6.))
+                    .child(div().flex_1().child(two_lines(t(words), Some(t(note)))))
+                    .child(switch(format!("dc-{kind}"), on).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.cli_set(vec!["data".into(), if on { "deny" } else { "allow" }.into(), kind.into()], "Saved.", cx);
+                    }))),
+            );
+        }
+        col.into_any_element()
+    }
+
+    fn about_rows(&mut self, _cx: &mut Context<Self>) -> gpui::AnyElement {
+        let state = self.home.load();
+        let lines = [
+            trf("Launcher {v}", &[("v", env!("CARGO_PKG_VERSION"))]),
+            match &self.installed {
+                Some(v) => trf("Mors {v}", &[("v", v)]),
+                None => tr("Mors is not installed").into_owned(),
+            },
+            match &state.cli {
+                Some(c) => trf("Horizon's program {v}", &[("v", &c.version)]),
+                None => String::new(),
+            },
+            match &state.client {
+                Some(c) => trf("Horizon {v}", &[("v", &c.horizon[..c.horizon.len().min(7)])]),
+                None => String::new(),
+            },
+        ];
+        let credits = [
+            "The black hole: NASA's Goddard Space Flight Center / J. Schnittman and B. Powell (SVS 14576)",
+            "Fonts: Onest and Unbounded, SIL Open Font License",
+            "Icons: Lucide, ISC License",
+            "The Wardrobe's 3D player: Horizon's cosmetics code, LGPL 3.0 or later",
+            "Mors is free software under the GPL 3.0 or later",
+        ];
+        let logs = self.home.root.join("horizon").join("launcher").join("run-records");
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .py(px(10.))
+            .children(lines.into_iter().filter(|l| !l.is_empty()).map(|l| text(13., INK).child(l)))
+            .child(div().h(px(8.)))
+            .children(credits.into_iter().map(|c| text(12.5, DIM).child(t(c))))
+            .child(
+                div()
+                    .pt(px(10.))
+                    .flex()
+                    .gap(px(6.))
+                    .child(icon_text_button("about-star", "star", t("Star on GitHub")).on_click(|_: &ClickEvent, _, cx| cx.open_url(REPO_LINK)))
+                    .child(icon_text_button("about-logs", "scroll-text", t("Launcher logs")).on_click(move |_: &ClickEvent, _, cx| cx.open_with_system(&logs))),
+            )
+            .into_any_element()
     }
 
     fn accounts_rows(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let rows = self.accounts.clone().into_iter().map(|a| {
             let (u1, u2, u3) = (a.uuid.clone(), a.uuid.clone(), a.uuid.clone());
+            let confirming = self.confirm_sign_out.as_deref() == Some(a.uuid.as_str());
             let note = if a.expired() {
                 t("Microsoft · session ended")
             } else if a.selected {
@@ -393,7 +807,7 @@ impl Launcher {
                 .items_center()
                 .gap(px(12.))
                 .py(px(8.))
-                .child(self.head(&a.uuid, 32.))
+                .child(self.head(&a.uuid, 34.))
                 .child(div().flex_1().child(two_lines(a.name.clone(), Some(note))))
                 .when(!a.selected && !a.expired(), |d| {
                     d.child(link(format!("s-use-{u1}"), t("Play as this one")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -407,17 +821,27 @@ impl Launcher {
                         this.start(cx, move |h, tx| flow::account_do(h, tx, "refresh", &u));
                     })))
                 })
-                .child(link(format!("s-out-{u3}"), t("Sign out")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    let u = u3.clone();
-                    this.quiet(cx, move |h, tx| flow::account_do(h, tx, "sign-out", &u));
-                })))
+                .child(
+                    icon_text_button(format!("s-out-{u3}"), "log-out", if confirming { t("Press again to remove") } else { t("Remove") })
+                        .text_color(rgb(if confirming { BAD } else { INK }))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            if this.confirm_sign_out.as_deref() == Some(u3.as_str()) {
+                                this.confirm_sign_out = None;
+                                let u = u3.clone();
+                                this.quiet(cx, move |h, tx| flow::account_do(h, tx, "sign-out", &u));
+                            } else {
+                                this.confirm_sign_out = Some(u3.clone());
+                            }
+                            cx.notify();
+                        })),
+                )
         }).collect::<Vec<_>>();
         div()
             .flex()
             .flex_col()
             .children(rows)
             .child(
-                div().pt(px(8.)).flex().child(button("s-add", t("Add an account")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                div().pt(px(8.)).flex().child(icon_text_button("s-add", "plus", t("Add an account")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.settings_open = false;
                     this.start(cx, flow::sign_in);
                 }))),
@@ -425,43 +849,47 @@ impl Launcher {
             .into_any_element()
     }
 
-    fn cli(&self) -> Option<cli::Cli> {
-        let c = self.home.load().cli.filter(|c| c.present())?;
-        Some(cli::Cli::new(c.program, &self.home))
-    }
-
-    fn load_game_args(&mut self, cx: &mut Context<Self>) {
-        let Some(c) = self.cli() else { return };
-        if !self.game_args.text.is_empty() {
+    /// Moves the data folder somewhere else (a folder the player picks), then restarts.
+    fn move_data(&mut self, cx: &mut Context<Self>) {
+        if self.playing || self.busy {
+            self.toast(tr("Wait until the game and the launcher's work are done.").into_owned());
             return;
         }
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t("Move here")) });
+        let home = self.home.clone();
         cx.spawn(async move |this, cx| {
-            let args = cx.background_executor().spawn(async move { c.game_args() }).await;
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let Some(parent) = paths.into_iter().next() else { return };
             let _ = this.update(cx, |this, cx| {
-                if let Ok(a) = args {
-                    if this.game_args.text.is_empty() {
-                        this.game_args.text = a;
-                    }
+                this.busy = true;
+                this.status = "Moving the data folder…".into();
+                cx.notify();
+            });
+            let r = cx.background_executor().spawn(async move { mors_launcher::home::relocate(&home, &parent, &mut |_| {}) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                this.status.clear();
+                match r {
+                    Ok(_) => match mors_launcher::selfupdate::relaunch() {
+                        Ok(()) => cx.quit(),
+                        Err(e) => this.toast(e),
+                    },
+                    Err(e) => this.toast(e),
                 }
                 cx.notify();
             });
         })
         .detach();
     }
+}
 
-    fn save_game_args(&mut self, cx: &mut Context<Self>) {
-        let Some(c) = self.cli() else { return };
-        let args = self.game_args.text.clone();
-        cx.spawn(async move |this, cx| {
-            let r = cx.background_executor().spawn(async move { c.set_game_args(&args) }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.toast(match r {
-                    Ok(()) => tr("Saved. The game starts with them next time.").into_owned(),
-                    Err(e) => e,
-                });
-                cx.notify();
-            });
-        })
-        .detach();
+fn bytes(n: u64) -> String {
+    let ru = i18n::is_ru();
+    if n >= 1 << 30 {
+        format!("{:.1} {}", n as f64 / (1u64 << 30) as f64, if ru { "ГБ" } else { "GB" })
+    } else if n >= 1 << 20 {
+        format!("{:.0} {}", n as f64 / (1u64 << 20) as f64, if ru { "МБ" } else { "MB" })
+    } else {
+        format!("{} {}", stats::thousands(n / 1024), if ru { "КБ" } else { "KB" })
     }
 }

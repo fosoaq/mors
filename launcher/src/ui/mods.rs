@@ -1,50 +1,229 @@
-//! The Mods page: what is installed (Mors first, with its switch), and the catalogue.
+//! The Content page: everything in Mors' game folder and the catalogue to add more. Mods (Mors
+//! first, with its switch), resource packs, shaders, data packs, worlds and the server list, each
+//! installed list a click from its catalogue (Modrinth's, like Modrinth's own app: pictures,
+//! counts, sorting, categories, pages; or Horizon's registry). A click on anything opens its page.
 
 use super::{field::Key, t, theme::*, Launcher};
-use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, KeyDownEvent, SharedString, Window};
+use gpui::{div, img, prelude::*, px, rgb, ClickEvent, Context, FontWeight, Image, ImageFormat, KeyDownEvent, ObjectFit, SharedString, Window};
 use mors_launcher::{
     cli::Cli,
-    i18n::trf,
-    mods::{self, Found, Item, Kind, What},
-    stats,
+    content::{self, Block, Datapack, Hit, Kind as CKind, Project, Server, Sort, World},
+    i18n::{self, tr, trf},
+    mods::{self, Item, What},
+    stats::{self, Status},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::{Duration, SystemTime},
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Mods,
+    Resource,
+    Shaders,
+    Datapacks,
+    Worlds,
+    Servers,
+}
+
+impl Tab {
+    const ALL: [Tab; 6] = [Tab::Mods, Tab::Resource, Tab::Shaders, Tab::Datapacks, Tab::Worlds, Tab::Servers];
+
+    fn label(self) -> &'static str {
+        match self {
+            Tab::Mods => "Mods",
+            Tab::Resource => "Resource packs",
+            Tab::Shaders => "Shaders",
+            Tab::Datapacks => "Data packs",
+            Tab::Worlds => "Worlds",
+            Tab::Servers => "Servers",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Tab::Mods => "box",
+            Tab::Resource => "palette",
+            Tab::Shaders => "sun",
+            Tab::Datapacks => "database",
+            Tab::Worlds => "earth",
+            Tab::Servers => "server",
+        }
+    }
+
+    fn kind(self) -> Option<CKind> {
+        match self {
+            Tab::Mods => Some(CKind::Mod),
+            Tab::Resource => Some(CKind::Resource),
+            Tab::Shaders => Some(CKind::Shader),
+            Tab::Datapacks => Some(CKind::Datapack),
+            _ => None,
+        }
+    }
+
+    /// Whether the tab lists what is installed (data packs live in worlds: see Worlds).
+    fn has_installed(self) -> bool {
+        matches!(self, Tab::Mods | Tab::Resource | Tab::Shaders)
+    }
+}
+
+/// An open page of one thing.
+#[derive(Clone)]
+pub struct Detail {
+    pub hit: Hit,
+    pub project: Option<Project>,
+    pub error: Option<String>,
+    pub installed: Option<Item>,
+    /// From Horizon's registry (no Modrinth page to load).
+    pub horizon: bool,
+}
+
 pub struct ModsState {
+    pub tab: Tab,
     pub find: bool,
-    pub kind: Kind,
     pub horizon: bool,
     pub installed: Vec<Item>,
-    pub results: Vec<Found>,
+    pub loaded: bool,
+    pub results: Vec<Hit>,
+    pub total: u64,
+    pub page: u64,
+    pub per_page: u64,
+    pub sort: Sort,
+    pub category: Option<String>,
+    pub categories: HashMap<&'static str, Vec<String>>,
+    pub everything: bool,
     pub searching: bool,
+    pub error: Option<String>,
+    /// Support words from Horizon's program for Modrinth's Java mods, by slug.
+    pub support: HashMap<String, String>,
     pub menu: Option<String>,
     pub confirm: Option<String>,
     pub installing: Option<String>,
-    pub loaded: bool,
-    pub error: Option<String>,
+    /// Pictures by address, and the ones on their way.
+    pub pictures: HashMap<String, Arc<Image>>,
+    pub fetching: HashSet<String>,
+    /// Installed projects' icon addresses.
+    pub project_icons: HashMap<String, String>,
+    pub detail: Option<Detail>,
+    pub open_first: bool,
+    /// An open dropdown: "sort", "per", "cat", "world".
+    pub drop: Option<&'static str>,
+    pub mors_menu: bool,
+    pub worlds: Vec<World>,
+    pub worlds_loaded: bool,
+    pub world_open: Option<String>,
+    pub datapacks: Vec<Datapack>,
+    /// The world a data pack goes into.
+    pub target_world: Option<String>,
+    pub servers: Vec<Server>,
+    pub servers_loaded: bool,
+    pub statuses: HashMap<String, Option<Status>>,
+    pub adding_server: bool,
 }
 
 impl Default for ModsState {
     fn default() -> Self {
         ModsState {
+            tab: Tab::Mods,
             find: false,
-            kind: Kind::Mod,
-            horizon: true,
+            horizon: false,
             installed: Vec::new(),
+            loaded: false,
             results: Vec::new(),
+            total: 0,
+            page: 0,
+            per_page: 20,
+            sort: Sort::Relevance,
+            category: None,
+            categories: HashMap::new(),
+            everything: false,
             searching: false,
+            error: None,
+            support: HashMap::new(),
             menu: None,
             confirm: None,
             installing: None,
-            loaded: false,
-            error: None,
+            pictures: HashMap::new(),
+            fetching: HashSet::new(),
+            project_icons: HashMap::new(),
+            detail: None,
+            open_first: false,
+            drop: None,
+            mors_menu: false,
+            worlds: Vec::new(),
+            worlds_loaded: false,
+            world_open: None,
+            datapacks: Vec::new(),
+            target_world: None,
+            servers: Vec::new(),
+            servers_loaded: false,
+            statuses: HashMap::new(),
+            adding_server: false,
         }
     }
+}
+
+fn kind_key(k: CKind) -> &'static str {
+    k.cli()
 }
 
 impl Launcher {
     fn mods_cli(&self) -> Option<Cli> {
         let c = self.home.load().cli.filter(|c| c.present())?;
         Some(Cli::new(c.program, &self.home))
+    }
+
+    /// A picture from the web, once it is here; asked for the first time it is wanted.
+    pub fn picture(&mut self, url: &str, cx: &mut Context<Self>) -> Option<Arc<Image>> {
+        if let Some(p) = self.mods.pictures.get(url) {
+            return Some(p.clone());
+        }
+        if !self.mods.fetching.insert(url.to_owned()) {
+            return None;
+        }
+        let cache = self.home.root.join("pictures");
+        let url = url.to_owned();
+        cx.spawn(async move |this, cx| {
+            let u = url.clone();
+            let bytes = cx.background_executor().spawn(async move { content::picture(&cache, &u) }).await;
+            let format = bytes.as_deref().and_then(content::format_of).and_then(|f| match f {
+                "png" => Some(ImageFormat::Png),
+                "jpeg" => Some(ImageFormat::Jpeg),
+                "gif" => Some(ImageFormat::Gif),
+                "webp" => Some(ImageFormat::Webp),
+                "svg" => Some(ImageFormat::Svg),
+                _ => None,
+            });
+            let _ = this.update(cx, |this, cx| {
+                if let (Some(b), Some(f)) = (bytes, format) {
+                    this.mods.pictures.insert(url, Arc::new(Image::from_bytes(f, b)));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        None
+    }
+
+    /// A project's picture (or a quiet tile while it comes).
+    fn tile(&mut self, url: Option<&str>, size: f32, fallback: &'static str, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let picture = url.and_then(|u| self.picture(u, cx));
+        let r = (size * 0.24).round();
+        match picture {
+            Some(p) => img(p).size(px(size)).rounded(px(r)).flex_none().object_fit(ObjectFit::Cover).into_any_element(),
+            None => div()
+                .size(px(size))
+                .rounded(px(r))
+                .bg(rgb(S2))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(fallback, (size * 0.42).round(), FAINT))
+                .into_any_element(),
+        }
     }
 
     /// Lists what is installed again (on opening the page and after a change).
@@ -55,7 +234,24 @@ impl Launcher {
             let list = cx.background_executor().spawn(async move { mods::installed(&cli) }).await;
             let _ = this.update(cx, |this, cx| {
                 match list {
-                    Ok(l) => this.mods.installed = l,
+                    Ok(l) => {
+                        let want: Vec<String> = l
+                            .iter()
+                            .filter_map(|i| i.project.clone())
+                            .filter(|p| !this.mods.project_icons.contains_key(p))
+                            .collect();
+                        this.mods.installed = l;
+                        if !want.is_empty() {
+                            cx.spawn(async move |this, cx| {
+                                let found = cx.background_executor().spawn(async move { content::icons_of(&want) }).await;
+                                let _ = this.update(cx, |this, cx| {
+                                    this.mods.project_icons.extend(found);
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
+                        }
+                    }
                     Err(e) => this.toast(e),
                 }
                 cx.notify();
@@ -65,18 +261,80 @@ impl Launcher {
     }
 
     pub fn mods_search(&mut self, cx: &mut Context<Self>) {
-        let Some(cli) = self.mods_cli() else { return };
-        let (kind, horizon, q) = (self.mods.kind, self.mods.horizon, self.mods_query.text.clone());
+        let Some(kind) = self.mods.tab.kind() else { return };
+        let (q, sort, category, everything, page, per, horizon) = (
+            self.mods_query.text.clone(),
+            self.mods.sort,
+            self.mods.category.clone(),
+            self.mods.everything,
+            self.mods.page,
+            self.mods.per_page,
+            self.mods.horizon && kind != CKind::Datapack,
+        );
+        let cli = self.mods_cli();
         self.mods.searching = true;
         self.mods.error = None;
+        if !horizon && !self.mods.categories.contains_key(kind_key(kind)) {
+            cx.spawn(async move |this, cx| {
+                let list = cx.background_executor().spawn(async move { content::categories(kind) }).await;
+                if let Ok(list) = list {
+                    let _ = this.update(cx, |this, cx| {
+                        this.mods.categories.insert(kind_key(kind), list);
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
         cx.spawn(async move |this, cx| {
-            let r = cx.background_executor().spawn(async move { mods::search(&cli, kind, horizon, &q) }).await;
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    if horizon {
+                        let cli = cli.ok_or_else(|| "Install Mors first.".to_owned())?;
+                        let kind = match kind {
+                            CKind::Mod => mods::Kind::Mod,
+                            CKind::Resource => mods::Kind::Resource,
+                            CKind::Shader => mods::Kind::Shader,
+                            CKind::Datapack => mods::Kind::Datapack,
+                        };
+                        let found = mods::search(&cli, kind, true, &q)?;
+                        let total = found.len() as u64;
+                        let hits = found
+                            .into_iter()
+                            .map(|f| Hit {
+                                id: f.id.clone(),
+                                slug: if f.slug.is_empty() { f.id } else { f.slug },
+                                title: f.title,
+                                summary: f.summary,
+                                author: f.author,
+                                downloads: f.downloads,
+                                page: f.page.unwrap_or_default(),
+                                ..Default::default()
+                            })
+                            .collect();
+                        Ok(content::Page { hits, total })
+                    } else {
+                        content::search(kind, &q, sort, category.as_deref(), everything, page * per, per)
+                    }
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.mods.searching = false;
                 match r {
-                    Ok(l) => this.mods.results = l,
+                    Ok(p) => {
+                        this.mods.results = p.hits;
+                        this.mods.total = p.total;
+                        if this.mods.open_first {
+                            this.mods.open_first = false;
+                            if let Some(h) = this.mods.results.first().cloned() {
+                                this.open_detail(h, None, false, cx);
+                            }
+                        }
+                    }
                     Err(e) => {
                         this.mods.results.clear();
+                        this.mods.total = 0;
                         this.mods.error = Some(e);
                     }
                 }
@@ -86,76 +344,398 @@ impl Launcher {
         .detach();
     }
 
+    /// Opens a thing's page and loads it from Modrinth.
+    pub fn open_detail(&mut self, hit: Hit, installed: Option<Item>, horizon: bool, cx: &mut Context<Self>) {
+        let id = if hit.id.is_empty() { hit.slug.clone() } else { hit.id.clone() };
+        self.mods.detail = Some(Detail { hit, project: None, error: None, installed, horizon });
+        if horizon || id.is_empty() {
+            cx.notify();
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_executor().spawn({
+                let id = id.clone();
+                async move { content::project(&id) }
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(d) = this.mods.detail.as_mut().filter(|d| d.hit.id == id || d.hit.slug == id) {
+                    match r {
+                        Ok(p) => d.project = Some(p),
+                        Err(e) => d.error = Some(e),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Runs a change in the background, then lists again.
     fn mods_do(&mut self, cx: &mut Context<Self>, job: impl FnOnce(&Cli) -> Result<(), String> + Send + 'static) {
         let Some(cli) = self.mods_cli() else { return };
         cx.spawn(async move |this, cx| {
             let r = cx.background_executor().spawn(async move { job(&cli) }).await;
             let _ = this.update(cx, |this, cx| {
-                this.mods.installing = None;
-                if let Err(e) = r {
-                    this.toast(e);
+                let installed_one = this.mods.installing.take();
+                match r {
+                    Err(e) => this.toast(e),
+                    Ok(()) => {
+                        if let Some(name) = installed_one {
+                            this.toast(trf("{name} is installed.", &[("name", &name)]));
+                        }
+                    }
                 }
                 this.mods_reload(cx);
+                this.worlds_reload(cx);
                 cx.notify();
             });
         })
         .detach();
     }
 
+    fn install_hit(&mut self, hit: &Hit, cx: &mut Context<Self>) {
+        let kind = self.mods.tab.kind();
+        let world = (kind == Some(CKind::Datapack)).then(|| self.mods.target_world.clone().or_else(|| self.mods.worlds.first().map(|w| w.folder.clone()))).flatten();
+        if kind == Some(CKind::Datapack) && world.is_none() {
+            self.toast(tr("A data pack goes into a world: make one in the game first.").into_owned());
+            return;
+        }
+        let horizon = self.mods.horizon && kind != Some(CKind::Datapack);
+        self.mods.installing = Some(hit.title.clone());
+        let id = if hit.slug.is_empty() { hit.id.clone() } else { hit.slug.clone() };
+        self.toast(trf("Installing {name}…", &[("name", &hit.title)]));
+        self.mods_do(cx, move |cli| content::install(cli, &id, horizon, world.as_deref()));
+    }
+
+    pub fn worlds_reload(&mut self, cx: &mut Context<Self>) {
+        let Some(cli) = self.mods_cli() else { return };
+        self.mods.worlds_loaded = true;
+        let open = self.mods.world_open.clone();
+        cx.spawn(async move |this, cx| {
+            let (list, packs) = cx
+                .background_executor()
+                .spawn(async move {
+                    let list = content::worlds(&cli);
+                    let packs = open.map(|w| content::datapacks(&cli, &w).unwrap_or_default()).unwrap_or_default();
+                    (list, packs)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match list {
+                    Ok(l) => this.mods.worlds = l,
+                    Err(e) => this.toast(e),
+                }
+                this.mods.datapacks = packs;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn servers_reload(&mut self, cx: &mut Context<Self>) {
+        let Some(cli) = self.mods_cli() else { return };
+        self.mods.servers_loaded = true;
+        cx.spawn(async move |this, cx| {
+            let list = cx.background_executor().spawn(async move { content::servers(&cli) }).await;
+            let _ = this.update(cx, |this, cx| {
+                match list {
+                    Ok(l) => {
+                        for s in &l {
+                            this.ping_server(s.address.clone(), cx);
+                        }
+                        this.mods.servers = l;
+                    }
+                    Err(e) => this.toast(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn ping_server(&mut self, address: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let a = address.clone();
+            let status = cx.background_executor().spawn(async move { stats::server_status(&a, Duration::from_secs(4)) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(png) = status.as_ref().and_then(|s| s.icon.clone()) {
+                    this.mods.pictures.insert(format!("server:{address}"), Arc::new(Image::from_bytes(ImageFormat::Png, png)));
+                }
+                this.mods.statuses.insert(address, status);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.mods.tab = tab;
+        self.mods.menu = None;
+        self.mods.drop = None;
+        self.mods.category = None;
+        self.mods.page = 0;
+        self.mods.results.clear();
+        if tab == Tab::Datapacks {
+            self.mods.find = true;
+            if !self.mods.worlds_loaded {
+                self.worlds_reload(cx);
+            }
+        }
+        if !tab.has_installed() && tab != Tab::Datapacks {
+            self.mods.find = false;
+        }
+        if tab == Tab::Shaders && self.mods.find {
+            self.mods.horizon = true;
+        }
+        if self.mods.find {
+            self.mods_search(cx);
+        }
+        cx.notify();
+    }
+
     pub fn mods_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.mods.loaded {
             self.mods_reload(cx);
         }
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .child(tab("m-installed", t("Installed|tab"), !self.mods.find).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.mods.find = false;
-                this.mods_reload(cx);
-            })))
-            .child(tab("m-find", t("Find"), self.mods.find).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.mods.find = true;
-                if this.mods.results.is_empty() {
-                    this.mods_search(cx);
-                }
-                cx.notify();
-            })))
-            .child(div().flex_1())
-            .when(self.mods.find, |d| {
-                d.child(tab("m-src-h", "Horizon", self.mods.horizon).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.mods.horizon = true;
-                    this.mods_search(cx);
-                })))
-                .child(tab("m-src-m", "Modrinth", !self.mods.horizon).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.mods.horizon = false;
-                    this.mods_search(cx);
-                })))
-            });
-        let body = if self.mods.find { self.mods_find(window, cx).into_any_element() } else { self.mods_installed(cx).into_any_element() };
+        if self.mods.find && self.mods.results.is_empty() && !self.mods.searching && self.mods.error.is_none() {
+            self.mods_search(cx);
+        }
+        let tabs = Tab::ALL
+            .iter()
+            .map(|&tb| {
+                let on = self.mods.tab == tb;
+                tab(format!("ct-{tb:?}"), t(tb.label()), on)
+                    .child(icon(tb.icon(), 14., if on { ACCENT } else { FAINT }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_tab(tb, cx)))
+            })
+            .collect::<Vec<_>>();
+        let installed_count = self.installed_rows().len() + usize::from(self.mods.tab == Tab::Mods);
+        let mode = self.mods.tab.has_installed().then(|| {
+            div().flex().child(div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .p(px(3.))
+                .rounded(px(11.))
+                .bg(rgb(S1))
+                .child(
+                    tab("m-installed", format!("{} · {installed_count}", tr("Installed|count")), !self.mods.find).on_click(cx.listener(
+                        |this, _: &ClickEvent, _, cx| {
+                            this.mods.find = false;
+                            this.mods_reload(cx);
+                        },
+                    )),
+                )
+                .child(tab("m-find", t("Find more"), self.mods.find).child(icon("search", 13., DIM)).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.mods.find = true;
+                        if this.mods.tab == Tab::Shaders {
+                            this.mods.horizon = true;
+                        }
+                        this.mods.page = 0;
+                        this.mods_search(cx);
+                        cx.notify();
+                    },
+                ))))
+        });
+        let body = match self.mods.tab {
+            Tab::Worlds => self.worlds_view(cx).into_any_element(),
+            Tab::Servers => self.servers_view(window, cx).into_any_element(),
+            _ if self.mods.find => self.find_view(window, cx).into_any_element(),
+            _ => self.installed_view(cx).into_any_element(),
+        };
         div()
             .size_full()
-            .px(px(48.))
-            .pt(px(24.))
-            .pb(px(20.))
+            .px(px(36.))
+            .pt(px(22.))
             .flex()
             .flex_col()
-            .gap(px(16.))
-            .child(head)
-            .child(div().id("mods-body").flex_1().min_h(px(0.)).overflow_y_scroll().child(body))
+            .gap(px(14.))
+            .child(div().flex().flex_wrap().gap(px(2.)).children(tabs))
+            .children(mode)
+            .child(div().id("content-body").flex_1().min_h(px(0.)).overflow_y_scroll().pb(px(24.)).child(body))
+    }
+
+    fn installed_rows(&self) -> Vec<Item> {
+        self.mods
+            .installed
+            .iter()
+            .filter(|i| match self.mods.tab {
+                Tab::Mods => i.what == What::Mod,
+                Tab::Resource => i.what == What::Pack { shader: false },
+                Tab::Shaders => i.what == What::Pack { shader: true },
+                _ => false,
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn installed_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.installed_rows();
+        let mut list = div().flex().flex_col().gap(px(2.));
+        if self.mods.tab == Tab::Mods {
+            list = list.child(self.mors_row(cx));
+        }
+        let empty = rows.is_empty();
+        for item in rows {
+            list = list.child(self.item_row(item, cx));
+        }
+        if empty {
+            let words = match self.mods.tab {
+                Tab::Mods => "Nothing else yet. Mods from Horizon's registry and Modrinth's Java mods (ported) install under Find more.",
+                Tab::Resource => "No resource packs yet. Put a .zip in the folder or find one.",
+                _ => "No shaders yet. Horizon runs its own shader packs (.hshader).",
+            };
+            let folder = self.instance.as_ref().map(|i| {
+                i.home.join(match self.mods.tab {
+                    Tab::Resource => "resourcepacks",
+                    Tab::Shaders => "shaderpacks",
+                    _ => "horizon-mods",
+                })
+            });
+            list = list.child(
+                div()
+                    .pt(px(18.))
+                    .px(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(text(13., FAINT).child(t(words)))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .child(icon_text_button("empty-find", "search", t("Find more")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.mods.find = true;
+                                if this.mods.tab == Tab::Shaders {
+                                    this.mods.horizon = true;
+                                }
+                                this.mods_search(cx);
+                                cx.notify();
+                            })))
+                            .child(icon_text_button("empty-folder", "folder-open", t("Open folder")).on_click(move |_: &ClickEvent, _, cx| {
+                                if let Some(f) = &folder {
+                                    let _ = std::fs::create_dir_all(f);
+                                    cx.open_with_system(f);
+                                }
+                            })),
+                    ),
+            );
+        }
+        list
     }
 
     fn mors_row(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let on = self.settings.mors_on;
+        let open = self.mods.mors_menu;
+        let state = self.home.load();
+        let build = state.client.as_ref().map(|c| c.build.clone()).unwrap_or_default();
+        let base = state.client.as_ref().map(|c| c.horizon.chars().take(7).collect::<String>()).unwrap_or_default();
+        let version_dir = self.home.versions().join(&build);
+        let status = div()
+            .id("mors-status")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(28.))
+            .px(px(9.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .when(open, |d| d.bg(rgb(S2)))
+            .hover(|s| s.bg(rgb(S2)))
+            .child(div().size(px(6.)).rounded_full().bg(rgb(if on { GOOD } else { FAINT })))
+            .child(text(12., if on { GOOD } else { DIM }).font_weight(FontWeight::MEDIUM).child(if on { t("Built") } else { t("Off") }))
+            .child(icon("chevron-down", 11., FAINT))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.mods.mors_menu = !this.mods.mors_menu;
+                cx.notify();
+            }));
+        let menu_ = open.then(|| {
+            let dir = version_dir.clone();
+            gpui::deferred(
+                div().absolute().top(px(34.)).right_0().child(
+                    menu(300.)
+                        .occlude()
+                        .child(
+                            div()
+                                .px(px(10.))
+                                .py(px(8.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.))
+                                .child(text(14., INK).font_weight(FontWeight::MEDIUM).child(if on { t("Built for this game") } else { t("Switched off") }))
+                                .child(text(12., DIM).child(if on {
+                                    trf("Mors comes built for Horizon {base}: nothing builds on this computer, so there is no build log. A new Mors comes built the same way.", &[("base", &base)])
+                                } else {
+                                    tr("The game starts as plain Horizon, without Mors. Switch it back on to play with it.").into_owned()
+                                })),
+                        )
+                        .child(
+                            menu_item("mors-toggle")
+                                .child(icon(if on { "x" } else { "check" }, 15., DIM))
+                                .child(two_lines(if on { t("Switch Mors off") } else { t("Switch Mors on") }, Some(t("Takes effect at the next start"))))
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.settings.mors_on = !this.settings.mors_on;
+                                    this.save_settings();
+                                    this.mods.mors_menu = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            menu_item("mors-folder")
+                                .child(icon("folder-open", 15., DIM))
+                                .child(two_lines(t("Open the build's folder"), Some(build.clone().into())))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.mods.mors_menu = false;
+                                    cx.open_with_system(&dir);
+                                })),
+                        )
+                        .child(
+                            menu_item("mors-notes")
+                                .child(icon("history", 15., DIM))
+                                .child(two_lines(t("What's new"), Some(t("Every Mors version and its notes"))))
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.mods.mors_menu = false;
+                                    this.set_page(super::Page::Versions);
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+            )
+            .with_priority(1)
+        });
+        let mors = Item {
+            what: What::Mod,
+            id: "mors".into(),
+            title: "Mors".into(),
+            version: self.installed.clone().unwrap_or_default(),
+            note: String::new(),
+            on,
+            path: Some(version_dir),
+            project: None,
+        };
         row_box("mors-row", false)
-            .child(div().size(px(36.)).rounded(px(9.)).bg(rgb(ACCENT)).flex_none())
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let hit = Hit {
+                    title: "Mors".into(),
+                    summary: tr("The client itself: 235 modules, the click GUI, the HUD, profiles.").into_owned(),
+                    author: "fosoaq".into(),
+                    ..Default::default()
+                };
+                this.open_detail(hit, Some(mors.clone()), true, cx);
+            }))
+            .child(div().size(px(40.)).rounded(px(10.)).bg(rgb(ACCENT)).flex_none().flex().items_center().justify_center().child(
+                div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(13.)).text_color(rgb(ON_ACCENT)).child("M"),
+            ))
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
+                    .gap(px(2.))
                     .child(
                         div()
                             .flex()
@@ -163,54 +743,28 @@ impl Launcher {
                             .gap(px(8.))
                             .child(text(13.5, INK).font_weight(FontWeight::MEDIUM).child("Mors"))
                             .children(self.installed.clone().map(|v| text(12., DIM).child(v)))
-                            .child(tag("Native")),
+                            .child(tip(div().id("native-pill").child(pill("Native")), t(NATIVE_HINT))),
                     )
                     .child(text(12., DIM).child(if on { t("The client itself") } else { t("Off: the game starts as plain Horizon") })),
             )
-            .child(status(if on { (t("Built"), GOOD) } else { (t("Off"), FAINT) }))
-            .child(switch("mors-switch", on).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.settings.mors_on = !this.settings.mors_on;
-                this.save_settings();
-                cx.notify();
-            })))
+            .child(div().relative().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(status).children(menu_))
+            .child(
+                div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(switch("mors-switch", on).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.settings.mors_on = !this.settings.mors_on;
+                        this.save_settings();
+                        cx.notify();
+                    },
+                ))),
+            )
             .child(div().w(px(30.)))
-    }
-
-    fn mods_installed(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let items = self.mods.installed.clone();
-        let mut list = div().flex().flex_col().gap(px(2.)).child(group(t("Mods"))).child(self.mors_row(cx));
-        let sections: [(&str, fn(&Item) -> bool); 3] = [
-            ("Mods", |i| i.what == What::Mod),
-            ("Resource packs", |i| i.what == What::Pack { shader: false }),
-            ("Shaders", |i| i.what == What::Pack { shader: true }),
-        ];
-        for (n, (title, pick)) in sections.into_iter().enumerate() {
-            let rows: Vec<_> = items.iter().filter(|i| pick(i)).cloned().collect();
-            if rows.is_empty() {
-                continue;
-            }
-            if n > 0 {
-                list = list.child(group(t(title)));
-            }
-            for item in rows {
-                list = list.child(self.item_row(item, cx));
-            }
-        }
-        if items.is_empty() {
-            list = list.child(
-                text(12.5, FAINT)
-                    .pt(px(16.))
-                    .px(px(12.))
-                    .child(t("Nothing else yet. Find mods, resource packs and shaders under Find.")),
-            );
-        }
-        list
     }
 
     fn item_row(&mut self, item: Item, cx: &mut Context<Self>) -> impl IntoElement {
         let key = format!("{:?}:{}", item.what, item.id);
         let open = self.mods.menu.as_deref() == Some(key.as_str());
-        let (sw_item, menu_item_) = (item.clone(), item.clone());
+        let (sw_item, menu_item_, click_item) = (item.clone(), item.clone(), item.clone());
         let key2 = key.clone();
         let mut more = div()
             .id(gpui::ElementId::Name(format!("more-{key}").into()))
@@ -224,6 +778,7 @@ impl Launcher {
             .hover(|s| s.bg(rgb(S2)))
             .child(icon("more", 16., DIM))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
                 this.mods.menu = if this.mods.menu.as_deref() == Some(key2.as_str()) { None } else { Some(key2.clone()) };
                 this.mods.confirm = None;
                 cx.notify();
@@ -236,48 +791,79 @@ impl Launcher {
                 .child(gpui::deferred(div().absolute().top(px(34.)).right_0().child(self.item_menu(menu_item_, cx))).with_priority(1))
                 .into_any_element();
         }
-        let color = match item.what {
-            What::Mod => 0x6aa7ff,
-            What::Pack { shader: false } => 0xd8cfa8,
-            What::Pack { shader: true } => 0xffd27a,
+        let fallback = match item.what {
+            What::Mod => "box",
+            What::Pack { shader: false } => "palette",
+            What::Pack { shader: true } => "sun",
         };
+        let icon_url = item.project.as_ref().and_then(|p| self.mods.project_icons.get(p).cloned());
+        let tile = self.tile(icon_url.as_deref(), 40., fallback, cx);
+        let source = match (&item.what, &item.project) {
+            (What::Mod, Some(_)) => tr("Modrinth · ported to Horizon").into_owned(),
+            (What::Mod, None) => tr("Horizon's registry").into_owned(),
+            (What::Pack { .. }, _) => item.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        };
+        let note = if item.note.is_empty() || item.note.starts_with('"') { source } else { item.note.clone() };
         row_box(gpui::ElementId::Name(format!("row-{key}").into()), open)
-            .child(div().size(px(36.)).rounded(px(9.)).bg(rgb(color)).opacity(0.85).flex_none())
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let it = click_item.clone();
+                let hit = Hit {
+                    id: it.project.clone().unwrap_or_default(),
+                    slug: it.id.clone(),
+                    title: it.title.clone(),
+                    summary: it.note.clone(),
+                    icon: it.project.as_ref().and_then(|p| this.mods.project_icons.get(p).cloned()),
+                    ..Default::default()
+                };
+                let local = it.project.is_none();
+                this.open_detail(hit, Some(it), local, cx);
+            }))
+            .child(tile)
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
+                    .gap(px(2.))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(8.))
                             .child(text(13.5, INK).font_weight(FontWeight::MEDIUM).child(item.title.clone()))
-                            .when(!item.version.is_empty(), |d| d.child(text(12., DIM).child(item.version.clone()))),
+                            .when(!item.version.is_empty(), |d| d.child(text(12., DIM).child(item.version.clone())))
+                            .when(item.what == What::Mod, |d| {
+                                d.child(tip(div().id(gpui::ElementId::Name(format!("java-{key}").into())).child(pill(t("Ported"))), t(PORTED_HINT)))
+                            }),
                     )
-                    .child(text(12., DIM).whitespace_nowrap().overflow_hidden().text_ellipsis().child(item.note.clone())),
+                    .child(text(12., DIM).whitespace_nowrap().overflow_hidden().text_ellipsis().child(note)),
             )
             .child(status(if item.on { (t("On"), GOOD) } else { (t("Off"), FAINT) }))
-            .child(switch(format!("sw-{key}"), item.on).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
+            .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(switch(format!("sw-{key}"), item.on).on_click(
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
                     let (it, on) = (sw_item.clone(), !sw_item.on);
                     this.mods_do(cx, move |cli| mods::switch(cli, &it, on));
-                },
+                }),
             )))
-            .child(more)
+            .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(more))
     }
 
     fn item_menu(&mut self, item: Item, cx: &mut Context<Self>) -> impl IntoElement {
         let key = format!("{:?}:{}", item.what, item.id);
         let confirming = self.mods.confirm.as_deref() == Some(key.as_str());
-        let folder = item.path.as_ref().and_then(|p| p.parent().map(|p| p.to_path_buf()));
+        let folder = item.path.as_ref().and_then(|p| p.parent().map(|p| p.to_path_buf())).or_else(|| {
+            self.instance.as_ref().map(|i| i.home.join(if item.what == What::Mod { "horizon-mods" } else { "resourcepacks" }))
+        });
         let file = item.path.clone();
         let doomed = item.clone();
-        menu(260.)
+        let page = item.project.clone();
+        menu(270.)
+            .occlude()
             .when_some(folder, |d, f| {
-                d.child(menu_item("mi-folder").child(two_lines(t("Open folder"), Some(t("Where the file is")))).on_click(
+                d.child(menu_item("mi-folder").child(icon("folder-open", 15., DIM)).child(two_lines(t("Open folder"), Some(t("Where the file is")))).on_click(
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.mods.menu = None;
                         cx.open_with_system(&f);
@@ -286,23 +872,34 @@ impl Launcher {
             })
             .when_some(file, |d, f| {
                 let name: SharedString = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();
-                d.child(menu_item("mi-file").child(two_lines(t("Show file"), Some(name))).on_click(cx.listener(
+                d.child(menu_item("mi-file").child(icon("file", 15., DIM)).child(two_lines(t("Show file"), Some(name))).on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         this.mods.menu = None;
                         cx.reveal_path(&f);
                     },
                 )))
             })
+            .when_some(page, |d, p| {
+                d.child(menu_item("mi-page").child(icon("external-link", 15., DIM)).child(two_lines(t("Open on Modrinth"), None)).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.mods.menu = None;
+                        cx.open_url(&format!("https://modrinth.com/project/{p}"));
+                    },
+                )))
+            })
             .child(
                 menu_item("mi-remove")
                     .text_color(rgb(BAD))
+                    .when(confirming, |d| d.bg(dim_rgba(BAD, 0x22)))
+                    .child(icon("trash-2", 15., BAD))
                     .child(two_lines(
-                        if confirming { t("Remove for good") } else { t("Remove") },
-                        Some(t("Takes it out of the game")),
+                        if confirming { t("Press again to remove") } else { t("Remove") },
+                        Some(t("Takes it out of the game (to the trash)")),
                     ))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if confirming {
                             this.mods.menu = None;
+                            this.mods.confirm = None;
                             let it = doomed.clone();
                             this.mods_do(cx, move |cli| mods::remove(cli, &it));
                         } else {
@@ -313,127 +910,897 @@ impl Launcher {
             )
     }
 
-    fn mods_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let kinds = Kind::ALL
-            .iter()
-            .map(|&k| {
-                tab(format!("kind-{}", k.arg()), t(k.label()), self.mods.kind == k).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.mods.kind = k;
+    // ---------- the catalogue ----------
+
+    fn find_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let kind = self.mods.tab.kind().unwrap_or(CKind::Mod);
+        let horizon = self.mods.horizon && kind != CKind::Datapack;
+        let source = (kind != CKind::Datapack).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .child(tab("m-src-m", "Modrinth", !horizon).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.mods.horizon = false;
+                    this.mods.page = 0;
                     this.mods_search(cx);
+                })))
+                .child(tab("m-src-h", t("Horizon's registry"), horizon).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.mods.horizon = true;
+                    this.mods.page = 0;
+                    this.mods_search(cx);
+                })))
+        });
+        let search = div().w(px(250.)).child(
+            self.mods_query
+                .view("mods-query", window, Some("search"))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    window.focus(&this.mods_query.focus, cx);
+                    cx.notify();
                 }))
+                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                    match this.mods_query.key(ev, cx) {
+                        Key::Enter => {
+                            this.mods.page = 0;
+                            this.mods_search(cx);
+                            cx.stop_propagation();
+                        }
+                        Key::Changed => cx.stop_propagation(),
+                        Key::Ignored => {}
+                    }
+                    cx.notify();
+                })),
+        );
+        let sort = self.mods.sort;
+        let sort_menu = (self.mods.drop == Some("sort")).then(|| {
+            let items = Sort::ALL
+                .iter()
+                .map(|&s| {
+                    menu_item(format!("sort-{s:?}"))
+                        .child(t(s.label()))
+                        .child(div().flex_1())
+                        .when(s == sort, |d| d.child(icon("check", 14., ACCENT)))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.mods.sort = s;
+                            this.mods.drop = None;
+                            this.mods.page = 0;
+                            this.mods_search(cx);
+                        }))
+                })
+                .collect::<Vec<_>>();
+            gpui::deferred(div().absolute().top(px(38.)).left_0().child(menu(210.).occlude().children(items))).with_priority(1)
+        });
+        let cats = self.mods.categories.get(kind_key(kind)).cloned().unwrap_or_default();
+        let category = self.mods.category.clone();
+        let cat_menu = (self.mods.drop == Some("cat")).then(|| {
+            let mut items = vec![menu_item("cat-all")
+                .child(t("All categories"))
+                .child(div().flex_1())
+                .when(category.is_none(), |d| d.child(icon("check", 14., ACCENT)))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.mods.category = None;
+                    this.mods.drop = None;
+                    this.mods.page = 0;
+                    this.mods_search(cx);
+                }))];
+            for c in cats.iter() {
+                let c2 = c.clone();
+                let on = category.as_deref() == Some(c.as_str());
+                items.push(
+                    menu_item(format!("cat-{c}"))
+                        .child(category_words(c))
+                        .child(div().flex_1())
+                        .when(on, |d| d.child(icon("check", 14., ACCENT)))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.mods.category = Some(c2.clone());
+                            this.mods.drop = None;
+                            this.mods.page = 0;
+                            this.mods_search(cx);
+                        })),
+                );
+            }
+            gpui::deferred(
+                div().absolute().top(px(38.)).left_0().child(
+                    menu(220.).occlude().child(div().id("cat-scroll").max_h(px(340.)).overflow_y_scroll().flex().flex_col().gap(px(1.)).children(items)),
+                ),
+            )
+            .with_priority(1)
+        });
+        let drop_toggle = |name: &'static str| {
+            cx.listener(move |this: &mut Launcher, _: &ClickEvent, _, cx: &mut Context<Launcher>| {
+                this.mods.drop = if this.mods.drop == Some(name) { None } else { Some(name) };
+                cx.notify();
             })
-            .collect::<Vec<_>>();
-        let horizon = self.mods.horizon;
-        let rows = self
-            .mods
-            .results
-            .clone()
-            .into_iter()
-            .map(|f| {
-                let busy = self.mods.installing.as_deref() == Some(f.id.as_str());
-                let support = f.support.clone().filter(|_| !horizon);
-                let found = f.clone();
-                row_box(gpui::ElementId::Name(format!("found-{}", f.id).into()), false)
-                    .child(div().size(px(36.)).rounded(px(9.)).bg(rgb(S3)).flex_none())
+        };
+        let world_pick = (kind == CKind::Datapack).then(|| {
+            let target = self.mods.target_world.clone().or_else(|| self.mods.worlds.first().map(|w| w.folder.clone()));
+            let label = target
+                .as_ref()
+                .and_then(|f| self.mods.worlds.iter().find(|w| &w.folder == f).map(|w| w.name.clone()))
+                .unwrap_or_else(|| tr("No worlds yet").into_owned());
+            let worlds = self.mods.worlds.clone();
+            let menu_ = (self.mods.drop == Some("world")).then(|| {
+                let items = worlds
+                    .iter()
+                    .map(|w| {
+                        let f = w.folder.clone();
+                        menu_item(format!("w-{}", w.folder)).child(w.name.clone()).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.mods.target_world = Some(f.clone());
+                            this.mods.drop = None;
+                            cx.notify();
+                        }))
+                    })
+                    .collect::<Vec<_>>();
+                gpui::deferred(div().absolute().top(px(38.)).left_0().child(menu(240.).occlude().children(items))).with_priority(1)
+            });
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(text(12.5, DIM).child(t("Into the world")))
+                .child(div().relative().child(dropdown("world-pick", label, self.mods.drop == Some("world")).on_click(drop_toggle("world"))).children(menu_))
+        });
+        let toolbar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .children(source)
+            .child(search)
+            .when(!horizon, |d| {
+                d.child(div().relative().child(dropdown("sort-pick", t(sort.label()), self.mods.drop == Some("sort")).on_click(drop_toggle("sort"))).children(sort_menu))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .flex()
-                            .flex_col()
+                            .relative()
                             .child(
+                                dropdown(
+                                    "cat-pick",
+                                    category.as_deref().map(category_words).unwrap_or_else(|| t("All categories")),
+                                    self.mods.drop == Some("cat"),
+                                )
+                                .on_click(drop_toggle("cat")),
+                            )
+                            .children(cat_menu),
+                    )
+                    .when(kind != CKind::Shader, |d| {
+                        d.child(
+                            tip(
                                 div()
+                                    .id("everything")
                                     .flex()
                                     .items_center()
                                     .gap(px(8.))
-                                    .child(text(13.5, INK).font_weight(FontWeight::MEDIUM).child(f.title.clone()))
-                                    .when_some(support, |d, s| {
-                                        let color = match s.as_str() {
-                                            "Works" => GOOD,
-                                            "Partly" => WARN,
-                                            _ => BAD,
-                                        };
-                                        d.child(text(12., color).child(t(&s)))
-                                    }),
-                            )
-                            .child(text(12., DIM).whitespace_nowrap().overflow_hidden().text_ellipsis().child(format!(
-                                "{} · {}",
-                                f.summary,
-                                trf("{count} downloads", &[("count", &stats::thousands(f.downloads))])
-                            ))),
-                    )
-                    .child(if busy {
-                        text(13., DIM).px(px(13.)).child(t("Installing…")).into_any_element()
-                    } else {
-                        button(format!("inst-{}", f.id), t("Install"))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.mods.installing = Some(found.id.clone());
-                                let (f, h) = (found.clone(), horizon);
-                                this.mods_do(cx, move |cli| mods::install(cli, &f, h));
-                                this.toast(trf("Installing {name}…", &[("name", &found.title)]));
-                                cx.notify();
-                            }))
-                            .into_any_element()
+                                    .px(px(6.))
+                                    .cursor_pointer()
+                                    .child(switch("everything-sw", self.mods.everything))
+                                    .child(text(12.5, DIM).child(t("Other versions too")))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.mods.everything = !this.mods.everything;
+                                        this.mods.page = 0;
+                                        this.mods_search(cx);
+                                    })),
+                                t("Also what was made for other Minecraft versions: it may not run in Horizon."),
+                            ),
+                        )
                     })
             })
-            .collect::<Vec<_>>();
-        let empty = rows.is_empty();
+            .children(world_pick);
+        let hits = self.mods.results.clone();
+        let installed_ids: HashSet<String> = self.mods.installed.iter().map(|i| i.id.clone()).collect();
+        let mut rows = div().flex().flex_col().gap(px(2.));
+        if self.mods.searching {
+            rows = rows.child(text(12.5, DIM).px(px(12.)).py(px(8.)).child(t("Searching…")));
+        } else if let Some(e) = self.mods.error.clone() {
+            rows = rows.child(
+                div()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(text(12.5, BAD).child(trf("The catalogue didn't answer: {error}", &[("error", &e)])))
+                    .when(horizon, |d| {
+                        d.child(div().flex().child(button("try-modrinth", t("Search Modrinth")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.mods.horizon = false;
+                            this.mods_search(cx);
+                        }))))
+                    }),
+            );
+        } else if hits.is_empty() {
+            rows = rows.child(text(12.5, FAINT).px(px(12.)).py(px(8.)).child(t("Nothing found.")));
+        }
+        for h in hits {
+            let installed = installed_ids.contains(&h.slug);
+            rows = rows.child(self.hit_row(h, installed, horizon, cx));
+        }
+        let pages = (self.mods.total + self.mods.per_page - 1) / self.mods.per_page.max(1);
+        let pager = (!horizon && pages > 1 && !self.mods.searching).then(|| self.pager(pages, cx));
         div()
             .flex()
             .flex_col()
             .gap(px(14.))
+            .child(toolbar)
+            .when(!horizon && self.mods.total > 0 && !self.mods.searching, |d| {
+                d.child(text(12., FAINT).px(px(2.)).child(trf("{count} found", &[("count", &stats::thousands(self.mods.total))])))
+            })
+            .child(rows)
+            .children(pager)
+    }
+
+    fn pager(&mut self, pages: u64, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = self.mods.page;
+        let per = self.mods.per_page;
+        let go = |n: u64| {
+            cx.listener(move |this: &mut Launcher, _: &ClickEvent, _, cx: &mut Context<Launcher>| {
+                this.mods.page = n;
+                this.mods_search(cx);
+            })
+        };
+        let mut nums: Vec<u64> = vec![0, page.saturating_sub(1), page, page + 1, pages - 1];
+        nums.retain(|n| *n < pages);
+        nums.sort();
+        nums.dedup();
+        let mut row = div().flex().items_center().gap(px(4.)).pt(px(6.));
+        row = row.child(
+            icon_button("pg-prev", "chevron-left", 32.).when(page == 0, |d| d.opacity(0.3)).on_click(go(page.saturating_sub(1))),
+        );
+        let mut last = None;
+        for n in nums {
+            if last.is_some_and(|l: u64| n > l + 1) {
+                row = row.child(text(12.5, FAINT).px(px(4.)).child("…"));
+            }
+            row = row.child(tab(format!("pg-{n}"), (n + 1).to_string(), n == page).on_click(go(n)));
+            last = Some(n);
+        }
+        row = row.child(
+            icon_button("pg-next", "chevron-right", 32.)
+                .when(page + 1 >= pages, |d| d.opacity(0.3))
+                .on_click(go((page + 1).min(pages - 1))),
+        );
+        let per_menu = (self.mods.drop == Some("per")).then(|| {
+            let items = [20u64, 50, 100]
+                .into_iter()
+                .map(|n| {
+                    menu_item(format!("per-{n}")).child(n.to_string()).child(div().flex_1()).when(n == per, |d| d.child(icon("check", 14., ACCENT))).on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.mods.per_page = n;
+                            this.mods.page = 0;
+                            this.mods.drop = None;
+                            this.mods_search(cx);
+                        }),
+                    )
+                })
+                .collect::<Vec<_>>();
+            gpui::deferred(div().absolute().bottom(px(40.)).right_0().child(menu(140.).occlude().children(items))).with_priority(1)
+        });
+        row.child(div().flex_1())
+            .child(text(12.5, DIM).child(t("Per page")))
             .child(
-                div().flex().items_center().gap(px(2.)).children(kinds).child(div().flex_1()).child(
-                    div().w(px(300.)).child(
-                        self.mods_query
-                            .view("mods-query", window, Some("search"))
+                div()
+                    .relative()
+                    .child(dropdown("per-pick", per.to_string(), self.mods.drop == Some("per")).min_w(px(80.)).on_click(cx.listener(
+                        |this, _: &ClickEvent, _, cx| {
+                            this.mods.drop = if this.mods.drop == Some("per") { None } else { Some("per") };
+                            cx.notify();
+                        },
+                    )))
+                    .children(per_menu),
+            )
+    }
+
+    fn hit_row(&mut self, h: Hit, installed: bool, horizon: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let fallback = self.mods.tab.icon();
+        let tile = self.tile(h.icon.as_deref(), 52., fallback, cx);
+        let busy = self.mods.installing.as_deref() == Some(h.title.as_str());
+        let (h1, h2) = (h.clone(), h.clone());
+        let mut meta = div().flex().items_center().gap(px(14.)).text_size(px(12.)).text_color(rgb(FAINT));
+        if h.downloads > 0 {
+            meta = meta.child(div().flex().items_center().gap(px(5.)).child(icon("download", 12., FAINT)).child(stats::thousands(h.downloads)));
+        }
+        if h.follows > 0 {
+            meta = meta.child(div().flex().items_center().gap(px(5.)).child(icon("heart", 12., FAINT)).child(stats::thousands(h.follows)));
+        }
+        if let Some(when) = iso_time(&h.updated) {
+            meta = meta.child(div().flex().items_center().gap(px(5.)).child(icon("refresh-cw", 12., FAINT)).child(super::play::ago(when)));
+        }
+        for c in h.categories.iter().take(3) {
+            meta = meta.child(pill(category_words(c)));
+        }
+        let support = self.mods.support.get(&h.slug).cloned();
+        row_box(gpui::ElementId::Name(format!("hit-{}", h.id).into()), false)
+            .items_start()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_detail(h1.clone(), None, horizon, cx)))
+            .child(tile)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(px(8.))
+                            .child(text(14., INK).font_weight(FontWeight::SEMIBOLD).child(h.title.clone()))
+                            .when(!h.author.is_empty(), |d| d.child(text(12., FAINT).child(trf("by {author}", &[("author", &h.author)]))))
+                            .when_some(support, |d, s| d.child(text(12., if s == "Works" { GOOD } else { WARN }).child(t(&s)))),
+                    )
+                    .child(text(12.5, DIM).line_clamp(2).child(h.summary.clone()))
+                    .child(meta),
+            )
+            .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(if installed {
+                text(12.5, GOOD).px(px(10.)).py(px(8.)).child(t("Installed")).into_any_element()
+            } else if busy {
+                text(12.5, DIM).px(px(10.)).py(px(8.)).child(t("Installing…")).into_any_element()
+            } else {
+                icon_text_button(format!("inst-{}", h2.id), "download", t("Install"))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.install_hit(&h2, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }))
+    }
+
+    /// A thing's page over the window: picture, words, counts, its description, links.
+    pub fn detail_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(d) = self.mods.detail.clone() else { return div().into_any_element() };
+        let p = d.project.clone();
+        let icon_url = p.as_ref().and_then(|p| p.icon.clone()).or(d.hit.icon.clone());
+        let tile = if d.hit.title == "Mors" && d.installed.is_some() {
+            div().size(px(64.)).rounded(px(15.)).bg(rgb(ACCENT)).flex_none().flex().items_center().justify_center().child(
+                div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(20.)).text_color(rgb(ON_ACCENT)).child("M"),
+            ).into_any_element()
+        } else {
+            self.tile(icon_url.as_deref(), 64., self.mods.tab.icon(), cx)
+        };
+        let title = p.as_ref().map(|p| p.title.clone()).unwrap_or(d.hit.title.clone());
+        let summary = p.as_ref().map(|p| p.summary.clone()).unwrap_or(d.hit.summary.clone());
+        let page_url = p.as_ref().map(|p| p.page.clone()).or(Some(d.hit.page.clone()).filter(|u| !u.is_empty()));
+        let installed_ids: HashSet<String> = self.mods.installed.iter().map(|i| i.id.clone()).collect();
+        let is_installed = d.installed.is_some() || installed_ids.contains(&d.hit.slug) || p.as_ref().is_some_and(|p| installed_ids.contains(&p.slug));
+        let hit = d.hit.clone();
+        let mut actions = div().flex().items_center().gap(px(8.));
+        if let Some(it) = d.installed.clone().filter(|i| i.id != "mors") {
+            let (a, b, c) = (it.clone(), it.clone(), it.clone());
+            actions = actions
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(switch("d-switch", it.on).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            let (it, on) = (a.clone(), !a.on);
+                            if let Some(d) = this.mods.detail.as_mut().and_then(|d| d.installed.as_mut()) {
+                                d.on = on;
+                            }
+                            this.mods_do(cx, move |cli| mods::switch(cli, &it, on));
+                        })))
+                        .child(text(13., DIM).child(if it.on { t("On") } else { t("Off") })),
+                )
+                .when_some(b.path.clone(), |d, f| d.child(icon_text_button("d-file", "file", t("Show file")).on_click(move |_: &ClickEvent, _, cx| cx.reveal_path(&f))))
+                .child({
+                    let confirming = self.mods.confirm.as_deref() == Some("detail");
+                    icon_text_button("d-remove", "trash-2", if confirming { t("Press again to remove") } else { t("Remove") })
+                        .text_color(rgb(BAD))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            if this.mods.confirm.as_deref() == Some("detail") {
+                                this.mods.confirm = None;
+                                this.mods.detail = None;
+                                let it = c.clone();
+                                this.mods_do(cx, move |cli| mods::remove(cli, &it));
+                            } else {
+                                this.mods.confirm = Some("detail".into());
+                            }
+                            cx.notify();
+                        }))
+                });
+        } else if d.installed.is_some() {
+            actions = actions.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(switch("d-mors", self.settings.mors_on).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.settings.mors_on = !this.settings.mors_on;
+                        this.save_settings();
+                        cx.notify();
+                    })))
+                    .child(text(13., DIM).child(if self.settings.mors_on { t("On") } else { t("Off: the game starts as plain Horizon") })),
+            );
+        } else if is_installed {
+            actions = actions.child(text(13., GOOD).child(t("Installed")));
+        } else {
+            actions = actions.child(
+                primary("d-install", t("Install")).h(px(38.)).min_w(px(0.)).text_size(px(13.5)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.install_hit(&hit, cx);
+                    this.mods.detail = None;
+                    cx.notify();
+                })),
+            );
+        }
+        if let Some(u) = page_url.clone() {
+            actions = actions.child(icon_text_button("d-page", "external-link", t("Open on Modrinth")).on_click(move |_: &ClickEvent, _, cx| cx.open_url(&u)));
+        }
+        let mut facts = div().flex().flex_wrap().gap_x(px(32.)).gap_y(px(10.));
+        if let Some(p) = &p {
+            facts = facts.child(fact(t("Downloads"), stats::thousands(p.downloads))).child(fact(t("Followers"), stats::thousands(p.follows)));
+            if let Some(w) = iso_time(&p.updated) {
+                facts = facts.child(fact(t("Updated"), super::play::ago(w)));
+            }
+            if !p.license.is_empty() {
+                facts = facts.child(fact(t("Licence"), p.license.clone()));
+            }
+        } else if let Some(it) = &d.installed {
+            if !it.version.is_empty() {
+                facts = facts.child(fact(t("Version"), it.version.clone()));
+            }
+        }
+        let mut body = div().flex().flex_col().gap(px(10.));
+        if let Some(e) = &d.error {
+            body = body.child(text(12.5, BAD).child(e.clone()));
+        } else if p.is_none() && !d.horizon {
+            body = body.child(text(12.5, DIM).child(t("Loading the page…")));
+        }
+        if let Some(p) = &p {
+            if let Some(g) = p.gallery.first() {
+                if let Some(pic) = self.picture(g, cx) {
+                    body = body.child(div().h(px(230.)).rounded(px(12.)).overflow_hidden().bg(rgb(S2)).child(img(pic).size_full().object_fit(ObjectFit::Cover)));
+                }
+            }
+            for b in content::blocks(&p.body) {
+                body = body.child(match b {
+                    Block::Heading(h) => text(15., INK).font_weight(FontWeight::SEMIBOLD).pt(px(6.)).child(h),
+                    Block::Para(s) => text(13., DIM).line_height(px(20.)).child(s),
+                    Block::Item(s) => div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(text(13., FAINT).child("·"))
+                        .child(text(13., DIM).line_height(px(20.)).child(s)),
+                });
+            }
+            if !p.categories.is_empty() || !p.versions.is_empty() {
+                body = body.child(
+                    div()
+                        .pt(px(8.))
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .children(p.categories.iter().map(|c| pill(category_words(c))))
+                        .children(p.versions.iter().map(|v| pill(format!("Minecraft {v}")))),
+                );
+            }
+            if !p.links.is_empty() {
+                body = body.child(div().flex().flex_wrap().gap(px(4.)).children(p.links.iter().map(|(name, url)| {
+                    let u = url.clone();
+                    link(format!("lnk-{name}"), t(name)).child(icon("arrow-up-right", 13., DIM)).on_click(move |_: &ClickEvent, _, cx| cx.open_url(&u))
+                })));
+            }
+        }
+        if d.horizon && d.installed.as_ref().is_some_and(|i| i.id == "mors") {
+            body = body.child(text(13., DIM).line_height(px(20.)).child(t(NATIVE_HINT)));
+        }
+        let height = (f32::from(window.viewport_size().height) - 90.).min(640.);
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .id("detail")
+                    .relative()
+                    .w(px(760.))
+                    .h(px(height))
+                    .rounded(px(18.))
+                    .bg(rgb(S1))
+                    .shadow_lg()
+                    .occlude()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .flex()
+                    .flex_col()
+                    .child(
+                        tip(icon_button("d-close", "x", 32.), t("Close · Esc"))
+                            .absolute()
+                            .top(px(14.))
+                            .right(px(14.))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.mods.detail = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .px(px(28.))
+                            .pt(px(26.))
+                            .pb(px(18.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(16.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(16.))
+                                    .pr(px(40.))
+                                    .child(tile)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(4.))
+                                            .child(text(21., INK).font_weight(FontWeight::SEMIBOLD).child(title))
+                                            .when(!d.hit.author.is_empty(), |x| x.child(text(12.5, FAINT).child(trf("by {author}", &[("author", &d.hit.author)]))))
+                                            .child(text(13., DIM).child(summary)),
+                                    ),
+                            )
+                            .child(actions)
+                            .child(facts),
+                    )
+                    .child(div().id("detail-body").flex_1().min_h(px(0.)).overflow_y_scroll().px(px(28.)).pb(px(26.)).child(body)),
+            )
+            .into_any_element()
+    }
+
+    // ---------- worlds ----------
+
+    fn worlds_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.mods.worlds_loaded {
+            self.worlds_reload(cx);
+        }
+        let saves = self.instance.as_ref().map(|i| i.home.join("saves"));
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(text(12.5, FAINT).child(t("Mors' single-player worlds. Backups go into the game folder's backups.")))
+            .child(div().flex_1())
+            .child(icon_text_button("w-folder", "folder-open", t("Worlds folder")).on_click(move |_: &ClickEvent, _, cx| {
+                if let Some(s) = &saves {
+                    let _ = std::fs::create_dir_all(s);
+                    cx.open_with_system(s);
+                }
+            }))
+            .child(tip(icon_button("w-refresh", "refresh-cw", 34.), t("Refresh")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.worlds_reload(cx))));
+        let mut list = div().flex().flex_col().gap(px(2.));
+        if self.mods.worlds.is_empty() {
+            list = list.child(text(13., FAINT).px(px(12.)).py(px(10.)).child(t("No worlds yet: make one in the game (Singleplayer).")));
+        }
+        for w in self.mods.worlds.clone() {
+            list = list.child(self.world_row(w, cx));
+        }
+        div().flex().flex_col().gap(px(12.)).child(head).child(list)
+    }
+
+    fn world_row(&mut self, w: World, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = self.mods.world_open.as_deref() == Some(w.folder.as_str());
+        let tile = match &w.icon {
+            Some(p) => img(p.clone()).size(px(44.)).rounded(px(10.)).flex_none().object_fit(ObjectFit::Cover).into_any_element(),
+            None => div().size(px(44.)).rounded(px(10.)).bg(rgb(S2)).flex_none().flex().items_center().justify_center().child(icon("earth", 18., FAINT)).into_any_element(),
+        };
+        let when = (w.last_played_ms > 0).then(|| super::play::ago(SystemTime::UNIX_EPOCH + Duration::from_millis(w.last_played_ms)));
+        let note = [Some(t(&w.mode).to_string()), w.version.clone(), when, Some(size_words(w.size))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let (f1, f2, f3, f4) = (w.folder.clone(), w.folder.clone(), w.folder.clone(), w.folder.clone());
+        let path = w.path.clone();
+        let confirm_key = format!("world:{}", w.folder);
+        let confirming = self.mods.confirm.as_deref() == Some(confirm_key.as_str());
+        let tool = |id: String, name: &'static str, words: SharedString| tip(icon_button(id, name, 32.), words);
+        let mut row = div().flex().flex_col().rounded(px(12.)).when(open, |d| d.bg(rgb(S1)));
+        row = row.child(
+            row_box(gpui::ElementId::Name(format!("world-{}", w.folder).into()), false)
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.mods.world_open = if this.mods.world_open.as_deref() == Some(f1.as_str()) { None } else { Some(f1.clone()) };
+                    this.mods.datapacks.clear();
+                    this.worlds_reload(cx);
+                }))
+                .child(tile)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(text(13.5, INK).font_weight(FontWeight::MEDIUM).child(w.name.clone()))
+                        .child(text(12., DIM).child(note)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(2.))
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(tool(format!("wf-{}", w.folder), "folder-open", t("Open folder")).on_click(move |_: &ClickEvent, _, cx| cx.open_with_system(&path)))
+                        .child(tool(format!("wb-{}", w.folder), "download", t("Make a backup")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            let f = f2.clone();
+                            this.toast(tr("Making a backup…").into_owned());
+                            this.mods_do(cx, move |cli| content::world_do(cli, "backup", &f).map(drop));
+                        })))
+                        .child(tool(format!("wc-{}", w.folder), "copy", t("Copy the world")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            let f = f3.clone();
+                            this.mods_do(cx, move |cli| content::world_do(cli, "copy", &f).map(drop));
+                        })))
+                        .child(
+                            tool(format!("wd-{}", w.folder), "trash-2", if confirming { t("Press again: to the trash") } else { t("Delete (to the trash)") })
+                                .when(confirming, |d| d.bg(dim_rgba(BAD, 0x30)))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    if this.mods.confirm.as_deref() == Some(confirm_key.as_str()) {
+                                        this.mods.confirm = None;
+                                        let f = f4.clone();
+                                        this.mods_do(cx, move |cli| content::world_do(cli, "delete", &f).map(drop));
+                                    } else {
+                                        this.mods.confirm = Some(confirm_key.clone());
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., FAINT).ml(px(6.)).mt(px(9.))),
+                ),
+        );
+        if open {
+            let world = w.folder.clone();
+            let mut packs = div().px(px(18.)).pb(px(14.)).pl(px(70.)).flex().flex_col().gap(px(6.)).child(text(12., FAINT).child(t("Data packs")));
+            if self.mods.datapacks.is_empty() {
+                packs = packs.child(text(12.5, DIM).child(t("None in this world.")));
+            }
+            for p in self.mods.datapacks.clone() {
+                let (wf, file) = (world.clone(), p.file.clone());
+                packs = packs.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(icon("database", 14., FAINT))
+                        .child(text(13., INK).child(p.name.clone()))
+                        .child(text(12., if p.enabled { GOOD } else { FAINT }).child(if p.enabled { t("On") } else { t("Off") }))
+                        .child(div().flex_1())
+                        .child(tip(icon_button(format!("dpr-{}", p.file), "trash-2", 28.), t("Remove (to the trash)")).on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                let (w, f) = (wf.clone(), file.clone());
+                                this.mods_do(cx, move |cli| content::datapack_remove(cli, &w, &f));
+                            },
+                        ))),
+                );
+            }
+            packs = packs.child(div().flex().pt(px(4.)).child(icon_text_button("dp-find", "search", t("Find data packs")).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.mods.target_world = Some(world.clone());
+                    this.set_tab(Tab::Datapacks, cx);
+                },
+            ))));
+            row = row.child(packs);
+        }
+        row
+    }
+
+    // ---------- servers ----------
+
+    fn servers_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.mods.servers_loaded {
+            self.servers_reload(cx);
+        }
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(text(12.5, FAINT).child(t("The same list as the game's Multiplayer screen.")))
+            .child(div().flex_1())
+            .child(icon_text_button("s-add", "plus", t("Add a server")).on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.mods.adding_server = !this.mods.adding_server;
+                if this.mods.adding_server {
+                    window.focus(&this.server_address.focus, cx);
+                }
+                cx.notify();
+            })))
+            .child(tip(icon_button("s-refresh", "refresh-cw", 34.), t("Ping again")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.mods.statuses.clear();
+                this.servers_reload(cx);
+            })));
+        let form = self.mods.adding_server.then(|| {
+            div()
+                .p(px(14.))
+                .rounded(px(12.))
+                .bg(rgb(S1))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div().w(px(200.)).child(
+                        self.server_name
+                            .view("srv-name", window, None)
+                            .bg(rgb(BG))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                window.focus(&this.mods_query.focus, cx);
+                                window.focus(&this.server_name.focus, cx);
                                 cx.notify();
                             }))
                             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                                match this.mods_query.key(ev, cx) {
-                                    Key::Enter => {
-                                        this.mods_search(cx);
-                                        cx.stop_propagation();
-                                    }
-                                    Key::Changed => cx.stop_propagation(),
-                                    Key::Ignored => {}
+                                match this.server_name.key(ev, cx) {
+                                    Key::Enter => this.add_server(cx),
+                                    Key::Changed => {}
+                                    Key::Ignored => return,
                                 }
+                                cx.stop_propagation();
                                 cx.notify();
                             })),
                     ),
-                ),
-            )
+                )
+                .child(
+                    div().flex_1().child(
+                        self.server_address
+                            .view("srv-address", window, None)
+                            .bg(rgb(BG))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                window.focus(&this.server_address.focus, cx);
+                                cx.notify();
+                            }))
+                            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                                match this.server_address.key(ev, cx) {
+                                    Key::Enter => this.add_server(cx),
+                                    Key::Changed => {}
+                                    Key::Ignored => return,
+                                }
+                                cx.stop_propagation();
+                                cx.notify();
+                            })),
+                    ),
+                )
+                .child(button("srv-add", t("Add")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_server(cx))))
+                .child(link("srv-cancel", t("Cancel")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.mods.adding_server = false;
+                    cx.notify();
+                })))
+        });
+        let mut list = div().flex().flex_col().gap(px(2.));
+        if self.mods.servers.is_empty() {
+            list = list.child(text(13., FAINT).px(px(12.)).py(px(10.)).child(t("No servers in the list yet.")));
+        }
+        for (n, s) in self.mods.servers.clone().into_iter().enumerate() {
+            list = list.child(self.server_row(n, s, cx));
+        }
+        div().flex().flex_col().gap(px(12.)).child(head).children(form).child(list)
+    }
+
+    fn add_server(&mut self, cx: &mut Context<Self>) {
+        let address = self.server_address.text.trim().to_owned();
+        if address.is_empty() {
+            return;
+        }
+        let name = self.server_name.text.trim().to_owned();
+        self.server_address.text.clear();
+        self.server_name.text.clear();
+        self.mods.adding_server = false;
+        let Some(cli) = self.mods_cli() else { return };
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_executor().spawn(async move { content::server_add(&cli, &name, &address) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(e) = r {
+                    this.toast(e);
+                }
+                this.servers_reload(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn server_row(&mut self, n: usize, s: Server, cx: &mut Context<Self>) -> impl IntoElement {
+        let status = self.mods.statuses.get(&s.address).cloned();
+        let picture = self.mods.pictures.get(&format!("server:{}", s.address)).cloned();
+        let tile = match picture {
+            Some(p) => img(p).size(px(44.)).rounded(px(10.)).flex_none().into_any_element(),
+            None => div().size(px(44.)).rounded(px(10.)).bg(rgb(S2)).flex_none().flex().items_center().justify_center().child(icon("server", 18., FAINT)).into_any_element(),
+        };
+        let confirm_key = format!("server:{n}");
+        let confirming = self.mods.confirm.as_deref() == Some(confirm_key.as_str());
+        let right = match &status {
+            None => text(12., FAINT).child(t("Asking…")).into_any_element(),
+            Some(None) => text(12., BAD).child(t("Not answering")).into_any_element(),
+            Some(Some(st)) => div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(2.))
+                .child(text(13., INK).font_weight(FontWeight::MEDIUM).child(format!("{} / {}", stats::thousands(st.online), stats::thousands(st.max))))
+                .child(text(11.5, if st.ping_ms < 150 { GOOD } else if st.ping_ms < 300 { WARN } else { BAD }).child(trf("{ms} ms", &[("ms", &st.ping_ms.to_string())])))
+                .into_any_element(),
+        };
+        let motd = status.clone().flatten().map(|s| s.motd).unwrap_or_default();
+        let version = status.flatten().map(|s| s.version).filter(|v| !v.is_empty());
+        row_box(gpui::ElementId::Name(format!("srv-{n}").into()), false)
+            .child(tile)
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(0.))
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .when(self.mods.searching, |d| d.child(text(12.5, DIM).px(px(12.)).child(t("Searching…"))))
-                    .when_some(self.mods.error.clone().filter(|_| !self.mods.searching), |d, e| {
-                        d.child(
-                            div()
-                                .px(px(12.))
-                                .flex()
-                                .flex_col()
-                                .gap(px(10.))
-                                .child(text(12.5, BAD).child(trf("The catalogue didn't answer: {error}", &[("error", &e)])))
-                                .when(horizon, |d| {
-                                    d.child(div().flex().child(button("try-modrinth", t("Search Modrinth")).on_click(cx.listener(
-                                        |this, _: &ClickEvent, _, cx| {
-                                            this.mods.horizon = false;
-                                            this.mods_search(cx);
-                                        },
-                                    ))))
-                                }),
-                        )
-                    })
-                    .when(empty && !self.mods.searching && self.mods.error.is_none(), |d| {
-                        d.child(text(12.5, FAINT).px(px(12.)).child(t("Nothing found.")))
-                    })
-                    .children(rows),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(text(13.5, INK).font_weight(FontWeight::MEDIUM).child(s.name.clone()))
+                            .child(text(12., FAINT).child(s.address.clone()))
+                            .children(version.map(pill)),
+                    )
+                    .when(!motd.is_empty(), |d| d.child(text(12., DIM).line_clamp(2).child(motd))),
             )
+            .child(right)
+            .child(
+                tip(icon_button(format!("srv-rm-{n}"), "trash-2", 32.), if confirming { t("Press again to remove") } else { t("Remove from the list") })
+                    .when(confirming, |d| d.bg(dim_rgba(BAD, 0x30)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if this.mods.confirm.as_deref() == Some(confirm_key.as_str()) {
+                            this.mods.confirm = None;
+                            let Some(cli) = this.mods_cli() else { return };
+                            cx.spawn(async move |this, cx| {
+                                let r = cx.background_executor().spawn(async move { content::server_remove(&cli, n + 1) }).await;
+                                let _ = this.update(cx, |this, cx| {
+                                    if let Err(e) = r {
+                                        this.toast(e);
+                                    }
+                                    this.servers_reload(cx);
+                                });
+                            })
+                            .detach();
+                        } else {
+                            this.mods.confirm = Some(confirm_key.clone());
+                        }
+                        cx.notify();
+                    })),
+            )
+    }
+}
+
+/// What the Native word means (Horizon's own words for it).
+pub const NATIVE_HINT: &str =
+    "Has its own program code. It runs inside your game and is built for it, so it needs your trust: Mors comes built and signed.";
+const PORTED_HINT: &str = "A Java mod from Modrinth, carried over to Horizon by its launcher. Some of it may not run: its page says how much.";
+
+/// A Modrinth category as words (`game-mechanics` → "Game mechanics").
+fn category_words(c: &str) -> SharedString {
+    let words = c.replace('-', " ");
+    let mut chars = words.chars();
+    let shown = match chars.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    };
+    t(&shown)
+}
+
+/// `2026-11-30T00:13:28.123Z` as a time.
+pub fn iso_time(iso: &str) -> Option<SystemTime> {
+    let (date, rest) = iso.split_once('T')?;
+    let mut d = date.split('-').map(|p| p.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let mut h = rest.get(..8)?.split(':').map(|p| p.parse::<i64>().ok());
+    let (hh, mm, ss) = (h.next()??, h.next()??, h.next()??);
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + hh * 3600 + mm * 60 + ss;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs.max(0) as u64))
+}
+
+fn size_words(bytes: u64) -> String {
+    let ru = i18n::is_ru();
+    if bytes >= 1 << 30 {
+        format!("{:.1} {}", bytes as f64 / (1u64 << 30) as f64, if ru { "ГБ" } else { "GB" })
+    } else {
+        format!("{:.1} {}", bytes as f64 / (1u64 << 20) as f64, if ru { "МБ" } else { "MB" })
     }
 }
 
@@ -445,22 +1812,14 @@ fn row_box(id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful<gpui::Div
         .gap(px(14.))
         .px(px(12.))
         .py(px(10.))
-        .rounded(px(10.))
+        .rounded(px(12.))
         .when(on, |d| d.bg(rgb(S1)))
         .hover(|s| s.bg(rgb(S1)))
 }
 
-fn group(title: SharedString) -> impl IntoElement {
-    text(12.5, FAINT).px(px(12.)).pt(px(12.)).pb(px(4.)).child(title)
-}
-
-fn tag(label: &str) -> impl IntoElement {
-    div().text_size(px(11.)).text_color(rgb(DIM)).bg(rgb(S2)).rounded(px(6.)).px(px(7.)).py(px(1.)).child(label.to_owned())
-}
-
 fn status((label, color): (SharedString, u32)) -> impl IntoElement {
     div()
-        .w(px(130.))
+        .w(px(90.))
         .flex()
         .items_center()
         .gap(px(6.))
@@ -469,4 +1828,3 @@ fn status((label, color): (SharedString, u32)) -> impl IntoElement {
         .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
         .child(label)
 }
-

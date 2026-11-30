@@ -86,7 +86,7 @@ impl Launcher {
                             .child(text(22., INK).font_weight(FontWeight::SEMIBOLD).child(format!("Mors {version}")))
                             .child(text(12.5, DIM).child(format!(
                                 "{} · {}",
-                                date(r.published_at.as_deref()),
+                                trf("Released {date}", &[("date", &date_time(r.published_at.as_deref()))]),
                                 tr("signature checked on install")
                             ))),
                     )
@@ -125,6 +125,7 @@ impl Launcher {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(6.))
                             .child(
@@ -144,15 +145,14 @@ impl Launcher {
                             .child(div().flex_1())
                             .child(
                                 link("check-now", if self.busy { t("Checking…") } else { t("Check for updates") })
-                                    .child(icon("refresh", 14., DIM))
+                                    .child(icon("refresh-cw", 14., DIM))
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                         this.check_now(cx);
                                         this.toast(tr("Asking GitHub…").into_owned());
                                     })),
                             )
                             .child(
-                                button("star", t("Star on GitHub"))
-                                    .child(icon("star", 14., ACCENT))
+                                icon_text_button("star", "star", t("Star on GitHub"))
                                     .on_click(|_: &ClickEvent, _, cx| cx.open_url(REPO_LINK)),
                             ),
                     )
@@ -169,4 +169,47 @@ fn date(iso: Option<&str>) -> String {
         [y, m, d] => format!("{d}.{m}.{y}"),
         _ => d.to_owned(),
     }
+}
+
+/// `2026-11-30T00:13:28Z` → `30 November 2026, 03:13` in the computer's time zone, and how long ago.
+fn date_time(iso: Option<&str>) -> String {
+    let Some(when) = iso.and_then(super::mods::iso_time) else { return String::new() };
+    let local = local_time(when);
+    let months_ru = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+    let months_en = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    let (y, mo, d, h, mi) = local;
+    let month = if mors_launcher::i18n::is_ru() { months_ru[(mo - 1) as usize] } else { months_en[(mo - 1) as usize] };
+    format!("{d} {month} {y}, {h:02}:{mi:02} · {}", super::play::ago(when))
+}
+
+/// A time as the computer's clock shows it: year, month, day, hour, minute.
+fn local_time(when: std::time::SystemTime) -> (i64, i64, i64, i64, i64) {
+    let secs = when.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    // The zone's offset from `date +%z` (the launcher has no time zone database).
+    let offset = std::process::Command::new("date")
+        .arg("+%z")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| {
+            let s = s.trim();
+            let sign = if s.starts_with('-') { -1 } else { 1 };
+            let n: i64 = s.trim_start_matches(['+', '-']).parse().ok()?;
+            Some(sign * ((n / 100) * 3600 + (n % 100) * 60))
+        })
+        .unwrap_or(0);
+    let t = secs + offset;
+    let days = t.div_euclid(86_400);
+    let rem = t.rem_euclid(86_400);
+    // Civil date from days (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d, rem / 3600, rem % 3600 / 60)
 }

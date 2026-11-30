@@ -63,6 +63,100 @@ pub fn server_players(host: &str, port: u16, timeout: Duration) -> Option<Player
     players_of(text)
 }
 
+/// What a server's status answer says, as the game's Multiplayer list shows it.
+#[derive(Clone, Debug, Default)]
+pub struct Status {
+    pub online: u64,
+    pub max: u64,
+    /// The message of the day, formatting codes taken out.
+    pub motd: String,
+    pub version: String,
+    /// Its picture (PNG), when it sends one.
+    pub icon: Option<Vec<u8>>,
+    pub ping_ms: u64,
+}
+
+/// `address` as players type it (`host` or `host:port`); the official SMP by its known port.
+pub fn server_status(address: &str, timeout: Duration) -> Option<Status> {
+    let (host, port) = match address.rsplit_once(':') {
+        Some((h, p)) if p.parse::<u16>().is_ok() => (h.to_owned(), p.parse().unwrap()),
+        _ if address.eq_ignore_ascii_case(OFFICIAL_SMP_ADDRESS) => (OFFICIAL_SMP.0.to_owned(), OFFICIAL_SMP.1),
+        _ => (address.to_owned(), 25565),
+    };
+    let started = std::time::Instant::now();
+    let text = status_text(&host, port, timeout)?;
+    let ping_ms = started.elapsed().as_millis() as u64;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let icon = v["favicon"]
+        .as_str()
+        .and_then(|s| s.strip_prefix("data:image/png;base64,"))
+        .and_then(|b| crate::game::base64(b));
+    Some(Status {
+        online: v["players"]["online"].as_u64().unwrap_or(0),
+        max: v["players"]["max"].as_u64().unwrap_or(0),
+        motd: plain_motd(&v["description"]),
+        version: v["version"]["name"].as_str().unwrap_or_default().to_owned(),
+        icon,
+        ping_ms,
+    })
+}
+
+/// A chat component (or a plain string) as plain text, `§` codes taken out.
+fn plain_motd(v: &serde_json::Value) -> String {
+    fn walk(v: &serde_json::Value, out: &mut String) {
+        match v {
+            serde_json::Value::String(s) => out.push_str(s),
+            serde_json::Value::Object(o) => {
+                if let Some(t) = o.get("text") {
+                    walk(t, out);
+                }
+                if let Some(serde_json::Value::Array(extra)) = o.get("extra") {
+                    for e in extra {
+                        walk(e, out);
+                    }
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|e| walk(e, out)),
+            _ => {}
+        }
+    }
+    let mut raw = String::new();
+    walk(v, &mut raw);
+    let mut out = String::new();
+    let mut skip = false;
+    for c in raw.chars() {
+        if skip {
+            skip = false;
+        } else if c == '§' {
+            skip = true;
+        } else {
+            out.push(c);
+        }
+    }
+    out.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+fn status_text(host: &str, port: u16, timeout: Duration) -> Option<String> {
+    let addr = (host, port).to_socket_addrs().ok()?.next()?;
+    let mut stream = TcpStream::connect_timeout(&addr, timeout).ok()?;
+    stream.set_read_timeout(Some(timeout)).ok()?;
+    stream.set_write_timeout(Some(timeout)).ok()?;
+    stream.write_all(&handshake(host, port)).ok()?;
+    stream.write_all(&[1, 0]).ok()?;
+    let len = read_varint(&mut stream)? as usize;
+    if len > 1 << 21 {
+        return None;
+    }
+    let mut body = vec![0u8; len];
+    stream.read_exact(&mut body).ok()?;
+    let mut cursor = &body[..];
+    if read_varint(&mut cursor)? != 0 {
+        return None;
+    }
+    let text_len = read_varint(&mut cursor)? as usize;
+    std::str::from_utf8(cursor.get(..text_len)?).ok().map(str::to_owned)
+}
+
 /// The official Horizon SMP's players online.
 pub fn official_smp() -> Option<u64> {
     server_players(OFFICIAL_SMP.0, OFFICIAL_SMP.1, Duration::from_secs(3)).map(|p| p.online)

@@ -15,7 +15,11 @@ pub struct Home {
 impl Home {
     /// `MORS_LAUNCHER_HOME` when set, else the platform's application data folder.
     pub fn locate() -> Home {
-        let root = std::env::var_os("MORS_LAUNCHER_HOME").filter(|p| !p.is_empty()).map_or_else(default_root, PathBuf::from);
+        let root = std::env::var_os("MORS_LAUNCHER_HOME")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .or_else(moved_root)
+            .unwrap_or_else(default_root);
         // The real path, no links in it: Horizon's launcher program refuses a home reached through a link
         // ("Not a directory" while checking the game's assets), and a home on another disk is often reached by one.
         Home { root: fs::canonicalize(&root).unwrap_or(root) }
@@ -66,6 +70,54 @@ impl Home {
         fs::write(&partial, serde_json::to_vec_pretty(state)?)?;
         fs::rename(partial, path)
     }
+}
+
+/// Where the data folder was moved to (Settings → Storage), if it was.
+fn moved_root() -> Option<PathBuf> {
+    let text = fs::read_to_string(pointer()).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let root = PathBuf::from(v["root"].as_str()?);
+    root.is_dir().then_some(root)
+}
+
+/// The note beside the default data folder that names a moved one.
+fn pointer() -> PathBuf {
+    let d = default_root();
+    d.with_file_name("mors-launcher-location.json")
+}
+
+/// Moves the data folder into `parent` (as `parent/mors-launcher`): everything copied, the note
+/// written, the old folder taken away. The caller restarts the launcher.
+pub fn relocate(home: &Home, parent: &Path, progress: &mut dyn FnMut(String)) -> Result<PathBuf, String> {
+    let to = parent.join("mors-launcher");
+    if to.exists() {
+        return Err(format!("{} is there already: pick another folder.", to.display()));
+    }
+    let from = &home.root;
+    if to.starts_with(from) {
+        return Err("The new place can't be inside the data folder itself.".into());
+    }
+    progress("Moving the data folder…".into());
+    // The same disk: one rename. Else a copy, then the old one goes.
+    if fs::rename(from, &to).is_err() {
+        if let Err(e) = crate::selfupdate::copy_all(from, &to) {
+            let _ = fs::remove_dir_all(&to);
+            return Err(format!("The data folder did not copy: {e}. Nothing changed."));
+        }
+        let _ = fs::remove_dir_all(from);
+    }
+    // What names the old place: the program's path in state.json.
+    let moved = Home::at(&to);
+    let mut state = moved.load();
+    if let Some(c) = state.cli.as_mut() {
+        if let Ok(rest) = c.program.strip_prefix(from) {
+            c.program = to.join(rest);
+        }
+    }
+    moved.save(&state).map_err(|e| e.to_string())?;
+    let note = serde_json::json!({ "root": to });
+    fs::write(pointer(), serde_json::to_vec_pretty(&note).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    Ok(to)
 }
 
 fn default_root() -> PathBuf {

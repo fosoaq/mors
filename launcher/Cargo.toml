@@ -42,6 +42,8 @@ minisign-verify = "0.2"
 minisign = "0.7"
 # Skin heads and screenshot thumbnails (already in the tree through gpui).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# The Wardrobe's player in 3D, as Horizon's launcher draws it (vendored, LGPL-3.0-or-later).
+horizon-cosmetics = { path = "vendor/horizon-cosmetics" }
 
 [features]
 # The window (GPUI). mors-check and mors-release build without it: `--no-default-features`.

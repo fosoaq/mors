@@ -39,6 +39,10 @@ pub const TOKEN_LINK: &str = "https://github.com/settings/personal-access-tokens
 pub const REPO_LINK: &str = "https://github.com/fosoaq/mors";
 pub const STATS_LINK: &str = "https://playhorizon.dev/stats";
 
+/// The window's bar and the pages' column.
+pub const TITLE_H: f32 = 44.;
+pub const SIDE_W: f32 = 196.;
+
 /// How often the window asks GitHub for a new Mors while it is open.
 const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How often the player counts are asked.
@@ -51,22 +55,32 @@ pub fn t(text: &str) -> SharedString {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Play,
-    Mods,
+    Content,
     Profiles,
     Wardrobe,
     Versions,
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [Page::Play, Page::Mods, Page::Profiles, Page::Wardrobe, Page::Versions];
+    pub const ALL: [Page; 5] = [Page::Play, Page::Content, Page::Profiles, Page::Wardrobe, Page::Versions];
 
     fn label(self) -> &'static str {
         match self {
             Page::Play => "Play",
-            Page::Mods => "Mods",
+            Page::Content => "Content",
             Page::Profiles => "Profiles",
             Page::Wardrobe => "Wardrobe",
             Page::Versions => "Versions",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Page::Play => "play",
+            Page::Content => "compass",
+            Page::Profiles => "layers",
+            Page::Wardrobe => "shirt",
+            Page::Versions => "history",
         }
     }
 }
@@ -107,6 +121,12 @@ pub struct Launcher {
     pub settings_section: usize,
     pub settings_search: Field,
     pub game_args: Field,
+    pub proxy: Field,
+    pub wrapper: Field,
+    pub env_vars: Field,
+    pub pre_launch: Field,
+    pub post_exit: Field,
+    pub cli_settings: settings::CliSettings,
 
     pub busy: bool,
     pub playing: bool,
@@ -132,7 +152,16 @@ pub struct Launcher {
 
     pub play_tab: PlayTab,
     pub shots: Vec<game::Shot>,
+    /// Screenshot → its small copy for the grid.
+    pub thumbs: HashMap<std::path::PathBuf, std::path::PathBuf>,
+    pub shots_shown: usize,
     pub viewer: Option<usize>,
+    pub viewer_zoom: bool,
+    pub viewer_confirm: bool,
+    /// The black hole on the Play page (NASA SVS 14576).
+    pub hole: Arc<Image>,
+    /// The sign-in program while it waits for the browser, so Cancel can stop it.
+    pub signing: Option<u32>,
     pub log: Vec<String>,
     pub log_level: LogLevel,
     pub log_search: Field,
@@ -140,8 +169,14 @@ pub struct Launcher {
     pub toast: Option<(String, Instant)>,
     /// A newer launcher, downloaded and waiting for a restart.
     pub launcher_ready: Option<(String, std::path::PathBuf)>,
+    pub confirm_sign_out: Option<String>,
+    /// An open dropdown in Settings (its row's key).
+    pub settings_menu: Option<&'static str>,
     pub mods: mods::ModsState,
     pub mods_query: Field,
+    pub server_name: Field,
+    pub profile_search: Field,
+    pub server_address: Field,
     pub wardrobe: wardrobe::WardrobeState,
     pub profiles: profiles::ProfilesState,
 }
@@ -170,6 +205,12 @@ impl Launcher {
             settings_section: 0,
             settings_search: Field::new(cx, "Find a setting", false),
             game_args: Field::new(cx, "For example --server-thread", false),
+            proxy: Field::new(cx, "None", false),
+            wrapper: Field::new(cx, "None", false),
+            env_vars: Field::new(cx, "None", false),
+            pre_launch: Field::new(cx, "None", false),
+            post_exit: Field::new(cx, "None", false),
+            cli_settings: Default::default(),
             busy: false,
             playing: false,
             starting: false,
@@ -193,15 +234,26 @@ impl Launcher {
             checked: None,
             play_tab: PlayTab::Shots,
             shots: Vec::new(),
+            thumbs: HashMap::new(),
+            shots_shown: 12,
             viewer: None,
+            viewer_zoom: false,
+            viewer_confirm: false,
+            hole: Arc::new(Image::from_bytes(ImageFormat::Jpeg, include_bytes!("../../assets/art/black-hole.jpg").to_vec())),
+            signing: None,
             log: Vec::new(),
             log_level: LogLevel::All,
             log_search: Field::new(cx, "Search the log", false),
             log_follow: true,
             toast: None,
             launcher_ready: None,
+            confirm_sign_out: None,
+            settings_menu: None,
             mods: Default::default(),
-            mods_query: Field::new(cx, "Find a mod", false),
+            mods_query: Field::new(cx, "Search Modrinth", false),
+            server_name: Field::new(cx, "Name", false),
+            profile_search: Field::new(cx, "Find a module", false),
+            server_address: Field::new(cx, "Address, as in the game", false),
             wardrobe: Default::default(),
             profiles: Default::default(),
         };
@@ -224,16 +276,35 @@ impl Launcher {
     fn open_from_env(&mut self) {
         let Ok(page) = std::env::var("MORS_LAUNCHER_PAGE") else { return };
         match page.as_str() {
-            "mods" => self.page = Page::Mods,
+            "mods" => self.page = Page::Content,
             "mods-find" => {
-                self.page = Page::Mods;
+                self.page = Page::Content;
                 self.mods.find = true;
             }
             "mods-modrinth" => {
-                self.page = Page::Mods;
+                self.page = Page::Content;
                 self.mods.find = true;
                 self.mods.horizon = false;
             }
+            "content-packs" => {
+                self.page = Page::Content;
+                self.mods.tab = mods::Tab::Resource;
+            }
+            "content-worlds" => {
+                self.page = Page::Content;
+                self.mods.tab = mods::Tab::Worlds;
+            }
+            "content-servers" => {
+                self.page = Page::Content;
+                self.mods.tab = mods::Tab::Servers;
+            }
+            "content-detail" => {
+                self.page = Page::Content;
+                self.mods.find = true;
+                self.mods.horizon = false;
+                self.mods.open_first = true;
+            }
+            "viewer" => self.viewer = Some(0),
             "profiles" => self.page = Page::Profiles,
             "wardrobe" => self.page = Page::Wardrobe,
             "shop" => {
@@ -266,6 +337,7 @@ impl Launcher {
                     this.playing_now = now.or(this.playing_now);
                     this.on_smp = smp.or(this.on_smp);
                     this.refresh_shots();
+                    this.make_thumbs(cx);
                     cx.notify();
                 })
                 .is_err()
@@ -315,6 +387,35 @@ impl Launcher {
         if let Some(i) = &self.instance {
             self.shots = game::screenshots(&i.home);
         }
+    }
+
+    /// Small copies of the screenshots the grid shows, made in the background.
+    pub fn make_thumbs(&mut self, cx: &mut Context<Self>) {
+        let todo: Vec<game::Shot> =
+            self.shots.iter().take(self.shots_shown).filter(|s| !self.thumbs.contains_key(&s.path)).cloned().collect();
+        if todo.is_empty() {
+            return;
+        }
+        let cache = self.home.root.join("thumbs");
+        cx.spawn(async move |this, cx| {
+            for shot in todo {
+                let cache = cache.clone();
+                let path = shot.path.clone();
+                let made = cx.background_executor().spawn(async move { game::thumb(&cache, &shot) }).await;
+                if let Some(t) = made {
+                    if this
+                        .update(cx, |this, cx| {
+                            this.thumbs.insert(path, t);
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
     }
 
     /// Runs `step` on a worker thread and shows what it reports; one at a time.
@@ -388,6 +489,7 @@ impl Launcher {
             Event::Status(s) => self.status = s,
             Event::Progress(what, done, total) => self.progress = Some((what, done, total)),
             Event::Code(link, code) => self.code = Some((link, code)),
+            Event::SignInPid(pid) => self.signing = pid,
             Event::Account(a) => {
                 self.account = a;
                 self.code = None;
@@ -400,6 +502,7 @@ impl Launcher {
                 let first = self.instance.is_none();
                 self.instance = Some(i);
                 self.refresh_shots();
+                self.make_thumbs(cx);
                 if first {
                     self.profiles_reload();
                     self.profiles_sync(cx);
@@ -429,6 +532,7 @@ impl Launcher {
                 self.starting = false;
                 self.progress = None;
                 self.code = None;
+                self.signing = None;
                 self.status.clear();
                 match result {
                     Ok(()) => {
@@ -503,8 +607,16 @@ impl Launcher {
     pub fn close_top(&mut self) -> bool {
         if self.viewer.is_some() {
             self.viewer = None;
-        } else if self.mods.menu.is_some() {
+        } else if self.code.is_some() {
+            self.cancel_sign_in();
+        } else if self.mods.detail.is_some() {
+            self.mods.detail = None;
+        } else if self.settings_menu.is_some() {
+            self.settings_menu = None;
+        } else if self.mods.menu.is_some() || self.mods.drop.is_some() || self.mods.mors_menu {
             self.mods.menu = None;
+            self.mods.drop = None;
+            self.mods.mors_menu = false;
         } else if self.menu != Menu::None {
             self.menu = Menu::None;
         } else if self.settings_open {
@@ -560,6 +672,11 @@ impl Launcher {
                 self.viewer = self.viewer.map(|i| (i + 1).min(self.shots.len().saturating_sub(1)));
                 cx.notify();
             }
+            "space" if self.viewer.is_some() => {
+                self.viewer_zoom = !self.viewer_zoom;
+                cx.notify();
+            }
+            "f" if self.viewer.is_some() && !cmd => window.toggle_fullscreen(),
             "enter" if !self.settings_open && self.menu == Menu::None && self.page == Page::Play => {
                 self.press_primary(cx);
             }
@@ -569,66 +686,70 @@ impl Launcher {
 
     // ---------- the frame ----------
 
-    fn top_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = Page::ALL.iter().map(|&p| {
-            tab(format!("page-{p:?}"), t(p.label()), self.page == p && !self.settings_open)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.settings_open = false;
-                    this.set_page(p);
-                    cx.notify();
-                }))
-        }).collect::<Vec<_>>();
+    /// The window's own bar: the window buttons, then the account and Settings on the right. Dragging
+    /// it moves the window.
+    fn title_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let account = self.current_account().cloned();
         let chip = div()
             .id("account-chip")
             .flex()
             .items_center()
-            .gap(px(10.))
-            .pl(px(5.))
-            .pr(px(10.))
-            .py(px(5.))
-            .rounded(px(11.))
+            .gap(px(9.))
+            .pl(px(4.))
+            .pr(px(9.))
+            .py(px(3.))
+            .rounded(px(9.))
             .cursor_pointer()
             .when(self.menu == Menu::Account, |d| d.bg(rgb(S2)))
             .hover(|s| s.bg(rgb(S2)))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.menu = if this.menu == Menu::Account { Menu::None } else { Menu::Account };
                 cx.notify();
             }));
         let chip = match &account {
             Some(a) => chip
-                .child(self.head(&a.uuid, 28.))
+                .child(self.head(&a.uuid, 24.))
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .child(text(13., INK).font_weight(FontWeight::MEDIUM).child(a.name.clone()))
-                        .child(text(11., if a.expired() { ACCENT } else { DIM }).child(if a.expired() {
+                        .child(text(12.5, INK).font_weight(FontWeight::MEDIUM).line_height(px(15.)).child(a.name.clone()))
+                        .child(text(10.5, if a.expired() { ACCENT } else { DIM }).line_height(px(13.)).child(if a.expired() {
                             t("Sign in again")
                         } else {
                             "Microsoft".into()
                         })),
                 )
-                .child(icon("chevron-down", 12., FAINT)),
-            None => chip.child(text(13., DIM).font_weight(FontWeight::MEDIUM).child(t("Sign in"))),
+                .child(icon("chevron-down", 11., FAINT)),
+            None => chip.child(icon("user", 15., DIM)).child(text(12.5, DIM).font_weight(FontWeight::MEDIUM).child(t("Sign in"))),
         };
+        let full = window.is_fullscreen();
         div()
+            .id("title-bar")
             .absolute()
             .top_0()
             .left_0()
             .right_0()
-            .h(px(58.))
+            .h(px(TITLE_H))
+            .bg(rgb(CHROME))
             .flex()
             .items_center()
-            .pl(px(if cfg!(target_os = "macos") { 86. } else { 18. }))
-            .pr(px(16.))
-            .child(div().mr(px(22.)).child(logo(15.)))
-            .child(div().flex().gap(px(2.)).children(tabs))
+            .pl(px(if cfg!(target_os = "macos") && !full { 84. } else { 16. }))
+            .pr(px(10.))
+            .on_mouse_down(MouseButton::Left, |ev: &MouseDownEvent, window, _| {
+                if ev.click_count == 2 {
+                    window.titlebar_double_click();
+                } else {
+                    window.start_window_move();
+                }
+            })
             .child(div().flex_1())
             .children(self.launcher_ready.clone().map(|(v, path)| {
                 link("restart", i18n::trf("Launcher {v} is ready: restart", &[("v", &v)]))
                     .text_color(rgb(ACCENT))
                     .mr(px(8.))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if this.playing {
                             this.toast(tr("Close the game first: the launcher keeps an eye on it.").into_owned());
@@ -642,30 +763,81 @@ impl Launcher {
             }))
             .child(chip)
             .child(
-                div()
-                    .id("settings-gear")
-                    .ml(px(6.))
-                    .size(px(34.))
-                    .rounded(px(9.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .when(self.settings_open, |d| d.bg(rgb(S2)))
-                    .hover(|s| s.bg(rgb(S2)))
-                    .child(icon("gear", 18., if self.settings_open { INK } else { DIM }))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.settings_open = !this.settings_open;
-                        this.menu = Menu::None;
-                        cx.notify();
-                    })),
+                tip(
+                    div()
+                        .id("settings-gear")
+                        .ml(px(4.))
+                        .size(px(30.))
+                        .rounded(px(8.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .when(self.settings_open, |d| d.bg(rgb(S2)))
+                        .hover(|s| s.bg(rgb(S2)))
+                        .child(icon("gear", 17., if self.settings_open { INK } else { DIM }))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.settings_open = !this.settings_open;
+                            this.menu = Menu::None;
+                            cx.notify();
+                        })),
+                    t("Settings · ⌘,"),
+                ),
             )
+    }
+
+    /// The pages, on the left: an icon and a name each.
+    fn side_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let items = Page::ALL
+            .iter()
+            .enumerate()
+            .map(|(n, &p)| {
+                let on = self.page == p && !self.settings_open;
+                tip(
+                    div()
+                        .id(gpui::ElementId::Name(format!("page-{p:?}").into()))
+                        .h(px(38.))
+                        .px(px(12.))
+                        .rounded(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .cursor_pointer()
+                        .when(on, |d| d.bg(rgb(S2)))
+                        .hover(|s| s.bg(rgb(S2)))
+                        .child(icon(p.icon(), 17., if on { ACCENT } else { DIM }))
+                        .child(text(13.5, if on { INK } else { DIM }).font_weight(FontWeight::MEDIUM).child(t(p.label())))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.settings_open = false;
+                            this.set_page(p);
+                            cx.notify();
+                        })),
+                    format!("⌘{}", n + 1),
+                )
+            })
+            .collect::<Vec<_>>();
+        div()
+            .absolute()
+            .top(px(TITLE_H))
+            .left_0()
+            .bottom_0()
+            .w(px(SIDE_W))
+            .bg(rgb(CHROME))
+            .px(px(10.))
+            .pt(px(8.))
+            .pb(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .children(items)
     }
 
     fn account_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.accounts.clone().into_iter().map(|a| {
-            let uuid = a.uuid.clone();
+            let (uuid, out) = (a.uuid.clone(), a.uuid.clone());
             let expired = a.expired();
+            let confirming = self.confirm_sign_out.as_deref() == Some(a.uuid.as_str());
             menu_item(format!("acc-{}", a.uuid))
                 .when(a.selected, |d| d.bg(rgb(S2)))
                 .child(self.head(&a.uuid, 30.))
@@ -676,9 +848,36 @@ impl Launcher {
                 .child(div().flex_1())
                 .when(a.selected && !expired, |d| d.child(icon("check", 15., ACCENT)))
                 .when(expired, |d| d.child(text(12., ACCENT).child(t("Sign in"))))
+                .child(
+                    tip(
+                        div()
+                            .id(gpui::ElementId::Name(format!("acc-out-{}", a.uuid).into()))
+                            .size(px(26.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(confirming, |d| d.bg(dim_rgba(BAD, 0x30)))
+                            .hover(|s| s.bg(rgb(S3)))
+                            .child(icon("log-out", 14., if confirming { BAD } else { FAINT }))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                if this.confirm_sign_out.as_deref() == Some(out.as_str()) {
+                                    this.confirm_sign_out = None;
+                                    let u = out.clone();
+                                    this.quiet(cx, move |h, tx| flow::account_do(h, tx, "sign-out", &u));
+                                } else {
+                                    this.confirm_sign_out = Some(out.clone());
+                                }
+                                cx.notify();
+                            })),
+                        if confirming { t("Press again to remove the account") } else { t("Remove the account") },
+                    ),
+                )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     let uuid = uuid.clone();
                     this.menu = Menu::None;
+                    this.confirm_sign_out = None;
                     if expired {
                         this.start(cx, move |h, tx| flow::account_do(h, tx, "refresh", &uuid));
                     } else {
@@ -686,30 +885,59 @@ impl Launcher {
                     }
                 }))
         }).collect::<Vec<_>>();
-        menu(300.)
+        menu(310.)
             .children(rows)
-            .when(!self.accounts.is_empty(), |d| d.child(div().h(px(6.))))
-            .child(menu_item("acc-add").text_color(rgb(DIM)).child(t("Add an account")).on_click(cx.listener(
-                |this, _: &ClickEvent, _, cx| {
-                    this.menu = Menu::None;
-                    this.start(cx, flow::sign_in);
-                },
-            )))
-            .child(menu_item("acc-manage").text_color(rgb(DIM)).child(t("Manage accounts")).on_click(cx.listener(
-                |this, _: &ClickEvent, _, cx| {
-                    this.menu = Menu::None;
-                    this.settings_open = true;
-                    this.settings_section = 0;
-                    cx.notify();
-                },
-            )))
+            .when(!self.accounts.is_empty(), |d| d.child(div().h(px(4.))))
+            .child(
+                menu_item("acc-add")
+                    .child(div().size(px(30.)).rounded(px(7.)).bg(rgb(S2)).flex().items_center().justify_center().child(icon("plus", 15., INK)))
+                    .child(t("Add an account"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.menu = Menu::None;
+                        this.start(cx, flow::sign_in);
+                    })),
+            )
+            .child(
+                menu_item("acc-manage")
+                    .text_color(rgb(DIM))
+                    .child(div().size(px(30.)).flex().items_center().justify_center().child(icon("gear", 15., DIM)))
+                    .child(t("Manage accounts"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.menu = Menu::None;
+                        this.settings_open = true;
+                        this.settings_section = settings::ACCOUNTS;
+                        cx.notify();
+                    })),
+            )
+    }
+
+    /// Stops a sign-in that waits for the browser.
+    pub fn cancel_sign_in(&mut self) {
+        if let Some(pid) = self.signing.take() {
+            mors_launcher::cli::stop_one(pid);
+        }
+        self.code = None;
+        self.stopping = true;
     }
 
     /// The Microsoft code while a sign-in waits.
-    fn sign_in_sheet(&mut self, link: String, code: String, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn sign_in_sheet(&mut self, link: String, code: String, cx: &mut Context<Self>) -> impl IntoElement {
         let open = link.clone();
         let copy = code.clone();
-        sheet(400.)
+        sheet(420.)
+            .relative()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                tip(icon_button("sign-close", "x", 30.), t("Cancel · Esc"))
+                    .absolute()
+                    .top(px(14.))
+                    .right(px(14.))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.cancel_sign_in();
+                        cx.notify();
+                    })),
+            )
             .child(text(17., INK).font_weight(FontWeight::SEMIBOLD).child(t("Sign in with Microsoft")))
             .child(text(13., DIM).child(i18n::trf(
                 "Open {link} and enter this code. This closes by itself once you're in.",
@@ -728,16 +956,24 @@ impl Launcher {
                     .child(code),
             )
             .child(
-                div().flex().items_center().gap(px(6.)).child(
-                    primary("open-link", t("Copy and open"))
-                        .h(px(38.))
-                        .min_w(px(0.))
-                        .text_size(px(13.))
-                        .on_click(move |_: &ClickEvent, _, cx: &mut App| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
-                            cx.open_url(&open);
-                        }),
-                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        primary("open-link", t("Copy and open"))
+                            .h(px(38.))
+                            .min_w(px(0.))
+                            .text_size(px(13.))
+                            .on_click(move |_: &ClickEvent, _, cx: &mut App| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
+                                cx.open_url(&open);
+                            }),
+                    )
+                    .child(button("sign-cancel", t("Cancel")).h(px(38.)).py(px(0.)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.cancel_sign_in();
+                        cx.notify();
+                    }))),
             )
     }
 
@@ -877,6 +1113,11 @@ impl Render for Launcher {
             .id("root")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
+            // A click anywhere takes the caret out of a field; a field's own click puts it back.
+            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                window.focus(&this.focus, cx);
+                cx.notify();
+            }))
             .size_full()
             .relative()
             .bg(rgb(BG))
@@ -886,20 +1127,29 @@ impl Render for Launcher {
         if self.needs_token {
             return root.child(self.token_screen(window, cx));
         }
-        let page = div().absolute().top(px(58.)).left_0().right_0().bottom_0().child(match self.page {
-            Page::Play => self.play_page(window, cx).into_any_element(),
-            Page::Versions => self.versions_page(cx).into_any_element(),
-            Page::Mods => self.mods_page(window, cx).into_any_element(),
-            Page::Profiles => self.profiles_page(cx).into_any_element(),
-            Page::Wardrobe => self.wardrobe_page(cx).into_any_element(),
-        });
-        let mut root = root.child(page).child(self.top_bar(cx));
+        let page = div()
+            .absolute()
+            .top(px(TITLE_H))
+            .left(px(SIDE_W))
+            .right_0()
+            .bottom_0()
+            .bg(rgb(BG))
+            .rounded_tl(px(14.))
+            .overflow_hidden()
+            .child(match self.page {
+                Page::Play => self.play_page(window, cx).into_any_element(),
+                Page::Versions => self.versions_page(cx).into_any_element(),
+                Page::Content => self.mods_page(window, cx).into_any_element(),
+                Page::Profiles => self.profiles_page(window, cx).into_any_element(),
+                Page::Wardrobe => self.wardrobe_page(window, cx).into_any_element(),
+            });
+        let mut root = root.bg(rgb(CHROME)).child(self.side_bar(cx)).child(page).child(self.title_bar(window, cx));
         if self.menu != Menu::None {
             root = root.child(scrim("menu-scrim", false, cx));
-            root = match self.menu {
-                Menu::Account => root.child(div().absolute().top(px(54.)).right(px(56.)).child(self.account_menu(cx))),
-                Menu::Version | Menu::More | Menu::None => root,
-            };
+        }
+        if self.menu == Menu::Account {
+            root = root
+                .child(div().absolute().top(px(TITLE_H - 2.)).right(px(44.)).child(self.account_menu(cx)));
         }
         if self.settings_open {
             root = root.child(scrim("settings-scrim", true, cx)).child(self.settings_panel(window, cx));
@@ -909,8 +1159,15 @@ impl Render for Launcher {
                 .child(scrim("code-scrim", true, cx))
                 .child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(self.sign_in_sheet(link_, code, cx)));
         }
+        if self.mods.detail.is_some() {
+            root = root.child(scrim("detail-scrim", true, cx)).child(self.detail_sheet(window, cx));
+        }
+        // Menus inside a page (they draw above everything): a click beside one closes it.
+        if self.mods.menu.is_some() || self.mods.drop.is_some() || self.mods.mors_menu || self.settings_menu.is_some() {
+            root = root.child(scrim("popup-scrim", false, cx));
+        }
         if self.viewer.is_some() {
-            root = root.child(self.viewer_view(cx));
+            root = root.child(self.viewer_view(window, cx));
         }
         root.children(self.toast_view())
     }

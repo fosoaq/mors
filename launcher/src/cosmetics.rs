@@ -46,11 +46,23 @@ pub struct Entry {
     pub names: BTreeMap<String, String>,
     #[serde(default)]
     pub lines: BTreeMap<String, String>,
-    /// Price per currency, in cents.
+    /// Price per currency, in cents (older answers).
     #[serde(default)]
     pub prices: BTreeMap<String, u32>,
+    /// The price as the catalogue gives it now.
+    #[serde(default)]
+    pub price: Option<Price>,
     #[serde(default)]
     pub collection: Option<String>,
+    /// The item file's version (`/v1/items/<id>?hash=`).
+    #[serde(default)]
+    pub hash: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Price {
+    pub amount: u32,
+    pub currency: String,
 }
 
 fn words<'a>(w: &'a BTreeMap<String, String>, lang: &str) -> Option<&'a str> {
@@ -66,10 +78,18 @@ impl Entry {
         words(&self.lines, lang)
     }
 
-    /// The price as the shop shows it (`4.99 USD`), the first currency listed.
+    /// The price as the shop shows it (`4.99 USD`).
     pub fn price(&self) -> Option<String> {
+        if let Some(p) = &self.price {
+            return Some(format!("{}.{:02} {}", p.amount / 100, p.amount % 100, p.currency.to_uppercase()));
+        }
         let (cur, cents) = self.prices.iter().next()?;
         Some(format!("{}.{:02} {}", cents / 100, cents % 100, cur.to_uppercase()))
+    }
+
+    /// For sale at all (a price is listed).
+    pub fn for_sale(&self) -> bool {
+        self.price.is_some() || !self.prices.is_empty()
     }
 }
 
@@ -79,6 +99,9 @@ pub struct Catalogue {
     pub items: Vec<Entry>,
     #[serde(default)]
     pub claim: Claim,
+    /// The shop sells now.
+    #[serde(default)]
+    pub sales: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -208,6 +231,71 @@ pub fn claim(s: &Session) -> Result<Me, String> {
         Err(e) if e.contains("409") => me(s),
         other => parse(other?),
     }
+}
+
+/// An item's model, from `cache` (`<id>-<hash>.json`: a hash never changes) or the service.
+pub fn item(cache: &std::path::Path, e: &Entry) -> Result<horizon_cosmetics::Item, String> {
+    let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if !plain(&e.id) || !plain(&e.hash) {
+        return Err("That item's name is not one the launcher takes.".into());
+    }
+    let file = cache.join(format!("{}-{}.json", e.id, e.hash));
+    if let Some(item) = std::fs::read(&file).ok().and_then(|b| horizon_cosmetics::Item::parse(&b).ok()) {
+        return Ok(item);
+    }
+    let r = agent()
+        .get(&format!("{API}/v1/items/{}?hash={}", e.id, e.hash))
+        .call()
+        .map_err(|_| "Could not reach Horizon's cosmetics service. Check your internet connection.".to_owned())?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), 1 << 20), &mut bytes).map_err(|e| e.to_string())?;
+    let item = horizon_cosmetics::Item::parse(&bytes).map_err(|_| "The item's model did not read.".to_owned())?;
+    let _ = std::fs::create_dir_all(cache);
+    let _ = std::fs::write(&file, &bytes);
+    Ok(item)
+}
+
+/// A skin's PNG as the 3D player takes it: 64×64 (an old 64×32 skin gets its left limbs from
+/// its right ones, as the game does).
+pub fn skin_texture(png: &[u8]) -> Option<horizon_cosmetics::Texture> {
+    let img = image::load_from_memory(png).ok()?.to_rgba8();
+    let img = match img.dimensions() {
+        (64, 64) => img,
+        (64, 32) => {
+            let mut full = image::RgbaImage::new(64, 64);
+            image::imageops::replace(&mut full, &img, 0, 0);
+            // Left leg from the right leg, left arm from the right arm (mirrored, as vanilla).
+            let leg = image::imageops::flip_horizontal(&image::imageops::crop_imm(&img, 0, 16, 16, 16).to_image());
+            let arm = image::imageops::flip_horizontal(&image::imageops::crop_imm(&img, 40, 16, 16, 16).to_image());
+            image::imageops::replace(&mut full, &leg, 16, 48);
+            image::imageops::replace(&mut full, &arm, 32, 48);
+            full
+        }
+        _ => return None,
+    };
+    Some(horizon_cosmetics::Texture { width: 64, height: 64, rgba: img.into_raw() })
+}
+
+/// The player wearing `items`, seen from `camera`, as BGRA pixels `w`×`h` (what GPUI draws).
+pub fn render(
+    skin: &horizon_cosmetics::Texture,
+    slim: bool,
+    items: &[std::sync::Arc<horizon_cosmetics::Item>],
+    camera: &horizon_cosmetics::preview::Camera,
+    w: u32,
+    h: u32,
+) -> Vec<u8> {
+    use horizon_cosmetics::preview;
+    let body = preview::player_model(slim);
+    let mut draws = vec![preview::Draw::model(&body, skin)];
+    for item in items {
+        draws.extend(preview::Draw::item(item, &body, 0.));
+    }
+    let mut px = preview::render(&draws, w, h, camera).rgba;
+    for p in px.chunks_exact_mut(4) {
+        p.swap(0, 2);
+    }
+    px
 }
 
 /// The front of a skin as a flat figure (head, body, arms, legs with their outer layers), 16×32

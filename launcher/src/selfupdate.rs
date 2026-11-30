@@ -78,6 +78,11 @@ pub fn restart_into(staged: &Path) -> Result<(), String> {
     start(&current)
 }
 
+/// Starts the launcher again (after its data folder moved), the caller quits.
+pub fn relaunch() -> Result<(), String> {
+    start(&installed_at().ok_or("Where the launcher runs from is unknown.")?)
+}
+
 /// Removes what a finished update left (`Mors.app.old`), on the next start.
 pub fn clean_up(home: &Home) {
     if let Some(current) = installed_at() {
@@ -119,7 +124,7 @@ fn remove_any(path: &Path) -> std::io::Result<()> {
 }
 
 /// Copies a file or a folder (an .app) with its links and permissions.
-fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
+pub fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
     let meta = fs::symlink_metadata(from)?;
     if meta.file_type().is_symlink() {
         #[cfg(unix)]
