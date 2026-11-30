@@ -15,8 +15,6 @@ capabilities = ["registries"]
 game = "26.3"
 horizon = "ae632edf48f6cae3ba52a5c81523ec712488c9cc"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
-# The title screen's last server button joins it (`TitleRequest::Connect`).
-world_control = true
 
 # ---- The event bus: one row per game hook; the core dispatches inside the crate.
 [[native.module]]
@@ -475,6 +473,30 @@ id = "title"
 file = "crates/horizon-client/src/game.rs"
 name = "mors_title"
 source = "src/game/title.rs"
+
+# The title screen while the game still loads: the early title (no mods' hooks yet) gives way to
+# Mors' splash, and its hidden buttons take no input.
+[[native.mixin]]
+id = "title_startup"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::startup_menu::Loading::draw_menu"
+helper = "src/mixins/title_startup.rs"
+bindings = [
+  { name = "loading", ty = "&Loading", value = "&*self" },
+  { name = "batch", ty = "&mut HudBatch", value = "&mut *batch" },
+]
+
+[[native.mixin]]
+id = "title_startup_input"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::startup_menu::Loading::menu_event"
+helper = "src/mixins/title_startup_input.rs"
+bindings = [
+  { name = "loading", ty = "&Loading", value = "&*self" },
+  { name = "event", ty = "&WindowEvent", value = "&event" },
+]
 
 [[native.mixin]]
 id = "gui_render"

@@ -14,8 +14,6 @@ use crate::gui::Draw;
 pub enum Choice {
     Singleplayer,
     Multiplayer,
-    /// The server joined last.
-    LastServer,
     Options,
     Quit,
     /// The click GUI.
@@ -31,9 +29,6 @@ pub enum Choice {
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
     pub version: String,
-    /// The server joined last: its name in the server list (else its address), and its players
-    /// online once pinged.
-    pub server: Option<(String, Option<String>)>,
     /// The game's panorama speed (Accessibility: 1 vanilla's, 0 still).
     pub spin: f32,
     /// "Artist — Title" of what plays now.
@@ -76,8 +71,7 @@ pub const LOGO_SMALL: &str = "mors:gui/title/logo_small";
 /// The logo picture's height over its width.
 pub const LOGO_RATIO: f32 = 212.0 / 1024.0;
 
-const MAIN: [(Choice, &str); 3] =
-    [(Choice::Singleplayer, "Singleplayer"), (Choice::Multiplayer, "Multiplayer"), (Choice::LastServer, "")];
+const MAIN: [(Choice, &str); 2] = [(Choice::Singleplayer, "Singleplayer"), (Choice::Multiplayer, "Multiplayer")];
 /// The corner's buttons: what, icon, tooltip, whether it works yet.
 const CORNER: [(Choice, &str, &str, bool); 5] = [
     (Choice::Modules, "mors:gui/title/icon_modules", "Modules", true),
@@ -104,7 +98,6 @@ const FILL: u32 = 0xB80C_0C10;
 const FILL_HOVER: u32 = 0xC81C_1D24;
 const TEXT: u32 = 0xFFB8_BCC6;
 const BRIGHT: u32 = 0xFFFF_FFFF;
-const FAINT: u32 = 0x80FF_FFFF;
 const FAINTER: u32 = 0x55FF_FFFF;
 const TIP: u32 = 0xEE05_0507;
 
@@ -120,8 +113,8 @@ pub struct State {
     /// The click GUI over the page (`Some(true)`: the HUD editor): the game can't open Mors' own
     /// screen over the title, so the page hosts the menu itself.
     pub overlay: Option<bool>,
-    /// The last server's address, for its button's join.
-    pub address: Option<String>,
+    /// The game was still loading under Mors' splash: the logo is already up.
+    splashed: bool,
     /// The camera's turn, degrees, and when it last turned.
     yaw: f32,
     turned_ms: Option<u64>,
@@ -314,13 +307,41 @@ impl State {
         })
     }
 
+    /// The camera turned for this frame (vanilla's speed times `spin`); away from the screen it
+    /// waits where it was.
+    fn turn(&mut self, now_ms: u64, spin: f32) {
+        let dt = self.turned_ms.map_or(0.0, |t| now_ms.saturating_sub(t).min(250) as f32 / 1000.0);
+        self.turned_ms = Some(now_ms);
+        self.yaw = (self.yaw - dt * SPIN_DEG_S * spin.max(0.0)) % 360.0;
+    }
+
+    /// What shows while the game still loads (before the title takes clicks): the panorama, the
+    /// logo and the Morse line running as a loading indicator, nothing to press. The title's
+    /// first frame goes on from here, so nothing jumps.
+    pub fn splash(&mut self, size: [f32; 2], accent: u32, now_ms: u64, spin: f32) -> Vec<Draw> {
+        let first = *self.first_ms.get_or_insert(now_ms);
+        self.splashed = true;
+        self.turn(now_ms, spin);
+        let [w, h] = size;
+        let mut out = panorama(size, self.yaw);
+        out.push(Draw::Rect { r: [0.0, 0.0, w, h], radius: 0.0, color: SHADE });
+        // One symbol after another lights and dims again, round and round.
+        let t = now_ms.saturating_sub(first) as f32;
+        let count = MORSE.chars().filter(|c| *c != ' ').count() as f32;
+        let head = (t / 110.0) % (count + 4.0);
+        head_draws(&mut out, size, accent, 1.0, &|k| (1.0 - (head - k as f32).abs() / 2.5).clamp(0.0, 1.0));
+        out
+    }
+
     /// Lays out the page for a screen of `size` GUI px with the pointer at `mouse`; `accent` is
     /// ARGB, `now_ms` the wall clock.
     pub fn frame(&mut self, size: [f32; 2], mouse: [f32; 2], accent: u32, now_ms: u64, facts: &Facts, measure: &dyn Fn(&str) -> f32) -> Vec<Draw> {
-        let first = *self.first_ms.get_or_insert_with(|| {
+        if !self.sound_due && self.last_ms.is_none() {
+            // The page's first frame this launch (after the splash, if there was one).
             self.sound_due = true;
-            now_ms
-        });
+            self.first_ms = Some(now_ms);
+        }
+        let first = *self.first_ms.get_or_insert(now_ms);
         // Back after a while away: no intro again, everything in place at once.
         let away = self.last_ms.is_some_and(|l| now_ms.saturating_sub(l) > AWAY_MS);
         if away {
@@ -332,52 +353,15 @@ impl State {
         let motto = self.motto(first, facts.russian);
 
         let [w, h] = size;
-        // The camera turns as vanilla's cube does; away from the screen it waits where it was.
-        let dt = self.turned_ms.map_or(0.0, |t| now_ms.saturating_sub(t).min(250) as f32 / 1000.0);
-        self.turned_ms = Some(now_ms);
-        self.yaw = (self.yaw - dt * SPIN_DEG_S * facts.spin.max(0.0)) % 360.0;
+        self.turn(now_ms, facts.spin);
         let mut page = Page { out: panorama(size, self.yaw), mouse, hits: Vec::new(), measure };
         page.rect([0.0, 0.0, w, h], 0.0, SHADE);
 
-        // The logo, "MORS" in Morse under it, lit as the opening sound plays it, and the motto.
-        let p = intro(0.0);
-        let lw = (w * 0.24).clamp(90.0, 170.0);
-        let lh = lw * LOGO_RATIO;
-        let ly = (h * 0.11).round() + (1.0 - p) * RISE;
-        page.out.push(picture(LOGO, [((w - lw) / 2.0).round(), ly, lw, lh], fade(BRIGHT, p)));
-        let (dot, dash, gap, letter) = (2.0, 6.0, 2.0, 5.0);
-        let symbols: Vec<char> = MORSE.chars().collect();
-        let width: f32 = symbols
-            .iter()
-            .enumerate()
-            .map(|(k, &c)| {
-                let len = match c {
-                    '.' => dot,
-                    '-' => dash,
-                    _ => letter - gap,
-                };
-                len + if k + 1 < symbols.len() { gap } else { 0.0 }
-            })
-            .sum();
-        let my = (ly + lh + 7.0).round();
-        let mut x = ((w - width) / 2.0).round();
-        // When each symbol's tone starts in the sound, in units.
-        let mut unit = 0.0;
-        for &c in &symbols {
-            let len = match c {
-                '.' => dot,
-                '-' => dash,
-                _ => {
-                    x += letter - gap + gap;
-                    unit += 2.0;
-                    continue;
-                }
-            };
-            let lit = ease((elapsed - unit * MORSE_UNIT_MS) / 90.0);
-            page.rect([x, my, len, dot], 1.0, fade(accent | 0xFF00_0000, 0.15 + 0.85 * lit));
-            x += len + gap;
-            unit += if c == '-' { 4.0 } else { 2.0 };
-        }
+        // The logo (already up after the splash), "MORS" in Morse under it, lit as the opening
+        // sound plays it, and the motto.
+        let p = if self.splashed { 1.0 } else { intro(0.0) };
+        let starts = morse_starts();
+        let my = head_draws(&mut page.out, size, accent, p, &|k| ease((elapsed - starts[k] * MORSE_UNIT_MS) / 90.0));
         let pm = intro(650.0);
         let tw = measure(motto);
         page.text([(w - tw) / 2.0, my + 8.0 + (1.0 - pm) * RISE], motto, fade(FAINTER, pm));
@@ -385,35 +369,14 @@ impl State {
         // The main buttons, in the black hole's shadow below the disk.
         let bw = (w * 0.3).clamp(120.0, 170.0);
         let bx = ((w - bw) / 2.0).round();
-        let rows = if facts.server.is_some() { 4.0 } else { 3.0 };
+        let rows = MAIN.len() as f32 + 1.0;
         let mut by = (h * 0.55).max(my + 30.0).min(h - MARGIN - 24.0 - rows * (BUTTON_H + GAP)).round();
         for (k, (choice, label)) in MAIN.into_iter().enumerate() {
-            let label = if choice == Choice::LastServer {
-                let Some((name, _)) = &facts.server else { continue };
-                name.as_str()
-            } else {
-                label
-            };
             let p = intro(250.0 + k as f32 * 70.0);
-            let r = [bx, by + (1.0 - p) * RISE, bw, BUTTON_H];
-            let online = match (&facts.server, choice) {
-                (Some((_, Some(online))), Choice::LastServer) => Some(online.as_str()),
-                _ => None,
-            };
-            let reserve = online.map_or(0.0, |o| measure(o) + 6.0);
-            let hovered = page.button(r, label, choice, p, reserve);
-            if choice == Choice::LastServer {
-                if let Some(online) = online {
-                    let ow = measure(online);
-                    page.text([r[0] + r[2] - ow - 7.0, r[1] + 6.0], online, fade(FAINTER, p));
-                }
-                if hovered {
-                    page.text([r[0] + r[2] + 7.0, r[1] + 6.0], "last server", FAINT);
-                }
-            }
+            page.button([bx, by + (1.0 - p) * RISE, bw, BUTTON_H], label, choice, p, 0.0);
             by += BUTTON_H + GAP;
         }
-        let p = intro(250.0 + 3.0 * 70.0);
+        let p = intro(250.0 + MAIN.len() as f32 * 70.0);
         let half = ((bw - GAP) / 2.0).floor();
         page.button([bx, by + (1.0 - p) * RISE, half, BUTTON_H], "Options", Choice::Options, p, 0.0);
         page.button([bx + bw - half, by + (1.0 - p) * RISE, half, BUTTON_H], "Quit", Choice::Quit, p, 0.0);
@@ -443,8 +406,7 @@ impl State {
         // The track playing, and the version.
         let p = intro(700.0);
         if let Some(track) = &facts.track {
-            let max = w * 0.4;
-            let shown = fit(track, max, measure);
+            let shown = fit(track, w * 0.4, measure);
             let tw = measure(&shown);
             page.text([(w - tw) / 2.0, h - MARGIN - 8.0], &shown, fade(FAINTER, p));
         }
@@ -453,6 +415,66 @@ impl State {
         self.hits = page.hits;
         page.out
     }
+}
+
+/// When each Morse symbol's tone starts in the opening sound, in units.
+fn morse_starts() -> Vec<f32> {
+    let mut unit = 0.0;
+    let mut out = Vec::new();
+    for c in MORSE.chars() {
+        match c {
+            '.' => {
+                out.push(unit);
+                unit += 2.0;
+            }
+            '-' => {
+                out.push(unit);
+                unit += 4.0;
+            }
+            _ => unit += 2.0,
+        }
+    }
+    out
+}
+
+/// The logo (alpha `p`) and "MORS" in Morse under it, symbol `k` lit `lit(k)` (0..1); the Morse
+/// line's y. The splash and the page draw it alike, so the page takes over in place.
+fn head_draws(out: &mut Vec<Draw>, [w, h]: [f32; 2], accent: u32, p: f32, lit: &dyn Fn(usize) -> f32) -> f32 {
+    let lw = (w * 0.24).clamp(90.0, 170.0);
+    let lh = lw * LOGO_RATIO;
+    let ly = (h * 0.11).round() + (1.0 - p) * RISE;
+    out.push(picture(LOGO, [((w - lw) / 2.0).round(), ly, lw, lh], fade(BRIGHT, p)));
+    let (dot, dash, gap, letter) = (2.0, 6.0, 2.0, 5.0);
+    let symbols: Vec<char> = MORSE.chars().collect();
+    let width: f32 = symbols
+        .iter()
+        .enumerate()
+        .map(|(k, &c)| {
+            let len = match c {
+                '.' => dot,
+                '-' => dash,
+                _ => letter - gap,
+            };
+            len + if k + 1 < symbols.len() { gap } else { 0.0 }
+        })
+        .sum();
+    let my = (ly + lh + 7.0).round();
+    let mut x = ((w - width) / 2.0).round();
+    let mut k = 0;
+    for &c in &symbols {
+        let len = match c {
+            '.' => dot,
+            '-' => dash,
+            _ => {
+                x += letter;
+                continue;
+            }
+        };
+        out.push(Draw::Rect { r: [x, my, len, dot], radius: 1.0, color: fade(accent | 0xFF00_0000, 0.15 + 0.85 * lit(k)) });
+        x += len + gap;
+        k += 1;
+    }
+    my
 }
 
 #[cfg(test)]
@@ -464,7 +486,7 @@ mod tests {
     }
 
     fn facts() -> Facts {
-        Facts { version: "0.12.0".into(), server: Some(("HorizonSMP".into(), Some("412".into()))), spin: 1.0, track: Some("Artist — Track".into()), russian: false }
+        Facts { version: "0.12.0".into(), spin: 1.0, track: Some("Artist — Track".into()), russian: false }
     }
 
     fn centre(s: &State, c: Choice) -> [f32; 2] {
@@ -479,38 +501,11 @@ mod tests {
         assert!(s.sound_due, "the opening sound is asked for the first time");
         // After the intro.
         s.frame([640.0, 360.0], [0.0, 0.0], 0xFF9A_A8FF, 3_000, &facts(), &measure);
-        for c in [Choice::Singleplayer, Choice::Multiplayer, Choice::LastServer, Choice::Options, Choice::Quit, Choice::Modules, Choice::Hud, Choice::Mods] {
+        for c in [Choice::Singleplayer, Choice::Multiplayer, Choice::Options, Choice::Quit, Choice::Modules, Choice::Hud, Choice::Mods] {
             assert_eq!(s.press(centre(&s, c)), Some(c), "{c:?}");
         }
         assert_eq!(s.press(centre(&s, Choice::Accounts)), None, "not there yet");
         assert_eq!(s.press([1.0, 1.0]), None);
-    }
-
-    #[test]
-    fn a_long_server_name_keeps_clear_of_its_players() {
-        let mut s = State::default();
-        let f = Facts { server: Some(("a.very.long.server.address.example".into(), Some("13758".into()))), ..facts() };
-        let draws = s.frame([427.0, 240.0], [0.0, 0.0], 0xFF9A_A8FF, 9_000, &f, &measure);
-        let r = s.hits.iter().find(|(_, c, _)| *c == Choice::LastServer).unwrap().0;
-        let labels: Vec<([f32; 2], &str)> = draws
-            .iter()
-            .filter_map(|d| match d {
-                Draw::Label { at, text, .. } if at[1] > r[1] && at[1] < r[1] + r[3] => Some((*at, text.as_str())),
-                _ => None,
-            })
-            .collect();
-        let (name_at, name) = labels.iter().find(|(_, t)| t.ends_with('…')).expect("cut short");
-        let (count_at, _) = labels.iter().find(|(_, t)| *t == "13758").unwrap();
-        assert!(name_at[0] + measure(name) <= count_at[0], "{labels:?}");
-        assert!(name_at[0] >= r[0]);
-    }
-
-    #[test]
-    fn no_last_server_no_button() {
-        let mut s = State::default();
-        let f = Facts { server: None, ..facts() };
-        s.frame([640.0, 360.0], [0.0, 0.0], 0xFF9A_A8FF, 3_000, &f, &measure);
-        assert!(!s.hits.iter().any(|(_, c, _)| *c == Choice::LastServer));
     }
 
     #[test]
@@ -584,6 +579,30 @@ mod tests {
         let y = s.yaw;
         s.frame([640.0, 360.0], [0.0, 0.0], 0, 60_100, &still, &measure);
         assert_eq!(s.yaw, y);
+    }
+
+    #[test]
+    fn the_splash_hands_over_in_place() {
+        let mut s = State::default();
+        let size = [640.0, 360.0];
+        let splash = s.splash(size, 0xFFFF_9A4D, 1_000, 1.0);
+        assert!(s.press([320.0, 200.0]).is_none() && s.hits.is_empty(), "nothing to press while loading");
+        let s1 = s.splash(size, 0xFFFF_9A4D, 2_000, 1.0);
+        assert!(s.yaw < 0.0, "the camera turns under the splash too");
+        let logo = |d: &[Draw]| {
+            d.iter()
+                .find_map(|d| match d {
+                    Draw::Picture { name, quad, tint, .. } if *name == LOGO => Some((quad[0], *tint)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let yaw = s.yaw;
+        let page = s.frame(size, [0.0, 0.0], 0xFFFF_9A4D, 2_016, &facts(), &measure);
+        assert_eq!(logo(&page), logo(&s1), "the logo stays where the splash had it, fully shown");
+        assert!(s.yaw <= yaw && s.yaw > yaw - 1.0, "the turn goes on");
+        assert!(s.sound_due, "the page's first frame asks for the opening sound");
+        assert_eq!(logo(&splash).0, logo(&page).0);
     }
 
     #[test]

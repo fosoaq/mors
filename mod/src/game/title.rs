@@ -1,93 +1,82 @@
 // The title screen, the game side: Mors' main menu (core `title`) drawn over the cancelled `title`
-// screen, its clicks, the server joined last (kept in `last_server.txt`, its name read from the
-// server list and its players pinged on a thread) and the track playing (asked of the system on a
-// thread while the menu shows). Added as `game::mors_title`.
+// screen, its clicks, and the track playing (asked of the system on a thread while the menu shows);
+// before the game exists, the splash drawn over the loading phase's own title (`startup`).
+// Added as `game::mors_title`.
 use crate::game::Game;
+use ::mors::core::gui::Draw;
 use ::mors::core::modules::{hud, title_screen};
 use ::mors::core::runtime;
 use ::mors::core::title::{Choice, Facts};
-use horizon_client::hud::HudBatch;
+use horizon_client::hud::{HudAtlas, HudBatch};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// Whether Mors draws this screen as its main menu (not after Panic: then the game's own shows).
+/// The profile read before the first world tick (which would read it otherwise), and kept
+/// saved: the menu, and the click GUI over it, follow and change the player's own settings.
+fn early_tick() {
+    let dir = Game::mod_data_root().join(::mors::ID);
+    runtime::try_with(|rt| rt.tick(&mut runtime::FsStore::new(&dir), now_ms()));
+}
+
+/// Whether Mors draws its own title (not after Panic: then the game's own shows).
+fn ours() -> bool {
+    runtime::try_with(|rt| rt.registry.is_on(title_screen::ID) && !rt.registry.panicked()) == Some(true)
+}
+
+/// Whether Mors draws this screen as its main menu.
 pub(in crate::game) fn is_title(id: &str) -> bool {
-    id == "title" && runtime::try_with(|rt| rt.registry.is_on(title_screen::ID) && !rt.registry.panicked()) == Some(true)
+    id == "title" && ours()
 }
 
-fn last_server_file(game: &Game<'_>) -> std::path::PathBuf {
-    game.native_data_dir(::mors::ID).join("last_server.txt")
+/// The HUD's accent as ARGB (RGBA in the setting).
+fn accent() -> u32 {
+    runtime::try_with(|rt| rt.registry.color(hud::ID, "accent").rotate_right(8) | 0xFF00_0000).unwrap_or(0xFFFF_9A4D)
 }
 
-/// A server was joined: it is the last one now.
-pub(in crate::game) fn joined(game: &Game<'_>) {
-    let Some(address) = game.server_address().map(str::to_owned) else { return };
-    let path = last_server_file(game);
-    if std::fs::read_to_string(&path).is_ok_and(|t| t.trim() == address) {
-        return;
+static SPLASHING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the last early frame was Mors' splash (its input is swallowed meanwhile).
+pub(in crate::game) fn splashing() -> bool {
+    SPLASHING.load(Ordering::Acquire)
+}
+
+/// While the game still loads, its early title (no mods' hooks yet) shows instead of the game's:
+/// Mors' splash over it, true when drawn (the early title's own drawing is then skipped).
+/// `boot`: before the title's pictures exist at all (the game's boot screen): black under the
+/// Morse line alone, in the place it keeps once the logo comes.
+pub(in crate::game) fn startup(batch: &mut HudBatch, atlas: &HudAtlas, spin: f32, boot: bool) -> bool {
+    early_tick();
+    let on = ours();
+    if on && !SPLASHING.swap(true, Ordering::AcqRel) {
+        log::info!("Mors: the splash is up while the game loads");
     }
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+    SPLASHING.store(on, Ordering::Release);
+    if !on {
+        return false;
     }
-    let _ = std::fs::write(&path, &address);
-    *SERVER.lock().unwrap_or_else(|e| e.into_inner()) = None;
-}
-
-/// The last server as the menu shows it: address, name, players online, when asked.
-struct Server {
-    address: String,
-    name: String,
-    online: Option<String>,
-    asked: Instant,
-}
-
-static SERVER: Mutex<Option<Server>> = Mutex::new(None);
-static PINGING: AtomicBool = AtomicBool::new(false);
-/// How often the menu asks the server again.
-const PING_EVERY: Duration = Duration::from_secs(45);
-
-/// The server list's name for `address` (with or without the default port), else the address.
-fn list_name(saves: &std::path::Path, address: &str) -> String {
-    let bare = |a: &str| a.trim().trim_end_matches(":25565").to_ascii_lowercase();
-    let want = bare(address);
-    horizon_protocol::servers::load(&horizon_client::multiplayer::servers_file(saves))
-        .into_iter()
-        .find(|s| bare(&s.ip) == want)
-        .map(|s| s.name)
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| address.to_owned())
-}
-
-/// The last server's name and players, asking again on a thread when it is due.
-fn server(game: &Game<'_>) -> Option<(String, Option<String>)> {
-    let address = std::fs::read_to_string(last_server_file(game)).ok()?.trim().to_owned();
-    if address.is_empty() {
-        return None;
+    let size = [batch.width, batch.height];
+    let accent = accent();
+    let Some(draws) = runtime::try_with(|rt| rt.modules.title.splash(size, accent, now_ms(), spin)) else { return false };
+    if boot {
+        batch.fill(atlas, 0.0, 0.0, size[0], size[1], horizon_client::hud::rgba(0, 0, 0, 255));
     }
-    let saves = game.title.as_ref().map(|t| t.saves.clone());
-    let mut slot = SERVER.lock().unwrap_or_else(|e| e.into_inner());
-    let stale = slot.as_ref().is_none_or(|s| s.address != address || s.asked.elapsed() > PING_EVERY);
-    if stale && !PINGING.swap(true, Ordering::AcqRel) {
-        let name = saves.as_deref().map_or_else(|| address.clone(), |s| list_name(s, &address));
-        let kept = slot.as_ref().filter(|s| s.address == address).and_then(|s| s.online.clone());
-        *slot = Some(Server { address: address.clone(), name, online: kept, asked: Instant::now() });
-        std::thread::spawn(move || {
-            let online = horizon_client::net::ping(&address, Duration::from_secs(4))
-                .ok()
-                .and_then(|(status, _)| status.get("players")?.get("online")?.as_i64())
-                .map(|n| n.to_string());
-            if let Some(s) = SERVER.lock().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|s| s.address == address) {
-                s.online = online;
+    for d in draws {
+        match d {
+            Draw::Rect { r, color, .. } => {
+                let [a, red, green, blue] = color.to_be_bytes();
+                batch.fill(atlas, r[0], r[1], r[2], r[3], horizon_client::hud::rgba(red, green, blue, a));
             }
-            PINGING.store(false, Ordering::Release);
-        });
+            // The boot screen's atlas has no pictures: they draw nothing there.
+            Draw::Picture { name, quad, uv, tint } if !boot => crate::game::mors_gui::picture(atlas, batch, name, quad, uv, tint),
+            _ => {}
+        }
     }
-    slot.as_ref().map(|s| (s.name.clone(), s.online.clone()))
+    true
 }
 
 static TRACK: Mutex<Option<String>> = Mutex::new(None);
@@ -146,11 +135,11 @@ fn playing() -> Option<String> {
 
 /// The main menu over the game's (whose own drawing `lib.rs` cancels).
 pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mod_api::ScreenView<'_>) {
+    early_tick();
     let size = [batch.width, batch.height];
     let wants_track = runtime::with(|rt| rt.registry.bool(title_screen::ID, "track"));
     let facts = Facts {
         version: runtime::VERSION.to_string(),
-        server: server(game),
         spin: game.settings.file.double("panoramaScrollSpeed") as f32,
         track: if wants_track { track() } else { None },
         russian: horizon_client_core::lang::code().starts_with("ru"),
@@ -158,12 +147,9 @@ pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mo
     let overlay = crate::game::mors_gui::title_overlay(game);
     // Under the menu the page doesn't follow the pointer.
     let mouse = if overlay { [-1.0, -1.0] } else { screen.mouse };
-    let address = SERVER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| s.address.clone());
     let (draws, sound) = {
         let measure = |s: &str| game.native_text_width(batch, s);
         runtime::with(|rt| {
-            rt.modules.title.address = address;
-            // The HUD's accent, RGBA there.
             let accent = rt.registry.color(hud::ID, "accent").rotate_right(8) | 0xFF00_0000;
             let draws = rt.modules.title.frame(size, mouse, accent, now_ms(), &facts, &measure);
             let due = std::mem::take(&mut rt.modules.title.sound_due);

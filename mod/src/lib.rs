@@ -26,15 +26,10 @@ impl mod_api::Hooks for Mod {
     fn render_frame_post(&self, host: &mut dyn mod_api::ClientHost, _event: &mut mod_api::RenderFramePostEvent) {
         use mors_core::title::Choice as C;
         use mod_api::TitleRequest as R;
-        let asked = mors_core::runtime::try_with(|rt| rt.modules.title_asked.take().map(|c| (c, rt.modules.title.address.clone())));
-        let Some(Some((choice, address))) = asked else { return };
+        let Some(Some(choice)) = mors_core::runtime::try_with(|rt| rt.modules.title_asked.take()) else { return };
         let request = match choice {
             C::Singleplayer => R::WorldList,
             C::Multiplayer => R::ServerList,
-            C::LastServer => match address {
-                Some(a) => R::Connect(a),
-                None => return,
-            },
             C::Options => R::Options,
             C::Quit => R::Quit,
             C::Mods => R::Mods,

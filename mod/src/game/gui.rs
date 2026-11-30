@@ -178,7 +178,7 @@ pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Ve
                     game.draw_item(batch, stack, at[0], at[1]);
                 }
             }
-            Draw::Picture { name, quad, uv, tint } => picture(game, batch, name, quad, uv, tint),
+            Draw::Picture { name, quad, uv, tint } => picture(&game.gui.atlas, batch, name, quad, uv, tint),
             Draw::Clip(r) => clip = Some((batch.vertices.len(), r)),
             Draw::Unclip => {
                 if let Some((start, [x, y, w, h])) = clip.take() {
@@ -191,11 +191,11 @@ pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Ve
 
 /// Part of a picture on a quad. `HudBatch::picture` draws a whole one in a rect and binds its
 /// texture to that run; an empty rect of it starts the run, and the quad joins the same run.
-fn picture(game: &Game<'_>, batch: &mut HudBatch, name: &str, quad: [[f32; 2]; 4], uv: [[f32; 2]; 4], tint: u32) {
+pub(in crate::game) fn picture(atlas: &horizon_client::hud::HudAtlas, batch: &mut HudBatch, name: &str, quad: [[f32; 2]; 4], uv: [[f32; 2]; 4], tint: u32) {
     let [a, red, green, blue] = tint.to_be_bytes();
     let abgr = horizon_client::hud::rgba(red, green, blue, a);
     let start = batch.vertices.len();
-    batch.picture(&game.gui.atlas, name, 0.0, 0.0, 0.0, 0.0, abgr);
+    batch.picture(atlas, name, 0.0, 0.0, 0.0, 0.0, abgr);
     if batch.vertices.len() == start {
         return;
     }
