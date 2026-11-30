@@ -5,7 +5,8 @@
 //!       the public one written to launcher/mors.pub, which the launcher is built with.
 //!   mors-release add-launcher --manifest FILE --launcher-app PATH --launcher-version VER --out DIR
 //!       A launcher for a release already out: its archive, and the release's manifest (as
-//!       downloaded) naming it, signed again. Mors' own files are untouched.
+//!       downloaded) naming it, signed again. Mors' own files are untouched. Any platform's:
+//!       PATH is Mors.app for a macOS manifest, else a folder holding the program CI built.
 //!   mors-release package --versions DIR --build TAG --base-name NAME --cli-app PATH
 //!                        --cli-version VER --version VER --out DIR [--no-sign yes]
 //!                        [--launcher-app PATH --launcher-version VER]
@@ -251,13 +252,17 @@ fn pack_launcher(app: &Path, lv: &str, out: &Path, platform: &str) -> Result<man
     let archive_path = out.join(format!("mors-launcher-{lv}-{platform}.tar.gz"));
     println!("packing {} …", archive_path.display());
     archive::pack(&archive_path, &[Folder { source: app, name: &name, skip: &[], replace: &[] }])?;
-    let program = if cfg!(target_os = "macos") {
+    let program = if platform.starts_with("macos") {
         name
-    } else if cfg!(windows) {
+    } else if platform.starts_with("windows") {
         format!("{name}/mors-launcher.exe")
     } else {
         format!("{name}/mors-launcher")
     };
+    let in_app = if platform.starts_with("macos") { app.join("Contents/MacOS/mors-launcher") } else { app.with_file_name(&program) };
+    if !in_app.is_file() {
+        return Err(format!("{} is not there: not a {platform} launcher", in_app.display()));
+    }
     Ok(manifest::LauncherRef { version: lv.to_owned(), archive: file_ref(&archive_path)?, program })
 }
 
@@ -297,9 +302,6 @@ fn add_launcher(flags: &HashMap<String, String>) -> Result<(), String> {
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let mut m: Manifest = serde_json::from_slice(&fs::read(&given).map_err(|e| format!("{}: {e}", given.display()))?)
         .map_err(|e| format!("the manifest does not read: {e}"))?;
-    if m.platform != manifest::platform() {
-        return Err(format!("the manifest is for {}, this machine packs {}", m.platform, manifest::platform()));
-    }
     m.launcher = Some(pack_launcher(&app, lv, &out, &m.platform.clone())?);
     let (manifest_path, signature_path) = write_signed(&m, &out, false)?;
     for path in [Some(&out.join(format!("mors-launcher-{lv}-{}.tar.gz", m.platform))), Some(&manifest_path), signature_path.as_ref()].into_iter().flatten() {

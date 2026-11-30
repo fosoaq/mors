@@ -320,7 +320,7 @@ fn local_time(when: std::time::SystemTime) -> (i64, i64, i64, i64, i64) {
     let secs = when.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
     let offset = *OFFSET.get_or_init(|| {
-        std::process::Command::new("date")
+        mors_launcher::quiet(&mut std::process::Command::new("date"))
             .arg("+%z")
             .output()
             .ok()

@@ -28,8 +28,9 @@ path = "src/bin/mors-release.rs"
 [dependencies]
 # GPUI Fast, the UI toolkit Horizon's own launcher uses.
 gpui = { package = "gpui-fast", version = "0.1.15", optional = true }
-# font-kit: on macOS GPUI has no text system without it.
-gpui_platform = { package = "gpui-fast-platform", version = "0.1.15", features = ["font-kit"], optional = true }
+# font-kit: on macOS GPUI has no text system without it. wayland, x11: on Linux it has no window without
+# them (the platform crate takes gpui's Linux part with its defaults off: headless only).
+gpui_platform = { package = "gpui-fast-platform", version = "0.1.15", features = ["wayland", "x11", "font-kit"], optional = true }
 async-channel = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

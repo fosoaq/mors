@@ -1,5 +1,8 @@
 //! The Mors launcher's window (see `ui`).
 
+// Windows: a window of its own, no console behind it (programs it runs: `mors_launcher::quiet`).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod ui;
 
 use gpui::{actions, point, px, size, App, AppContext, Bounds, KeyBinding, SharedString, TitlebarOptions, WindowBounds, WindowOptions};

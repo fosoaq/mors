@@ -23,3 +23,14 @@ pub mod registry;
 pub mod selfupdate;
 pub mod settings;
 pub mod stats;
+
+/// `command` with no console window of its own on Windows (the launcher has none to lend it, so
+/// every console program would open one); its children share the hidden one, the game too.
+pub fn quiet(command: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
+    }
+    command
+}

@@ -88,7 +88,7 @@ impl Cli {
 
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(&self.program);
-        command
+        crate::quiet(&mut command)
             .args(args)
             // Both set: the program keeps to Mors' folders and never reads Horizon's own
             // data location (`data_location::configured_roots`).
@@ -341,7 +341,7 @@ pub fn stop(pid: u32) {
     }
     #[cfg(windows)]
     {
-        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).status();
+        let _ = crate::quiet(&mut Command::new("taskkill")).args(["/T", "/F", "/PID", &pid.to_string()]).status();
     }
 }
 
@@ -353,7 +353,7 @@ pub fn stop_one(pid: u32) {
     }
     #[cfg(windows)]
     {
-        let _ = Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).status();
+        let _ = crate::quiet(&mut Command::new("taskkill")).args(["/F", "/PID", &pid.to_string()]).status();
     }
 }
 
