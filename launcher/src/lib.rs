@@ -9,7 +9,11 @@
 pub mod archive;
 pub mod cli;
 pub mod flow;
+pub mod game;
 pub mod github;
 pub mod home;
+pub mod i18n;
 pub mod keychain;
 pub mod manifest;
+pub mod settings;
+pub mod stats;

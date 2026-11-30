@@ -3,3 +3,4 @@
 /mod/.horizon/
 .DS_Store
 /mod/src/core/target/
+/launcher/target/

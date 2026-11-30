@@ -25,6 +25,23 @@ pub struct Asset {
 pub struct Release {
     pub tag_name: String,
     pub assets: Vec<Asset>,
+    /// The release's notes (Markdown), as written on GitHub.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// `2026-11-30T00:13:28Z`.
+    #[serde(default)]
+    pub published_at: Option<String>,
+    #[serde(default)]
+    pub prerelease: bool,
+    #[serde(default)]
+    pub draft: bool,
+}
+
+impl Release {
+    /// The Mors version a `mors-vX.Y.Z` tag names.
+    pub fn version(&self) -> Option<&str> {
+        self.tag_name.strip_prefix("mors-v")
+    }
 }
 
 impl Release {
@@ -89,6 +106,28 @@ pub fn latest(token: &str) -> Result<Release, String> {
     response
         .into_json()
         .map_err(|e| format!("GitHub's release list did not read: {e}"))
+}
+
+/// Mors' releases, newest first (drafts, prereleases and other tags such as `deps` left out).
+pub fn releases(token: &str) -> Result<Vec<Release>, String> {
+    let agent = agent();
+    let response = call(api(
+        &agent,
+        token,
+        &format!("https://api.github.com/repos/{REPO}/releases?per_page=50"),
+        "application/vnd.github+json",
+    ))?;
+    let all: Vec<Release> = response
+        .into_json()
+        .map_err(|e| format!("GitHub's release list did not read: {e}"))?;
+    let mut list: Vec<Release> = all.into_iter().filter(|r| !r.draft && !r.prerelease && r.version().is_some()).collect();
+    list.sort_by_key(|r| std::cmp::Reverse(version_key(r.version().unwrap_or(""))));
+    Ok(list)
+}
+
+/// `0.13.1` → (0, 13, 1), for ordering versions as numbers.
+pub fn version_key(v: &str) -> Vec<u64> {
+    v.split('.').map(|p| p.parse().unwrap_or(0)).collect()
 }
 
 fn open(token: &str, asset: &Asset) -> Result<ureq::Response, String> {
@@ -170,4 +209,13 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
         hasher.update(&buf[..n]);
     }
     Ok(hex(&hasher.finalize()))
+}
+
+#[cfg(test)]
+mod version_tests {
+    #[test]
+    fn versions_order_as_numbers() {
+        assert!(super::version_key("0.13.1") > super::version_key("0.9.0"));
+        assert!(super::version_key("0.10.0") > super::version_key("0.9.9"));
+    }
 }

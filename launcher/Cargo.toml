@@ -40,11 +40,15 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 minisign-verify = "0.2"
 # Signing, for mors-release only.
 minisign = "0.7"
+# Skin heads and screenshot thumbnails (already in the tree through gpui).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [features]
 # The window (GPUI). mors-check and mors-release build without it: `--no-default-features`.
 default = ["ui"]
 ui = ["dep:gpui", "dep:gpui_platform"]
+# MORS_LAUNCHER_SHOT: pictures of the window rendered off screen, for development only.
+shot = ["ui", "gpui_platform/test-support"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"

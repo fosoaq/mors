@@ -25,6 +25,23 @@ pub struct Account {
     pub uuid: String,
     #[serde(default)]
     pub selected: bool,
+    #[serde(default)]
+    pub authentication: Authentication,
+}
+
+impl Account {
+    /// The session needs a new sign-in before it can play online.
+    pub fn expired(&self) -> bool {
+        !self.authentication.state.is_empty() && self.authentication.state != "ready"
+    }
+}
+
+/// What `account session` hands over: the account's Minecraft token, read once.
+#[derive(Deserialize)]
+pub struct GameSession {
+    pub name: String,
+    pub uuid: String,
+    pub access_token: String,
 }
 
 #[derive(Deserialize)]
@@ -32,9 +49,25 @@ struct Accounts {
     accounts: Vec<Account>,
 }
 
-#[derive(Deserialize)]
-struct Instance {
-    id: String,
+#[derive(Clone, Debug, Deserialize)]
+pub struct Instance {
+    pub id: String,
+    /// The instance's game folder: worlds, screenshots, logs, mods.
+    #[serde(default)]
+    pub home: PathBuf,
+    #[serde(default)]
+    pub played_secs: u64,
+    #[serde(default)]
+    pub last_played_ms: Option<u64>,
+}
+
+/// An account's state as the program reports it.
+#[derive(Clone, Debug, Deserialize, Default)]
+pub struct Authentication {
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub message: String,
 }
 
 /// A line the program printed, and on which stream.
@@ -156,6 +189,73 @@ impl Cli {
         }
     }
 
+    /// Mors' instance as the program lists it (its folder, the time played).
+    pub fn mors_instance(&self) -> Result<Option<Instance>, String> {
+        let out = self.run(&["instance", "list", "--json"], &mut |_| {})?;
+        let list: Vec<Instance> =
+            serde_json::from_str(&out).map_err(|e| format!("The instance list did not read: {e}"))?;
+        Ok(list.into_iter().find(|i| i.id == INSTANCE))
+    }
+
+    pub fn select_account(&self, uuid: &str) -> Result<(), String> {
+        self.run(&["account", "select", uuid], &mut |_| {}).map(drop)
+    }
+
+    pub fn sign_out(&self, uuid: &str) -> Result<(), String> {
+        self.run(&["account", "sign-out", uuid], &mut |_| {}).map(drop)
+    }
+
+    pub fn refresh(&self, uuid: &str) -> Result<(), String> {
+        self.run(&["account", "refresh", uuid], &mut |_| {}).map(drop)
+    }
+
+    /// The account's Minecraft token, for a service that checks players the way an online-mode
+    /// server does (the Wardrobe). The program writes it to a private file read once; it is read
+    /// and deleted here at once, and never kept on disk by the launcher.
+    pub fn game_session(&self, uuid: &str) -> Result<GameSession, String> {
+        #[derive(Deserialize)]
+        struct Out {
+            session_file: Option<PathBuf>,
+            authentication: Option<Authentication>,
+        }
+        let out = self.run(&["account", "session", uuid, "--json"], &mut |_| {})?;
+        let out: Out = serde_json::from_str(&out).map_err(|e| format!("The session did not read: {e}"))?;
+        let Some(file) = out.session_file else {
+            return Err(out.authentication.map(|a| a.message).unwrap_or_else(|| "Sign in again.".into()));
+        };
+        let text = std::fs::read_to_string(&file);
+        let _ = std::fs::remove_file(&file);
+        serde_json::from_str(&text.map_err(|e| e.to_string())?).map_err(|e| format!("The session did not read: {e}"))
+    }
+
+    pub fn game_args(&self) -> Result<String, String> {
+        #[derive(Deserialize)]
+        struct S {
+            #[serde(default)]
+            game_args: String,
+        }
+        let out = self.run(&["settings", "--json"], &mut |_| {})?;
+        Ok(serde_json::from_str::<S>(&out).map(|s| s.game_args).unwrap_or_default())
+    }
+
+    pub fn set_game_args(&self, args: &str) -> Result<(), String> {
+        self.run(&["game-args", args], &mut |_| {}).map(drop)
+    }
+
+    /// A desktop shortcut that plays Mors' instance.
+    pub fn shortcut(&self) -> Result<(), String> {
+        self.run(&["instance", "shortcut", INSTANCE], &mut |_| {}).map(drop)
+    }
+
+    /// Uploads the instance's latest.log to mclo.gs (names and paths taken out): its link.
+    pub fn share_log(&self) -> Result<String, String> {
+        let out = self.run(&["share-log", "--instance", INSTANCE], &mut |_| {})?;
+        out.split_whitespace()
+            .find(|w| w.starts_with("https://"))
+            .map(str::to_owned)
+            .ok_or_else(|| "mclo.gs gave no link.".into())
+    }
+
     /// The Mors instance, playing `version` and selected.
     pub fn instance(&self, version: &str, log: &mut dyn FnMut(String)) -> Result<(), String> {
         let out = self.run(&["instance", "list", "--json"], &mut |_| {})?;
@@ -173,10 +273,17 @@ impl Cli {
         self.run(&["remove", version], log).map(drop)
     }
 
-    /// Starts the game; its lines go to `tx` while it runs.
-    pub fn play(&self, tx: mpsc::Sender<Line>) -> Result<Child, String> {
-        let mut child = self
-            .command(&["play", "--instance", INSTANCE])
+    /// Starts the game; its lines go to `tx` while it runs. `ping`: the game may send Horizon's
+    /// anonymous "I'm playing" ping. The program and the game run in a process group of their own,
+    /// so [`stop`] ends both.
+    pub fn play(&self, tx: mpsc::Sender<Line>, ping: bool) -> Result<Child, String> {
+        let mut command = self.command(&["play", "--instance", INSTANCE]);
+        if !ping {
+            command.env("HORIZON_NO_HEARTBEAT", "1");
+        }
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command
             .spawn()
             .map_err(|e| format!("Horizon's launcher program did not start: {e}"))?;
         let out = child.stdout.take().unwrap();
@@ -193,6 +300,18 @@ impl Cli {
             }
         });
         Ok(child)
+    }
+}
+
+/// Ends a game [`Cli::play`] started (its whole process group).
+pub fn stop(pid: u32) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill").args(["-TERM", &format!("-{pid}")]).status();
+    }
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).status();
     }
 }
 

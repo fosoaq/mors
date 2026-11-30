@@ -1,0 +1,213 @@
+//! The look: OLED black, three raised shades instead of borders, one amber accent (the black hole's
+//! disk), Onest for every word and Unbounded for the MORS logo. Sentence case everywhere.
+
+use gpui::{div, prelude::*, px, rgb, rgba, svg, Div, FontWeight, SharedString, Stateful, Svg};
+
+pub const BG: u32 = 0x000000;
+/// Fields, lists, menus.
+pub const S1: u32 = 0x0e0e10;
+/// Selected rows, chips, quiet buttons.
+pub const S2: u32 = 0x17171a;
+/// Hover, thumbnails.
+pub const S3: u32 = 0x202024;
+pub const INK: u32 = 0xecebe8;
+pub const DIM: u32 = 0x8a8884;
+pub const FAINT: u32 = 0x55534f;
+pub const ACCENT: u32 = 0xff9a4d;
+pub const ACCENT_HI: u32 = 0xffb27a;
+pub const ON_ACCENT: u32 = 0x140b04;
+pub const GOOD: u32 = 0x7fcf9c;
+pub const WARN: u32 = 0xe6b25e;
+pub const BAD: u32 = 0xff7a70;
+
+pub const UI: &str = "Onest";
+pub const LOGO: &str = "Unbounded";
+#[cfg(target_os = "macos")]
+pub const MONO: &str = "Menlo";
+#[cfg(windows)]
+pub const MONO: &str = "Consolas";
+#[cfg(all(unix, not(target_os = "macos")))]
+pub const MONO: &str = "DejaVu Sans Mono";
+
+pub fn text(size: f32, color: u32) -> Div {
+    div().text_size(px(size)).text_color(rgb(color))
+}
+
+pub fn logo(size: f32) -> Div {
+    div()
+        .font_family(LOGO)
+        .font_weight(FontWeight::BOLD)
+        .text_size(px(size))
+        .text_color(rgb(INK))
+        .child("MORS")
+}
+
+pub fn icon(name: &'static str, size: f32, color: u32) -> Svg {
+    svg().path(format!("icons/{name}.svg")).size(px(size)).flex_none().text_color(rgb(color))
+}
+
+/// The one amber button on a screen.
+pub fn primary(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(gpui::ElementId::Name(id.into()))
+        .h(px(46.))
+        .min_w(px(176.))
+        .px(px(26.))
+        .rounded(px(11.))
+        .bg(rgb(ACCENT))
+        .text_color(rgb(ON_ACCENT))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(15.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(10.))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(ACCENT_HI)))
+        .child(label.into())
+}
+
+/// The primary button's place while it can't be pressed for its main job (busy, playing).
+pub fn quiet_big(id: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(gpui::ElementId::Name(id.into()))
+        .h(px(46.))
+        .min_w(px(176.))
+        .px(px(26.))
+        .rounded(px(11.))
+        .bg(rgb(S2))
+        .text_color(rgb(INK))
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(15.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(10.))
+}
+
+/// A filled secondary button.
+pub fn button(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(gpui::ElementId::Name(id.into()))
+        .px(px(13.))
+        .py(px(8.))
+        .rounded(px(9.))
+        .bg(rgb(S2))
+        .text_color(rgb(INK))
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(13.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(S3)))
+        .child(label.into())
+}
+
+/// Text that acts: dim, ink on hover.
+pub fn link(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(gpui::ElementId::Name(id.into()))
+        .px(px(8.))
+        .py(px(6.))
+        .rounded(px(8.))
+        .text_color(rgb(DIM))
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(13.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .cursor_pointer()
+        .hover(|s| s.text_color(rgb(INK)))
+        .child(label.into())
+}
+
+/// One choice of a row of choices (tabs, filters).
+pub fn tab(id: impl Into<SharedString>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    div()
+        .id(gpui::ElementId::Name(id.into()))
+        .px(px(12.))
+        .py(px(6.))
+        .rounded(px(9.))
+        .text_size(px(13.5))
+        .font_weight(FontWeight::MEDIUM)
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .cursor_pointer()
+        .when(on, |d| d.bg(rgb(S2)).text_color(rgb(INK)))
+        .when(!on, |d| d.text_color(rgb(DIM)).hover(|s| s.text_color(rgb(INK))))
+        .child(label.into())
+}
+
+pub fn switch(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    div()
+        .id(gpui::ElementId::Name(id.into()))
+        .w(px(32.))
+        .h(px(19.))
+        .flex_none()
+        .rounded_full()
+        .bg(rgb(if on { ACCENT } else { S3 }))
+        .cursor_pointer()
+        .relative()
+        .child(
+            div()
+                .absolute()
+                .top(px(3.5))
+                .left(px(if on { 16.5 } else { 3.5 }))
+                .size(px(12.))
+                .rounded_full()
+                .bg(rgb(if on { ON_ACCENT } else { DIM })),
+        )
+}
+
+/// A raised surface for menus and sheets.
+pub fn menu(width: f32) -> Div {
+    div()
+        .w(px(width))
+        .p(px(6.))
+        .rounded(px(12.))
+        .bg(rgb(S1))
+        .shadow_lg()
+        .flex()
+        .flex_col()
+        .gap(px(1.))
+}
+
+pub fn menu_item(id: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(gpui::ElementId::Name(id.into()))
+        .px(px(10.))
+        .py(px(8.))
+        .rounded(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .text_size(px(13.))
+        .text_color(rgb(INK))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(S2)))
+}
+
+/// A label and a note under it, for menu items and setting rows.
+pub fn two_lines(title: impl Into<SharedString>, note: Option<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .child(div().child(title.into()))
+        .when_some(note, |d, n| d.child(text(11.5, DIM).child(n)))
+}
+
+/// A thin amber progress bar.
+pub fn progress(share: f32, width: f32) -> Div {
+    div()
+        .w(px(width))
+        .h(px(2.))
+        .rounded(px(2.))
+        .bg(rgb(S3))
+        .child(div().h_full().w(px(width * share.clamp(0., 1.))).rounded(px(2.)).bg(rgb(ACCENT)))
+}
+
+pub fn dim_rgba(color: u32, alpha: u8) -> gpui::Rgba {
+    rgba(color << 8 | alpha as u32)
+}

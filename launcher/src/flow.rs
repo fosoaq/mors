@@ -28,6 +28,14 @@ pub enum Event {
     Installed(Option<String>),
     /// The game started (true) or ended (false).
     Playing(bool),
+    /// Every signed-in account, as the program lists them.
+    Accounts(Vec<cli::Account>),
+    /// Mors' instance: its folder and the time played.
+    Instance(cli::Instance),
+    /// The running game's process group, to stop it.
+    Pid(Option<u32>),
+    /// Mors' releases, newest first.
+    Releases(Vec<github::Release>),
     /// The step is over.
     Done(Result<(), String>),
 }
@@ -50,32 +58,94 @@ pub fn look(home: &Home, tx: &Tx) {
     if let Some(cli) = cli(home) {
         account(&cli, tx);
     }
-    let result = keychain::get(home)
-        .ok_or_else(|| "No GitHub token.".to_string())
-        .and_then(|token| newest(home, &token, tx).map(drop));
+    let result = keychain::get(home).ok_or_else(|| "No GitHub token.".to_string()).and_then(|token| {
+        newest(home, &token, tx)?;
+        if let Ok(list) = github::releases(&token) {
+            say(tx, Event::Releases(list));
+        }
+        Ok(())
+    });
     say(tx, Event::Done(result));
 }
 
 fn account(cli: &Cli, tx: &Tx) {
     match cli.accounts() {
-        Ok(accounts) => say(
-            tx,
-            Event::Account(
-                accounts
-                    .iter()
-                    .find(|a| a.selected)
-                    .or(accounts.first())
-                    .map(|a| a.name.clone()),
-            ),
-        ),
+        Ok(accounts) => {
+            say(
+                tx,
+                Event::Account(
+                    accounts
+                        .iter()
+                        .find(|a| a.selected)
+                        .or(accounts.first())
+                        .map(|a| a.name.clone()),
+                ),
+            );
+            say(tx, Event::Accounts(accounts));
+        }
         Err(e) => say(tx, Event::Log(e)),
     }
+    if let Ok(Some(instance)) = cli.mors_instance() {
+        say(tx, Event::Instance(instance));
+    }
+}
+
+/// The accounts and the instance again (after a change made in the window).
+pub fn accounts(home: &Home, tx: &Tx) {
+    if let Some(cli) = cli(home) {
+        account(&cli, tx);
+    }
+    say(tx, Event::Done(Ok(())));
+}
+
+/// Runs one account command, then lists the accounts again.
+pub fn account_do(home: &Home, tx: &Tx, what: &str, uuid: &str) {
+    let result = (|| {
+        let cli = cli(home).ok_or("Install Mors first.")?;
+        match what {
+            "select" => cli.select_account(uuid)?,
+            "sign-out" => cli.sign_out(uuid)?,
+            "refresh" => cli.refresh(uuid)?,
+            _ => return Err(format!("Unknown account command {what}.")),
+        }
+        account(&cli, tx);
+        Ok(())
+    })();
+    say(tx, Event::Done(result));
+}
+
+/// Only the newest release and the whole list, for the window's quiet check while it is open.
+pub fn check(home: &Home, tx: &Tx) {
+    let result = keychain::get(home).ok_or_else(|| "No GitHub token.".to_string()).and_then(|token| {
+        newest(home, &token, tx)?;
+        say(tx, Event::Releases(github::releases(&token)?));
+        Ok(())
+    });
+    say(tx, Event::Done(result));
 }
 
 /// The newest release's verified manifest, and the release.
 fn newest(home: &Home, token: &str, tx: &Tx) -> Result<(github::Release, manifest::Manifest), String> {
-    say(tx, Event::Status("Looking for the newest Mors…".into()));
-    let release = github::latest(token)?;
+    chosen(home, token, tx, None)
+}
+
+/// A release (the newest, or the one tagged `tag`) and its verified manifest.
+fn chosen(
+    home: &Home,
+    token: &str,
+    tx: &Tx,
+    tag: Option<&str>,
+) -> Result<(github::Release, manifest::Manifest), String> {
+    let release = match tag {
+        None => {
+            say(tx, Event::Status("Looking for the newest Mors…".into()));
+            github::latest(token)?
+        }
+        Some(tag) => github::releases(token)?
+            .into_iter()
+            .find(|r| r.tag_name == tag)
+            .ok_or_else(|| format!("There is no release {tag}."))?,
+    };
     let name = manifest::name(manifest::platform());
     let bytes = github::fetch(token, release.asset(&name)?)?;
     let signature = github::fetch(token, release.asset(&format!("{name}.minisig"))?)?;
@@ -84,11 +154,13 @@ fn newest(home: &Home, token: &str, tx: &Tx) -> Result<(github::Release, manifes
     if manifest.platform != manifest::platform() {
         return Err(format!("The release is for {}, not {}.", manifest.platform, manifest::platform()));
     }
-    let installed = home
-        .load()
-        .client
-        .is_some_and(|c| c.sha256 == manifest.package.sha256 && c.present(home));
-    say(tx, Event::Release { version: manifest.version.clone(), installed });
+    if tag.is_none() {
+        let installed = home
+            .load()
+            .client
+            .is_some_and(|c| c.sha256 == manifest.package.sha256 && c.present(home));
+        say(tx, Event::Release { version: manifest.version.clone(), installed });
+    }
     Ok((release, manifest))
 }
 
@@ -103,7 +175,13 @@ pub fn save_token(home: &Home, token: &str, tx: &Tx) {
 
 /// Installs or updates Mors and the program that plays it.
 pub fn install(home: &Home, tx: &Tx) {
-    let result = install_steps(home, tx);
+    let result = install_steps(home, tx, None);
+    say(tx, Event::Done(result));
+}
+
+/// Installs the release tagged `tag` (an older one too), in place of the installed Mors.
+pub fn install_tag(home: &Home, tx: &Tx, tag: &str) {
+    let result = install_steps(home, tx, Some(tag));
     say(tx, Event::Done(result));
 }
 
@@ -127,9 +205,9 @@ fn download(token: &str, release: &github::Release, file: &manifest::FileRef, de
     Ok(())
 }
 
-fn install_steps(home: &Home, tx: &Tx) -> Result<(), String> {
+fn install_steps(home: &Home, tx: &Tx, tag: Option<&str>) -> Result<(), String> {
     let token = keychain::get(home).ok_or("No GitHub token.")?;
-    let (release, manifest) = newest(home, &token, tx)?;
+    let (release, manifest) = chosen(home, &token, tx, tag)?;
     let mut state = home.load();
     fs::create_dir_all(home.downloads()).map_err(|e| e.to_string())?;
 
@@ -207,7 +285,12 @@ fn install_steps(home: &Home, tx: &Tx) -> Result<(), String> {
         home.save(&state).map_err(|e| e.to_string())?;
     }
     say(tx, Event::Installed(Some(manifest.version.clone())));
-    say(tx, Event::Release { version: manifest.version, installed: true });
+    if tag.is_none() {
+        say(tx, Event::Release { version: manifest.version, installed: true });
+    } else {
+        // An older one went in: whether the newest is installed is now "no".
+        let _ = newest(home, &token, tx);
+    }
     say(tx, Event::Status("Mors is installed.".into()));
     Ok(())
 }
@@ -257,7 +340,9 @@ pub fn play(home: &Home, tx: &Tx) {
         let cli = ready(home, tx)?;
         say(tx, Event::Status("Starting Mors…".into()));
         let (lines, rx) = std::sync::mpsc::channel();
-        let mut child = cli.play(lines)?;
+        let ping = crate::settings::Settings::load(home).ping;
+        let mut child = cli.play(lines, ping)?;
+        say(tx, Event::Pid(Some(child.id())));
         say(tx, Event::Playing(true));
         for line in rx {
             match line {
@@ -265,7 +350,11 @@ pub fn play(home: &Home, tx: &Tx) {
             }
         }
         let status = child.wait().map_err(|e| e.to_string())?;
+        say(tx, Event::Pid(None));
         say(tx, Event::Playing(false));
+        if let Ok(Some(instance)) = cli.mors_instance() {
+            say(tx, Event::Instance(instance));
+        }
         if status.success() {
             say(tx, Event::Status("The game ended.".into()));
             Ok(())
