@@ -11,6 +11,10 @@ on:
         description: "Release to attach the launcher apps to (mors-vX.Y.Z); empty for a trial build"
         required: false
         default: ""
+      only:
+        description: "One platform only (windows-x64 or linux-x64); empty for both"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -19,16 +23,10 @@ jobs:
   app:
     strategy:
       fail-fast: false
+      # Both, or the one `only` names (no runner starts for the other).
+      # MSVC with a static CRT on Windows, as Horizon's own launcher: no runtime DLLs to install.
       matrix:
-        include:
-          - name: linux-x64
-            os: ubuntu-24.04
-            binary: mors-launcher
-          # MSVC with a static CRT, as Horizon's own launcher: no runtime DLLs to install.
-          - name: windows-x64
-            os: windows-2022
-            binary: mors-launcher.exe
-            rustflags: -C target-feature=+crt-static
+        include: ${{ fromJSON(inputs.only == 'windows-x64' && '[{"name":"windows-x64","os":"windows-2022","binary":"mors-launcher.exe","rustflags":"-C target-feature=+crt-static"}]' || inputs.only == 'linux-x64' && '[{"name":"linux-x64","os":"ubuntu-24.04","binary":"mors-launcher","rustflags":""}]' || '[{"name":"linux-x64","os":"ubuntu-24.04","binary":"mors-launcher","rustflags":""},{"name":"windows-x64","os":"windows-2022","binary":"mors-launcher.exe","rustflags":"-C target-feature=+crt-static"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
