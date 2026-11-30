@@ -55,6 +55,8 @@ pub struct WardrobeState {
     /// What the picture shows (to draw again only on a change).
     pub drawn: Option<String>,
     pub loading: bool,
+    /// The skin's own fetch is over (found or not).
+    pub skin_done: bool,
     pub error: Option<String>,
 }
 
@@ -77,6 +79,7 @@ impl Default for WardrobeState {
             old_pictures: Vec::new(),
             drawn: None,
             loading: false,
+            skin_done: false,
             error: None,
         }
     }
@@ -91,34 +94,96 @@ fn lang() -> &'static str {
 }
 
 impl Launcher {
-    fn wardrobe_load(&mut self, cx: &mut Context<Self>) {
+    /// Signs in to Horizon's cosmetics service and brings the catalogue, the skin and the worn
+    /// items' models. Starts as soon as the account is known (not when the page first opens): the
+    /// account's game session alone takes Horizon's program some 3-4 s. The catalogue and the skin
+    /// come meanwhile, on threads of their own.
+    pub fn wardrobe_load(&mut self, cx: &mut Context<Self>) {
         let Some(account) = self.current_account().cloned() else { return };
         let Some(c) = self.home.load().cli.filter(|c| c.present()) else { return };
         let cli = Cli::new(c.program, &self.home);
         let cache = self.home.root.join("heads");
+        let models = self.home.root.join("cosmetics");
         self.wardrobe.for_uuid = Some(account.uuid.clone());
         self.wardrobe.loading = true;
+        self.wardrobe.skin_done = false;
         self.wardrobe.error = None;
+        // The skin first, as Horizon's launcher does: the one kept from last time at once, then a
+        // fresh one; the cosmetics follow when the sign-in is done.
+        let skin_cache = cache.clone();
+        let skin_uuid = account.uuid.clone();
         cx.spawn(async move |this, cx| {
-            let (skin, catalogue, signed) = cx
+            let kept_cache = skin_cache.clone();
+            let kept_uuid = skin_uuid.clone();
+            let kept = cx
                 .background_executor()
                 .spawn(async move {
-                    let slim = game::skin_slim(&cache, &account.uuid);
-                    let skin = game::skin(&cache, &account.uuid).and_then(|s| cosmetics::skin_texture(&s));
-                    let slim = slim || game::skin_slim(&cache, &account.uuid);
-                    let catalogue = cosmetics::catalogue();
-                    let signed = cli
-                        .game_session(&account.uuid)
-                        .and_then(|g| cosmetics::sign_in(&g.name, &g.uuid, &g.access_token))
-                        .and_then(|s| cosmetics::me(&s).map(|me| (s, me)));
-                    (skin.map(|s| (Arc::new(s), slim)), catalogue, signed)
+                    let slim = game::skin_slim(&kept_cache, &kept_uuid);
+                    game::skin_kept(&kept_cache, &kept_uuid).and_then(|s| cosmetics::skin_texture(&s)).map(|s| (Arc::new(s), slim))
+                })
+                .await;
+            if kept.is_some() {
+                let _ = this.update(cx, |this, cx| {
+                    if this.wardrobe.skin.is_none() {
+                        this.wardrobe.skin = kept;
+                        this.wardrobe.drawn = None;
+                        cx.notify();
+                    }
+                });
+            }
+            let fresh = cx
+                .background_executor()
+                .spawn(async move {
+                    let slim = game::skin_slim(&skin_cache, &skin_uuid);
+                    let skin = game::skin(&skin_cache, &skin_uuid).and_then(|s| cosmetics::skin_texture(&s));
+                    let slim = slim || game::skin_slim(&skin_cache, &skin_uuid);
+                    skin.map(|s| (Arc::new(s), slim))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if fresh.is_some() {
+                    this.wardrobe.skin = fresh;
+                    this.wardrobe.drawn = None;
+                }
+                this.wardrobe.skin_done = true;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let (catalogue, signed, worn) = cx
+                .background_executor()
+                .spawn(async move {
+                    std::thread::scope(|scope| {
+                        let catalogue = scope.spawn(cosmetics::catalogue);
+                        let signed = cli
+                            .game_session(&account.uuid)
+                            .and_then(|g| cosmetics::sign_in(&g.name, &g.uuid, &g.access_token))
+                            .and_then(|s| cosmetics::me(&s).map(|me| (s, me)));
+                        let catalogue = catalogue.join().unwrap_or_else(|_| Err("The catalogue did not read.".into()));
+                        // What the account wears, at once: the first picture shows it dressed.
+                        let mut worn = Vec::new();
+                        if let (Ok(cat), Ok((_, me))) = (&catalogue, &signed) {
+                            let wanted: Vec<_> = me.equipped.values().filter_map(|id| cat.items.iter().find(|e| &e.id == id)).cloned().collect();
+                            let got: Vec<_> = wanted
+                                .iter()
+                                .map(|e| {
+                                    let models = models.clone();
+                                    let e = e.clone();
+                                    scope.spawn(move || cosmetics::item(&models, &e).ok().map(|m| (e.id.clone(), Arc::new(m))))
+                                })
+                                .collect();
+                            worn = got.into_iter().filter_map(|h| h.join().ok().flatten()).collect();
+                        }
+                        (catalogue, signed, worn)
+                    })
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let w = &mut this.wardrobe;
                 w.loading = false;
-                w.skin = skin;
                 w.drawn = None;
+                w.models.extend(worn);
                 match catalogue {
                     Ok(c) => w.catalogue = Some(c),
                     Err(e) => w.error = Some(e),
@@ -226,7 +291,9 @@ impl Launcher {
 
     pub fn wardrobe_page(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
         let uuid = self.current_account().map(|a| a.uuid.clone());
-        if uuid.is_some() && self.wardrobe.for_uuid != uuid && !self.wardrobe.loading {
+        // Loaded at start; again for another account, or once the service's session has run out.
+        let stale = self.wardrobe.session.as_ref().is_some_and(|s| !s.live());
+        if uuid.is_some() && (self.wardrobe.for_uuid != uuid || stale) && !self.wardrobe.loading {
             self.wardrobe_load(cx);
         }
         let name = self.current_account().map(|a| a.name.clone()).unwrap_or_default();
@@ -279,7 +346,7 @@ impl Launcher {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(text(12.5, FAINT).child(if self.wardrobe.loading { t("Opening your Wardrobe…") } else { t("No skin to show yet.") }))
+                    .child(text(12.5, FAINT).child(if self.wardrobe.skin_done { t("No skin to show.") } else { t("Your skin is on its way…") }))
                     .into_any_element(),
             });
         let stage = div()
@@ -288,7 +355,7 @@ impl Launcher {
             .my(px(18.))
             .ml(px(28.))
             .rounded(px(16.))
-            .bg(rgb(S1))
+            .bg(rgb(S1()))
             .flex()
             .flex_col()
             .items_center()
@@ -367,21 +434,33 @@ impl Launcher {
     }
 
     /// Before anything can be shown: no account, still loading, or a failure.
-    fn wardrobe_blocked(&self) -> Option<gpui::AnyElement> {
+    /// Before anything can be shown: no account, still loading, or a failure, as a big state in
+    /// the middle (as the Library's empty worlds and servers).
+    fn wardrobe_blocked(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let big = |el: gpui::Div| div().size_full().min_h(px(420.)).flex().items_center().justify_center().child(el).into_any_element();
         if self.current_account().is_none() {
-            return Some(text(13., DIM).child(t("Sign in to use cosmetics.")).into_any_element());
+            return Some(big(super::mods::empty_state("user", t("Sign in first"), t("Cosmetics belong to your Microsoft account: add it from the account menu at the top right."))));
         }
         if self.wardrobe.loading {
-            return Some(text(13., DIM).child(t("Opening your Wardrobe…")).into_any_element());
+            return Some(big(
+                super::mods::empty_state("shirt", t("Opening your Wardrobe…"), t("Signing in to Horizon's cosmetics with your Microsoft account. It takes a few seconds."))
+                    .child(div().pt(px(6.)).child(super::play::morse_dots())),
+            ));
         }
-        if self.wardrobe.catalogue.is_none() {
-            return Some(text(12.5, BAD).child(self.wardrobe.error.clone().map(|e| tr(&e).into_owned()).unwrap_or_default()).into_any_element());
+        if self.wardrobe.catalogue.is_none() || self.wardrobe.me.is_none() {
+            let why = self.wardrobe.error.clone().map(|e| tr(&e).into_owned()).unwrap_or_else(|| tr("Something went wrong.").into_owned());
+            return Some(big(super::mods::empty_state("info", t("The Wardrobe didn't open"), why.into()).child(
+                div().pt(px(8.)).child(button("w-retry", t("Try again")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.wardrobe_load(cx);
+                    cx.notify();
+                }))),
+            )));
         }
         None
     }
 
     fn wardrobe_slots(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        if let Some(b) = self.wardrobe_blocked() {
+        if let Some(b) = self.wardrobe_blocked(cx) {
             return b;
         }
         let cat = self.wardrobe.catalogue.clone().unwrap_or_default();
@@ -415,7 +494,7 @@ impl Launcher {
                 Some(e) => e.name(lang()).to_owned().into(),
                 None => t("Nothing"),
             };
-            let mut row = div().flex().flex_col().rounded(px(12.)).when(open, |d| d.bg(rgb(S1)));
+            let mut row = div().flex().flex_col().rounded(px(12.)).when(open, |d| d.bg(rgb(S1())));
             row = row.child(
                 div()
                     .id(gpui::ElementId::Name(format!("slot-{slot}").into()))
@@ -426,7 +505,7 @@ impl Launcher {
                     .py(px(11.))
                     .rounded(px(12.))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(S1)))
+                    .hover(|s| s.bg(rgb(S1())))
                     .child(
                         div()
                             .flex_1()
@@ -453,7 +532,7 @@ impl Launcher {
                     div()
                         .id(gpui::ElementId::Name(format!("off-{slot}").into()))
                         .rounded(px(12.))
-                        .bg(rgb(if any_worn { S2 } else { S3 }))
+                        .bg(rgb(if any_worn { S2() } else { S3() }))
                         .p(px(14.))
                         .min_h(px(96.))
                         .flex()
@@ -462,7 +541,7 @@ impl Launcher {
                         .items_center()
                         .gap(px(6.))
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(S3)))
+                        .hover(|s| s.bg(rgb(S3())))
                         .child(icon("x", 18., DIM))
                         .child(text(12.5, DIM).child(t("Nothing")))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -498,14 +577,14 @@ impl Launcher {
         div()
             .id(gpui::ElementId::Name(format!("card-{}", e.id).into()))
             .rounded(px(12.))
-            .bg(rgb(if worn { S3 } else { S2 }))
+            .bg(rgb(if worn { S3() } else { S2() }))
             .p(px(14.))
             .min_h(px(96.))
             .flex()
             .flex_col()
             .gap(px(6.))
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(S3)))
+            .hover(|s| s.bg(rgb(S3())))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 let now = hovered.then(|| (slot2.clone(), id2.clone()));
                 if this.wardrobe.trying != now {
@@ -534,7 +613,7 @@ impl Launcher {
     }
 
     fn shop_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        if let Some(b) = self.wardrobe_blocked() {
+        if let Some(b) = self.wardrobe_blocked(cx) {
             return b;
         }
         let cat = self.wardrobe.catalogue.clone().unwrap_or_default();
@@ -565,12 +644,12 @@ impl Launcher {
                 div()
                     .id(gpui::ElementId::Name(format!("shop-{}", e.id).into()))
                     .rounded(px(12.))
-                    .bg(rgb(S1))
+                    .bg(rgb(S1()))
                     .p(px(14.))
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .hover(|s| s.bg(rgb(S2)))
+                    .hover(|s| s.bg(rgb(S2())))
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         let now = hovered.then(|| (slot.clone(), id.clone()));
                         if this.wardrobe.trying != now {

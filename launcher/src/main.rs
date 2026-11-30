@@ -113,7 +113,15 @@ fn main() {
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("ctrl-q", Quit, None)]);
         cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
         cx.on_window_closed(|cx: &mut App, _| cx.quit()).detach();
-        let bounds = Bounds::centered(None, size(px(1040.), px(680.)), cx);
+        // Wide: a 21:9 screenshot shows whole, three to a row. 1480×860 where the screen has room
+        // (MORS_LAUNCHER_SIZE="w,h" for pictures of other sizes).
+        let screen = cx.primary_display().map(|d| d.visible_bounds().size);
+        let (sw, sh) = screen.map_or((1440., 900.), |s| (f32::from(s.width), f32::from(s.height)));
+        let (w, h) = std::env::var("MORS_LAUNCHER_SIZE")
+            .ok()
+            .and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?))))
+            .unwrap_or(((sw * 0.92).min(1480.).max(960.), (sh * 0.9).min(860.).max(620.)));
+        let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
         let window = cx
             .open_window(
                 WindowOptions {

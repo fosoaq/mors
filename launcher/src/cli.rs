@@ -81,6 +81,11 @@ impl Cli {
         Cli { program, launcher: home.launcher(), game: home.game() }
     }
 
+    /// Mors' instance's game folder (worlds, packs, `horizon-mods/`).
+    pub fn instance_home(&self) -> PathBuf {
+        self.game.join("instances").join(INSTANCE)
+    }
+
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(&self.program);
         command
@@ -297,8 +302,12 @@ impl Cli {
     /// Starts the game; its lines go to `tx` while it runs. `ping`: the game may send Horizon's
     /// anonymous "I'm playing" ping. The program and the game run in a process group of their own,
     /// so [`stop`] ends both.
-    pub fn play(&self, tx: mpsc::Sender<Line>, ping: bool) -> Result<Child, String> {
+    pub fn play(&self, tx: mpsc::Sender<Line>, ping: bool, extra: &[String]) -> Result<Child, String> {
         let mut command = self.command(&["play", "--instance", INSTANCE]);
+        for a in extra {
+            // `--arg` takes one word each; after the player's own game arguments, so these win.
+            command.arg(format!("--arg={a}"));
+        }
         if !ping {
             command.env("HORIZON_NO_HEARTBEAT", "1");
         }

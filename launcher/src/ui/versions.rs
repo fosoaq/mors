@@ -2,7 +2,7 @@
 //! is new), the chosen one on the right: when it came out, its size, what it does next (install,
 //! play this one, remove) with the progress where the button was, and its notes.
 
-use super::{t, theme::*, Launcher};
+use super::{t, theme::*, Ask, Launcher};
 use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, SharedString};
 use mors_launcher::{
     content::{self, Block},
@@ -61,8 +61,8 @@ impl Launcher {
                     .items_center()
                     .gap(px(10.))
                     .cursor_pointer()
-                    .when(on, |d| d.bg(rgb(S2)))
-                    .hover(|s| s.bg(rgb(S2)))
+                    .when(on, |d| d.bg(rgb(S2())))
+                    .hover(|s| s.bg(rgb(S2())))
                     .child(
                         div()
                             .flex_1()
@@ -77,7 +77,6 @@ impl Launcher {
                     }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.release_selected = Some(tag.clone());
-                        this.version_confirm = None;
                         cx.notify();
                     })),
             );
@@ -190,9 +189,8 @@ impl Launcher {
                         }));
                 }
                 Is::Installed => {
-                    let confirming = self.version_confirm.as_deref() == Some(version.as_str());
                     let play = primary("rel-use", t("Play this version")).h(px(38.)).min_w(px(0.)).text_size(px(13.5));
-                    let remove = icon_text_button("rel-remove", "trash-2", if confirming { t("Press again to remove") } else { t("Remove") }).h(px(38.)).text_color(rgb(if confirming { BAD } else { INK }));
+                    let remove = icon_text_button("rel-remove", "trash-2", t("Remove")).h(px(38.));
                     if disabled {
                         row = row.child(tip(play.opacity(0.4).cursor_default(), why.clone())).child(tip(remove.opacity(0.4).cursor_default(), why));
                     } else {
@@ -203,14 +201,18 @@ impl Launcher {
                                 this.start(cx, move |h, tx| flow::activate(h, tx, &v));
                             })))
                             .child(remove.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                if this.version_confirm.as_deref() == Some(v2.as_str()) {
-                                    this.version_confirm = None;
-                                    let v = v2.clone();
-                                    this.version_job = Some((v.clone(), "Removing…"));
-                                    this.start(cx, move |h, tx| flow::remove_version(h, tx, &v));
-                                } else {
-                                    this.version_confirm = Some(v2.clone());
-                                }
+                                let v = v2.clone();
+                                this.ask = Some(Ask::new(
+                                    "Remove Mors {name}?",
+                                    &v2,
+                                    "Its build leaves the computer; your worlds, settings and profiles stay. You can install it again from this page.",
+                                    "Remove",
+                                    move |this, cx| {
+                                        let v = v.clone();
+                                        this.version_job = Some((v.clone(), "Removing…"));
+                                        this.start(cx, move |h, tx| flow::remove_version(h, tx, &v));
+                                    },
+                                ));
                                 cx.notify();
                             })));
                     }
@@ -242,7 +244,7 @@ impl Launcher {
         let header = div()
             .p(px(22.))
             .rounded(px(16.))
-            .bg(rgb(S1))
+            .bg(rgb(S1()))
             .flex()
             .flex_col()
             .gap(px(16.))
@@ -283,7 +285,7 @@ impl Launcher {
                 div()
                     .p(px(22.))
                     .rounded(px(16.))
-                    .bg(rgb(S1))
+                    .bg(rgb(S1()))
                     .flex()
                     .flex_col()
                     .gap(px(12.))

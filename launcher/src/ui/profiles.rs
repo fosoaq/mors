@@ -2,7 +2,7 @@
 //! A card says what the profile is for and what it holds in a few words; its modules open in a
 //! sheet of their own. The profiles from Mors come from GitHub; the player's own are theirs.
 
-use super::{t, theme::*, Launcher};
+use super::{t, theme::*, Ask, Launcher};
 use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, MouseButton, PathPromptOptions, SharedString, Window};
 use mors_launcher::{
     i18n::{tr, trf},
@@ -20,7 +20,6 @@ pub struct ProfilesState {
     pub error: Option<String>,
     /// The card whose "···" menu is open.
     pub menu: Option<String>,
-    pub confirm_delete: Option<String>,
     /// The profile whose modules are shown in a sheet.
     pub viewing: Option<String>,
 }
@@ -140,7 +139,7 @@ impl Launcher {
                 div()
                     .p(px(16.))
                     .rounded(px(14.))
-                    .bg(rgb(S1))
+                    .bg(rgb(S1()))
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -221,11 +220,10 @@ impl Launcher {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 icon_button(format!("pm-{}", p.name), "more", 30.)
-                    .when(open_menu, |d| d.bg(rgb(S3)))
+                    .when(open_menu, |d| d.bg(rgb(S3())))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         this.profiles.menu = if this.profiles.menu.as_deref() == Some(n2.as_str()) { None } else { Some(n2.clone()) };
-                        this.profiles.confirm_delete = None;
                         cx.notify();
                     })),
             )
@@ -244,9 +242,9 @@ impl Launcher {
             .id(gpui::ElementId::Name(format!("prof-{}", p.name).into()))
             .p(px(18.))
             .rounded(px(14.))
-            .bg(rgb(if active { S2 } else { S1 }))
+            .bg(rgb(if active { S2() } else { S1() }))
             .cursor_pointer()
-            .hover(|st| st.bg(rgb(S2)))
+            .hover(|st| st.bg(rgb(S2())))
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -322,7 +320,6 @@ impl Launcher {
         let (h1, h2) = (home.clone(), home);
         let (p1, n_view, n_del) = (p.clone(), p.name.clone(), p.name.clone());
         let export = p.text.clone();
-        let confirming = self.profiles.confirm_delete.as_deref() == Some(p.name.as_str());
         let deletable = !p.from_mors && p.name != self.profiles.current;
         menu(250.)
             .child(menu_item("pmi-view").child(icon("layers", 15., DIM)).child(t("Modules")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -354,22 +351,25 @@ impl Launcher {
                 d.child(
                     menu_item("pmi-delete")
                         .text_color(rgb(BAD))
-                        .when(confirming, |d| d.bg(dim_rgba(BAD, 0x22)))
                         .child(icon("trash-2", 15., BAD))
-                        .child(if confirming { t("Press again to delete") } else { t("Delete") })
+                        .child(t("Delete"))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if this.profiles.confirm_delete.as_deref() == Some(n_del.as_str()) {
-                                if let Some(h) = &h2 {
-                                    if let Err(e) = profiles::delete(h, &n_del) {
-                                        this.toast(e);
+                            this.profiles.menu = None;
+                            let (h, n) = (h2.clone(), n_del.clone());
+                            this.ask = Some(Ask::new(
+                                "Delete the profile “{name}”?",
+                                &n_del,
+                                "Its modules, keys and settings go with it. Export it first if you may want it back.",
+                                "Delete",
+                                move |this, _| {
+                                    if let Some(h) = &h {
+                                        if let Err(e) = profiles::delete(h, &n) {
+                                            this.toast(e);
+                                        }
                                     }
-                                }
-                                this.profiles.menu = None;
-                                this.profiles.confirm_delete = None;
-                                this.profiles_reload();
-                            } else {
-                                this.profiles.confirm_delete = Some(n_del.clone());
-                            }
+                                    this.profiles_reload();
+                                },
+                            ));
                             cx.notify();
                         })),
                 )
@@ -449,7 +449,7 @@ impl Launcher {
                     .w(px(640.))
                     .h(px(height))
                     .rounded(px(18.))
-                    .bg(rgb(S1))
+                    .bg(rgb(S1()))
                     .shadow_lg()
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

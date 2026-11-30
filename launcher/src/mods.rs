@@ -3,8 +3,9 @@
 //! switching and removing.
 
 use crate::cli::{Cli, INSTANCE};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::{collections::BTreeMap, fs, path::Path};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -12,6 +13,9 @@ pub enum What {
     Mod,
     /// A resource or shader pack (`packs list`): switched with `packs on/off`.
     Pack { shader: bool },
+    /// A Horizon mod (`.hmod`) the launcher put in `horizon-mods/` from Horizon's registry:
+    /// switched by its line in `horizon-mods.txt`, as the game reads it.
+    Hmod,
 }
 
 #[derive(Clone, Debug)]
@@ -26,6 +30,8 @@ pub struct Item {
     pub path: Option<std::path::PathBuf>,
     /// Its project on Modrinth, for the picture and the page.
     pub project: Option<String>,
+    /// Its picture's address, when known without Modrinth (a registry mod).
+    pub icon: Option<String>,
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -37,10 +43,18 @@ pub fn installed(cli: &Cli) -> Result<Vec<Item>, String> {
     let mut out = Vec::new();
     let mods: Value = serde_json::from_str(&cli.run_quiet(&["mods", "list", "--instance", INSTANCE, "--json"])?)
         .map_err(|e| format!("The mod list did not read: {e}"))?;
+    let lines = fs::read_to_string(cli.instance_home().join("horizon-mods.txt")).unwrap_or_default();
+    // A pack the browser installed: its Modrinth project by its file, for the picture.
+    let mut pack_projects = std::collections::HashMap::new();
     for m in mods.as_array().into_iter().flatten() {
         // Packs the browser installed show in the pack list below, with their switches.
         let kind = m.get("kind").map(|k| k.to_string().to_lowercase()).unwrap_or_default();
         if kind.contains("pack") || kind.contains("shader") {
+            let file = s(m, "file");
+            let name = file.rsplit('/').next().unwrap_or_default().to_owned();
+            if !name.is_empty() && !s(m, "project").is_empty() {
+                pack_projects.insert(name, (s(m, "project"), s(m, "title")));
+            }
             continue;
         }
         let modrinth = m.get("source").map(|v| v.to_string().to_lowercase().contains("modrinth")).unwrap_or(false);
@@ -51,22 +65,32 @@ pub fn installed(cli: &Cli) -> Result<Vec<Item>, String> {
             title: s(m, "title"),
             version: s(m, "number"),
             note: m.get("source").map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())).unwrap_or_default(),
-            on: m.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+            // The list may not say; the game goes by `horizon-mods.txt`.
+            on: m.get("enabled").and_then(Value::as_bool).unwrap_or_else(|| lines.lines().any(|l| l.trim() == format!("mod.{}:true", s(m, "slug")))),
             path: None,
+            icon: None,
         });
     }
+    out.extend(hmods(&cli.instance_home()));
     let packs: Value = serde_json::from_str(&cli.run_quiet(&["packs", "list", "--instance", INSTANCE, "--json"])?)
         .map_err(|e| format!("The pack list did not read: {e}"))?;
     for p in packs.as_array().into_iter().flatten() {
+        let known = pack_projects.get(&s(p, "file")).cloned();
+        let title = match &known {
+            // The pack list names a pack by its file when it has no title of its own.
+            Some((_, t)) if !t.is_empty() && s(p, "title") == s(p, "file") => t.clone(),
+            _ => s(p, "title"),
+        };
         out.push(Item {
             what: What::Pack { shader: s(p, "kind").contains("shader") },
             id: s(p, "file"),
-            title: s(p, "title"),
+            title,
             version: String::new(),
             note: s(p, "description"),
             on: p.get("enabled").and_then(Value::as_bool).unwrap_or(false),
             path: p.get("path").and_then(Value::as_str).map(Into::into),
-            project: None,
+            project: known.map(|k| k.0),
+            icon: None,
         });
     }
     Ok(out)
@@ -145,16 +169,152 @@ pub fn install(cli: &Cli, found: &Found, horizon: bool) -> Result<(), String> {
 
 pub fn switch(cli: &Cli, item: &Item, on: bool) -> Result<(), String> {
     match item.what {
-        What::Mod => cli.run_quiet(&["mods", if on { "enable" } else { "disable" }, &item.id, "--instance", INSTANCE]),
-        What::Pack { .. } => cli.run_quiet(&["packs", if on { "on" } else { "off" }, &item.id, "--instance", INSTANCE]),
+        What::Mod => cli.run_quiet(&["mods", if on { "enable" } else { "disable" }, &item.id, "--instance", INSTANCE]).map(drop),
+        What::Pack { shader } => cli.run_quiet(&["packs", if on { "on" } else { "off" }, &item.id, "--kind", kind_arg(shader), "--instance", INSTANCE]).map(drop),
+        What::Hmod => set_line(&cli.instance_home(), &item.id, Some(on)),
     }
-    .map(drop)
 }
 
 pub fn remove(cli: &Cli, item: &Item) -> Result<(), String> {
     match item.what {
-        What::Mod => cli.run_quiet(&["mods", "remove", &item.id, "--instance", INSTANCE]),
-        What::Pack { .. } => cli.run_quiet(&["packs", "remove", &item.id, "--instance", INSTANCE]),
+        What::Mod => cli.run_quiet(&["mods", "remove", &item.id, "--instance", INSTANCE]).map(drop),
+        What::Pack { shader } => cli.run_quiet(&["packs", "remove", &item.id, "--kind", kind_arg(shader), "--instance", INSTANCE]).map(drop),
+        What::Hmod => {
+            let home = cli.instance_home();
+            if let Some(p) = &item.path {
+                fs::remove_file(p).map_err(|e| e.to_string())?;
+                let mut notes = notes(&home);
+                notes.retain(|file, _| p.file_name().is_none_or(|n| n.to_string_lossy() != file.as_str()));
+                save_notes(&home, &notes)?;
+            }
+            set_line(&home, &item.id, None)
+        }
     }
-    .map(drop)
+}
+
+/// `packs on/off/remove` take a shader pack only with `--kind shader`.
+fn kind_arg(shader: bool) -> &'static str {
+    if shader {
+        "shader"
+    } else {
+        "resource"
+    }
+}
+
+/// The resource and shader packs' files, whether each is on, and whether it is a shader pack.
+pub fn pack_files(cli: &Cli) -> Result<Vec<(String, bool, bool)>, String> {
+    let packs: Value = serde_json::from_str(&cli.run_quiet(&["packs", "list", "--instance", INSTANCE, "--json"])?)
+        .map_err(|e| format!("The pack list did not read: {e}"))?;
+    Ok(packs
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| (s(p, "file"), p.get("enabled").and_then(Value::as_bool).unwrap_or(false), s(p, "kind").contains("shader")))
+        .collect())
+}
+
+/// Turns on the packs that came since `before` (an install leaves a pack off, so it would do
+/// nothing in the game).
+pub fn turn_on_new_packs(cli: &Cli, before: &[(String, bool, bool)]) -> Result<(), String> {
+    for (file, on, shader) in pack_files(cli)? {
+        if !on && !before.iter().any(|(f, _, _)| f == &file) {
+            cli.run_quiet(&["packs", "on", &file, "--kind", kind_arg(shader), "--instance", INSTANCE])?;
+        }
+    }
+    Ok(())
+}
+
+/// Puts a pack file in and turns it on.
+pub fn add_pack(cli: &Cli, file: &Path) -> Result<(), String> {
+    let before = pack_files(cli)?;
+    cli.run_quiet(&["packs", "add", &file.to_string_lossy(), "--instance", INSTANCE])?;
+    turn_on_new_packs(cli, &before)
+}
+
+/// What the launcher knows of the `.hmod` files it put in (their names are the authors').
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct HmodNote {
+    id: String,
+    title: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    icon: Option<String>,
+}
+
+const NOTES: &str = "horizon-mods/.mors-launcher.json";
+
+fn notes(home: &Path) -> BTreeMap<String, HmodNote> {
+    fs::read(home.join(NOTES)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save_notes(home: &Path, notes: &BTreeMap<String, HmodNote>) -> Result<(), String> {
+    fs::write(home.join(NOTES), serde_json::to_vec_pretty(notes).unwrap_or_default()).map_err(|e| e.to_string())
+}
+
+/// The `.hmod` files the launcher put in, with their switches from `horizon-mods.txt`.
+pub fn hmods(home: &Path) -> Vec<Item> {
+    let lines = fs::read_to_string(home.join("horizon-mods.txt")).unwrap_or_default();
+    notes(home)
+        .into_iter()
+        .filter_map(|(file, n)| {
+            let path = home.join("horizon-mods").join(&file);
+            path.is_file().then(|| Item {
+                what: What::Hmod,
+                on: lines.lines().any(|l| l.trim() == format!("mod.{}:true", n.id)),
+                id: n.id,
+                title: n.title,
+                version: n.version,
+                note: String::new(),
+                path: Some(path),
+                project: None,
+                icon: n.icon,
+            })
+        })
+        .collect()
+}
+
+/// Puts a `.hmod` in `horizon-mods/` and turns it on (`mod.<id>:true`), as the game's docs say.
+pub fn add_hmod(cli: &Cli, file: &Path, id: &str, title: &str, version: &str, icon: Option<String>) -> Result<(), String> {
+    let home = cli.instance_home();
+    let name = file.file_name().ok_or("no file name")?.to_string_lossy().into_owned();
+    fs::create_dir_all(home.join("horizon-mods")).map_err(|e| e.to_string())?;
+    fs::copy(file, home.join("horizon-mods").join(&name)).map_err(|e| e.to_string())?;
+    let mut n = notes(&home);
+    n.insert(name, HmodNote { id: id.into(), title: title.into(), version: version.into(), icon });
+    save_notes(&home, &n)?;
+    set_line(&home, id, Some(true))
+}
+
+/// Sets (or with None removes) a mod's line in `horizon-mods.txt`.
+fn set_line(home: &Path, id: &str, on: Option<bool>) -> Result<(), String> {
+    let path = home.join("horizon-mods.txt");
+    let old = fs::read_to_string(&path).unwrap_or_default();
+    let key = format!("mod.{id}:");
+    let mut lines: Vec<String> = old.lines().filter(|l| !l.trim().starts_with(&key)).map(str::to_owned).collect();
+    if let Some(on) = on {
+        lines.push(format!("{key}{on}"));
+    }
+    let mut text = lines.join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    fs::write(&path, text).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mods_line_is_set_once_and_removed() {
+        let dir = std::env::temp_dir().join(format!("mors-hmod-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("horizon-mods.txt"), "mod.other:true\nmod.x:false\n").unwrap();
+        set_line(&dir, "x", Some(true)).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("horizon-mods.txt")).unwrap(), "mod.other:true\nmod.x:true\n");
+        set_line(&dir, "x", None).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("horizon-mods.txt")).unwrap(), "mod.other:true\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

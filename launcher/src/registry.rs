@@ -101,24 +101,54 @@ struct Cached {
     entries: Vec<Entry>,
 }
 
-/// Every entry, from the cache when it is fresh, else from the mirror (`progress(done, all)`).
-pub fn entries(home: &Path, token: Option<&str>, progress: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String> {
-    let file = home.join("horizon-registry.json");
+/// The entries read last time, however old, and whether they are still fresh (read within the
+/// hour): the catalogue shows them at once and reads the mirror again behind them when stale.
+pub fn cached(home: &Path) -> Option<(Vec<Entry>, bool)> {
+    let c: Cached = serde_json::from_slice(&fs::read(home.join("horizon-registry.json")).ok()?).ok()?;
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let cached: Option<Cached> = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    if let Some(c) = &cached {
-        if now.saturating_sub(c.at) < FRESH.as_secs() && !c.entries.is_empty() {
-            return Ok(c.entries.clone());
-        }
+    (!c.entries.is_empty()).then(|| (c.entries, now.saturating_sub(c.at) < FRESH.as_secs()))
+}
+
+/// Reads every entry from the mirror and keeps them (`progress(done, all)` while it reads).
+pub fn refresh(home: &Path, token: Option<&str>, progress: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String> {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    // One GraphQL request carries all ~300 entries (~4 s); without a token, one request each.
+    let entries = match token.map(fetch_at_once) {
+        Some(Ok(e)) => e,
+        _ => fetch(token, progress)?,
+    };
+    let _ = fs::write(home.join("horizon-registry.json"), serde_json::to_vec(&Cached { at: now, entries: entries.clone() }).unwrap_or_default());
+    Ok(entries)
+}
+
+/// Every entry in one GraphQL request (needs a GitHub token).
+fn fetch_at_once(token: &str) -> Result<Vec<Entry>, String> {
+    let (owner, name) = MIRROR.split_once('/').unwrap_or_default();
+    let query = format!(
+        "{{ repository(owner: \"{owner}\", name: \"{name}\") {{ object(expression: \"main:mods\") {{ ... on Tree {{ entries {{ name object {{ ... on Blob {{ text }} }} }} }} }} }} }}"
+    );
+    let answer: serde_json::Value = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(40))
+        .user_agent("mors-launcher")
+        .build()
+        .post("https://api.github.com/graphql")
+        .set("Authorization", &format!("Bearer {token}"))
+        .send_json(serde_json::json!({ "query": query }))
+        .map_err(|e| e.to_string())?
+        .into_json()
+        .map_err(|e| e.to_string())?;
+    let mut out: Vec<Entry> = answer["data"]["repository"]["object"]["entries"]
+        .as_array()
+        .ok_or("no entries")?
+        .iter()
+        .filter(|e| e["name"].as_str().is_some_and(|n| n.ends_with(".toml")))
+        .filter_map(|e| toml::from_str::<Entry>(e["object"]["text"].as_str()?).ok())
+        .collect();
+    if out.is_empty() {
+        return Err("no entries".into());
     }
-    match fetch(token, progress) {
-        Ok(entries) => {
-            let _ = fs::write(&file, serde_json::to_vec(&Cached { at: now, entries: entries.clone() }).unwrap_or_default());
-            Ok(entries)
-        }
-        // Offline: the last list read, however old.
-        Err(e) => cached.map(|c| c.entries).filter(|e| !e.is_empty()).ok_or(e),
-    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(out)
 }
 
 fn agent() -> ureq::Agent {
@@ -187,7 +217,7 @@ pub fn search<'a>(all: &'a [Entry], kinds: &[&str], text: &str) -> Vec<&'a Entry
 
 /// Downloads an entry's file from its author's GitHub release, checked against the entry's SHA-256:
 /// where it now is.
-pub fn download(entry: &Entry, token: Option<&str>, dir: &Path) -> Result<PathBuf, String> {
+pub fn download(entry: &Entry, token: Option<&str>, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, String> {
     let repo = entry.repo().ok_or("Its source is not on GitHub, so the launcher can't fetch it.")?;
     let v = entry.latest().ok_or("It has no version for this game.")?;
     if v.file.is_empty() || v.file.contains('/') || v.file.contains("..") {
@@ -213,9 +243,26 @@ pub fn download(entry: &Entry, token: Option<&str>, dir: &Path) -> Result<PathBu
         .find(|a| a.name == v.file)
         .map(|a| a.browser_download_url.clone())
         .ok_or("Its author's GitHub releases don't hold its file: the launcher can't install it while Horizon's registry is down.")?;
-    let r = agent().get(&url).call().map_err(|_| "The file did not download.".to_owned())?;
+    let r = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(20))
+        .timeout_read(Duration::from_secs(60))
+        .user_agent("mors-launcher")
+        .build()
+        .get(&url)
+        .call()
+        .map_err(|_| "The file did not download.".to_owned())?;
+    let total: u64 = r.header("Content-Length").and_then(|l| l.parse().ok()).unwrap_or(0);
+    let mut reader = std::io::Read::take(r.into_reader(), 512 << 20);
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), 512 << 20), &mut bytes).map_err(|e| e.to_string())?;
+    let mut chunk = vec![0u8; 64 << 10];
+    loop {
+        let n = std::io::Read::read(&mut reader, &mut chunk).map_err(|_| "The download broke off. Try again.".to_owned())?;
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+        progress(bytes.len() as u64, total);
+    }
     if !v.sha256.is_empty() && github::hex(&Sha256::digest(&bytes)) != v.sha256.to_lowercase() {
         return Err("The file is not the one the registry checked (its SHA-256 differs): not installed.".into());
     }

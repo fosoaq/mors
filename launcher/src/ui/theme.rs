@@ -1,17 +1,62 @@
-//! The look: OLED black, three raised shades instead of borders, one amber accent (the black hole's
+//! The look: graphite (or another palette of Settings → Appearance), three raised shades instead of borders, one amber accent (the black hole's
 //! disk), Onest for every word and Unbounded for the MORS logo. Sentence case everywhere.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use gpui::{div, prelude::*, px, rgb, rgba, svg, AppContext, Div, FontWeight, SharedString, Stateful, Svg};
 
-pub const BG: u32 = 0x000000;
-/// The window's bar and the pages' column around the page.
-pub const CHROME: u32 = 0x0a0a0c;
-/// Fields, lists, menus.
-pub const S1: u32 = 0x0e0e10;
-/// Selected rows, chips, quiet buttons.
-pub const S2: u32 = 0x17171a;
-/// Hover, thumbnails.
-pub const S3: u32 = 0x202024;
+/// The window's ground and its shades, one set per palette: the page, the window's bar and the
+/// pages' column around it, fields/lists/menus, selected rows/chips/quiet buttons, hover/thumbnails.
+/// Settings → Appearance; Graphite is the default.
+pub struct Palette {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub bg: u32,
+    pub chrome: u32,
+    pub s1: u32,
+    pub s2: u32,
+    pub s3: u32,
+}
+
+pub const PALETTES: [Palette; 6] = [
+    Palette { id: "graphite", name: "Graphite", bg: 0x0c0c0e, chrome: 0x111114, s1: 0x16161a, s2: 0x1f1f24, s3: 0x29292f },
+    Palette { id: "oled", name: "OLED black", bg: 0x000000, chrome: 0x0a0a0c, s1: 0x0e0e10, s2: 0x17171a, s3: 0x202024 },
+    Palette { id: "warm", name: "Warm night", bg: 0x0d0b09, chrome: 0x13100d, s1: 0x191512, s2: 0x231e19, s3: 0x2d2721 },
+    Palette { id: "horizon", name: "Event horizon", bg: 0x100a07, chrome: 0x170f0a, s1: 0x1d140e, s2: 0x281c14, s3: 0x33251b },
+    Palette { id: "space", name: "Deep space", bg: 0x070910, chrome: 0x0b0e16, s1: 0x10131c, s2: 0x181c27, s3: 0x212633 },
+    Palette { id: "dusk", name: "Dusk", bg: 0x0b0a10, chrome: 0x100e16, s1: 0x15131d, s2: 0x1e1b28, s3: 0x282433 },
+];
+
+static PALETTE: AtomicUsize = AtomicUsize::new(0);
+
+/// Picks the palette by its id (an unknown one: Graphite).
+pub fn set_palette(id: &str) {
+    PALETTE.store(PALETTES.iter().position(|p| p.id == id).unwrap_or(0), Ordering::Relaxed);
+}
+
+pub fn palette() -> &'static Palette {
+    &PALETTES[PALETTE.load(Ordering::Relaxed)]
+}
+
+#[allow(non_snake_case)]
+pub fn BG() -> u32 {
+    palette().bg
+}
+#[allow(non_snake_case)]
+pub fn CHROME() -> u32 {
+    palette().chrome
+}
+#[allow(non_snake_case)]
+pub fn S1() -> u32 {
+    palette().s1
+}
+#[allow(non_snake_case)]
+pub fn S2() -> u32 {
+    palette().s2
+}
+#[allow(non_snake_case)]
+pub fn S3() -> u32 {
+    palette().s3
+}
 pub const INK: u32 = 0xecebe8;
 pub const DIM: u32 = 0x8a8884;
 pub const FAINT: u32 = 0x55534f;
@@ -77,7 +122,7 @@ pub fn quiet_big(id: impl Into<SharedString>) -> Stateful<Div> {
         .min_w(px(176.))
         .px(px(26.))
         .rounded(px(11.))
-        .bg(rgb(S2))
+        .bg(rgb(S2()))
         .text_color(rgb(INK))
         .font_weight(FontWeight::MEDIUM)
         .text_size(px(15.))
@@ -94,7 +139,7 @@ pub fn button(id: impl Into<SharedString>, label: impl Into<SharedString>) -> St
         .px(px(13.))
         .py(px(8.))
         .rounded(px(9.))
-        .bg(rgb(S2))
+        .bg(rgb(S2()))
         .text_color(rgb(INK))
         .font_weight(FontWeight::MEDIUM)
         .text_size(px(13.))
@@ -102,7 +147,7 @@ pub fn button(id: impl Into<SharedString>, label: impl Into<SharedString>) -> St
         .items_center()
         .gap(px(8.))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(S3)))
+        .hover(|s| s.bg(rgb(S3())))
         .child(label.into())
 }
 
@@ -137,7 +182,7 @@ pub fn tab(id: impl Into<SharedString>, label: impl Into<SharedString>, on: bool
         .items_center()
         .gap(px(6.))
         .cursor_pointer()
-        .when(on, |d| d.bg(rgb(S2)).text_color(rgb(INK)))
+        .when(on, |d| d.bg(rgb(S2())).text_color(rgb(INK)))
         .when(!on, |d| d.text_color(rgb(DIM)).hover(|s| s.text_color(rgb(INK))))
         .child(label.into())
 }
@@ -158,7 +203,7 @@ pub fn icon_tab(id: impl Into<SharedString>, name: &'static str, label: impl Int
         .items_center()
         .gap(px(7.))
         .cursor_pointer()
-        .when(on, |d| d.bg(rgb(S2)).text_color(rgb(INK)))
+        .when(on, |d| d.bg(rgb(S2())).text_color(rgb(INK)))
         .when(!on, |d| d.text_color(rgb(DIM)).hover(|s| s.text_color(rgb(INK))))
         .child(
             icon(name, 14., if on { ACCENT } else { FAINT }).when(!on, |i| i.group_hover(group, |s| s.text_color(rgb(INK)))),
@@ -173,7 +218,7 @@ pub fn switch(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
         .h(px(19.))
         .flex_none()
         .rounded_full()
-        .bg(rgb(if on { ACCENT } else { S3 }))
+        .bg(rgb(if on { ACCENT } else { S3() }))
         .cursor_pointer()
         .relative()
         .child(
@@ -195,7 +240,7 @@ pub fn menu(width: f32) -> Div {
         .w(px(width))
         .p(px(6.))
         .rounded(px(12.))
-        .bg(rgb(S1))
+        .bg(rgb(S1()))
         .shadow_lg()
         .flex()
         .flex_col()
@@ -214,7 +259,7 @@ pub fn menu_item(id: impl Into<SharedString>) -> Stateful<Div> {
         .text_size(px(13.))
         .text_color(rgb(INK))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(S2)))
+        .hover(|s| s.bg(rgb(S2())))
 }
 
 /// A label and a note under it, for menu items and setting rows.
@@ -232,7 +277,7 @@ pub fn progress(share: f32, width: f32) -> Div {
         .w(px(width))
         .h(px(2.))
         .rounded(px(2.))
-        .bg(rgb(S3))
+        .bg(rgb(S3()))
         .child(div().h_full().w(px(width * share.clamp(0., 1.))).rounded(px(2.)).bg(rgb(ACCENT)))
 }
 
@@ -251,7 +296,7 @@ pub fn icon_button(id: impl Into<SharedString>, name: &'static str, size: f32) -
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(S2)))
+        .hover(|s| s.bg(rgb(S2())))
         .child(icon(name, (size * 0.5).round(), DIM))
 }
 
@@ -262,7 +307,7 @@ pub fn icon_text_button(id: impl Into<SharedString>, name: &'static str, label: 
         .h(px(34.))
         .px(px(12.))
         .rounded(px(9.))
-        .bg(rgb(S1))
+        .bg(rgb(S1()))
         .text_color(rgb(INK))
         .font_weight(FontWeight::MEDIUM)
         .text_size(px(13.))
@@ -271,7 +316,7 @@ pub fn icon_text_button(id: impl Into<SharedString>, name: &'static str, label: 
         .items_center()
         .gap(px(8.))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(S2)))
+        .hover(|s| s.bg(rgb(S2())))
         .child(icon(name, 15., DIM))
         .child(label.into())
 }
@@ -285,7 +330,7 @@ pub fn dropdown(id: impl Into<SharedString>, value: impl Into<SharedString>, ope
         .pl(px(12.))
         .pr(px(10.))
         .rounded(px(9.))
-        .bg(rgb(if open { S3 } else { S2 }))
+        .bg(rgb(if open { S3() } else { S2() }))
         .text_color(rgb(INK))
         .text_size(px(13.))
         .flex()
@@ -293,7 +338,7 @@ pub fn dropdown(id: impl Into<SharedString>, value: impl Into<SharedString>, ope
         .justify_between()
         .gap(px(10.))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(S3)))
+        .hover(|s| s.bg(rgb(S3())))
         .child(value.into())
         .child(icon("chevron-down", 12., FAINT))
 }
@@ -306,7 +351,7 @@ pub fn keycap(label: impl Into<SharedString>) -> Div {
         .h(px(22.))
         .min_w(px(22.))
         .rounded(px(6.))
-        .bg(rgb(S2))
+        .bg(rgb(S2()))
         .flex()
         .items_center()
         .justify_center()
@@ -332,7 +377,7 @@ pub fn pill(label: impl Into<SharedString>) -> Div {
         .flex_none()
         .text_size(px(11.))
         .text_color(rgb(DIM))
-        .bg(rgb(S2))
+        .bg(rgb(S2()))
         .rounded(px(6.))
         .px(px(7.))
         .py(px(1.))
@@ -349,7 +394,7 @@ impl gpui::Render for Tip {
             .px(px(10.))
             .py(px(7.))
             .rounded(px(8.))
-            .bg(rgb(S2))
+            .bg(rgb(S2()))
             .shadow_lg()
             .font_family(UI)
             .text_size(px(12.))

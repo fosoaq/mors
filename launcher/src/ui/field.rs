@@ -86,7 +86,7 @@ impl Field {
             .h(px(36.))
             .px(px(12.))
             .rounded(px(9.))
-            .bg(rgb(if focused { S2 } else { S1 }))
+            .bg(rgb(if focused { S2() } else { S1() }))
             .flex()
             .items_center()
             .gap(px(8.))

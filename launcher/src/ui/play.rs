@@ -1,7 +1,7 @@
 //! The Play page: the version, the time played and who plays now, the button that knows the next
 //! step, then the screenshots and the game's log.
 
-use super::{field::Key, t, theme::*, Launcher, LogLevel, Menu, Page, PlayTab};
+use super::{field::Key, t, theme::*, Ask, Launcher, LogLevel, Menu, Page, PlayTab, SIDE_W, TITLE_H};
 use gpui::{
     div, img, prelude::*, px, rgb, Animation, AnimationExt, ClickEvent, Context, FontWeight, KeyDownEvent, ObjectFit,
     SharedString, Window,
@@ -10,8 +10,46 @@ use mors_launcher::{
     cli, flow,
     game::{self, Level},
     i18n::{self, tr, trf},
+    settings::{GameWindow, HoleLayout},
 };
 use std::time::{Duration, SystemTime};
+
+/// The black hole's pictures (NASA SVS 14576, public domain): id, name, the JPEG. 3440×1720 views
+/// out of the 8K 360° frames (Plunge frames 800 and 400, FlyBy_Rectilinear_01787), drawn at twice
+/// that and brought down, so a full-screen 21:9 window shows them at their own size.
+pub const HOLE_ARTS: [(&str, &str, &[u8]); 3] = [
+    ("approach", "Close, on the right", include_bytes!("../../assets/art/holes/approach.jpg")),
+    ("side", "From the side, wider", include_bytes!("../../assets/art/holes/side.jpg")),
+    ("far", "Far, by the Milky Way", include_bytes!("../../assets/art/holes/far.jpg")),
+];
+
+/// From this window size up (full screen on most monitors), the black hole goes behind the whole
+/// Play page: a strip would be a thin band there. Below it, a whole-page picture looks poor, so
+/// the player's choice of strip or half page holds.
+pub const WHOLE_PAGE_FROM: (f32, f32) = (1800., 1000.);
+
+impl Launcher {
+    pub fn whole_page_now(&self, window: &Window) -> bool {
+        let vp = window.viewport_size();
+        self.settings.whole_page
+            && self.settings.hole_place != HoleLayout::None
+            && f32::from(vp.width) >= WHOLE_PAGE_FROM.0
+            && f32::from(vp.height) >= WHOLE_PAGE_FROM.1
+    }
+}
+
+/// The game window's default: 21:9, three quarters of the screen's width (2580×1106 on a
+/// 3440×1440 screen), never taller than most of the screen.
+pub fn auto_game_size(sw: f32, sh: f32) -> (f32, f32) {
+    let w = (sw * 0.75).max(854.);
+    let h = (w * 9. / 21.).min(sh * 0.85);
+    (w.min(h * 21. / 9.).round(), h.round())
+}
+
+/// A gradient of the page's own colour, from `from` to `to` opacity (angle as CSS: 180 = down).
+fn fade(angle: f32, from: u8, to: u8, start: f32, end: f32) -> gpui::Background {
+    gpui::linear_gradient(angle, gpui::linear_color_stop(dim_rgba(BG(), from), start), gpui::linear_color_stop(dim_rgba(BG(), to), end))
+}
 
 /// MORS in Morse: −− −−− ·−· ··· (true = dash), a gap between letters.
 const MORSE: &[&[bool]] = &[&[true, true], &[true, true, true], &[false, true, false], &[false, false, false]];
@@ -32,17 +70,39 @@ impl Launcher {
             (None, _) => self.start(cx, flow::install),
             (Some(_), Some((_, false))) => self.start(cx, flow::install),
             (Some(_), _) if self.account.is_none() => self.start(cx, flow::sign_in),
-            (Some(_), _) => {
-                self.starting = true;
-                self.start(cx, flow::play);
-            }
+            (Some(_), _) => self.play_now(cx),
         }
     }
 
     fn play_anyway(&mut self, cx: &mut Context<Self>) {
         if !self.busy && !self.playing && self.account.is_some() {
-            self.starting = true;
-            self.start(cx, flow::play);
+            self.play_now(cx);
+        }
+    }
+
+    fn play_now(&mut self, cx: &mut Context<Self>) {
+        self.starting = true;
+        let extra = self.game_window_args(cx);
+        self.start(cx, move |home, tx| flow::play(home, tx, &extra));
+    }
+
+    /// The game's window as Settings → Game asks: its size (wide by default), as big as the
+    /// screen, or full screen.
+    pub fn game_window_args(&self, cx: &gpui::App) -> Vec<String> {
+        let screen = cx.primary_display().map(|d| d.visible_bounds().size);
+        let (sw, sh) = screen.map_or((1440., 900.), |s| (f32::from(s.width), f32::from(s.height)));
+        let size = |w: f32, h: f32| vec!["--width".to_owned(), (w.round() as u32).to_string(), "--height".to_owned(), (h.round() as u32).to_string()];
+        match self.settings.game_window {
+            GameWindow::Fullscreen => vec!["--fullscreen".into()],
+            // Less the window's title bar.
+            GameWindow::Maximized => size(sw, sh - 28.),
+            GameWindow::Window => match self.settings.game_size {
+                Some([w, h]) => size(w as f32, h as f32),
+                None => {
+                    let (w, h) = auto_game_size(sw, sh);
+                    size(w, h)
+                }
+            },
         }
     }
 
@@ -51,7 +111,7 @@ impl Launcher {
         if self.playing {
             return quiet_big("primary")
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(S3)))
+                .hover(|s| s.bg(rgb(S3())))
                 .child(t("Close the game"))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.press_primary(cx)))
                 .into_any_element();
@@ -148,11 +208,11 @@ impl Launcher {
         if let Some(i) = self.instance.as_ref().filter(|i| i.played_secs > 0) {
             row = row.child(stat(t("Play time"), i18n::played(i.played_secs)));
         }
-        // On a dark plate of its own: the black hole's disk passes behind it.
+        // On a plate of the ··· button's shade: the black hole's disk passes behind it.
         row.px(px(16.))
             .py(px(10.))
             .rounded(px(12.))
-            .bg(dim_rgba(0x000000, 0xc8))
+            .bg(rgb(S1()))
             .into_any_element()
     }
 
@@ -162,8 +222,8 @@ impl Launcher {
             .h(px(46.))
             .px(px(14.))
             .rounded(px(11.))
-            .bg(rgb(if self.menu == Menu::Version { S2 } else { S1 }))
-            .hover(|s| s.bg(rgb(S2)))
+            .bg(rgb(if self.menu == Menu::Version { S2() } else { S1() }))
+            .hover(|s| s.bg(rgb(S2())))
             .cursor_pointer()
             .flex()
             .items_center()
@@ -182,8 +242,8 @@ impl Launcher {
                 .id("more")
                 .size(px(46.))
                 .rounded(px(11.))
-                .bg(rgb(if self.menu == Menu::More { S2 } else { S1 }))
-                .hover(|s| s.bg(rgb(S2)))
+                .bg(rgb(if self.menu == Menu::More { S2() } else { S1() }))
+                .hover(|s| s.bg(rgb(S2())))
                 .cursor_pointer()
                 .flex()
                 .items_center()
@@ -218,7 +278,7 @@ impl Launcher {
                 },
             )));
         let below = match self.play_tab {
-            PlayTab::Shots => self.shots_view(cx).into_any_element(),
+            PlayTab::Shots => self.shots_view(window, cx).into_any_element(),
             PlayTab::Log => self.log_view(window, cx).into_any_element(),
         };
         let header_right = match self.play_tab {
@@ -229,24 +289,42 @@ impl Launcher {
             Some(v) => format!("Mors {v}"),
             None => "Mors".into(),
         };
-        // NASA's black hole across the top, fading into the page.
-        let hero = div()
-            .relative()
-            .h(px(206.))
-            .flex_none()
-            .child(img(self.hole.clone()).absolute().top_0().left_0().w_full().h(px(340.)).object_fit(ObjectFit::Cover))
-            .child(
-                div()
-                    .absolute()
-                    .top(px(58.))
-                    .left(px(44.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(36.)).text_color(rgb(INK)).child(name))
-                    .child(text(13.5, DIM).child(t("A client for Horizon"))),
-            );
-        div()
+        let layout = self.settings.hole_place;
+        let art = HOLE_ARTS.iter().position(|a| a.0 == self.settings.hole_picture).unwrap_or(0);
+        let picture = self.holes[art].clone();
+        let vp = window.viewport_size();
+        let (page_w, page_h) = (f32::from(vp.width) - SIDE_W, f32::from(vp.height) - TITLE_H);
+        let full = self.whole_page_now(window);
+        let title = self.settings.title_size.points();
+        let title_top = |h: f32| (h * 0.28).max(58.);
+        // The strip grows with the window, so a wide window doesn't flatten it; and it always has
+        // room for the title, whatever its size.
+        let hero_h = match layout {
+            _ if full => (page_h * 0.3).max(206.),
+            HoleLayout::Tall => (page_h * 0.5).max(280.),
+            _ => (page_w * 0.17).clamp(206., 330.),
+        };
+        let hero_h = hero_h.max(title_top(hero_h) + title * 1.3 + 70.);
+        let mut hero = div().relative().h(px(hero_h)).flex_none().overflow_hidden();
+        if !full && layout != HoleLayout::None {
+            hero = hero
+                .child(img(picture.clone()).absolute().top_0().left_0().w_full().h_full().object_fit(ObjectFit::Cover))
+                // Into the page's own colour at the bottom and behind the title.
+                .child(div().absolute().top_0().left_0().size_full().bg(fade(180., 0x00, 0xff, 0.4, 1.)))
+                .child(div().absolute().top_0().left_0().size_full().bg(fade(90., 0x90, 0x00, 0., 0.5)));
+        }
+        hero = hero.child(
+            div()
+                .absolute()
+                .top(px(title_top(hero_h)))
+                .left(px(44.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(title)).line_height(px(title * 1.15)).text_color(rgb(INK)).child(name))
+                .child(text(13.5, DIM).child(t("A client for Horizon"))),
+        );
+        let content = div()
             .id("play-page")
             .size_full()
             .overflow_y_scroll()
@@ -290,7 +368,24 @@ impl Launcher {
                     .child(div().flex_1())
                     .child(header_right),
             )
-            .child(div().px(px(44.)).child(below))
+            .child(div().px(px(44.)).child(below));
+        // Behind the whole page: the picture stays while the page scrolls over it.
+        div()
+            .relative()
+            .size_full()
+            .when(full, |d| {
+                d.child(
+                    img(picture)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Cover),
+                )
+                .child(div().absolute().top_0().left_0().size_full().bg(fade(180., 0x00, 0xe0, 0.35, 1.)))
+                .child(div().absolute().top_0().left_0().size_full().bg(fade(90., 0xa0, 0x00, 0., 0.55)))
+            })
+            .child(content)
     }
 
     fn shots_folder(&mut self, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -303,45 +398,59 @@ impl Launcher {
         })
     }
 
-    fn shots_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The screenshots whole (cells of the newest one's shape: a 21:9 one isn't cut), as many to a
+    /// row as the window's width takes: three in the usual window, up to six full screen.
+    pub fn shot_cols(&self, window: &Window) -> usize {
+        let content = f32::from(window.viewport_size().width) - SIDE_W - 88.;
+        ((content / 460.).round() as usize).clamp(3, 6)
+    }
+
+    fn shots_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.shots.is_empty() {
             return div()
                 .pt(px(10.))
                 .child(text(13., FAINT).child(t("No screenshots yet. Press F2 in the game.")))
                 .into_any_element();
         }
-        let shown = self.shots_shown.min(self.shots.len());
+        let cols = self.shot_cols(window);
+        let gap = 10.;
+        let content = f32::from(window.viewport_size().width) - SIDE_W - 88.;
+        let cell_h = ((content - gap * (cols as f32 - 1.)) / cols as f32 / self.shot_aspect).floor();
+        // Whole rows only.
+        let shown = self.shots_shown.div_ceil(cols).max(1) * cols;
+        let shown = shown.min(self.shots.len());
         let cells = self.shots.iter().take(shown).enumerate().map(|(i, s)| {
             let picture = self.thumbs.get(&s.path).cloned();
             div()
                 .id(("shot", i))
-                .h(px(150.))
+                .h(px(cell_h))
                 .rounded(px(10.))
                 .overflow_hidden()
-                .bg(rgb(S2))
+                .bg(rgb(S2()))
                 .cursor_pointer()
                 .hover(|s| s.opacity(0.85))
-                .when_some(picture, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Cover)))
+                .when_some(picture, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Contain)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.viewer = Some(i);
                     this.viewer_zoom = 1.;
                     this.viewer_pan = (0., 0.);
-                    this.viewer_confirm = false;
                     cx.notify();
                 }))
         }).collect::<Vec<_>>();
         let rest = self.shots.len() - shown;
+        let more = cols * 4;
         div()
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(div().grid().grid_cols(3).gap(px(10.)).children(cells))
+            .child(div().grid().grid_cols(cols as u16).gap(px(gap)).children(cells))
             .when(rest > 0, |d| {
                 d.child(
                     div().flex().child(
-                        button("shots-more", trf("Show {count} more", &[("count", &rest.min(30).to_string())])).on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
-                                this.shots_shown += 30;
+                        button("shots-more", trf("Show {count} more", &[("count", &rest.min(more).to_string())])).on_click(cx.listener(
+                            move |this, _: &ClickEvent, window, cx| {
+                                let cols = this.shot_cols(window);
+                                this.shots_shown = this.shots_shown.div_ceil(cols) * cols + cols * 4;
                                 this.make_thumbs(cx);
                                 cx.notify();
                             },
@@ -361,7 +470,6 @@ impl Launcher {
         };
         let (path, path2, path3, path4) = (shot.path.clone(), shot.path.clone(), shot.path.clone(), shot.path.clone());
         let zoom = self.viewer_zoom;
-        let confirming = self.viewer_confirm;
         let count = self.shots.len();
         let side = |id: &'static str, name: &'static str, enabled: bool| {
             div()
@@ -369,11 +477,11 @@ impl Launcher {
                 .size(px(44.))
                 .flex_none()
                 .rounded_full()
-                .bg(rgb(S1))
+                .bg(rgb(S1()))
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(rgb(S2))))
+                .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(rgb(S2()))))
                 .when(!enabled, |d| d.opacity(0.3))
                 .child(icon(name, 20., INK))
         };
@@ -452,7 +560,7 @@ impl Launcher {
             .top_0()
             .left_0()
             .size_full()
-            .bg(rgb(BG))
+            .bg(rgb(BG()))
             .occlude()
             .flex()
             .flex_col()
@@ -497,21 +605,22 @@ impl Launcher {
                     .child(tool("v-open", "external-link", t("Open in another app")).on_click(move |_: &ClickEvent, _, cx| cx.open_with_system(&path3)))
                     .child(tool("v-reveal", "folder-open", t("Show in folder")).on_click(move |_: &ClickEvent, _, cx| cx.reveal_path(&path4)))
                     .child(
-                        tool("v-delete", "trash-2", if confirming { t("Press again to delete") } else { t("Delete") })
-                            .when(confirming, |d| d.bg(dim_rgba(BAD, 0x30)))
+                        tool("v-delete", "trash-2", t("Delete"))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                if this.viewer_confirm {
-                                    this.delete_shot(i, cx);
-                                } else {
-                                    this.viewer_confirm = true;
-                                }
+                                this.ask = Some(Ask::new(
+                                    "Delete this screenshot?",
+                                    "",
+                                    "It goes to the trash; you can bring it back from there.",
+                                    "Delete",
+                                    move |this, cx| this.delete_shot(i, cx),
+                                ));
                                 cx.notify();
                             })),
                     )
                     .child(div().w(px(8.)))
                     .child(
                         tool("v-close", "x", t("Close · Esc"))
-                            .bg(rgb(S1))
+                            .bg(rgb(S1()))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.viewer = None;
                                 cx.notify();
@@ -529,7 +638,6 @@ impl Launcher {
                     .pb(px(18.))
                     .child(side("prev", "chevron-left", i > 0).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.viewer = this.viewer.map(|i| i.saturating_sub(1));
-                        this.viewer_confirm = false;
                         this.viewer_zoom = 1.;
                         this.viewer_pan = (0., 0.);
                         cx.notify();
@@ -538,7 +646,6 @@ impl Launcher {
                     .child(side("next", "chevron-right", i + 1 < count).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         let last = this.shots.len().saturating_sub(1);
                         this.viewer = this.viewer.map(|i| (i + 1).min(last));
-                        this.viewer_confirm = false;
                         this.viewer_zoom = 1.;
                         this.viewer_pan = (0., 0.);
                         cx.notify();
@@ -550,7 +657,6 @@ impl Launcher {
     fn delete_shot(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(shot) = self.shots.get(i).cloned() else { return };
         let home = self.home.clone();
-        self.viewer_confirm = false;
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
@@ -679,7 +785,7 @@ impl Launcher {
                     .flex_1()
                     .min_h(px(0.))
                     .rounded(px(12.))
-                    .bg(rgb(S1))
+                    .bg(rgb(S1()))
                     .px(px(16.))
                     .py(px(12.))
                     .font_family(MONO)
@@ -780,7 +886,7 @@ impl Launcher {
             .when_some(installed, |d, v| {
                 d.child(
                     menu_item("ver-installed")
-                        .bg(rgb(S2))
+                        .bg(rgb(S2()))
                         .child(two_lines(format!("Mors {v}"), Some(t("Plays now"))))
                         .child(div().flex_1())
                         .child(icon("check", 15., ACCENT)),
@@ -872,7 +978,16 @@ fn status_words(status: &str) -> SharedString {
 }
 
 /// The Morse line, lit one sign after another, while the game opens.
-fn morse() -> impl IntoElement {
+fn morse() -> gpui::Div {
+    morse_in(INK)
+}
+
+/// The Morse line in amber: Mors' "something is on its way" (Wardrobe, installs).
+pub fn morse_dots() -> gpui::Div {
+    morse_in(ACCENT)
+}
+
+fn morse_in(color: u32) -> gpui::Div {
     let total: usize = MORSE.iter().map(|l| l.len()).sum();
     let mut row = div().flex().items_center().gap(px(3.));
     let mut n = 0;
@@ -888,7 +1003,7 @@ fn morse() -> impl IntoElement {
                     .h(px(3.))
                     .w(px(if dash { 11. } else { 3. }))
                     .rounded(px(2.))
-                    .bg(rgb(INK))
+                    .bg(rgb(color))
                     .with_animation(("morse", i), Animation::new(Duration::from_millis(2400)).repeat(), move |d, delta| {
                         let lit = (delta * total as f32) as usize;
                         d.opacity(if lit == i || lit == i + 1 { 1. } else { 0.25 })

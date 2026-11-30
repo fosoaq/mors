@@ -40,17 +40,36 @@ pub fn screenshots(instance_home: &Path) -> Vec<Shot> {
     shots
 }
 
-/// A small copy of `shot` for the grid (JPEG, 480 wide), made once and kept in `cache`.
+/// A screenshot's width over its height, read from its header (None: not a picture).
+pub fn aspect(path: &Path) -> Option<f32> {
+    let (w, h) = image::image_dimensions(path).ok()?;
+    (h > 0).then(|| w as f32 / h as f32)
+}
+
+/// A copy of `shot` for the grid (JPEG, at most 1280 wide: sharp in a wide window on a Retina
+/// screen), made once and kept in `cache`.
 pub fn thumb(cache: &Path, shot: &Shot) -> Option<PathBuf> {
     let stem = shot.name.rsplit_once('.').map_or(shot.name.as_str(), |(s, _)| s);
-    let out = cache.join(format!("{stem}-{}.jpg", shot.size));
+    let out = cache.join(format!("{stem}-{}-w1280.jpg", shot.size));
     if out.is_file() {
         return Some(out);
     }
-    let small = image::open(&shot.path).ok()?.thumbnail(480, 300).to_rgb8();
+    let picture = image::open(&shot.path).ok()?;
+    let small = if picture.width() > 1280 { picture.resize(1280, 1280, image::imageops::FilterType::Triangle) } else { picture };
+    let small = small.to_rgb8();
     fs::create_dir_all(cache).ok()?;
     small.save_with_format(&out, image::ImageFormat::Jpeg).ok()?;
     Some(out)
+}
+
+/// Removes the grid's older, smaller copies (before 0.5.0 they were 480 wide).
+pub fn clean_thumbs(cache: &Path) {
+    let Ok(dir) = fs::read_dir(cache) else { return };
+    for e in dir.flatten() {
+        if !e.file_name().to_string_lossy().ends_with("-w1280.jpg") {
+            let _ = fs::remove_file(e.path());
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -165,6 +184,12 @@ thread_local! {
 }
 
 /// Whether the account's skin has slim arms (as Mojang's profile said when it was fetched).
+/// The skin kept from last time, however old (shown at once while a fresh one comes).
+pub fn skin_kept(cache: &Path, uuid: &str) -> Option<Vec<u8>> {
+    let uuid: String = uuid.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    fs::read(cache.join(format!("{uuid}-skin.png"))).ok()
+}
+
 pub fn skin_slim(cache: &Path, uuid: &str) -> bool {
     let uuid: String = uuid.chars().filter(|c| c.is_ascii_hexdigit()).collect();
     cache.join(format!("{uuid}-slim")).is_file()

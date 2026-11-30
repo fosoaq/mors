@@ -3,7 +3,7 @@
 //! installed list a click from its catalogue (Modrinth's, like Modrinth's own app: pictures,
 //! counts, sorting, categories, pages; or Horizon's registry). A click on anything opens its page.
 
-use super::{field::Key, t, theme::*, Launcher};
+use super::{field::Key, t, theme::*, Ask, Launcher};
 use gpui::{div, img, prelude::*, px, rgb, ClickEvent, Context, FontWeight, Image, ImageFormat, KeyDownEvent, ObjectFit, SharedString, Window};
 use mors_launcher::{
     cli::{Cli, INSTANCE},
@@ -76,6 +76,12 @@ pub struct Detail {
     pub horizon: bool,
 }
 
+pub struct Job {
+    pub step: &'static str,
+    pub done: u64,
+    pub total: u64,
+}
+
 pub struct ModsState {
     pub tab: Tab,
     pub find: bool,
@@ -95,8 +101,12 @@ pub struct ModsState {
     /// Support words from Horizon's program for Modrinth's Java mods, by slug.
     pub support: HashMap<String, String>,
     pub menu: Option<String>,
-    pub confirm: Option<String>,
-    pub installing: Option<String>,
+    /// Installs under way, by the catalogue row's id: the step and how far (bytes; 0 = unknown).
+    pub jobs: HashMap<String, Job>,
+    /// Rows installed in this run (shown as installed before the list is read again).
+    pub done: HashSet<String>,
+    /// Rows whose install failed, and why (the button offers to try again).
+    pub failed: HashMap<String, String>,
     /// Pictures by address, and the ones on their way.
     pub pictures: HashMap<String, Arc<Image>>,
     pub fetching: HashSet<String>,
@@ -120,8 +130,11 @@ pub struct ModsState {
     /// Horizon's registry entries, once read, and how far the reading is.
     pub registry: Option<Vec<registry::Entry>>,
     pub registry_progress: Option<(usize, usize)>,
-    /// A native mod whose Install asked for trust (the next press installs it).
-    pub trust: Option<String>,
+    pub registry_reading: bool,
+    /// Discover's Horizon list shows also what can't be installed now (native mods, lost files).
+    pub show_blocked: bool,
+    /// How many of this tab's registry entries are hidden as not installable.
+    pub blocked_hidden: usize,
 }
 
 impl Default for ModsState {
@@ -144,8 +157,9 @@ impl Default for ModsState {
             error: None,
             support: HashMap::new(),
             menu: None,
-            confirm: None,
-            installing: None,
+            jobs: HashMap::new(),
+            done: HashSet::new(),
+            failed: HashMap::new(),
             pictures: HashMap::new(),
             fetching: HashSet::new(),
             project_icons: HashMap::new(),
@@ -164,7 +178,9 @@ impl Default for ModsState {
             adding_server: false,
             registry: None,
             registry_progress: None,
-            trust: None,
+            registry_reading: false,
+            show_blocked: false,
+            blocked_hidden: 0,
         }
     }
 }
@@ -220,7 +236,7 @@ impl Launcher {
             None => div()
                 .size(px(size))
                 .rounded(px(r))
-                .bg(rgb(S2))
+                .bg(rgb(S2()))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -238,7 +254,13 @@ impl Launcher {
             let list = cx.background_executor().spawn(async move { mods::installed(&cli) }).await;
             let _ = this.update(cx, |this, cx| {
                 match list {
-                    Ok(l) => {
+                    Ok(mut l) => {
+                        // A pack from the registry is listed by its file: its name instead.
+                        for i in l.iter_mut().filter(|i| matches!(i.what, What::Pack { .. }) && i.title == i.id) {
+                            if let Some(e) = this.mods.registry.as_ref().and_then(|r| r.iter().find(|e| !e.name.is_empty() && e.versions.iter().any(|v| v.file == i.id))) {
+                                i.title = e.name.clone();
+                            }
+                        }
                         let want: Vec<String> = l
                             .iter()
                             .filter_map(|i| i.project.clone())
@@ -283,44 +305,7 @@ impl Launcher {
                 self.registry_page(&all, kind, &q);
                 return;
             }
-            let home = self.home.root.clone();
-            let token = mors_launcher::keychain::get(&self.home);
-            let (tx, rx) = async_channel::unbounded::<(usize, usize)>();
-            cx.spawn(async move |this, cx| {
-                while let Ok((done, all)) = rx.recv().await {
-                    if this
-                        .update(cx, |this, cx| {
-                            this.mods.registry_progress = Some((done, all));
-                            cx.notify();
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-            .detach();
-            cx.spawn(async move |this, cx| {
-                let r = cx
-                    .background_executor()
-                    .spawn(async move { registry::entries(&home, token.as_deref(), &mut |d, a| { let _ = tx.send_blocking((d, a)); }) })
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    this.mods.registry_progress = None;
-                    match r {
-                        Ok(all) => {
-                            this.mods.registry = Some(all);
-                            this.mods_search(cx);
-                        }
-                        Err(e) => {
-                            this.mods.searching = false;
-                            this.mods.error = Some(e);
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
+            self.registry_load(cx);
             return;
         }
         if !self.mods.categories.contains_key(kind_key(kind)) {
@@ -360,6 +345,75 @@ impl Launcher {
         .detach();
     }
 
+    /// Horizon's registry for Discover: the entries kept from last time at once, then the mirror
+    /// read again behind them when they are over an hour old (at the launcher's start, so the page
+    /// is ready when it opens). One reading at a time.
+    pub fn registry_load(&mut self, cx: &mut Context<Self>) {
+        if self.mods.registry_reading {
+            return;
+        }
+        let home = self.home.root.clone();
+        let mut fresh = false;
+        if self.mods.registry.is_none() {
+            if let Some((entries, f)) = registry::cached(&home) {
+                self.mods.registry = Some(entries);
+                fresh = f;
+                self.registry_shown(cx);
+            }
+        }
+        if fresh {
+            return;
+        }
+        self.mods.registry_reading = true;
+        let token = mors_launcher::keychain::get(&self.home);
+        let (tx, rx) = async_channel::unbounded::<(usize, usize)>();
+        cx.spawn(async move |this, cx| {
+            while let Ok((done, all)) = rx.recv().await {
+                if this
+                    .update(cx, |this, cx| {
+                        this.mods.registry_progress = Some((done, all));
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move { registry::refresh(&home, token.as_deref(), &mut |d, a| { let _ = tx.send_blocking((d, a)); }) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.mods.registry_progress = None;
+                this.mods.registry_reading = false;
+                match r {
+                    Ok(all) => {
+                        this.mods.registry = Some(all);
+                        this.registry_shown(cx);
+                    }
+                    // With a kept list on the page, a failed re-read changes nothing.
+                    Err(e) if this.mods.registry.is_none() => {
+                        this.mods.searching = false;
+                        this.mods.error = Some(e);
+                    }
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The registry changed: the catalogue's page shows it, if it is the one open.
+    fn registry_shown(&mut self, cx: &mut Context<Self>) {
+        if self.mods.horizon && self.mods.find && self.mods.tab.kind().is_some() {
+            self.mods_search(cx);
+        }
+    }
+
     /// The registry's entries for this tab as the page's rows.
     fn registry_page(&mut self, all: &[registry::Entry], kind: CKind, q: &str) {
         let kinds: &[&str] = match kind {
@@ -369,6 +423,11 @@ impl Launcher {
             CKind::Datapack => &["datapack"],
         };
         let mut found: Vec<&registry::Entry> = registry::search(all, kinds, q);
+        let before = found.len();
+        if !self.mods.show_blocked {
+            found.retain(|e| e.installable() && !e.native());
+        }
+        self.mods.blocked_hidden = before - found.len();
         match self.mods.sort {
             Sort::Newest | Sort::Updated => found.sort_by(|a, b| {
                 let d = |e: &registry::Entry| e.versions.iter().map(|v| v.published.clone()).max().unwrap_or_default();
@@ -434,19 +493,143 @@ impl Launcher {
         cx.notify();
     }
 
+    /// Asks before a mod or pack leaves the game.
+    pub fn ask_remove(&mut self, item: Item) {
+        let name = if item.title.is_empty() { item.id.clone() } else { item.title.clone() };
+        let note = match item.what {
+            What::Mod | What::Hmod => "It leaves the game, and the worlds lose what only it adds. You can install it again from Discover.",
+            What::Pack { shader: true } => "The shader leaves the game. You can install it again from Discover.",
+            What::Pack { .. } => "The pack leaves the game. You can install it again from Discover.",
+        };
+        self.ask = Some(Ask::new("Remove “{name}”?", &name, note, "Remove", move |this, cx| {
+            this.mods.detail = None;
+            let it = item.clone();
+            this.mods_do(cx, move |cli| mods::remove(cli, &it));
+        }));
+    }
+
     /// Runs a change in the background, then lists again.
     fn mods_do(&mut self, cx: &mut Context<Self>, job: impl FnOnce(&Cli) -> Result<(), String> + Send + 'static) {
         let Some(cli) = self.mods_cli() else { return };
         cx.spawn(async move |this, cx| {
             let r = cx.background_executor().spawn(async move { job(&cli) }).await;
             let _ = this.update(cx, |this, cx| {
-                let installed_one = this.mods.installing.take();
-                match r {
-                    Err(e) => this.toast(e),
-                    Ok(()) => {
-                        if let Some(name) = installed_one {
-                            this.toast(trf("{name} is installed.", &[("name", &name)]));
+                if let Err(e) = r {
+                    this.toast(e);
+                }
+                this.mods_reload(cx);
+                this.worlds_reload(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Why a catalogue row can't be installed now, if it can't.
+    fn cannot_install(&self, h: &Hit, horizon: bool, no_world: bool) -> Option<SharedString> {
+        let entry = horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == h.id))).flatten();
+        if no_world {
+            return Some(t("Make a world in the game first: a data pack goes into a world."));
+        }
+        if entry.is_some_and(|e| e.native()) {
+            return Some(t(NATIVE_BLOCKED));
+        }
+        if entry.is_some_and(|e| !e.installable()) {
+            return Some(t("Its file isn't anywhere the launcher can reach while Horizon's registry is down."));
+        }
+        if self.mods.support.get(&h.slug).is_some_and(|s| s == "Doesn't run") {
+            return Some(t("Everything it does is Java code, which Horizon doesn't run."));
+        }
+        None
+    }
+
+    /// Installs a catalogue row, its progress on the row: a Modrinth project through Horizon's
+    /// program; a registry entry's file from its author's GitHub (a `.hmod` into `horizon-mods/`,
+    /// a pack through `packs add`, a data pack into the world). A pack is turned on after, or it
+    /// would do nothing in the game.
+    fn install_hit(&mut self, hit: &Hit, cx: &mut Context<Self>) {
+        let kind = self.mods.tab.kind();
+        let world = (kind == Some(CKind::Datapack)).then(|| self.target_world()).flatten();
+        let horizon = self.mods.horizon;
+        if let Some(why) = self.cannot_install(hit, horizon, kind == Some(CKind::Datapack) && world.is_none()) {
+            self.toast(why.to_string());
+            return;
+        }
+        if self.mods.jobs.contains_key(&hit.id) {
+            return;
+        }
+        let Some(cli) = self.mods_cli() else {
+            self.toast(tr("Install Mors first.").into_owned());
+            return;
+        };
+        let entry = horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == hit.id).cloned())).flatten();
+        let id = hit.id.clone();
+        let name = hit.title.clone();
+        self.mods.failed.remove(&id);
+        self.mods.jobs.insert(id.clone(), Job { step: "Starting…", done: 0, total: 0 });
+        let token = mors_launcher::keychain::get(&self.home);
+        let dir = self.home.downloads().join("registry");
+        let slug = if hit.slug.is_empty() { hit.id.clone() } else { hit.slug.clone() };
+        let (tx, rx) = async_channel::unbounded::<(&'static str, u64, u64)>();
+        let job_id = id.clone();
+        cx.spawn(async move |this, cx| {
+            while let Ok((step, done, total)) = rx.recv().await {
+                let alive = this.update(cx, |this, cx| {
+                    if let Some(j) = this.mods.jobs.get_mut(&job_id) {
+                        *j = Job { step, done, total };
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    match entry {
+                        Some(e) => {
+                            let _ = tx.send_blocking(("Downloading…", 0, 0));
+                            let file = registry::download(&e, token.as_deref(), &dir, &mut |d, t| {
+                                let _ = tx.try_send(("Downloading…", d, t));
+                            })?;
+                            let _ = tx.send_blocking(("Installing…", 0, 0));
+                            let version = e.latest().map(|v| v.version.clone()).unwrap_or_default();
+                            let title = if e.name.is_empty() { e.id.clone() } else { e.name.clone() };
+                            let r = match (e.kind.as_str(), &world) {
+                                (_, Some(w)) => cli.run_quiet(&["worlds", "datapack-add", w, &file.to_string_lossy(), "--instance", INSTANCE]).map(drop),
+                                ("mod", _) => mods::add_hmod(&cli, &file, &e.id, &title, &version, e.icon_url()),
+                                _ => mods::add_pack(&cli, &file),
+                            };
+                            let _ = std::fs::remove_file(&file);
+                            r
                         }
+                        None => {
+                            let _ = tx.send_blocking(("Downloading and checking…", 0, 0));
+                            let before = mods::pack_files(&cli).unwrap_or_default();
+                            content::install(&cli, &slug, false, world.as_deref())?;
+                            if matches!(kind, Some(CKind::Resource | CKind::Shader)) {
+                                let _ = tx.send_blocking(("Turning it on…", 0, 0));
+                                mods::turn_on_new_packs(&cli, &before)?;
+                            }
+                            Ok(())
+                        }
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.mods.jobs.remove(&id);
+                match r {
+                    Ok(()) => {
+                        this.mods.done.insert(id.clone());
+                        this.toast(trf("{name} is installed and on. It works from the game's next start.", &[("name", &name)]));
+                    }
+                    Err(e) => {
+                        this.toast(trf("{name} didn't install: {error}", &[("name", &name), ("error", &tr(&e))]));
+                        this.mods.failed.insert(id.clone(), e);
                     }
                 }
                 this.mods_reload(cx);
@@ -457,55 +640,61 @@ impl Launcher {
         .detach();
     }
 
-    /// Installs a catalogue row: from Modrinth through Horizon's program, or a registry entry from
-    /// its author's GitHub (a native mod asks for trust in its code first).
-    fn install_hit(&mut self, hit: &Hit, cx: &mut Context<Self>) {
-        let kind = self.mods.tab.kind();
-        let world = (kind == Some(CKind::Datapack)).then(|| self.target_world()).flatten();
-        if kind == Some(CKind::Datapack) && world.is_none() {
-            self.toast(tr("A data pack goes into a world: make one in the game first.").into_owned());
-            return;
+    /// A row's install place: installed, its progress, why it can't, or the button.
+    fn install_control(&mut self, h: &Hit, horizon: bool, installed: bool, no_world: bool, big: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let id = h.id.clone();
+        if installed || self.mods.done.contains(&id) {
+            return div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(10.))
+                .py(px(8.))
+                .child(icon("check", 14., GOOD))
+                .child(text(12.5, GOOD).child(t("Installed|item")))
+                .into_any_element();
         }
-        let entry = self.mods.horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == hit.id).cloned())).flatten();
-        if let Some(e) = &entry {
-            if e.native() && self.mods.trust.as_deref() != Some(e.id.as_str()) {
-                // The first press asks; the page and the row say what trusting means.
-                self.mods.trust = Some(e.id.clone());
-                if self.mods.detail.is_none() {
-                    self.open_detail(hit.clone(), None, true, cx);
-                }
-                cx.notify();
-                return;
-            }
+        if let Some(j) = self.mods.jobs.get(&id) {
+            let share = (j.total > 0).then(|| j.done as f32 / j.total as f32);
+            let words = match share {
+                Some(s) => format!("{} {}%", tr(j.step).trim_end_matches('…'), (s * 100.).round() as u32),
+                None => tr(j.step).into_owned(),
+            };
+            return div()
+                .w(px(if big { 220. } else { 168. }))
+                .flex()
+                .flex_col()
+                .gap(px(7.))
+                .py(px(6.))
+                .child(text(12., DIM).child(words))
+                .child(match share {
+                    Some(s) => progress(s, if big { 220. } else { 168. }).into_any_element(),
+                    None => super::play::morse_dots().into_any_element(),
+                })
+                .into_any_element();
         }
-        self.mods.trust = None;
-        self.mods.installing = Some(hit.title.clone());
-        self.toast(trf("Installing {name}…", &[("name", &hit.title)]));
-        match entry {
-            Some(e) => {
-                let token = mors_launcher::keychain::get(&self.home);
-                let dir = self.home.downloads().join("registry");
-                self.mods_do(cx, move |cli| {
-                    if e.native() {
-                        let repo = e.repo().ok_or("Its source is not on GitHub.")?;
-                        cli.run_quiet(&["mods", "add-github", &format!("https://github.com/{repo}"), "--mod", &e.id, "--trust-native-code", "--instance", INSTANCE])
-                            .map(drop)
-                    } else {
-                        let file = registry::download(&e, token.as_deref(), &dir)?;
-                        let f = file.to_string_lossy().into_owned();
-                        let r = match world {
-                            Some(w) => cli.run_quiet(&["worlds", "datapack-add", &w, &f, "--instance", INSTANCE]),
-                            None => cli.run_quiet(&["packs", "add", &f, "--instance", INSTANCE]),
-                        };
-                        let _ = std::fs::remove_file(&file);
-                        r.map(drop)
-                    }
-                });
-            }
-            None => {
-                let id = if hit.slug.is_empty() { hit.id.clone() } else { hit.slug.clone() };
-                self.mods_do(cx, move |cli| content::install(cli, &id, false, world.as_deref()));
-            }
+        if let Some(why) = self.cannot_install(h, horizon, no_world) {
+            let b = icon_text_button(format!("inst-{id}"), "download", t("Install")).opacity(0.35).cursor_default();
+            return tip(b, why).into_any_element();
+        }
+        let failed = self.mods.failed.get(&id).cloned();
+        let hit = h.clone();
+        let mut b = if big {
+            primary(format!("d-install-{id}"), if failed.is_some() { t("Try again") } else { t("Install") }).h(px(38.)).min_w(px(0.)).text_size(px(13.5))
+        } else {
+            icon_text_button(format!("inst-{id}"), if failed.is_some() { "refresh-cw" } else { "download" }, if failed.is_some() { t("Try again") } else { t("Install") })
+        };
+        if failed.is_some() && !big {
+            b = b.text_color(rgb(BAD));
+        }
+        let b = b.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.install_hit(&hit, cx);
+            cx.notify();
+        }));
+        match failed {
+            Some(e) => tip(b, trf("It didn't install: {error}", &[("error", &tr(&e))])).into_any_element(),
+            None => b.into_any_element(),
         }
     }
 
@@ -653,7 +842,7 @@ impl Launcher {
             .installed
             .iter()
             .filter(|i| match self.mods.tab {
-                Tab::Mods => i.what == What::Mod,
+                Tab::Mods => matches!(i.what, What::Mod | What::Hmod),
                 Tab::Resource => i.what == What::Pack { shader: false },
                 Tab::Shaders => i.what == What::Pack { shader: true },
                 _ => false,
@@ -723,8 +912,8 @@ impl Launcher {
             .px(px(9.))
             .rounded(px(8.))
             .cursor_pointer()
-            .when(open, |d| d.bg(rgb(S2)))
-            .hover(|s| s.bg(rgb(S2)))
+            .when(open, |d| d.bg(rgb(S2())))
+            .hover(|s| s.bg(rgb(S2())))
             .child(div().size(px(6.)).rounded_full().bg(rgb(if on { GOOD } else { FAINT })))
             .child(text(12., if on { GOOD } else { DIM }).font_weight(FontWeight::MEDIUM).child(if on { t("Built") } else { t("Off") }))
             .child(icon("chevron-down", 11., FAINT))
@@ -795,6 +984,7 @@ impl Launcher {
             on,
             path: Some(version_dir),
             project: None,
+            icon: None,
         };
         row_box("mors-row", false)
             .cursor_pointer()
@@ -855,13 +1045,12 @@ impl Launcher {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .when(open, |d| d.bg(rgb(S2)))
-            .hover(|s| s.bg(rgb(S2)))
+            .when(open, |d| d.bg(rgb(S2())))
+            .hover(|s| s.bg(rgb(S2())))
             .child(icon("more", 16., DIM))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.mods.menu = if this.mods.menu.as_deref() == Some(key2.as_str()) { None } else { Some(key2.clone()) };
-                this.mods.confirm = None;
                 cx.notify();
             }))
             .into_any_element();
@@ -873,18 +1062,24 @@ impl Launcher {
                 .into_any_element();
         }
         let fallback = match item.what {
-            What::Mod => "box",
+            What::Mod | What::Hmod => "box",
             What::Pack { shader: false } => "palette",
             What::Pack { shader: true } => "sun",
         };
-        let icon_url = item.project.as_ref().and_then(|p| self.mods.project_icons.get(p).cloned());
+        // The registry's picture for a pack it gave (the pack list has none), else Modrinth's.
+        let from_registry = matches!(item.what, What::Pack { .. })
+            .then(|| self.mods.registry.as_ref()?.iter().find(|e| e.versions.iter().any(|v| v.file == item.id)).cloned())
+            .flatten();
+        let registry_icon = from_registry.as_ref().and_then(|e| e.icon_url());
+        let icon_url = item.icon.clone().or(registry_icon).or_else(|| item.project.as_ref().and_then(|p| self.mods.project_icons.get(p).cloned()));
         let tile = self.tile(icon_url.as_deref(), 40., fallback, cx);
         let source = match (&item.what, &item.project) {
             (What::Mod, Some(_)) => tr("Modrinth · ported to Horizon").into_owned(),
             (What::Mod, None) => tr("Horizon's registry").into_owned(),
+            (What::Hmod, _) => tr("Horizon's registry · a Horizon mod").into_owned(),
             (What::Pack { .. }, _) => item.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         };
-        let note = if item.note.is_empty() || item.note.starts_with('"') { source } else { item.note.clone() };
+        let note = if item.note.is_empty() || item.note.starts_with('"') || item.what == What::Mod { source } else { item.note.clone() };
         row_box(gpui::ElementId::Name(format!("row-{key}").into()), open)
             .cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -933,8 +1128,6 @@ impl Launcher {
     }
 
     fn item_menu(&mut self, item: Item, cx: &mut Context<Self>) -> impl IntoElement {
-        let key = format!("{:?}:{}", item.what, item.id);
-        let confirming = self.mods.confirm.as_deref() == Some(key.as_str());
         let folder = item.path.as_ref().and_then(|p| p.parent().map(|p| p.to_path_buf())).or_else(|| {
             self.instance.as_ref().map(|i| i.home.join(if item.what == What::Mod { "horizon-mods" } else { "resourcepacks" }))
         });
@@ -971,21 +1164,11 @@ impl Launcher {
             .child(
                 menu_item("mi-remove")
                     .text_color(rgb(BAD))
-                    .when(confirming, |d| d.bg(dim_rgba(BAD, 0x22)))
                     .child(icon("trash-2", 15., BAD))
-                    .child(two_lines(
-                        if confirming { t("Press again to remove") } else { t("Remove") },
-                        Some(t("Takes it out of the game (to the trash)")),
-                    ))
+                    .child(two_lines(t("Remove"), Some(t("Takes it out of the game"))))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if confirming {
-                            this.mods.menu = None;
-                            this.mods.confirm = None;
-                            let it = doomed.clone();
-                            this.mods_do(cx, move |cli| mods::remove(cli, &it));
-                        } else {
-                            this.mods.confirm = Some(key.clone());
-                        }
+                        this.mods.menu = None;
+                        this.ask_remove(doomed.clone());
                         cx.notify();
                     })),
             )
@@ -1003,7 +1186,7 @@ impl Launcher {
                 .gap(px(2.))
                 .p(px(3.))
                 .rounded(px(11.))
-                .bg(rgb(S1))
+                .bg(rgb(S1()))
                 .child(tab("m-src-h", "Horizon", horizon).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.mods.horizon = true;
                     this.mods.page = 0;
@@ -1177,7 +1360,7 @@ impl Launcher {
             div()
                 .p(px(14.))
                 .rounded(px(12.))
-                .bg(rgb(S1))
+                .bg(rgb(S1()))
                 .flex()
                 .items_center()
                 .gap(px(12.))
@@ -1192,8 +1375,75 @@ impl Launcher {
                         .child(text(12., DIM).child(t("You have no worlds yet: make one in the game (Singleplayer), then install data packs into it."))),
                 )
         });
-        let registry_note = (horizon && !self.mods.searching).then(|| {
-            text(11.5, FAINT).child(t("Horizon's registry is read from its mirror while the original is down; files come from their authors' GitHub, checked against the registry."))
+        // Horizon's registry is down: what can and can't be installed from it, said once on top.
+        let (hidden, shown_blocked) = (self.mods.blocked_hidden, self.mods.show_blocked);
+        let java_note = (!horizon && kind == CKind::Mod).then(|| {
+            div()
+                .p(px(14.))
+                .rounded(px(12.))
+                .bg(rgb(S1()))
+                .flex()
+                .items_start()
+                .gap(px(12.))
+                .child(icon("info", 17., DIM))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .child(text(13., INK).font_weight(FontWeight::MEDIUM).child(t("These are Java mods")))
+                        .child(div().w_full().child(text(12., DIM).line_height(px(17.)).child(t(
+                            "Horizon carries over what is data in them: blocks, items, recipes, world generation, textures. A mod that is only Java code doesn't run, and the install says so. Horizon's own mods are on the Horizon tab.",
+                        )))),
+                )
+        });
+        let registry_note = horizon.then(|| {
+            let words = match kind {
+                CKind::Mod => "Its list comes from a mirror. Horizon mods (content and WebAssembly) install from their authors' GitHub when the file is kept there. Native mods are compiled into the game, so they can't join Mors' ready-made game yet.",
+                _ => "Its list comes from a mirror. Files install from their authors' GitHub when they are kept there, checked against the registry; the rest wait for the registry to come back. Modrinth works as usual.",
+            };
+            div()
+                .p(px(14.))
+                .rounded(px(12.))
+                .bg(dim_rgba(WARN, 0x14))
+                .flex()
+                .items_start()
+                .gap(px(12.))
+                .child(icon("info", 17., WARN))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .min_w(px(0.))
+                        .child(text(13., INK).font_weight(FontWeight::MEDIUM).child(t("Horizon's registry is down for now")))
+                        .child(div().w_full().child(text(12., DIM).line_height(px(17.)).child(t(words))))
+                        .when(hidden > 0 || shown_blocked, |d| {
+                            d.child(
+                                div().flex().pt(px(4.)).child(
+                                    link(
+                                        "show-blocked",
+                                        if shown_blocked {
+                                            t("Show only what installs")
+                                        } else {
+                                            trf("Show {count} more that can't be installed now", &[("count", &hidden.to_string())]).into()
+                                        },
+                                    )
+                                    .px(px(0.))
+                                    .text_color(rgb(ACCENT))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.mods.show_blocked = !this.mods.show_blocked;
+                                        this.mods.page = 0;
+                                        this.mods_search(cx);
+                                        cx.notify();
+                                    })),
+                                ),
+                            )
+                        }),
+                )
         });
         let hits = self.mods.results.clone();
         let installed_ids: HashSet<String> = self.mods.installed.iter().map(|i| i.id.clone()).collect();
@@ -1223,8 +1473,16 @@ impl Launcher {
         } else if hits.is_empty() {
             rows = rows.child(empty_state("search", t("Nothing found"), t("Try other words, or the other catalogue.")));
         }
+        // A registry pack is installed when its file is among the packs.
+        let reg_files: HashMap<String, String> = self
+            .mods
+            .registry
+            .iter()
+            .flatten()
+            .filter_map(|e| Some((e.id.clone(), e.latest()?.file.clone())))
+            .collect();
         for h in hits {
-            let installed = installed_ids.contains(&h.slug);
+            let installed = installed_ids.contains(&h.slug) || (horizon && reg_files.get(&h.id).is_some_and(|f| installed_ids.contains(f)));
             rows = rows.child(self.hit_row(h, installed, horizon, no_world, cx));
         }
         let pages = (self.mods.total + self.mods.per_page - 1) / self.mods.per_page.max(1);
@@ -1236,6 +1494,7 @@ impl Launcher {
             .child(toolbar)
             .children(notice)
             .children(registry_note)
+            .children(java_note)
             .when(self.mods.total > 0 && !self.mods.searching, |d| {
                 d.child(text(12., FAINT).px(px(2.)).child(trf("{count} found", &[("count", &stats::thousands(self.mods.total))])))
             })
@@ -1307,8 +1566,7 @@ impl Launcher {
     fn hit_row(&mut self, h: Hit, installed: bool, horizon: bool, no_world: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let fallback = self.mods.tab.icon();
         let tile = self.tile(h.icon.as_deref(), 52., fallback, cx);
-        let busy = self.mods.installing.as_deref() == Some(h.title.as_str());
-        let (h1, h2) = (h.clone(), h.clone());
+        let h1 = h.clone();
         let mut meta = div().flex().items_center().gap(px(14.)).text_size(px(12.)).text_color(rgb(FAINT));
         if h.downloads > 0 {
             meta = meta.child(div().flex().items_center().gap(px(5.)).child(icon("download", 12., FAINT)).child(stats::thousands(h.downloads)));
@@ -1325,8 +1583,7 @@ impl Launcher {
         let support = self.mods.support.get(&h.slug).cloned();
         let entry = horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == h.id).cloned())).flatten();
         let native = entry.as_ref().is_some_and(|e| e.native());
-        let can = entry.as_ref().is_none_or(|e| e.installable()) && !no_world;
-        let asking = self.mods.trust.as_deref() == Some(h.id.as_str());
+        let control = self.install_control(&h, horizon, installed, no_world, false, cx);
         row_box(gpui::ElementId::Name(format!("hit-{}", h.id).into()), false)
             .items_start()
             .cursor_pointer()
@@ -1346,32 +1603,13 @@ impl Launcher {
                             .gap(px(8.))
                             .child(text(14., INK).font_weight(FontWeight::SEMIBOLD).child(h.title.clone()))
                             .when(!h.author.is_empty(), |d| d.child(text(12., FAINT).child(trf("by {author}", &[("author", &h.author)]))))
-                            .when(native, |d| d.child(tip(div().id(gpui::ElementId::Name(format!("nat-{}", h.id).into())).child(pill("Native")), t(NATIVE_REGISTRY_HINT))))
+                            .when(native, |d| d.child(tip(div().id(gpui::ElementId::Name(format!("nat-{}", h.id).into())).child(pill("Native")), t(NATIVE_BLOCKED))))
                             .when_some(support, |d, s| d.child(text(12., if s == "Works" { GOOD } else { WARN }).child(t(&s)))),
                     )
                     .child(text(12.5, DIM).line_clamp(2).child(h.summary.clone()))
                     .child(meta),
             )
-            .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(if installed {
-                text(12.5, GOOD).px(px(10.)).py(px(8.)).child(t("Installed|item")).into_any_element()
-            } else if busy {
-                text(12.5, DIM).px(px(10.)).py(px(8.)).child(t("Installing…")).into_any_element()
-            } else if !can {
-                tip(
-                    icon_text_button(format!("inst-{}", h2.id), "download", t("Install")).opacity(0.35).cursor_default(),
-                    if no_world { t("Make a world in the game first: a data pack goes into a world.") } else { t("Its file isn't anywhere the launcher can reach while Horizon's registry is down.") },
-                )
-                .into_any_element()
-            } else {
-                icon_text_button(format!("inst-{}", h2.id), if asking { "shield" } else { "download" }, if asking { t("Trust and install") } else { t("Install") })
-                    .when(asking, |d| d.bg(dim_rgba(WARN, 0x26)).text_color(rgb(WARN)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.install_hit(&h2, cx);
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            }))
+            .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(control))
     }
 
     /// A thing's page over the window: picture, words, counts, its description, links.
@@ -1401,8 +1639,6 @@ impl Launcher {
                 ..Default::default()
             })
         });
-        let asking = entry.as_ref().is_some_and(|e| self.mods.trust.as_deref() == Some(e.id.as_str()));
-        let installable = entry.as_ref().is_none_or(|e| e.installable());
         let icon_url = p.as_ref().and_then(|p| p.icon.clone()).or(d.hit.icon.clone());
         let tile = if d.hit.title == "Mors" && d.installed.is_some() {
             div().size(px(64.)).rounded(px(15.)).bg(rgb(ACCENT)).flex_none().flex().items_center().justify_center().child(
@@ -1436,22 +1672,12 @@ impl Launcher {
                         .child(text(13., DIM).child(if it.on { t("On") } else { t("Off") })),
                 )
                 .when_some(b.path.clone(), |d, f| d.child(icon_text_button("d-file", "file", t("Show file")).on_click(move |_: &ClickEvent, _, cx| cx.reveal_path(&f))))
-                .child({
-                    let confirming = self.mods.confirm.as_deref() == Some("detail");
-                    icon_text_button("d-remove", "trash-2", if confirming { t("Press again to remove") } else { t("Remove") })
-                        .text_color(rgb(BAD))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if this.mods.confirm.as_deref() == Some("detail") {
-                                this.mods.confirm = None;
-                                this.mods.detail = None;
-                                let it = c.clone();
-                                this.mods_do(cx, move |cli| mods::remove(cli, &it));
-                            } else {
-                                this.mods.confirm = Some("detail".into());
-                            }
-                            cx.notify();
-                        }))
-                });
+                .child(
+                    icon_text_button("d-remove", "trash-2", t("Remove")).text_color(rgb(BAD)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.ask_remove(c.clone());
+                        cx.notify();
+                    })),
+                );
         } else if d.installed.is_some() {
             actions = actions.child(
                 div()
@@ -1468,22 +1694,11 @@ impl Launcher {
         } else if is_installed {
             actions = actions.child(text(13., GOOD).child(t("Installed|item")));
         } else {
-            if !installable {
-                actions = actions.child(text(12.5, WARN).child(t("Its file isn't anywhere the launcher can reach while Horizon's registry is down.")));
-            } else {
-                actions = actions.child(
-                    primary("d-install", if asking { t("Trust and install") } else { t("Install") })
-                        .h(px(38.))
-                        .min_w(px(0.))
-                        .text_size(px(13.5))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.install_hit(&hit, cx);
-                            if this.mods.trust.is_none() {
-                                this.mods.detail = None;
-                            }
-                            cx.notify();
-                        })),
-                );
+            let no_world = self.mods.tab == Tab::Datapacks && self.target_world().is_none();
+            let horizon = d.horizon;
+            actions = actions.child(self.install_control(&hit, horizon, false, no_world, true, cx));
+            if let Some(why) = self.cannot_install(&hit, horizon, no_world) {
+                actions = actions.child(text(12.5, WARN).max_w(px(380.)).child(why));
             }
         }
         if let Some(u) = page_url.clone() {
@@ -1517,7 +1732,7 @@ impl Launcher {
         if let Some(p) = &p {
             if let Some(g) = p.gallery.first() {
                 if let Some(pic) = self.picture(g, cx) {
-                    body = body.child(div().h(px(230.)).rounded(px(12.)).overflow_hidden().bg(rgb(S2)).child(img(pic).size_full().object_fit(ObjectFit::Cover)));
+                    body = body.child(div().h(px(230.)).rounded(px(12.)).overflow_hidden().bg(rgb(S2())).child(img(pic).size_full().object_fit(ObjectFit::Cover)));
                 }
             }
             for b in content::blocks(&p.body) {
@@ -1568,7 +1783,7 @@ impl Launcher {
                     .w(px(760.))
                     .h(px(height))
                     .rounded(px(18.))
-                    .bg(rgb(S1))
+                    .bg(rgb(S1()))
                     .shadow_lg()
                     .occlude()
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1611,18 +1826,6 @@ impl Launcher {
                                     ),
                             )
                             .child(actions)
-                            .when(asking, |d| {
-                                d.child(
-                                    div()
-                                        .p(px(12.))
-                                        .rounded(px(10.))
-                                        .bg(dim_rgba(WARN, 0x1c))
-                                        .flex()
-                                        .gap(px(10.))
-                                        .child(icon("shield", 16., WARN))
-                                        .child(text(12.5, INK).flex_1().child(t(NATIVE_REGISTRY_HINT))),
-                                )
-                            })
                             .child(facts),
                     )
                     .child(div().id("detail-body").flex_1().min_h(px(0.)).overflow_y_scroll().px(px(28.)).pb(px(26.)).child(body)),
@@ -1664,16 +1867,15 @@ impl Launcher {
         let open = self.mods.world_open.as_deref() == Some(w.folder.as_str());
         let tile = match &w.icon {
             Some(p) => img(p.clone()).size(px(44.)).rounded(px(10.)).flex_none().object_fit(ObjectFit::Cover).into_any_element(),
-            None => div().size(px(44.)).rounded(px(10.)).bg(rgb(S2)).flex_none().flex().items_center().justify_center().child(icon("earth", 18., FAINT)).into_any_element(),
+            None => div().size(px(44.)).rounded(px(10.)).bg(rgb(S2())).flex_none().flex().items_center().justify_center().child(icon("earth", 18., FAINT)).into_any_element(),
         };
         let when = (w.last_played_ms > 0).then(|| super::play::ago(SystemTime::UNIX_EPOCH + Duration::from_millis(w.last_played_ms)));
         let note = [Some(t(&w.mode).to_string()), w.version.clone(), when, Some(size_words(w.size))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let (f1, f2, f3, f4) = (w.folder.clone(), w.folder.clone(), w.folder.clone(), w.folder.clone());
         let path = w.path.clone();
-        let confirm_key = format!("world:{}", w.folder);
-        let confirming = self.mods.confirm.as_deref() == Some(confirm_key.as_str());
+        let world_name = w.name.clone();
         let tool = |id: String, name: &'static str, words: SharedString| tip(icon_button(id, name, 32.), words);
-        let mut row = div().flex().flex_col().rounded(px(12.)).when(open, |d| d.bg(rgb(S1)));
+        let mut row = div().flex().flex_col().rounded(px(12.)).when(open, |d| d.bg(rgb(S1())));
         row = row.child(
             row_box(gpui::ElementId::Name(format!("world-{}", w.folder).into()), false)
                 .cursor_pointer()
@@ -1709,16 +1911,19 @@ impl Launcher {
                             this.mods_do(cx, move |cli| content::world_do(cli, "copy", &f).map(drop));
                         })))
                         .child(
-                            tool(format!("wd-{}", w.folder), "trash-2", if confirming { t("Press again: to the trash") } else { t("Delete (to the trash)") })
-                                .when(confirming, |d| d.bg(dim_rgba(BAD, 0x30)))
+                            tool(format!("wd-{}", w.folder), "trash-2", t("Delete the world"))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    if this.mods.confirm.as_deref() == Some(confirm_key.as_str()) {
-                                        this.mods.confirm = None;
-                                        let f = f4.clone();
-                                        this.mods_do(cx, move |cli| content::world_do(cli, "delete", &f).map(drop));
-                                    } else {
-                                        this.mods.confirm = Some(confirm_key.clone());
-                                    }
+                                    let f = f4.clone();
+                                    this.ask = Some(Ask::new(
+                                        "Delete the world “{name}”?",
+                                        &world_name,
+                                        "It goes to the trash, with its backups left where they are. You can bring it back from the trash.",
+                                        "Delete",
+                                        move |this, cx| {
+                                            let f = f.clone();
+                                            this.mods_do(cx, move |cli| content::world_do(cli, "delete", &f).map(drop));
+                                        },
+                                    ));
                                     cx.notify();
                                 })),
                         )
@@ -1732,7 +1937,7 @@ impl Launcher {
                 packs = packs.child(text(12.5, DIM).child(t("None in this world.")));
             }
             for p in self.mods.datapacks.clone() {
-                let (wf, file) = (world.clone(), p.file.clone());
+                let (wf, file, pname) = (world.clone(), p.file.clone(), p.name.clone());
                 packs = packs.child(
                     div()
                         .flex()
@@ -1742,10 +1947,20 @@ impl Launcher {
                         .child(text(13., INK).child(p.name.clone()))
                         .child(text(12., if p.enabled { GOOD } else { FAINT }).child(if p.enabled { t("On") } else { t("Off") }))
                         .child(div().flex_1())
-                        .child(tip(icon_button(format!("dpr-{}", p.file), "trash-2", 28.), t("Remove (to the trash)")).on_click(cx.listener(
+                        .child(tip(icon_button(format!("dpr-{}", p.file), "trash-2", 28.), t("Remove from the world")).on_click(cx.listener(
                             move |this, _: &ClickEvent, _, cx| {
                                 let (w, f) = (wf.clone(), file.clone());
-                                this.mods_do(cx, move |cli| content::datapack_remove(cli, &w, &f));
+                                this.ask = Some(Ask::new(
+                                    "Remove the data pack “{name}”?",
+                                    &pname,
+                                    "It leaves this world; what it already made in the world stays.",
+                                    "Remove",
+                                    move |this, cx| {
+                                        let (w, f) = (w.clone(), f.clone());
+                                        this.mods_do(cx, move |cli| content::datapack_remove(cli, &w, &f));
+                                    },
+                                ));
+                                cx.notify();
                             },
                         ))),
                 );
@@ -1788,7 +2003,7 @@ impl Launcher {
             div()
                 .p(px(14.))
                 .rounded(px(12.))
-                .bg(rgb(S1))
+                .bg(rgb(S1()))
                 .flex()
                 .items_center()
                 .gap(px(8.))
@@ -1796,7 +2011,7 @@ impl Launcher {
                     div().w(px(200.)).child(
                         self.server_name
                             .view("srv-name", window, None)
-                            .bg(rgb(BG))
+                            .bg(rgb(BG()))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 window.focus(&this.server_name.focus, cx);
                                 cx.notify();
@@ -1816,7 +2031,7 @@ impl Launcher {
                     div().flex_1().child(
                         self.server_address
                             .view("srv-address", window, None)
-                            .bg(rgb(BG))
+                            .bg(rgb(BG()))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 window.focus(&this.server_address.focus, cx);
                                 cx.notify();
@@ -1875,10 +2090,9 @@ impl Launcher {
         let picture = self.mods.pictures.get(&format!("server:{}", s.address)).cloned();
         let tile = match picture {
             Some(p) => img(p).size(px(44.)).rounded(px(10.)).flex_none().into_any_element(),
-            None => div().size(px(44.)).rounded(px(10.)).bg(rgb(S2)).flex_none().flex().items_center().justify_center().child(icon("server", 18., FAINT)).into_any_element(),
+            None => div().size(px(44.)).rounded(px(10.)).bg(rgb(S2())).flex_none().flex().items_center().justify_center().child(icon("server", 18., FAINT)).into_any_element(),
         };
-        let confirm_key = format!("server:{n}");
-        let confirming = self.mods.confirm.as_deref() == Some(confirm_key.as_str());
+        let server_name = if s.name.is_empty() { s.address.clone() } else { s.name.clone() };
         let right = match &status {
             None => text(12., FAINT).child(t("Asking…")).into_any_element(),
             Some(None) => text(12., BAD).child(t("Not answering")).into_any_element(),
@@ -1915,11 +2129,13 @@ impl Launcher {
             )
             .child(right)
             .child(
-                tip(icon_button(format!("srv-rm-{n}"), "trash-2", 32.), if confirming { t("Press again to remove") } else { t("Remove from the list") })
-                    .when(confirming, |d| d.bg(dim_rgba(BAD, 0x30)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if this.mods.confirm.as_deref() == Some(confirm_key.as_str()) {
-                            this.mods.confirm = None;
+                tip(icon_button(format!("srv-rm-{n}"), "trash-2", 32.), t("Remove from the list")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.ask = Some(Ask::new(
+                        "Remove “{name}” from your servers?",
+                        &server_name,
+                        "Only the list's entry goes; you can add the server again by its address.",
+                        "Remove",
+                        move |this, cx| {
                             let Some(cli) = this.mods_cli() else { return };
                             cx.spawn(async move |this, cx| {
                                 let r = cx.background_executor().spawn(async move { content::server_remove(&cli, n + 1) }).await;
@@ -1931,16 +2147,17 @@ impl Launcher {
                                 });
                             })
                             .detach();
-                        } else {
-                            this.mods.confirm = Some(confirm_key.clone());
-                        }
-                        cx.notify();
-                    })),
+                        },
+                    ));
+                    cx.notify();
+                })),
             )
     }
 }
 
-const NATIVE_REGISTRY_HINT: &str = "Has its own program code: it runs inside your game with your rights and is built on this computer from its author's source. Horizon's registry reviewed it; the launcher asks before it installs one.";
+/// Why a native mod from the registry can't be installed with Mors.
+const NATIVE_BLOCKED: &str = "A native mod is compiled into the game itself. Mors comes as a ready game built on its own Horizon, so it can't take native mods yet.";
+
 
 /// A big quiet note in the middle of an empty list.
 pub fn empty_state(name: &'static str, title: SharedString, note: SharedString) -> gpui::Div {
@@ -1951,7 +2168,7 @@ pub fn empty_state(name: &'static str, title: SharedString, note: SharedString) 
         .flex_col()
         .items_center()
         .gap(px(10.))
-        .child(div().size(px(64.)).rounded(px(18.)).bg(rgb(S1)).flex().items_center().justify_center().child(icon(name, 28., FAINT)))
+        .child(div().size(px(64.)).rounded(px(18.)).bg(rgb(S1())).flex().items_center().justify_center().child(icon(name, 28., FAINT)))
         .child(text(15., INK).font_weight(FontWeight::MEDIUM).child(title))
         .child(text(12.5, DIM).max_w(px(360.)).text_center().child(note))
 }
@@ -2008,8 +2225,8 @@ fn row_box(id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful<gpui::Div
         .px(px(12.))
         .py(px(10.))
         .rounded(px(12.))
-        .when(on, |d| d.bg(rgb(S1)))
-        .hover(|s| s.bg(rgb(S1)))
+        .when(on, |d| d.bg(rgb(S1())))
+        .hover(|s| s.bg(rgb(S1())))
 }
 
 fn status((label, color): (SharedString, u32)) -> impl IntoElement {

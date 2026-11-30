@@ -8,13 +8,14 @@ use mors_launcher::{
     cli, flow,
     i18n::{self, tr, trf},
     keychain,
-    settings::{Language, WhilePlaying},
+    settings::{GameWindow, HoleLayout, Language, TitleSize, WhilePlaying},
     stats,
 };
 use serde_json::Value;
 
-pub const SECTIONS: [(&str, &str); 9] = [
+pub const SECTIONS: [(&str, &str); 10] = [
     ("General", "sliders-horizontal"),
+    ("Appearance", "palette"),
     ("Accounts", "user"),
     ("Updates", "refresh-cw"),
     ("Game", "gamepad-2"),
@@ -24,7 +25,7 @@ pub const SECTIONS: [(&str, &str); 9] = [
     ("GitHub access", "keyboard"),
     ("About", "info"),
 ];
-pub const ACCOUNTS: usize = 1;
+pub const ACCOUNTS: usize = 2;
 
 /// What Horizon's program keeps, read when Settings opens.
 #[derive(Default)]
@@ -62,10 +63,17 @@ enum Row {
     Collection,
     Token,
     About,
+    GameWindow,
+    GameSize,
+    HoleLayout,
+    HoleArt,
+    WholePage,
+    TitleSize,
+    Palette,
 }
 
 impl Row {
-    const ALL: [Row; 24] = [
+    const ALL: [Row; 31] = [
         Row::Language,
         Row::WhilePlaying,
         Row::Accounts,
@@ -75,6 +83,8 @@ impl Row {
         Row::KeepVersions,
         Row::Prune,
         Row::CheckNow,
+        Row::GameWindow,
+        Row::GameSize,
         Row::GameArgs,
         Row::Architecture,
         Row::Wrapper,
@@ -90,19 +100,25 @@ impl Row {
         Row::Collection,
         Row::Token,
         Row::About,
+        Row::HoleLayout,
+        Row::HoleArt,
+        Row::WholePage,
+        Row::TitleSize,
+        Row::Palette,
     ];
 
     fn section(self) -> usize {
         match self {
             Row::Language | Row::WhilePlaying => 0,
-            Row::Accounts => 1,
-            Row::AutoInstall | Row::LauncherAuto | Row::ProfilesAuto | Row::KeepVersions | Row::Prune | Row::CheckNow => 2,
-            Row::GameArgs | Row::Architecture | Row::Wrapper | Row::Env | Row::PreLaunch | Row::PostExit | Row::Shortcut => 3,
-            Row::Proxy => 4,
-            Row::Disk | Row::CacheLimit | Row::Folder => 5,
-            Row::Ping | Row::Collection => 6,
-            Row::Token => 7,
-            Row::About => 8,
+            Row::HoleLayout | Row::HoleArt | Row::WholePage | Row::TitleSize | Row::Palette => 1,
+            Row::Accounts => 2,
+            Row::AutoInstall | Row::LauncherAuto | Row::ProfilesAuto | Row::KeepVersions | Row::Prune | Row::CheckNow => 3,
+            Row::GameWindow | Row::GameSize | Row::GameArgs | Row::Architecture | Row::Wrapper | Row::Env | Row::PreLaunch | Row::PostExit | Row::Shortcut => 4,
+            Row::Proxy => 5,
+            Row::Disk | Row::CacheLimit | Row::Folder => 6,
+            Row::Ping | Row::Collection => 7,
+            Row::Token => 8,
+            Row::About => 9,
         }
     }
 
@@ -135,6 +151,13 @@ impl Row {
             Row::Collection => ("Horizon's data collection", "Off until you allow a kind; nothing leaves without it"),
             Row::Token => ("GitHub token", "Needed while Mors' repository is private"),
             Row::About => ("Versions", "The launcher, Horizon's program, fonts and their licences"),
+            Row::GameWindow => ("Game window", "How the game opens; F11 in the game still switches full screen"),
+            Row::GameSize => ("Window size", "In points; the default is wide, 21:9, three quarters of the screen"),
+            Row::HoleLayout => ("The black hole on Play", "Where the picture sits in a window of the usual size"),
+            Row::HoleArt => ("The black hole's picture", "Views out of NASA's 8K frames of the same black hole"),
+            Row::WholePage => ("Behind the whole page in a big window", "From 1800 × 1000 points, full screen on most monitors; a smaller window keeps the choice above"),
+            Row::TitleSize => ("Size of the Mors title", "The name and version over the Play button"),
+            Row::Palette => ("Background colour", "The window's black and its shades, on every page"),
         }
     }
 
@@ -146,6 +169,12 @@ impl Row {
             Row::KeepVersions => "keep",
             Row::Architecture => "arch",
             Row::CacheLimit => "cache",
+            Row::GameWindow => "game-window",
+            Row::GameSize => "game-size",
+            Row::HoleLayout => "hole-layout",
+            Row::HoleArt => "hole-art",
+            Row::TitleSize => "title-size",
+            Row::Palette => "palette",
             _ => "",
         }
     }
@@ -239,6 +268,7 @@ impl Launcher {
         let q = self.settings_search.text.trim().to_lowercase();
         let rows: Vec<Row> = Row::ALL
             .into_iter()
+            .filter(|r| *r != Row::GameSize || self.settings.game_window == GameWindow::Window)
             .filter(|r| {
                 if q.is_empty() {
                     return r.section() == self.settings_section;
@@ -263,8 +293,8 @@ impl Launcher {
                     .text_size(px(13.))
                     .cursor_pointer()
                     .text_color(rgb(if on { INK } else { DIM }))
-                    .when(on, |d| d.bg(rgb(S2)))
-                    .hover(|s| s.text_color(rgb(INK)).bg(rgb(S2)))
+                    .when(on, |d| d.bg(rgb(S2())))
+                    .hover(|s| s.text_color(rgb(INK)).bg(rgb(S2())))
                     .child(icon(ic, 15., if on { ACCENT } else { FAINT }))
                     .child(t(s))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -293,7 +323,7 @@ impl Launcher {
                     .w(px(920.))
                     .h(px(height))
                     .rounded(px(18.))
-                    .bg(rgb(S1))
+                    .bg(rgb(S1()))
                     .shadow_lg()
                     .overflow_hidden()
                     .flex()
@@ -303,7 +333,7 @@ impl Launcher {
                         div()
                             .w(px(232.))
                             .flex_none()
-                            .bg(rgb(0x0b0b0d))
+                            .bg(rgb(CHROME()))
                             .pt(px(18.))
                             .px(px(12.))
                             .flex()
@@ -409,7 +439,7 @@ impl Launcher {
             .child(
                 which(self)
                     .view(id, window, None)
-                    .bg(rgb(BG))
+                    .bg(rgb(BG()))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         window.focus(&which(this).focus, cx);
                         cx.notify();
@@ -665,7 +695,237 @@ impl Launcher {
                     .into_any_element()
             }
             Row::About => self.about_rows(cx),
+            Row::GameWindow => {
+                let cur = self.settings.game_window;
+                let label = |w: GameWindow| -> SharedString {
+                    match w {
+                        GameWindow::Window => t("In a window"),
+                        GameWindow::Maximized => t("A window as big as the screen"),
+                        GameWindow::Fullscreen => t("Full screen"),
+                    }
+                };
+                let choices = [GameWindow::Window, GameWindow::Maximized, GameWindow::Fullscreen]
+                    .into_iter()
+                    .map(|w| {
+                        let act: Box<dyn Fn(&mut Launcher, &mut Context<Launcher>)> = Box::new(move |this, _| {
+                            this.settings.game_window = w;
+                            this.save_settings();
+                        });
+                        (label(w), w == cur, act)
+                    })
+                    .collect();
+                line(self.setting_choice(row, label(cur), choices, cx))
+            }
+            Row::GameSize => self.game_size_row(row, window, cx),
+            Row::HoleLayout => {
+                let cur = self.settings.hole_place;
+                let label = |l: HoleLayout| -> SharedString {
+                    match l {
+                        HoleLayout::Banner => t("A strip on top"),
+                        HoleLayout::Tall => t("Half the page"),
+                        HoleLayout::None => t("No picture"),
+                    }
+                };
+                let choices = [HoleLayout::Tall, HoleLayout::Banner, HoleLayout::None]
+                    .into_iter()
+                    .map(|l| {
+                        let act: Box<dyn Fn(&mut Launcher, &mut Context<Launcher>)> = Box::new(move |this, _| {
+                            this.settings.hole_place = l;
+                            this.save_settings();
+                        });
+                        (label(l), l == cur, act)
+                    })
+                    .collect();
+                line(self.setting_choice(row, label(cur), choices, cx))
+            }
+            Row::HoleArt => {
+                let cur = self.settings.hole_picture.clone();
+                let arts = super::play::HOLE_ARTS;
+                let now = arts.iter().find(|a| a.0 == cur).unwrap_or(&arts[0]).1;
+                let choices = arts
+                    .iter()
+                    .map(|&(id, name, _)| {
+                        let act: Box<dyn Fn(&mut Launcher, &mut Context<Launcher>)> = Box::new(move |this, _| {
+                            this.settings.hole_picture = id.into();
+                            this.save_settings();
+                        });
+                        (t(name), id == cur, act)
+                    })
+                    .collect();
+                line(self.setting_choice(row, t(now), choices, cx))
+            }
+            Row::WholePage => {
+                let now = self.whole_page_now(window);
+                let off = self.settings.hole_place == HoleLayout::None;
+                let note: SharedString = if off {
+                    t("Off while the picture is set to none")
+                } else if now {
+                    t("On now: this window is big enough")
+                } else {
+                    t(note)
+                };
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(18.))
+                    .py(px(10.))
+                    .child(div().flex_1().min_w(px(0.)).child(two_lines(t(title), Some(note))))
+                    .child(
+                        switch("s-whole", self.settings.whole_page)
+                            .when(off, |d| d.opacity(0.4))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.settings.whole_page = !this.settings.whole_page;
+                                this.save_settings();
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
+            }
+            Row::TitleSize => {
+                let cur = self.settings.title_size;
+                let label = |s: TitleSize| -> SharedString {
+                    match s {
+                        TitleSize::Standard => t("Standard"),
+                        TitleSize::Larger => t("Larger"),
+                        TitleSize::Huge => t("Huge"),
+                        TitleSize::Absurd => t("Absurdly big"),
+                    }
+                };
+                let choices = TitleSize::ALL
+                    .into_iter()
+                    .map(|s| {
+                        let act: Box<dyn Fn(&mut Launcher, &mut Context<Launcher>)> = Box::new(move |this, _| {
+                            this.settings.title_size = s;
+                            this.save_settings();
+                        });
+                        (label(s), s == cur, act)
+                    })
+                    .collect();
+                line(self.setting_choice(row, label(cur), choices, cx))
+            }
+            Row::Palette => {
+                let cur = palette().id;
+                let choices = PALETTES
+                    .iter()
+                    .map(|p| {
+                        let id = p.id;
+                        let act: Box<dyn Fn(&mut Launcher, &mut Context<Launcher>)> = Box::new(move |this, _| {
+                            this.settings.colours = id.into();
+                            set_palette(id);
+                            this.save_settings();
+                        });
+                        (t(p.name), p.id == cur, act)
+                    })
+                    .collect();
+                line(self.setting_choice(row, t(palette().name), choices, cx))
+            }
         }
+    }
+
+    /// The game window's size: the wide default, the usual sizes, or the player's own.
+    fn game_size_row(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        const SIZES: [[u32; 2]; 6] = [[1280, 720], [1600, 900], [1920, 1080], [2560, 1080], [2560, 1440], [3440, 1440]];
+        let (title, note) = row.words();
+        let cur = self.settings.game_size;
+        let screen = cx.primary_display().map(|d| d.visible_bounds().size);
+        let (sw, sh) = screen.map_or((1440., 900.), |s| (f32::from(s.width), f32::from(s.height)));
+        let (aw, ah) = super::play::auto_game_size(sw, sh);
+        let auto = trf("Wide, {w} × {h}", &[("w", &aw.to_string()), ("h", &ah.to_string())]);
+        let custom = cur.is_some_and(|c| !SIZES.contains(&c)) || self.game_size_custom;
+        let value: SharedString = match cur {
+            None if !custom => auto.clone().into(),
+            Some(c) if !custom => format!("{} × {}", c[0], c[1]).into(),
+            _ => t("My own"),
+        };
+        let mut choices: Vec<(SharedString, bool, Box<dyn Fn(&mut Launcher, &mut Context<Launcher>)>)> = Vec::new();
+        choices.push((auto.into(), cur.is_none() && !custom, Box::new(|this, _| {
+            this.settings.game_size = None;
+            this.game_size_custom = false;
+            this.save_settings();
+        })));
+        for c in SIZES {
+            choices.push((format!("{} × {}", c[0], c[1]).into(), cur == Some(c) && !custom, Box::new(move |this, _| {
+                this.settings.game_size = Some(c);
+                this.game_size_custom = false;
+                this.save_settings();
+            })));
+        }
+        choices.push((t("My own…"), custom, Box::new(|this, _| {
+            this.game_size_custom = true;
+            let [w, h] = this.settings.game_size.unwrap_or([1720, 720]);
+            this.game_w.text = w.to_string();
+            this.game_h.text = h.to_string();
+        })));
+        let choice = self.setting_choice(row, value, choices, cx);
+        let save = |this: &mut Launcher, cx: &mut Context<Launcher>| {
+            let w = this.game_w.text.trim().parse::<u32>().ok().filter(|w| (640..=8192).contains(w));
+            let h = this.game_h.text.trim().parse::<u32>().ok().filter(|h| (360..=8192).contains(h));
+            match (w, h) {
+                (Some(w), Some(h)) => {
+                    this.settings.game_size = Some([w, h]);
+                    this.save_settings();
+                    this.toast(tr("Saved. The game opens this big next time.").into_owned());
+                }
+                _ => this.toast(tr("A width of 640 to 8192 and a height of 360 to 8192, please.").into_owned()),
+            }
+            cx.notify();
+        };
+        let fields = custom.then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().w(px(96.)).child(self.small_field("s-game-w", |l| &mut l.game_w, save, window, cx)))
+                .child(text(13., DIM).child("×"))
+                .child(div().w(px(96.)).child(self.small_field("s-game-h", |l| &mut l.game_h, save, window, cx)))
+                .child(text(11.5, FAINT).child(t("Enter saves")))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .py(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(18.))
+                    .child(div().flex_1().min_w(px(0.)).child(two_lines(t(title), Some(t(note)))))
+                    .child(choice),
+            )
+            .children(fields)
+            .into_any_element()
+    }
+
+    /// A short field (a number); Enter runs `save`.
+    fn small_field(
+        &mut self,
+        id: &'static str,
+        which: fn(&mut Launcher) -> &mut super::field::Field,
+        save: fn(&mut Launcher, &mut Context<Launcher>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        which(self)
+            .view(id, window, None)
+            .bg(rgb(BG()))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                window.focus(&which(this).focus, cx);
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
+                match which(this).key(ev, cx) {
+                    Key::Enter => {
+                        save(this, cx);
+                        cx.stop_propagation();
+                    }
+                    Key::Changed => cx.stop_propagation(),
+                    Key::Ignored => {}
+                }
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     fn disk_rows(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -700,7 +960,7 @@ impl Launcher {
                     .px(px(12.))
                     .py(px(8.))
                     .rounded(px(10.))
-                    .bg(rgb(BG))
+                    .bg(rgb(BG()))
                     .child(text(13., INK).flex_1().child(t(name)))
                     .child(text(12.5, DIM).child(bytes(size)))
                     .child(
@@ -794,7 +1054,7 @@ impl Launcher {
     fn accounts_rows(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let rows = self.accounts.clone().into_iter().map(|a| {
             let (u1, u2, u3) = (a.uuid.clone(), a.uuid.clone(), a.uuid.clone());
-            let confirming = self.confirm_sign_out.as_deref() == Some(a.uuid.as_str());
+            let acc_name = a.name.clone();
             let note = if a.expired() {
                 t("Microsoft · session ended")
             } else if a.selected {
@@ -822,18 +1082,10 @@ impl Launcher {
                     })))
                 })
                 .child(
-                    icon_text_button(format!("s-out-{u3}"), "log-out", if confirming { t("Press again to remove") } else { t("Remove") })
-                        .text_color(rgb(if confirming { BAD } else { INK }))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if this.confirm_sign_out.as_deref() == Some(u3.as_str()) {
-                                this.confirm_sign_out = None;
-                                let u = u3.clone();
-                                this.quiet(cx, move |h, tx| flow::account_do(h, tx, "sign-out", &u));
-                            } else {
-                                this.confirm_sign_out = Some(u3.clone());
-                            }
-                            cx.notify();
-                        })),
+                    icon_text_button(format!("s-out-{u3}"), "log-out", t("Remove")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.ask_sign_out(u3.clone(), &acc_name);
+                        cx.notify();
+                    })),
                 )
         }).collect::<Vec<_>>();
         div()

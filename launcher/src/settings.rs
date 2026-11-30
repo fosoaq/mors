@@ -25,6 +25,56 @@ pub enum WhilePlaying {
     Stay,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum GameWindow {
+    /// A window of `game_size` (or the wide default).
+    #[default]
+    Window,
+    /// A window as big as the screen.
+    Maximized,
+    /// The game's own full screen (`--fullscreen`).
+    Fullscreen,
+}
+
+/// Where the Play page shows the black hole. In a big window (see `whole_page`) it goes behind
+/// the whole page instead, unless it is `None`.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum HoleLayout {
+    /// A strip across the top.
+    Banner,
+    /// About half the page.
+    #[default]
+    Tall,
+    /// No picture.
+    None,
+}
+
+/// The size of "Mors 0.13.1" on the Play page.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TitleSize {
+    #[default]
+    Standard,
+    Larger,
+    Huge,
+    Absurd,
+}
+
+impl TitleSize {
+    pub const ALL: [TitleSize; 4] = [TitleSize::Standard, TitleSize::Larger, TitleSize::Huge, TitleSize::Absurd];
+
+    pub fn points(self) -> f32 {
+        match self {
+            TitleSize::Standard => 36.,
+            TitleSize::Larger => 52.,
+            TitleSize::Huge => 76.,
+            TitleSize::Absurd => 128.,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -44,6 +94,17 @@ pub struct Settings {
     pub mors_on: bool,
     /// A newer launcher downloads by itself and waits for a restart.
     pub launcher_auto: bool,
+    /// How the game's window opens.
+    pub game_window: GameWindow,
+    /// The game window's size in points; None: wide (21:9), three quarters of the screen.
+    pub game_size: Option<[u32; 2]>,
+    /// The look (Settings → Appearance): the black hole's place and picture, behind the whole page
+    /// in a big window, the title's size, the window's colours. (0.5.0's trial keys are left behind.)
+    pub hole_place: HoleLayout,
+    pub hole_picture: String,
+    pub whole_page: bool,
+    pub title_size: TitleSize,
+    pub colours: String,
 }
 
 impl Default for Settings {
@@ -58,6 +119,13 @@ impl Default for Settings {
             profiles_auto: true,
             mors_on: true,
             launcher_auto: true,
+            game_window: GameWindow::Window,
+            game_size: None,
+            hole_place: HoleLayout::Tall,
+            hole_picture: "approach".into(),
+            whole_page: true,
+            title_size: TitleSize::Standard,
+            colours: "graphite".into(),
         }
     }
 }
@@ -90,5 +158,14 @@ mod tests {
         assert!(s.auto_install);
         assert_eq!(s.while_playing, WhilePlaying::Minimize);
         assert_eq!(s.keep_versions, 2);
+    }
+
+    #[test]
+    fn the_trial_look_of_0_5_0_does_not_carry_over() {
+        let s: Settings = serde_json::from_str(r#"{"hole_layout": "full", "hole_art": "classic", "palette": "oled"}"#).unwrap();
+        assert_eq!(s.hole_place, HoleLayout::Tall);
+        assert_eq!(s.hole_picture, "approach");
+        assert_eq!(s.colours, "graphite");
+        assert!(s.whole_page);
     }
 }

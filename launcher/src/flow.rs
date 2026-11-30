@@ -406,13 +406,14 @@ pub fn get_ready(home: &Home, tx: &Tx) {
 }
 
 /// Prepares what is missing, then starts the game and reports until it ends.
-pub fn play(home: &Home, tx: &Tx) {
+/// Plays Mors; `extra` goes to the game as it is (the window's size or full screen).
+pub fn play(home: &Home, tx: &Tx, extra: &[String]) {
     let result = (|| {
         let cli = ready(home, tx)?;
         say(tx, Event::Status("Starting Mors…".into()));
         let (lines, rx) = std::sync::mpsc::channel();
         let ping = crate::settings::Settings::load(home).ping;
-        let mut child = cli.play(lines, ping)?;
+        let mut child = cli.play(lines, ping, extra)?;
         say(tx, Event::Pid(Some(child.id())));
         say(tx, Event::Playing(true));
         for line in rx {
