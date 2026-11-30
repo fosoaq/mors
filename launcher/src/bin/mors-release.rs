@@ -15,6 +15,7 @@ use mors_launcher::{
     github::sha256_file,
     manifest::{self, Cli, FileRef, Manifest},
 };
+use sha2::Digest;
 use std::{
     collections::HashMap,
     fs,
@@ -31,7 +32,8 @@ fn main() {
     let result = match args.first().map(String::as_str) {
         Some("keygen") => keygen(args.iter().any(|a| a == "--force")),
         Some("package") => package(&flags(&args[1..])),
-        _ => Err("usage: mors-release keygen [--force] | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
+        Some("sign-profiles") => sign_profiles(Path::new(args.get(1).map(String::as_str).unwrap_or("profiles"))),
+        _ => Err("usage: mors-release keygen [--force] | sign-profiles DIR | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
     };
     if let Err(e) = result {
         eprintln!("error: {e}");
@@ -110,6 +112,37 @@ fn set_password(_: &str) -> Result<(), String> {
 fn password() -> Result<String, minisign::PError> {
     std::env::var("MORS_SIGN_PASSWORD")
         .map_err(|_| minisign::PError::new(minisign::ErrorKind::Io, "MORS_SIGN_PASSWORD is not set"))
+}
+
+/// `sign-profiles DIR`: lists the profiles from Mors (`DIR/<name>.txt`) in `DIR/index.json` with
+/// their checksums and signs it (`index.json.minisig`); launchers take only what it lists.
+fn sign_profiles(dir: &Path) -> Result<(), String> {
+    let mut list = Vec::new();
+    let mut entries: Vec<_> = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let file = e.file_name().to_string_lossy().into_owned();
+        let Some(name) = file.strip_suffix(".txt") else { continue };
+        let bytes = fs::read(e.path()).map_err(|e| e.to_string())?;
+        if !bytes.starts_with(b"# mors profile") {
+            return Err(format!("{file} is not a Mors profile."));
+        }
+        list.push(serde_json::json!({ "name": name, "sha256": mors_launcher::github::hex(&sha2::Sha256::digest(&bytes)), "size": bytes.len() }));
+    }
+    let bytes = serde_json::to_vec_pretty(&serde_json::json!({ "profiles": list })).map_err(|e| e.to_string())?;
+    let secret = match std::env::var("MORS_SIGN_KEY") {
+        Ok(key) if !key.trim().is_empty() => key,
+        _ => fs::read_to_string(secret_path()).map_err(|e| format!("{}: {e}", secret_path().display()))?,
+    };
+    let sk = minisign::SecretKeyBox::from_string(&secret)
+        .and_then(|b| b.into_secret_key(Some(password()?)))
+        .map_err(|e| e.to_string())?;
+    let signature = minisign::sign(None, &sk, Cursor::new(&bytes), Some("mors profiles"), None).map_err(|e| e.to_string())?;
+    manifest::signed(&bytes, &signature.to_string(), manifest::PUBLIC_KEY)?;
+    fs::write(dir.join("index.json"), &bytes).map_err(|e| e.to_string())?;
+    fs::write(dir.join("index.json.minisig"), signature.to_string()).map_err(|e| e.to_string())?;
+    println!("{} profiles listed and signed in {}", list.len(), dir.display());
+    Ok(())
 }
 
 fn file_ref(path: &Path) -> Result<FileRef, String> {

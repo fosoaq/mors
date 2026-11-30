@@ -1,0 +1,12 @@
+# mors profile 1
+# about: Default's comfort, with the fight on keys: Kill Aura on R, Criticals on V, Auto Totem on G. All off when you join.
+on better_chat
+on better_tab
+on better_tooltips
+on inventory_tweaks
+on item_scroller
+off inventory_move
+bind fullbright key.keyboard.b toggle
+bind kill_aura key.keyboard.r toggle
+bind criticals key.keyboard.v toggle
+bind auto_totem key.keyboard.g toggle

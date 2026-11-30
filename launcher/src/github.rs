@@ -130,6 +130,20 @@ pub fn version_key(v: &str) -> Vec<u64> {
     v.split('.').map(|p| p.parse().unwrap_or(0)).collect()
 }
 
+/// A file of the repository's main branch (`profiles/index.json`), at most 1 MB.
+pub fn raw(token: &str, path: &str) -> Result<Vec<u8>, String> {
+    let agent = agent();
+    let response = call(api(
+        &agent,
+        token,
+        &format!("https://api.github.com/repos/{REPO}/contents/{path}?ref=main"),
+        "application/vnd.github.raw",
+    ))?;
+    let mut bytes = Vec::new();
+    response.into_reader().take(1 << 20).read_to_end(&mut bytes).map_err(|e| format!("{path}: {e}"))?;
+    Ok(bytes)
+}
+
 fn open(token: &str, asset: &Asset) -> Result<ureq::Response, String> {
     let agent = agent();
     let first = call(api(&agent, token, &asset.url, "application/octet-stream"))?;

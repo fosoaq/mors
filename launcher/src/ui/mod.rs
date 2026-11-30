@@ -6,6 +6,7 @@
 mod field;
 mod mods;
 mod play;
+mod profiles;
 mod settings;
 pub mod shot;
 mod theme;
@@ -142,6 +143,7 @@ pub struct Launcher {
     pub mods: mods::ModsState,
     pub mods_query: Field,
     pub wardrobe: wardrobe::WardrobeState,
+    pub profiles: profiles::ProfilesState,
 }
 
 impl Launcher {
@@ -201,6 +203,7 @@ impl Launcher {
             mods: Default::default(),
             mods_query: Field::new(cx, "Find a mod", false),
             wardrobe: Default::default(),
+            profiles: Default::default(),
         };
         mors_launcher::selfupdate::clean_up(&this.home);
         this.open_from_env();
@@ -305,6 +308,7 @@ impl Launcher {
             return;
         }
         self.quiet(cx, flow::check);
+        self.profiles_sync(cx);
     }
 
     pub fn refresh_shots(&mut self) {
@@ -396,6 +400,10 @@ impl Launcher {
                 let first = self.instance.is_none();
                 self.instance = Some(i);
                 self.refresh_shots();
+                if first {
+                    self.profiles_reload();
+                    self.profiles_sync(cx);
+                }
                 if first && self.log.is_empty() {
                     if let Some(i) = &self.instance {
                         self.log = game::read_log(&i.home, 5000);
@@ -882,7 +890,7 @@ impl Render for Launcher {
             Page::Play => self.play_page(window, cx).into_any_element(),
             Page::Versions => self.versions_page(cx).into_any_element(),
             Page::Mods => self.mods_page(window, cx).into_any_element(),
-            Page::Profiles => soon("Profiles", "Profiles from Mors, kept up to date from GitHub, and your own.").into_any_element(),
+            Page::Profiles => self.profiles_page(cx).into_any_element(),
             Page::Wardrobe => self.wardrobe_page(cx).into_any_element(),
         });
         let mut root = root.child(page).child(self.top_bar(cx));
@@ -908,15 +916,3 @@ impl Render for Launcher {
     }
 }
 
-/// A page that comes in the next steps, saying what it will hold.
-fn soon(title: &str, what: &str) -> impl IntoElement {
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .child(text(20., INK).font_weight(FontWeight::SEMIBOLD).child(t(title)))
-        .child(text(13., DIM).child(t(what)))
-}

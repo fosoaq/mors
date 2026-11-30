@@ -1,0 +1,12 @@
+# mors profile 1
+# about: Default's comfort, with building on keys: Scaffold on G, Fast Use on H, Auto Tool on J.
+on better_chat
+on better_tab
+on better_tooltips
+on inventory_tweaks
+on item_scroller
+off inventory_move
+bind fullbright key.keyboard.b toggle
+bind scaffold key.keyboard.g toggle
+bind fast_use key.keyboard.h toggle
+bind auto_tool key.keyboard.j toggle

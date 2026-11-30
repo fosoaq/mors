@@ -1,0 +1,9 @@
+# mors profile 1
+# about: What can stay on all the time: a better chat, tab list and tooltips, inventory sorting, waypoints, the staff watch. Fights and movement wait on keys.
+on better_chat
+on better_tab
+on better_tooltips
+on inventory_tweaks
+on item_scroller
+off inventory_move
+bind fullbright key.keyboard.b toggle

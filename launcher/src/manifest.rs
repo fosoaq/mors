@@ -74,6 +74,15 @@ fn key_line(text: &str) -> &str {
 }
 
 /// The manifest, when `signature` is Mors' over exactly `bytes`.
+/// Whether `bytes` are signed by Mors' key (any signed file: the manifest, the profiles' index).
+pub fn signed(bytes: &[u8], signature: &str, key: &str) -> Result<(), String> {
+    let key = minisign_verify::PublicKey::from_base64(key_line(key))
+        .map_err(|e| format!("The launcher's release key does not read: {e}"))?;
+    let signature = minisign_verify::Signature::decode(signature)
+        .map_err(|e| format!("The signature does not read: {e}"))?;
+    key.verify(bytes, &signature, false).map_err(|_| "Not signed by Mors' key: refused.".to_string())
+}
+
 pub fn verify(bytes: &[u8], signature: &str, key: &str) -> Result<Manifest, String> {
     let key = minisign_verify::PublicKey::from_base64(key_line(key))
         .map_err(|e| format!("The launcher's release key does not read: {e}"))?;
