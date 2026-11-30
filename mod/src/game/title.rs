@@ -151,6 +151,7 @@ pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mo
     let facts = Facts {
         version: runtime::VERSION.to_string(),
         server: server(game),
+        spin: game.settings.file.double("panoramaScrollSpeed") as f32,
         track: if wants_track { track() } else { None },
         russian: horizon_client_core::lang::code().starts_with("ru"),
     };

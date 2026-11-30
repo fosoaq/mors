@@ -1,5 +1,5 @@
 //! The title screen, free of game types: the panorama (a black hole, drawn as a cube of pictures
-//! the camera sways in front of), the logo with "MORS" in Morse code under it and a Latin motto,
+//! turning as vanilla's panorama does), the logo with "MORS" in Morse code under it and a Latin motto,
 //! the main buttons, a row of icon buttons bottom right, the track playing and the version.
 //! `frame` lays it out and returns what to draw; `press` answers with what the last frame had
 //! under the pointer.
@@ -34,6 +34,8 @@ pub struct Facts {
     /// The server joined last: its name in the server list (else its address), and its players
     /// online once pinged.
     pub server: Option<(String, Option<String>)>,
+    /// The game's panorama speed (Accessibility: 1 vanilla's, 0 still).
+    pub spin: f32,
     /// "Artist — Title" of what plays now.
     pub track: Option<String>,
     /// The game's language is Russian (the motto's rare joke).
@@ -60,9 +62,10 @@ pub const MORSE: &str = "-- --- .-. ...";
 pub const MORSE_UNIT_MS: f32 = 1200.0 / 28.0;
 
 /// The panorama's pictures (`assets/mors/textures/gui/title/`).
-pub const PANORAMA: [(&str, Face); 5] = [
+pub const PANORAMA: [(&str, Face); 6] = [
     ("mors:gui/title/panorama_front", Face::Front),
     ("mors:gui/title/panorama_right", Face::Right),
+    ("mors:gui/title/panorama_back", Face::Back),
     ("mors:gui/title/panorama_left", Face::Left),
     ("mors:gui/title/panorama_up", Face::Up),
     ("mors:gui/title/panorama_down", Face::Down),
@@ -119,6 +122,9 @@ pub struct State {
     pub overlay: Option<bool>,
     /// The last server's address, for its button's join.
     pub address: Option<String>,
+    /// The camera's turn, degrees, and when it last turned.
+    yaw: f32,
+    turned_ms: Option<u64>,
 }
 
 impl Choice {
@@ -171,6 +177,7 @@ pub fn picture(name: &'static str, [x, y, w, h]: [f32; 4], tint: u32) -> Draw {
 pub enum Face {
     Front,
     Right,
+    Back,
     Left,
     Up,
     Down,
@@ -183,6 +190,7 @@ impl Face {
         match self {
             Face::Front => [u, -v, 1.0],
             Face::Right => [1.0, -v, -u],
+            Face::Back => [-u, -v, -1.0],
             Face::Left => [-1.0, -v, u],
             Face::Up => [u, 1.0, v],
             Face::Down => [u, -1.0, -v],
@@ -192,20 +200,17 @@ impl Face {
 
 /// Cells per face side: small enough that the pictures' straight cuts don't show.
 const CELLS: usize = 16;
-/// The camera: its vertical field of view, and how it sways (degrees, seconds a period).
+/// The camera: its vertical field of view and its look a little down.
 const FOV_DEG: f32 = 72.0;
-const YAW_DEG: f32 = 9.0;
-const YAW_PERIOD_S: f32 = 95.0;
 const PITCH_DEG: f32 = -7.0;
-const PITCH_SWAY_DEG: f32 = 1.5;
-const PITCH_PERIOD_S: f32 = 61.0;
+/// Degrees a second the camera turns at the game's panorama speed 1, as vanilla's cube
+/// (`PanoramaRenderer`: 0.1 degrees a tick).
+const SPIN_DEG_S: f32 = 2.0;
 
-/// The panorama as picture quads filling `size`, the camera swaying slowly at `t_ms`.
-pub fn panorama(size: [f32; 2], t_ms: u64) -> Vec<Draw> {
-    let t = t_ms as f32 / 1000.0;
-    let tau = std::f32::consts::TAU;
-    let yaw = (YAW_DEG * (tau * t / YAW_PERIOD_S).sin()).to_radians();
-    let pitch = (PITCH_DEG + PITCH_SWAY_DEG * (tau * t / PITCH_PERIOD_S).sin()).to_radians();
+/// The panorama as picture quads filling `size`, the camera turned `yaw_deg` from the black hole.
+pub fn panorama(size: [f32; 2], yaw_deg: f32) -> Vec<Draw> {
+    let yaw = yaw_deg.to_radians();
+    let pitch = PITCH_DEG.to_radians();
     let [w, h] = size;
     let f = (h / 2.0) / (FOV_DEG.to_radians() / 2.0).tan();
     let (sy, cy, sp, cp) = (yaw.sin(), yaw.cos(), pitch.sin(), pitch.cos());
@@ -327,7 +332,11 @@ impl State {
         let motto = self.motto(first, facts.russian);
 
         let [w, h] = size;
-        let mut page = Page { out: panorama(size, now_ms), mouse, hits: Vec::new(), measure };
+        // The camera turns as vanilla's cube does; away from the screen it waits where it was.
+        let dt = self.turned_ms.map_or(0.0, |t| now_ms.saturating_sub(t).min(250) as f32 / 1000.0);
+        self.turned_ms = Some(now_ms);
+        self.yaw = (self.yaw - dt * SPIN_DEG_S * facts.spin.max(0.0)) % 360.0;
+        let mut page = Page { out: panorama(size, self.yaw), mouse, hits: Vec::new(), measure };
         page.rect([0.0, 0.0, w, h], 0.0, SHADE);
 
         // The logo, "MORS" in Morse under it, lit as the opening sound plays it, and the motto.
@@ -455,7 +464,7 @@ mod tests {
     }
 
     fn facts() -> Facts {
-        Facts { version: "0.12.0".into(), server: Some(("HorizonSMP".into(), Some("412".into()))), track: Some("Artist — Track".into()), russian: false }
+        Facts { version: "0.12.0".into(), server: Some(("HorizonSMP".into(), Some("412".into()))), spin: 1.0, track: Some("Artist — Track".into()), russian: false }
     }
 
     fn centre(s: &State, c: Choice) -> [f32; 2] {
@@ -525,7 +534,7 @@ mod tests {
     #[test]
     fn panorama_covers_the_screen() {
         let size = [640.0, 360.0];
-        for t in [0, 20_000, 47_000, 80_000] {
+        for t in [0.0, 37.0, 90.0, 133.0, 180.0, 251.0, -300.0] {
             let draws = panorama(size, t);
             assert!(draws.len() > 50);
             // Every screen point lands in some quad's bounding box (no holes at the edges).
@@ -538,7 +547,7 @@ mod tests {
                     }
                     _ => false,
                 });
-                assert!(covered, "({px}, {py}) at {t} ms");
+                assert!(covered, "({px}, {py}) at {t}°");
             }
         }
     }
@@ -547,7 +556,7 @@ mod tests {
     fn the_front_face_is_ahead() {
         // At rest the screen's centre shows the front face's middle, a little above it (the camera
         // looks down).
-        let draws = panorama([640.0, 360.0], 0);
+        let draws = panorama([640.0, 360.0], 0.0);
         let centre = draws.iter().find_map(|d| match d {
             Draw::Picture { name, quad, uv, .. } if *name == PANORAMA[0].0 => {
                 let inside = quad[0][0] <= 320.0 && quad[1][0] >= 320.0 && quad[0][1] <= 180.0 && quad[3][1] >= 180.0;
@@ -558,6 +567,23 @@ mod tests {
         let [u, v] = centre.expect("front face at the centre");
         assert!((0.4..=0.55).contains(&u), "{u}");
         assert!((0.5..=0.65).contains(&v), "{v}");
+    }
+
+    #[test]
+    fn the_camera_turns_at_the_games_speed() {
+        let mut s = State::default();
+        let f = Facts { spin: 1.0, ..facts() };
+        for k in 0..=100 {
+            s.frame([640.0, 360.0], [0.0, 0.0], 0, 1_000 + k * 100, &f, &measure);
+        }
+        assert!((s.yaw + 20.0).abs() < 0.01, "10 s at 2°/s: {}", s.yaw);
+        // A long while away turns it no further than one short step.
+        s.frame([640.0, 360.0], [0.0, 0.0], 0, 60_000, &f, &measure);
+        assert!(s.yaw > -20.6);
+        let still = Facts { spin: 0.0, ..facts() };
+        let y = s.yaw;
+        s.frame([640.0, 360.0], [0.0, 0.0], 0, 60_100, &still, &measure);
+        assert_eq!(s.yaw, y);
     }
 
     #[test]
