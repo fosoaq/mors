@@ -7,6 +7,10 @@
 //!       A launcher for a release already out: its archive, and the release's manifest (as
 //!       downloaded) naming it, signed again. Mors' own files are untouched. Any platform's:
 //!       PATH is Mors.app for a macOS manifest, else a folder holding the program CI built.
+//!       For macOS it also builds the installer (as `dmg` does), and so does `package`.
+//!   mors-release dmg --launcher-app Mors.app --out DIR
+//!       Only the installer, Mors-macOS-arm64.dmg, with dmgbuild (`MORS_DMGBUILD`, else PATH;
+//!       pinned in packaging/macos/requirements.txt).
 //!   mors-release verify DIR
 //!       A release's manifests as downloaded into DIR (each with its .minisig), checked as the
 //!       launcher checks them; with DIR/assets.json (`gh api repos/…/releases/tags/TAG`) every
@@ -41,9 +45,10 @@ fn main() {
         Some("keygen") => keygen(args.iter().any(|a| a == "--force")),
         Some("package") => package(&flags(&args[1..])),
         Some("add-launcher") => add_launcher(&flags(&args[1..])),
+        Some("dmg") => dmg(&flags(&args[1..])),
         Some("verify") => verify(Path::new(args.get(1).map(String::as_str).unwrap_or("."))),
         Some("sign-profiles") => sign_profiles(Path::new(args.get(1).map(String::as_str).unwrap_or("profiles"))),
-        _ => Err("usage: mors-release keygen [--force] | sign-profiles DIR | verify DIR | add-launcher … | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
+        _ => Err("usage: mors-release keygen [--force] | sign-profiles DIR | verify DIR | add-launcher … | dmg --launcher-app Mors.app --out DIR | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
     };
     if let Err(e) = result {
         eprintln!("error: {e}");
@@ -230,7 +235,14 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
     // The launcher itself, when given: `--launcher-app` (Mors.app on macOS; elsewhere a folder
     // holding the program) and `--launcher-version`.
     let launcher = match (flags.get("launcher-app"), flags.get("launcher-version")) {
-        (Some(app), Some(lv)) => Some(pack_launcher(Path::new(app), lv, &out, platform)?),
+        (Some(app), Some(lv)) => {
+            let packed = pack_launcher(Path::new(app), lv, &out, platform)?;
+            // Beside the archive the launcher updates itself from: the installer for a first install.
+            if platform.starts_with("macos") {
+                make_dmg(Path::new(app), &out)?;
+            }
+            Some(packed)
+        }
         _ => None,
     };
     let manifest = Manifest {
@@ -269,6 +281,47 @@ fn pack_launcher(app: &Path, lv: &str, out: &Path, platform: &str) -> Result<man
         return Err(format!("{} is not there: not a {platform} launcher", in_app.display()));
     }
     Ok(manifest::LauncherRef { version: lv.to_owned(), archive: file_ref(&archive_path)?, program })
+}
+
+/// The macOS installer's name. It carries no version, so
+/// `releases/latest/download/<this>` always gives the newest one.
+const DMG: &str = "Mors-macOS-arm64.dmg";
+
+/// `Mors-macOS-arm64.dmg`: Mors.app beside a link to Applications, in a window that says to drag
+/// one onto the other (`packaging/macos`). Needs dmgbuild: `MORS_DMGBUILD`, else the one on PATH.
+fn make_dmg(app: &Path, out: &Path) -> Result<PathBuf, String> {
+    if !app.join("Contents/MacOS/mors-launcher").is_file() {
+        return Err(format!("{} is not Mors.app", app.display()));
+    }
+    let packaging = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/macos");
+    let dmg = out.join(DMG);
+    let program = std::env::var_os("MORS_DMGBUILD").unwrap_or_else(|| "dmgbuild".into());
+    println!("building {} …", dmg.display());
+    let define = |name: &str, path: &Path| format!("{name}={}", path.display());
+    let status = std::process::Command::new(&program)
+        .arg("-s")
+        .arg(packaging.join("settings.py"))
+        .args(["-D", &define("app", app), "-D", &define("here", &packaging), "Mors"])
+        .arg(&dmg)
+        .status()
+        .map_err(|e| format!(
+            "{}: {e}. Install it with `pip install -r launcher/packaging/macos/requirements.txt` in a venv and point MORS_DMGBUILD at its dmgbuild",
+            program.to_string_lossy()
+        ))?;
+    if !status.success() || !dmg.is_file() {
+        return Err("dmgbuild did not make the disk image".into());
+    }
+    Ok(dmg)
+}
+
+/// `dmg`: only the installer, from a Mors.app.
+fn dmg(flags: &HashMap<String, String>) -> Result<(), String> {
+    let app = PathBuf::from(need(flags, "launcher-app")?);
+    let out = PathBuf::from(need(flags, "out")?);
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let dmg = make_dmg(&app, &out)?;
+    println!("{}  {}", fs::metadata(&dmg).map(|m| m.len()).unwrap_or(0), dmg.display());
+    Ok(())
 }
 
 /// Writes the manifest and (unless `unsigned`, a trial) its signature, checked as the launcher
@@ -347,8 +400,9 @@ fn add_launcher(flags: &HashMap<String, String>) -> Result<(), String> {
     let mut m: Manifest = serde_json::from_slice(&fs::read(&given).map_err(|e| format!("{}: {e}", given.display()))?)
         .map_err(|e| format!("the manifest does not read: {e}"))?;
     m.launcher = Some(pack_launcher(&app, lv, &out, &m.platform.clone())?);
+    let dmg = m.platform.starts_with("macos").then(|| make_dmg(&app, &out)).transpose()?;
     let (manifest_path, signature_path) = write_signed(&m, &out, false)?;
-    for path in [Some(&out.join(format!("mors-launcher-{lv}-{}.tar.gz", m.platform))), Some(&manifest_path), signature_path.as_ref()].into_iter().flatten() {
+    for path in [Some(&out.join(format!("mors-launcher-{lv}-{}.tar.gz", m.platform))), dmg.as_ref(), Some(&manifest_path), signature_path.as_ref()].into_iter().flatten() {
         println!("{}  {}", fs::metadata(path).map(|m| m.len()).unwrap_or(0), path.display());
     }
     Ok(())
