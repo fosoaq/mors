@@ -3230,7 +3230,7 @@ dependencies = [
 
 [[package]]
 name = "mors-launcher"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-channel",
  "flate2",
@@ -3245,6 +3245,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tar",
+ "toml 0.8.23",
  "ureq",
 ]
 

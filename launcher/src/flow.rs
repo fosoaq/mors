@@ -275,15 +275,18 @@ fn install_steps(home: &Home, tx: &Tx, tag: Option<&str>) -> Result<(), String> 
         }
         remove_inside(&home.root, &incoming).map_err(|e| e.to_string())?;
         let _ = fs::remove_file(&file);
-        // The previous Mors, once nothing points at it.
+        // The previous Mors stays installed to go back to; the oldest beyond the setting go.
         if let Some(old) = state.client.take() {
-            for tag in [&old.build, &old.base] {
-                if tag != &manifest.base && tag != &manifest.build && versions.join(tag).exists() {
-                    if cli.remove(tag, &mut |l| say(tx, Event::Log(l))).is_err() {
-                        let _ = remove_inside(&home.root, &versions.join(tag));
-                    }
-                }
+            if old.version != manifest.version {
+                state.kept.retain(|k| k.version != old.version);
+                state.kept.insert(0, old);
             }
+        }
+        state.kept.retain(|k| k.version != manifest.version);
+        let keep = crate::settings::Settings::load(home).keep_versions.max(1) - 1;
+        while state.kept.len() > keep {
+            let gone = state.kept.pop().unwrap();
+            drop_build(home, &cli, &state, &manifest.base, &manifest.build, &gone, tx);
         }
         state.client = Some(ClientInstalled {
             release: release.tag_name.clone(),
@@ -305,6 +308,54 @@ fn install_steps(home: &Home, tx: &Tx, tag: Option<&str>) -> Result<(), String> 
     }
     say(tx, Event::Status("Mors is installed.".into()));
     Ok(())
+}
+
+/// Removes a version's folders unless another installed version still uses them.
+fn drop_build(home: &Home, cli: &Cli, state: &crate::home::State, base: &str, build: &str, gone: &ClientInstalled, tx: &Tx) {
+    let versions = home.versions();
+    let used = |tag: &str| tag == base || tag == build || state.kept.iter().any(|k| k.base == tag || k.build == tag);
+    for tag in [&gone.build, &gone.base] {
+        if !used(tag) && versions.join(tag).exists() && cli.remove(tag, &mut |l| say(tx, Event::Log(l))).is_err() {
+            let _ = remove_inside(&home.root, &versions.join(tag));
+        }
+    }
+}
+
+/// Makes an installed version the one Play starts (no download).
+pub fn activate(home: &Home, tx: &Tx, version: &str) {
+    let result = (|| {
+        let mut state = home.load();
+        let i = state.kept.iter().position(|k| k.version == version).ok_or("That version is not installed.")?;
+        let next = state.kept.remove(i);
+        if !next.present(home) {
+            return Err(format!("Mors {version}'s files are missing: install it again."));
+        }
+        if let Some(cur) = state.client.replace(next) {
+            state.kept.insert(0, cur);
+        }
+        home.save(&state).map_err(|e| e.to_string())?;
+        say(tx, Event::Installed(Some(version.to_owned())));
+        let token = keychain::get(home).ok_or("No GitHub token.")?;
+        let _ = newest(home, &token, tx);
+        Ok(())
+    })();
+    say(tx, Event::Done(result));
+}
+
+/// Removes an installed version that is not the one in use.
+pub fn remove_version(home: &Home, tx: &Tx, version: &str) {
+    let result = (|| {
+        let cli = cli(home).ok_or("Horizon's launcher program is missing.")?;
+        let mut state = home.load();
+        let i = state.kept.iter().position(|k| k.version == version).ok_or("That version is not installed.")?;
+        let gone = state.kept.remove(i);
+        let (base, build) = state.client.as_ref().map(|c| (c.base.clone(), c.build.clone())).unwrap_or_default();
+        drop_build(home, &cli, &state, &base, &build, &gone, tx);
+        home.save(&state).map_err(|e| e.to_string())?;
+        say(tx, Event::Status(format!("Mors {version} is removed.")));
+        Ok(())
+    })();
+    say(tx, Event::Done(result));
 }
 
 /// Signs a Microsoft account in through Horizon's program.

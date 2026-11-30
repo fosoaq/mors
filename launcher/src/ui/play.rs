@@ -1,7 +1,7 @@
 //! The Play page: the version, the time played and who plays now, the button that knows the next
 //! step, then the screenshots and the game's log.
 
-use super::{field::Key, t, theme::*, Launcher, LogLevel, Menu, Page, PlayTab, STATS_LINK};
+use super::{field::Key, t, theme::*, Launcher, LogLevel, Menu, Page, PlayTab};
 use gpui::{
     div, img, prelude::*, px, rgb, Animation, AnimationExt, ClickEvent, Context, FontWeight, KeyDownEvent, ObjectFit,
     SharedString, Window,
@@ -10,7 +10,6 @@ use mors_launcher::{
     cli, flow,
     game::{self, Level},
     i18n::{self, tr, trf},
-    stats,
 };
 use std::time::{Duration, SystemTime};
 
@@ -126,33 +125,35 @@ impl Launcher {
         div().into_any_element()
     }
 
-    /// The facts under the buttons: when you last played, for how long, who plays now.
+    /// When you last played and for how long, beside the buttons: a small word over a number.
     fn facts(&self) -> gpui::AnyElement {
-        let mut row = div().flex().flex_wrap().gap_x(px(40.)).gap_y(px(14.));
+        if self.since.is_none() && self.instance.as_ref().is_none_or(|i| i.played_secs == 0 && i.last_played_ms.is_none()) {
+            return div().into_any_element();
+        }
+        let mut row = div().flex().items_end().gap(px(30.));
+        let stat = |label: SharedString, value: String| {
+            div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(2.))
+                .child(text(11.5, DIM).child(label))
+                .child(text(18., INK).font_weight(FontWeight::SEMIBOLD).child(value))
+        };
         if let Some(since) = self.since {
-            row = row.child(fact(t("In the game now"), i18n::played(since.elapsed().as_secs())));
+            row = row.child(stat(t("In the game now"), i18n::played(since.elapsed().as_secs())));
         } else if let Some(ms) = self.instance.as_ref().and_then(|i| i.last_played_ms) {
-            row = row.child(fact(t("Last played"), ago(SystemTime::UNIX_EPOCH + Duration::from_millis(ms))));
+            row = row.child(stat(t("Last played"), ago(SystemTime::UNIX_EPOCH + Duration::from_millis(ms))));
         }
         if let Some(i) = self.instance.as_ref().filter(|i| i.played_secs > 0) {
-            row = row.child(fact(t("Play time"), i18n::played(i.played_secs)));
+            row = row.child(stat(t("Play time"), i18n::played(i.played_secs)));
         }
-        if let Some(n) = self.playing_now {
-            row = row.child(
-                tip(
-                    div()
-                        .id("playing-now")
-                        .cursor_pointer()
-                        .child(fact(t("Playing Horizon now"), stats::thousands(n)))
-                        .on_click(|_: &ClickEvent, _, cx| cx.open_url(STATS_LINK)),
-                    t("Horizon's own count, every minute. Opens its statistics."),
-                ),
-            );
-        }
-        if let Some(n) = self.on_smp {
-            row = row.child(fact(t("On Horizon SMP"), stats::thousands(n)));
-        }
-        row.into_any_element()
+        // On a dark plate of its own: the black hole's disk passes behind it.
+        row.px(px(16.))
+            .py(px(10.))
+            .rounded(px(12.))
+            .bg(dim_rgba(0x000000, 0xc8))
+            .into_any_element()
     }
 
     pub fn play_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -176,16 +177,6 @@ impl Launcher {
                 this.menu = if this.menu == Menu::Version { Menu::None } else { Menu::Version };
                 cx.notify();
             }));
-        let game_dir = self.instance.as_ref().map(|i| i.home.clone());
-        let folder = icon_text_button("open-game", "folder", t("Game folder"))
-            .h(px(46.))
-            .px(px(16.))
-            .rounded(px(11.))
-            .on_click(move |_: &ClickEvent, _, cx| {
-                if let Some(d) = &game_dir {
-                    cx.open_with_system(d);
-                }
-            });
         let more = tip(
             div()
                 .id("more")
@@ -204,23 +195,18 @@ impl Launcher {
                 })),
             t("More"),
         );
-        let shots_label = if self.shots.is_empty() {
-            t("Screenshots")
-        } else {
-            format!("{} {}", tr("Screenshots"), self.shots.len()).into()
-        };
         let tabs = div()
             .flex()
             .items_center()
             .gap(px(2.))
-            .child(tab("tab-shots", shots_label, self.play_tab == PlayTab::Shots).child(icon("image", 14., DIM)).on_click(cx.listener(
+            .child(icon_tab("tab-shots", "image", t("Screenshots"), self.play_tab == PlayTab::Shots).on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     this.play_tab = PlayTab::Shots;
                     this.refresh_shots();
                     cx.notify();
                 },
             )))
-            .child(tab("tab-log", t("Log"), self.play_tab == PlayTab::Log).child(icon("scroll-text", 14., DIM)).on_click(cx.listener(
+            .child(icon_tab("tab-log", "scroll-text", t("Log"), self.play_tab == PlayTab::Log).on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     this.play_tab = PlayTab::Log;
                     if !this.playing {
@@ -243,41 +229,35 @@ impl Launcher {
             Some(v) => format!("Mors {v}"),
             None => "Mors".into(),
         };
+        // NASA's black hole across the top, fading into the page.
         let hero = div()
             .relative()
-            .h(px(236.))
+            .h(px(206.))
             .flex_none()
-            .child(
-                img(self.hole.clone())
-                    .absolute()
-                    .top(px(-6.))
-                    .right(px(-36.))
-                    .w(px(560.))
-                    .h(px(242.))
-                    .object_fit(ObjectFit::Contain),
-            )
+            .child(img(self.hole.clone()).absolute().top_0().left_0().w_full().h(px(340.)).object_fit(ObjectFit::Cover))
             .child(
                 div()
                     .absolute()
-                    .top(px(44.))
-                    .left_0()
+                    .top(px(58.))
+                    .left(px(44.))
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
-                    .child(div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(34.)).text_color(rgb(INK)).child(name))
-                    .child(text(13.5, DIM).child(t("A client for Horizon · Minecraft 26.3"))),
+                    .gap(px(8.))
+                    .child(div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(36.)).text_color(rgb(INK)).child(name))
+                    .child(text(13.5, DIM).child(t("A client for Horizon"))),
             );
         div()
             .id("play-page")
             .size_full()
             .overflow_y_scroll()
-            .px(px(44.))
             .pb(px(28.))
             .flex()
             .flex_col()
             .child(hero)
             .child(
                 div()
+                    .relative()
+                    .px(px(44.))
                     .flex()
                     .flex_col()
                     .gap(px(12.))
@@ -290,16 +270,27 @@ impl Launcher {
                             .child(div().relative().child(version_pick).when(self.menu == Menu::Version, |d| {
                                 d.child(gpui::deferred(div().absolute().top(px(52.)).left_0().child(self.version_menu(cx))).with_priority(1))
                             }))
-                            .child(folder)
                             .child(div().relative().child(more).when(self.menu == Menu::More, |d| {
                                 d.child(gpui::deferred(div().absolute().top(px(52.)).left_0().child(self.more_menu(cx))).with_priority(1))
-                            })),
+                            }))
+                            .child(div().flex_1())
+                            .child(self.facts()),
                     )
                     .child(self.under_button(cx)),
             )
-            .child(div().mt(px(26.)).child(self.facts()))
-            .child(div().mt(px(34.)).mb(px(14.)).flex().items_center().gap(px(16.)).child(tabs).child(div().flex_1()).child(header_right))
-            .child(below)
+            .child(
+                div()
+                    .px(px(44.))
+                    .mt(px(34.))
+                    .mb(px(14.))
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(tabs)
+                    .child(div().flex_1())
+                    .child(header_right),
+            )
+            .child(div().px(px(44.)).child(below))
     }
 
     fn shots_folder(&mut self, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -333,7 +324,8 @@ impl Launcher {
                 .when_some(picture, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Cover)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.viewer = Some(i);
-                    this.viewer_zoom = false;
+                    this.viewer_zoom = 1.;
+                    this.viewer_pan = (0., 0.);
                     this.viewer_confirm = false;
                     cx.notify();
                 }))
@@ -360,8 +352,8 @@ impl Launcher {
             .into_any_element()
     }
 
-    /// A screenshot over the whole window: fitted or at its own size (Space or a click), the
-    /// window full screen, copy, show, open, delete.
+    /// A screenshot over the whole window: the wheel zooms about the pointer, dragging moves it,
+    /// a double click fits it again; the window full screen, copy, show, open, delete.
     pub fn viewer_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let i = self.viewer.unwrap_or(0).min(self.shots.len().saturating_sub(1));
         let Some(shot) = self.shots.get(i).cloned() else {
@@ -386,32 +378,73 @@ impl Launcher {
                 .child(icon(name, 20., INK))
         };
         let tool = |id: &'static str, name: &'static str, words: SharedString| tip(icon_button(id, name, 34.), words);
-        let scale = window.scale_factor();
-        let picture = if zoom {
-            let (w, h) = image::image_dimensions(&path).unwrap_or((1920, 1080));
-            div()
-                .id("viewer-scroll")
-                .size_full()
-                .overflow_scroll()
-                .cursor_pointer()
-                .child(img(path.clone()).w(px(w as f32 / scale)).h(px(h as f32 / scale)))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.viewer_zoom = false;
+        // The picture fitted to its place, times the wheel's zoom, moved by dragging.
+        let vp = window.viewport_size();
+        let (cw, ch) = (f32::from(vp.width) - 2. * (18. + 44. + 14.), f32::from(vp.height) - 56. - 18.);
+        let (iw, ih) = image::image_dimensions(&path).map(|(w, h)| (w as f32, h as f32)).unwrap_or((1920., 1080.));
+        let fit = (cw / iw).min(ch / ih);
+        let (dw, dh) = (iw * fit * zoom, ih * fit * zoom);
+        let max_x = ((dw - cw) / 2.).max(0.);
+        let max_y = ((dh - ch) / 2.).max(0.);
+        let (px_, py_) = (self.viewer_pan.0.clamp(-max_x, max_x), self.viewer_pan.1.clamp(-max_y, max_y));
+        let center = (f32::from(vp.width) / 2., 56. + ch / 2.);
+        let dragging = self.viewer_drag.is_some();
+        let picture = div()
+            .id("viewer-pic")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .when(zoom > 1.01, |d| d.when(dragging, |d| d.cursor_grabbing()).when(!dragging, |d| d.cursor_grab()))
+            .child(img(path.clone()).absolute().left(px((cw - dw) / 2. + px_)).top(px((ch - dh) / 2. + py_)).w(px(dw)).h(px(dh)))
+            .on_scroll(cx.listener(move |this, ev: &gpui::ScrollEvent, _, cx| {
+                let steps = match ev.delta {
+                    gpui::ScrollDelta::Lines(p) => p.y,
+                    gpui::ScrollDelta::Pixels(p) => f32::from(p.y) / 60.,
+                };
+                let old = this.viewer_zoom;
+                let new = (old * 1.15f32.powf(steps)).clamp(1., 8.);
+                // Zoom about the pointer: the point under it stays under it.
+                let (mx, my) = (f32::from(ev.position.x) - center.0, f32::from(ev.position.y) - center.1);
+                let k = new / old;
+                this.viewer_pan = ((this.viewer_pan.0 - mx) * k + mx, (this.viewer_pan.1 - my) * k + my);
+                if new <= 1.001 {
+                    this.viewer_pan = (0., 0.);
+                }
+                this.viewer_zoom = new;
+                cx.notify();
+            }))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                    if ev.click_count >= 2 {
+                        // A double click: fitted again, or twice as close at the pointer.
+                        this.viewer_zoom = if this.viewer_zoom > 1.01 { 1. } else { 2. };
+                        this.viewer_pan = (0., 0.);
+                    } else {
+                        this.viewer_drag = Some(ev.position);
+                    }
                     cx.notify();
-                }))
-                .into_any_element()
-        } else {
-            div()
-                .id("viewer-fit")
-                .size_full()
-                .cursor_pointer()
-                .child(img(path.clone()).size_full().object_fit(ObjectFit::Contain))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.viewer_zoom = true;
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
+                let Some(from) = this.viewer_drag else { return };
+                if ev.pressed_button != Some(gpui::MouseButton::Left) {
+                    this.viewer_drag = None;
+                    return;
+                }
+                this.viewer_pan.0 += f32::from(ev.position.x - from.x);
+                this.viewer_pan.1 += f32::from(ev.position.y - from.y);
+                this.viewer_drag = Some(ev.position);
+                cx.notify();
+            }))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _: &gpui::MouseUpEvent, _, cx| {
+                    this.viewer_drag = None;
                     cx.notify();
-                }))
-                .into_any_element()
-        };
+                }),
+            )
+            .into_any_element();
         let name = shot.name.clone();
         div()
             .id("viewer")
@@ -439,20 +472,14 @@ impl Launcher {
                             .flex_col()
                             .child(text(13., INK).font_weight(FontWeight::MEDIUM).child(name))
                             .child(text(11.5, DIM).child(format!(
-                                "{} · {:.1} MB · {} / {count}",
+                                "{} · {:.1} MB · {} / {count}{}",
                                 ago(shot.modified),
                                 shot.size as f64 / 1e6,
-                                i + 1
+                                i + 1,
+                                if zoom > 1.01 { format!(" · {:.0}%", zoom * 100.) } else { String::new() }
                             ))),
                     )
                     .child(div().flex_1())
-                    .child(
-                        tool("v-zoom", if zoom { "zoom-out" } else { "zoom-in" }, if zoom { t("Fit to the window") } else { t("Actual size") })
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.viewer_zoom = !this.viewer_zoom;
-                                cx.notify();
-                            })),
-                    )
                     .child(
                         tool(
                             "v-full",
@@ -503,6 +530,8 @@ impl Launcher {
                     .child(side("prev", "chevron-left", i > 0).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.viewer = this.viewer.map(|i| i.saturating_sub(1));
                         this.viewer_confirm = false;
+                        this.viewer_zoom = 1.;
+                        this.viewer_pan = (0., 0.);
                         cx.notify();
                     })))
                     .child(div().flex_1().h_full().min_w(px(0.)).rounded(px(10.)).overflow_hidden().child(picture))
@@ -510,6 +539,8 @@ impl Launcher {
                         let last = this.shots.len().saturating_sub(1);
                         this.viewer = this.viewer.map(|i| (i + 1).min(last));
                         this.viewer_confirm = false;
+                        this.viewer_zoom = 1.;
+                        this.viewer_pan = (0., 0.);
                         cx.notify();
                     }))),
             )
@@ -742,28 +773,57 @@ impl Launcher {
 
     /// The version picker's menu: the installed version, and the way to the others.
     fn version_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-            let installed = self.installed.clone();
-            menu(250.)
-                .when_some(installed, |d, v| {
-                    d.child(
-                        menu_item("ver-installed")
-                            .bg(rgb(S2))
-                            .child(two_lines(format!("Mors {v}"), Some(t("Installed"))))
-                            .child(div().flex_1())
-                            .child(icon("check", 15., ACCENT)),
-                    )
-                })
-                .child(menu_item("ver-all").text_color(rgb(DIM)).child(icon("history", 15., DIM)).child(t("All versions…")).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
-                        this.set_page(Page::Versions);
-                        cx.notify();
-                    },
-                )))
+        let installed = self.installed.clone();
+        let kept = self.kept.clone();
+        let busy = self.busy || self.playing;
+        menu(260.)
+            .when_some(installed, |d, v| {
+                d.child(
+                    menu_item("ver-installed")
+                        .bg(rgb(S2))
+                        .child(two_lines(format!("Mors {v}"), Some(t("Plays now"))))
+                        .child(div().flex_1())
+                        .child(icon("check", 15., ACCENT)),
+                )
+            })
+            .children(kept.into_iter().map(|v| {
+                let v2 = v.clone();
+                menu_item(format!("ver-{v}"))
+                    .when(busy, |d| d.opacity(0.4))
+                    .child(two_lines(format!("Mors {v}"), Some(t("Installed: switch to it"))))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.menu = Menu::None;
+                        if this.busy || this.playing {
+                            return;
+                        }
+                        let v = v2.clone();
+                        this.version_job = Some((v.clone(), "Switching…"));
+                        this.start(cx, move |h, tx| mors_launcher::flow::activate(h, tx, &v));
+                    }))
+            }))
+            .child(menu_item("ver-all").text_color(rgb(DIM)).child(icon("history", 15., DIM)).child(t("All versions…")).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.set_page(Page::Versions);
+                    cx.notify();
+                },
+            )))
     }
 
     /// "···": the game folder, a desktop shortcut, sharing the log.
     fn more_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let game_dir = self.instance.as_ref().map(|i| i.home.clone());
         menu(280.)
+            .when_some(game_dir, |d, dir| {
+                d.child(
+                    menu_item("more-folder")
+                        .child(icon("folder", 15., DIM))
+                        .child(two_lines(t("Open the game folder"), Some(t("Worlds, screenshots, logs"))))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.menu = Menu::None;
+                            cx.open_with_system(&dir);
+                        })),
+                )
+            })
             .child(menu_item("more-shortcut").child(icon("monitor", 15., DIM)).child(two_lines(t("Desktop shortcut"), Some(t("Plays Mors in one click")))).on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.menu = Menu::None;
@@ -795,6 +855,10 @@ impl Launcher {
                 }),
             ))
     }
+}
+
+pub fn status_words_pub(status: &str) -> SharedString {
+    status_words(status)
 }
 
 /// A step's words in the window's language (the ones with a version in them too).

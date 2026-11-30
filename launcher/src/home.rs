@@ -142,6 +142,9 @@ fn default_root() -> PathBuf {
 pub struct State {
     pub cli: Option<CliInstalled>,
     pub client: Option<ClientInstalled>,
+    /// Other installed versions of Mors, kept to go back to (newest first).
+    #[serde(default)]
+    pub kept: Vec<ClientInstalled>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -217,6 +220,7 @@ mod tests {
                 program: dir.join("cli/x"),
             }),
             client: None,
+            kept: Vec::new(),
         };
         home.save(&state).unwrap();
         assert_eq!(home.load(), state);

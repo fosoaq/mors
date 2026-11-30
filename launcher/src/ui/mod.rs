@@ -40,7 +40,7 @@ pub const REPO_LINK: &str = "https://github.com/fosoaq/mors";
 pub const STATS_LINK: &str = "https://playhorizon.dev/stats";
 
 /// The window's bar and the pages' column.
-pub const TITLE_H: f32 = 44.;
+pub const TITLE_H: f32 = 52.;
 pub const SIDE_W: f32 = 196.;
 
 /// How often the window asks GitHub for a new Mors while it is open.
@@ -55,19 +55,21 @@ pub fn t(text: &str) -> SharedString {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Play,
-    Content,
+    Library,
+    Discover,
     Profiles,
     Wardrobe,
     Versions,
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [Page::Play, Page::Content, Page::Profiles, Page::Wardrobe, Page::Versions];
+    pub const ALL: [Page; 6] = [Page::Play, Page::Library, Page::Discover, Page::Profiles, Page::Wardrobe, Page::Versions];
 
     fn label(self) -> &'static str {
         match self {
             Page::Play => "Play",
-            Page::Content => "Content",
+            Page::Library => "Library",
+            Page::Discover => "Discover",
             Page::Profiles => "Profiles",
             Page::Wardrobe => "Wardrobe",
             Page::Versions => "Versions",
@@ -77,7 +79,8 @@ impl Page {
     fn icon(self) -> &'static str {
         match self {
             Page::Play => "play",
-            Page::Content => "compass",
+            Page::Library => "package",
+            Page::Discover => "compass",
             Page::Profiles => "layers",
             Page::Wardrobe => "shirt",
             Page::Versions => "history",
@@ -145,6 +148,11 @@ pub struct Launcher {
     pub newest: Option<(String, bool)>,
     pub releases: Vec<github::Release>,
     pub release_selected: Option<String>,
+    /// Other installed versions of Mors (besides the one in use).
+    pub kept: Vec<String>,
+    /// The version a step works on now and what it does (Versions shows its progress there).
+    pub version_job: Option<(String, &'static str)>,
+    pub version_confirm: Option<String>,
     pub instance: Option<Instance>,
     pub playing_now: Option<u64>,
     pub on_smp: Option<u64>,
@@ -156,7 +164,9 @@ pub struct Launcher {
     pub thumbs: HashMap<std::path::PathBuf, std::path::PathBuf>,
     pub shots_shown: usize,
     pub viewer: Option<usize>,
-    pub viewer_zoom: bool,
+    pub viewer_zoom: f32,
+    pub viewer_pan: (f32, f32),
+    pub viewer_drag: Option<gpui::Point<gpui::Pixels>>,
     pub viewer_confirm: bool,
     /// The black hole on the Play page (NASA SVS 14576).
     pub hole: Arc<Image>,
@@ -175,7 +185,6 @@ pub struct Launcher {
     pub mods: mods::ModsState,
     pub mods_query: Field,
     pub server_name: Field,
-    pub profile_search: Field,
     pub server_address: Field,
     pub wardrobe: wardrobe::WardrobeState,
     pub profiles: profiles::ProfilesState,
@@ -228,6 +237,9 @@ impl Launcher {
             newest: None,
             releases: Vec::new(),
             release_selected: None,
+            kept: Vec::new(),
+            version_job: None,
+            version_confirm: None,
             instance: None,
             playing_now: None,
             on_smp: None,
@@ -237,7 +249,9 @@ impl Launcher {
             thumbs: HashMap::new(),
             shots_shown: 12,
             viewer: None,
-            viewer_zoom: false,
+            viewer_zoom: 1.,
+            viewer_pan: (0., 0.),
+            viewer_drag: None,
             viewer_confirm: false,
             hole: Arc::new(Image::from_bytes(ImageFormat::Jpeg, include_bytes!("../../assets/art/black-hole.jpg").to_vec())),
             signing: None,
@@ -250,14 +264,14 @@ impl Launcher {
             confirm_sign_out: None,
             settings_menu: None,
             mods: Default::default(),
-            mods_query: Field::new(cx, "Search Modrinth", false),
+            mods_query: Field::new(cx, "Search", false),
             server_name: Field::new(cx, "Name", false),
-            profile_search: Field::new(cx, "Find a module", false),
             server_address: Field::new(cx, "Address, as in the game", false),
             wardrobe: Default::default(),
             profiles: Default::default(),
         };
         mors_launcher::selfupdate::clean_up(&this.home);
+        this.kept = this.home.load().kept.into_iter().map(|k| k.version).collect();
         this.open_from_env();
         if this.mods.find {
             this.mods_search(cx);
@@ -276,32 +290,30 @@ impl Launcher {
     fn open_from_env(&mut self) {
         let Ok(page) = std::env::var("MORS_LAUNCHER_PAGE") else { return };
         match page.as_str() {
-            "mods" => self.page = Page::Content,
-            "mods-find" => {
-                self.page = Page::Content;
-                self.mods.find = true;
-            }
-            "mods-modrinth" => {
-                self.page = Page::Content;
-                self.mods.find = true;
+            "library" => self.page = Page::Library,
+            "discover" => self.page = Page::Discover,
+            "discover-modrinth" => {
+                self.page = Page::Discover;
                 self.mods.horizon = false;
             }
-            "content-packs" => {
-                self.page = Page::Content;
+            "discover-datapacks" => {
+                self.page = Page::Discover;
+                self.mods.tab = mods::Tab::Datapacks;
+            }
+            "library-packs" => {
+                self.page = Page::Library;
                 self.mods.tab = mods::Tab::Resource;
             }
-            "content-worlds" => {
-                self.page = Page::Content;
+            "library-worlds" => {
+                self.page = Page::Library;
                 self.mods.tab = mods::Tab::Worlds;
             }
-            "content-servers" => {
-                self.page = Page::Content;
+            "library-servers" => {
+                self.page = Page::Library;
                 self.mods.tab = mods::Tab::Servers;
             }
-            "content-detail" => {
-                self.page = Page::Content;
-                self.mods.find = true;
-                self.mods.horizon = false;
+            "discover-detail" => {
+                self.page = Page::Discover;
                 self.mods.open_first = true;
             }
             "viewer" => self.viewer = Some(0),
@@ -516,7 +528,10 @@ impl Launcher {
             Event::Release { version, installed } => self.newest = Some((version, installed)),
             Event::Releases(list) => self.releases = list,
             Event::LauncherReady(v, path) => self.launcher_ready = Some((v, path)),
-            Event::Installed(v) => self.installed = v,
+            Event::Installed(v) => {
+                self.installed = v;
+                self.kept = self.home.load().kept.into_iter().map(|k| k.version).collect();
+            }
             Event::Pid(pid) => self.pid = pid,
             Event::Playing(p) => {
                 self.playing = p;
@@ -534,6 +549,8 @@ impl Launcher {
                 self.code = None;
                 self.signing = None;
                 self.status.clear();
+                self.version_job = None;
+                self.kept = self.home.load().kept.into_iter().map(|k| k.version).collect();
                 match result {
                     Ok(()) => {
                         if self.needs_token {
@@ -611,6 +628,11 @@ impl Launcher {
             self.cancel_sign_in();
         } else if self.mods.detail.is_some() {
             self.mods.detail = None;
+        } else if self.profiles.menu.is_some() {
+            self.profiles.menu = None;
+            self.profiles.confirm_delete = None;
+        } else if self.profiles.viewing.is_some() {
+            self.profiles.viewing = None;
         } else if self.settings_menu.is_some() {
             self.settings_menu = None;
         } else if self.mods.menu.is_some() || self.mods.drop.is_some() || self.mods.mors_menu {
@@ -659,21 +681,26 @@ impl Launcher {
                 self.play_tab = PlayTab::Log;
                 cx.notify();
             }
-            n if cmd && n.len() == 1 && ("1"..="5").contains(&n) => {
+            n if cmd && n.len() == 1 && ("1"..="6").contains(&n) => {
                 let i = n.parse::<usize>().unwrap() - 1;
                 self.set_page(Page::ALL[i]);
                 cx.notify();
             }
             "left" if self.viewer.is_some() => {
+                self.viewer_zoom = 1.;
+                self.viewer_pan = (0., 0.);
                 self.viewer = self.viewer.map(|i| i.saturating_sub(1));
                 cx.notify();
             }
             "right" if self.viewer.is_some() => {
+                self.viewer_zoom = 1.;
+                self.viewer_pan = (0., 0.);
                 self.viewer = self.viewer.map(|i| (i + 1).min(self.shots.len().saturating_sub(1)));
                 cx.notify();
             }
             "space" if self.viewer.is_some() => {
-                self.viewer_zoom = !self.viewer_zoom;
+                self.viewer_zoom = if self.viewer_zoom > 1.01 { 1. } else { 2. };
+                self.viewer_pan = (0., 0.);
                 cx.notify();
             }
             "f" if self.viewer.is_some() && !cmd => window.toggle_fullscreen(),
@@ -735,8 +762,8 @@ impl Launcher {
             .bg(rgb(CHROME))
             .flex()
             .items_center()
-            .pl(px(if cfg!(target_os = "macos") && !full { 84. } else { 16. }))
-            .pr(px(10.))
+            .pl(px(if cfg!(target_os = "macos") && !full { 88. } else { 16. }))
+            .pr(px(14.))
             .on_mouse_down(MouseButton::Left, |ev: &MouseDownEvent, window, _| {
                 if ev.click_count == 2 {
                     window.titlebar_double_click();
@@ -794,9 +821,11 @@ impl Launcher {
             .enumerate()
             .map(|(n, &p)| {
                 let on = self.page == p && !self.settings_open;
+                let group = SharedString::from(format!("side-{p:?}"));
                 tip(
                     div()
                         .id(gpui::ElementId::Name(format!("page-{p:?}").into()))
+                        .group(group.clone())
                         .h(px(38.))
                         .px(px(12.))
                         .rounded(px(10.))
@@ -806,8 +835,13 @@ impl Launcher {
                         .cursor_pointer()
                         .when(on, |d| d.bg(rgb(S2)))
                         .hover(|s| s.bg(rgb(S2)))
-                        .child(icon(p.icon(), 17., if on { ACCENT } else { DIM }))
-                        .child(text(13.5, if on { INK } else { DIM }).font_weight(FontWeight::MEDIUM).child(t(p.label())))
+                        .child(icon(p.icon(), 17., if on { ACCENT } else { DIM }).group_hover(group.clone(), |s| s.text_color(rgb(if on { ACCENT } else { INK }))))
+                        .child(
+                            text(13.5, if on { INK } else { DIM })
+                                .font_weight(FontWeight::MEDIUM)
+                                .group_hover(group, |s| s.text_color(rgb(INK)))
+                                .child(t(p.label())),
+                        )
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.settings_open = false;
                             this.set_page(p);
@@ -831,6 +865,37 @@ impl Launcher {
             .flex_col()
             .gap(px(2.))
             .children(items)
+            .child(div().flex_1())
+            .children(self.horizon_live(cx))
+    }
+
+    /// Who plays Horizon now, at the bottom of the pages' column.
+    fn horizon_live(&mut self, _cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let now = self.playing_now?;
+        let smp = self.on_smp;
+        Some(tip(
+            div()
+                .id("horizon-live")
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(10.))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(S1)))
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().size(px(7.)).rounded_full().bg(rgb(GOOD)))
+                        .child(text(12.5, INK).font_weight(FontWeight::MEDIUM).child(i18n::trf("{n} in Horizon", &[("n", &stats::thousands(now))]))),
+                )
+                .when_some(smp, |d, n| d.child(text(11.5, DIM).pl(px(15.)).child(i18n::trf("{n} on Horizon SMP", &[("n", &stats::thousands(n))]))))
+                .on_click(|_: &ClickEvent, _, cx| cx.open_url(STATS_LINK)),
+            t("Playing right now, by Horizon's own count. Opens its statistics."),
+        ))
     }
 
     fn account_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1139,7 +1204,7 @@ impl Render for Launcher {
             .child(match self.page {
                 Page::Play => self.play_page(window, cx).into_any_element(),
                 Page::Versions => self.versions_page(cx).into_any_element(),
-                Page::Content => self.mods_page(window, cx).into_any_element(),
+                Page::Library | Page::Discover => self.mods_page(window, cx).into_any_element(),
                 Page::Profiles => self.profiles_page(window, cx).into_any_element(),
                 Page::Wardrobe => self.wardrobe_page(window, cx).into_any_element(),
             });
@@ -1162,8 +1227,11 @@ impl Render for Launcher {
         if self.mods.detail.is_some() {
             root = root.child(scrim("detail-scrim", true, cx)).child(self.detail_sheet(window, cx));
         }
+        if self.profiles.viewing.is_some() {
+            root = root.child(scrim("profile-scrim", true, cx)).child(self.profile_sheet(window, cx));
+        }
         // Menus inside a page (they draw above everything): a click beside one closes it.
-        if self.mods.menu.is_some() || self.mods.drop.is_some() || self.mods.mors_menu || self.settings_menu.is_some() {
+        if self.mods.menu.is_some() || self.mods.drop.is_some() || self.mods.mors_menu || self.settings_menu.is_some() || self.profiles.menu.is_some() {
             root = root.child(scrim("popup-scrim", false, cx));
         }
         if self.viewer.is_some() {

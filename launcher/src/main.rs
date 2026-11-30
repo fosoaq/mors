@@ -122,7 +122,7 @@ fn main() {
                     titlebar: Some(TitlebarOptions {
                         title: Some("Mors".into()),
                         appears_transparent: true,
-                        traffic_light_position: Some(point(px(18.), px(22.))),
+                        traffic_light_position: Some(point(px(20.), px(20.))),
                     }),
                     ..Default::default()
                 },
@@ -140,6 +140,35 @@ fn main() {
                     window.refresh();
                     let _ = window.draw(cx);
                 });
+                // MORS_LAUNCHER_CLICKS="x,y;x,y;…" (points): pressed one after another, as a player would,
+                // to see what a click does; "key:escape" presses a key.
+                let steps: Vec<String> = std::env::var("MORS_LAUNCHER_CLICKS").unwrap_or_default().split(';').filter(|s| !s.is_empty()).map(str::to_owned).collect();
+                for step in steps {
+                    let _ = any.update(cx, |_, window, cx| {
+                        let step = step.as_str();
+                        if let Some(key) = step.strip_prefix("key:") {
+                            if let Ok(ks) = gpui::Keystroke::parse(Box::leak(key.to_owned().into_boxed_str())) {
+                                window.dispatch_event(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent { keystroke: ks, is_held: false, prefer_character_input: false }), cx);
+                            }
+                        } else if let Some((x, y)) = step.split_once(',') {
+                            let position = gpui::point(px(x.trim().parse().unwrap_or(0.)), px(y.trim().parse().unwrap_or(0.)));
+                            let modifiers = gpui::Modifiers::default();
+                            window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
+                            let _ = window.draw(cx);
+                            window.dispatch_event(
+                                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button: gpui::MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false }),
+                                cx,
+                            );
+                            window.dispatch_event(
+                                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button: gpui::MouseButton::Left, position, modifiers, click_count: 1 }),
+                                cx,
+                            );
+                        }
+                        window.refresh();
+                        let _ = window.draw(cx);
+                    });
+                    cx.background_executor().timer(std::time::Duration::from_millis(900)).await;
+                }
                 let settle = std::env::var("MORS_LAUNCHER_SHOT_SETTLE").ok().and_then(|d| d.parse().ok()).unwrap_or(1500);
                 cx.background_executor().timer(std::time::Duration::from_millis(settle)).await;
                 // Pictures that arrived meanwhile start decoding on this frame.

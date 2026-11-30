@@ -1,168 +1,300 @@
-//! The Versions page: every Mors release with its notes, which one is in use, installing another
-//! (an older one too), new versions by themselves, checking now, and a star on GitHub.
+//! The Versions page: every Mors release on the left (which one plays, which are installed, which
+//! is new), the chosen one on the right: when it came out, its size, what it does next (install,
+//! play this one, remove) with the progress where the button was, and its notes.
 
-use super::{t, theme::*, Launcher, REPO_LINK};
-use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight};
+use super::{t, theme::*, Launcher};
+use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, SharedString};
 use mors_launcher::{
-    flow,
-    i18n::{tr, trf},
+    content::{self, Block},
+    flow, github,
+    i18n::{self, tr, trf},
 };
 
+/// What a release is to this computer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Is {
+    Active,
+    Installed,
+    New,
+    Older,
+}
+
 impl Launcher {
+    fn release_state(&self, r: &github::Release, newest: bool) -> Is {
+        let v = r.version().unwrap_or(&r.tag_name);
+        if self.installed.as_deref() == Some(v) {
+            Is::Active
+        } else if self.kept.iter().any(|k| k == v) {
+            Is::Installed
+        } else if newest {
+            Is::New
+        } else {
+            Is::Older
+        }
+    }
+
     pub fn versions_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let installed = self.installed.clone();
-        let selected = self
-            .release_selected
-            .clone()
-            .or_else(|| self.releases.first().map(|r| r.tag_name.clone()));
-        let list = self.releases.iter().map(|r| {
+        let selected = self.release_selected.clone().or_else(|| self.releases.first().map(|r| r.tag_name.clone()));
+        let checked: SharedString = match self.checked {
+            Some(at) => trf("Checked {when}", &[("when", &super::play::ago(std::time::SystemTime::now() - at.elapsed()))]).into(),
+            None => t("Checking every five minutes"),
+        };
+        let mut list = div().id("rel-list").flex().flex_col().gap(px(4.)).overflow_y_scroll().flex_1().min_h(px(0.)).pb(px(20.));
+        for (n, r) in self.releases.clone().into_iter().enumerate() {
             let tag = r.tag_name.clone();
             let version = r.version().unwrap_or(&r.tag_name).to_owned();
             let on = selected.as_deref() == Some(&r.tag_name);
-            let in_use = installed.as_deref() == Some(version.as_str());
-            div()
-                .id(gpui::ElementId::Name(format!("rel-{tag}").into()))
-                .px(px(10.))
-                .py(px(8.))
-                .rounded(px(9.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .cursor_pointer()
-                .when(on, |d| d.bg(rgb(S2)))
-                .hover(|s| s.bg(rgb(S2)))
-                .child(text(13.5, if on { INK } else { DIM }).child(version))
-                .child(div().flex_1())
-                .child(text(11.5, if in_use { ACCENT } else { FAINT }).child(if in_use {
-                    t("in use")
-                } else {
-                    date(r.published_at.as_deref()).into()
-                }))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.release_selected = Some(tag.clone());
-                    cx.notify();
-                }))
-        }).collect::<Vec<_>>();
-        let release = selected.as_deref().and_then(|s| self.releases.iter().find(|r| r.tag_name == s)).cloned();
-        let right = match release {
-            None => div()
-                .child(text(13., DIM).child(if self.releases.is_empty() {
-                    t("Looking for Mors' versions…")
-                } else {
-                    t("Pick a version on the left.")
-                }))
-                .into_any_element(),
-            Some(r) => {
-                let version = r.version().unwrap_or(&r.tag_name).to_owned();
-                let in_use = installed.as_deref() == Some(version.as_str());
-                let tag = r.tag_name.clone();
-                let notes = r.body.clone().unwrap_or_default();
-                let note_lines = notes.lines().filter(|l| !l.trim().is_empty()).map(|l| {
-                    let l = l.trim();
-                    match l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")) {
-                        Some(item) => text(13., DIM).child(format!("·  {item}")),
-                        None => text(13., INK).child(l.trim_start_matches('#').trim().to_owned()),
-                    }
-                });
-                let action = if in_use {
-                    text(13., FAINT).px(px(4.)).child(t("In use")).into_any_element()
-                } else {
-                    button("rel-install", trf("Install {version}", &[("version", &version)]))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            let tag = tag.clone();
-                            this.start(cx, move |h, tx| flow::install_tag(h, tx, &tag));
-                        }))
-                        .into_any_element()
-                };
+            let is = self.release_state(&r, n == 0);
+            let chip = match is {
+                Is::Active => Some((t("In use"), ACCENT)),
+                Is::Installed => Some((t("Installed"), DIM)),
+                Is::New => Some((t("New"), GOOD)),
+                Is::Older => None,
+            };
+            list = list.child(
                 div()
+                    .id(gpui::ElementId::Name(format!("rel-{tag}").into()))
+                    .px(px(12.))
+                    .py(px(10.))
+                    .rounded(px(11.))
                     .flex()
-                    .flex_col()
-                    .gap(px(16.))
+                    .items_center()
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(rgb(S2)))
+                    .hover(|s| s.bg(rgb(S2)))
                     .child(
                         div()
+                            .flex_1()
                             .flex()
                             .flex_col()
-                            .gap(px(4.))
-                            .child(text(22., INK).font_weight(FontWeight::SEMIBOLD).child(format!("Mors {version}")))
-                            .child(text(12.5, DIM).child(format!(
-                                "{} · {}",
-                                trf("Released {date}", &[("date", &date_time(r.published_at.as_deref()))]),
-                                tr("signature checked on install")
-                            ))),
+                            .gap(px(2.))
+                            .child(text(14., if on { INK } else { DIM }).font_weight(FontWeight::SEMIBOLD).child(format!("Mors {version}")))
+                            .child(text(11.5, FAINT).child(short_date(r.published_at.as_deref()))),
                     )
-                    .child(div().flex().flex_col().gap(px(8.)).max_w(px(620.)).children(note_lines))
-                    .child(div().flex().items_center().gap(px(6.)).child(action))
-                    .into_any_element()
-            }
-        };
-        div()
-            .size_full()
+                    .children(chip.map(|(w, c)| {
+                        div().px(px(8.)).py(px(2.)).rounded(px(6.)).bg(dim_rgba(c, 0x22)).text_size(px(11.)).text_color(rgb(c)).child(w)
+                    }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.release_selected = Some(tag.clone());
+                        this.version_confirm = None;
+                        cx.notify();
+                    })),
+            );
+        }
+        let side = div()
+            .w(px(280.))
+            .flex_none()
+            .h_full()
+            .pl(px(24.))
+            .pr(px(10.))
+            .pt(px(24.))
             .flex()
+            .flex_col()
+            .gap(px(10.))
             .child(
                 div()
-                    .w(px(280.))
-                    .flex_none()
-                    .pl(px(32.))
-                    .pr(px(14.))
-                    .pt(px(24.))
-                    .pb(px(20.))
                     .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(text(12.5, FAINT).px(px(10.)).pb(px(6.)).child(t("Mors versions")))
-                    .child(div().id("rel-list").flex().flex_col().gap(px(2.)).overflow_y_scroll().children(list)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .pl(px(24.))
-                    .pr(px(48.))
-                    .pt(px(24.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(22.))
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(4.))
                     .child(
                         div()
+                            .flex_1()
                             .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(switch("auto-install", self.settings.auto_install).on_click(cx.listener(
-                                        |this, _: &ClickEvent, _, cx| {
-                                            this.settings.auto_install = !this.settings.auto_install;
-                                            this.save_settings();
-                                            cx.notify();
-                                        },
-                                    )))
-                                    .child(text(13., DIM).child(t("Install new versions by themselves"))),
-                            )
-                            .child(div().flex_1())
-                            .child(
-                                link("check-now", if self.busy { t("Checking…") } else { t("Check for updates") })
-                                    .child(icon("refresh-cw", 14., DIM))
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.check_now(cx);
-                                        this.toast(tr("Asking GitHub…").into_owned());
-                                    })),
-                            )
-                            .child(
-                                icon_text_button("star", "star", t("Star on GitHub"))
-                                    .on_click(|_: &ClickEvent, _, cx| cx.open_url(REPO_LINK)),
-                            ),
+                            .flex_col()
+                            .child(text(18., INK).font_weight(FontWeight::SEMIBOLD).child(t("Versions")))
+                            .child(text(11.5, FAINT).child(checked)),
                     )
-                    .child(div().id("rel-notes").flex_1().overflow_y_scroll().child(right)),
+                    .child(tip(icon_button("check-now", "refresh-cw", 32.), t("Check for updates")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.check_now(cx);
+                        this.toast(tr("Asking GitHub…").into_owned());
+                    }))),
+            )
+            .child(list);
+        let main = match selected.as_deref().and_then(|s| self.releases.iter().position(|r| r.tag_name == s)) {
+            None => div()
+                .pt(px(40.))
+                .child(super::mods::empty_state(
+                    "history",
+                    if self.releases.is_empty() { t("Looking for Mors' versions…") } else { t("Pick a version") },
+                    t("Every Mors release, its notes, and the ones on this computer."),
+                ))
+                .into_any_element(),
+            Some(i) => self.release_view(i, cx).into_any_element(),
+        };
+        div().size_full().flex().child(side).child(div().id("rel-main").flex_1().min_w(px(0.)).h_full().overflow_y_scroll().pl(px(14.)).pr(px(36.)).pt(px(24.)).pb(px(30.)).child(main))
+    }
+
+    fn release_view(&mut self, i: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let r = self.releases[i].clone();
+        let version = r.version().unwrap_or(&r.tag_name).to_owned();
+        let is = self.release_state(&r, i == 0);
+        let tag = r.tag_name.clone();
+        let size = r.assets.iter().filter(|a| a.name.starts_with("mors-") && a.name.ends_with(".tar.gz")).map(|a| a.size).max();
+        // This version's own job (install, switch, remove) while it runs.
+        let job = self.version_job.clone().filter(|(v, _)| *v == version && self.busy);
+        let other_busy = self.busy && job.is_none();
+        let (pill_word, pill_color) = match is {
+            Is::Active => (t("In use"), ACCENT),
+            Is::Installed => (t("Installed"), DIM),
+            Is::New => (t("New"), GOOD),
+            Is::Older => (t("Not installed"), FAINT),
+        };
+        let meta = |name: &'static str, words: String| div().flex().items_center().gap(px(7.)).child(icon(name, 13., FAINT)).child(text(12.5, DIM).child(words));
+        let mut metas = div().flex().flex_wrap().gap_x(px(20.)).gap_y(px(8.)).child(meta("clock", date_time(r.published_at.as_deref())));
+        if let Some(s) = size {
+            metas = metas.child(meta("download", format!("{:.0} {}", s as f64 / 1e6, if i18n::is_ru() { "МБ" } else { "MB" })));
+        }
+        metas = metas.child(meta("shield", tr("Signed: checked before it installs").into_owned()));
+        if r.prerelease {
+            metas = metas.child(meta("info", tr("Pre-release").into_owned()));
+        }
+        // The actions, or the progress where they were.
+        let actions: gpui::AnyElement = if let Some((_, what)) = &job {
+            let (label, share, mb) = match &self.progress {
+                Some((what_, done, total)) if *total > 0 => (
+                    trf("Downloading {what}", &[("what", what_)]),
+                    *done as f32 / *total as f32,
+                    format!("{:.0} / {:.0} MB", *done as f64 / 1e6, *total as f64 / 1e6),
+                ),
+                _ => (
+                    if self.status.is_empty() { tr(what).into_owned() } else { super::play::status_words_pub(&self.status).to_string() },
+                    0.,
+                    String::new(),
+                ),
+            };
+            div()
+                .w(px(300.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(div().flex().items_center().gap(px(8.)).child(text(13., INK).flex_1().child(label)).child(text(12., DIM).child(mb)))
+                .child(progress(share, 300.))
+                .into_any_element()
+        } else {
+            let disabled = other_busy || self.playing;
+            let why = if self.playing { t("Close the game first.") } else { t("Wait: the launcher is busy with another step.") };
+            let v1 = version.clone();
+            let v2 = version.clone();
+            let mut row = div().flex().items_center().gap(px(8.));
+            match is {
+                Is::Active => {
+                    let dir = self.instance.as_ref().map(|i| i.home.clone());
+                    row = row
+                        .child(div().flex().items_center().gap(px(8.)).px(px(14.)).h(px(38.)).rounded(px(10.)).bg(dim_rgba(ACCENT, 0x1e)).child(icon("check", 15., ACCENT)).child(text(13., ACCENT).font_weight(FontWeight::MEDIUM).child(t("Plays now"))))
+                        .child(icon_text_button("rel-folder", "folder-open", t("Game folder")).h(px(38.)).on_click(move |_: &ClickEvent, _, cx| {
+                            if let Some(d) = &dir {
+                                cx.open_with_system(d);
+                            }
+                        }));
+                }
+                Is::Installed => {
+                    let confirming = self.version_confirm.as_deref() == Some(version.as_str());
+                    let play = primary("rel-use", t("Play this version")).h(px(38.)).min_w(px(0.)).text_size(px(13.5));
+                    let remove = icon_text_button("rel-remove", "trash-2", if confirming { t("Press again to remove") } else { t("Remove") }).h(px(38.)).text_color(rgb(if confirming { BAD } else { INK }));
+                    if disabled {
+                        row = row.child(tip(play.opacity(0.4).cursor_default(), why.clone())).child(tip(remove.opacity(0.4).cursor_default(), why));
+                    } else {
+                        row = row
+                            .child(play.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                let v = v1.clone();
+                                this.version_job = Some((v.clone(), "Switching…"));
+                                this.start(cx, move |h, tx| flow::activate(h, tx, &v));
+                            })))
+                            .child(remove.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                if this.version_confirm.as_deref() == Some(v2.as_str()) {
+                                    this.version_confirm = None;
+                                    let v = v2.clone();
+                                    this.version_job = Some((v.clone(), "Removing…"));
+                                    this.start(cx, move |h, tx| flow::remove_version(h, tx, &v));
+                                } else {
+                                    this.version_confirm = Some(v2.clone());
+                                }
+                                cx.notify();
+                            })));
+                    }
+                }
+                Is::New | Is::Older => {
+                    let install = primary("rel-install", trf("Install {version}", &[("version", &version)])).h(px(38.)).min_w(px(0.)).text_size(px(13.5)).child(icon("download", 15., ON_ACCENT));
+                    if disabled {
+                        row = row.child(tip(install.opacity(0.4).cursor_default(), why));
+                    } else {
+                        let v = version.clone();
+                        row = row.child(install.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            let tag = tag.clone();
+                            this.version_job = Some((v.clone(), "Getting ready…"));
+                            this.start(cx, move |h, tx| flow::install_tag(h, tx, &tag));
+                        })));
+                    }
+                }
+            }
+            row.into_any_element()
+        };
+        let hint: Option<SharedString> = match is {
+            Is::New | Is::Older if job.is_none() => Some(match &self.installed {
+                Some(cur) => trf("It plays from then on; Mors {cur} stays installed to go back to.", &[("cur", cur)]).into(),
+                None => t("It plays from then on."),
+            }),
+            Is::Installed if job.is_none() => Some(t("Installed: switching to it needs no download.")),
+            _ => None,
+        };
+        let header = div()
+            .p(px(22.))
+            .rounded(px(16.))
+            .bg(rgb(S1))
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(26.)).text_color(rgb(INK)).child(format!("Mors {version}")))
+                    .child(div().px(px(9.)).py(px(3.)).rounded(px(7.)).bg(dim_rgba(pill_color, 0x22)).text_size(px(12.)).text_color(rgb(pill_color)).child(pill_word)),
+            )
+            .child(metas)
+            .child(div().flex().flex_col().gap(px(8.)).child(actions).children(hint.map(|h| text(12., FAINT).child(h))));
+        // The notes, as headings, points and paragraphs.
+        let blocks = content::blocks(&r.body.clone().unwrap_or_default());
+        let mut notes = div().flex().flex_col().gap(px(10.));
+        if blocks.is_empty() {
+            notes = notes.child(text(13., DIM).child(t("No notes for this version.")));
+        }
+        for b in blocks {
+            notes = notes.child(match b {
+                Block::Heading(h) => text(15., INK).font_weight(FontWeight::SEMIBOLD).pt(px(6.)).child(h),
+                Block::Para(p) => text(13., DIM).line_height(px(20.)).child(p),
+                Block::Item(s) => div()
+                    .flex()
+                    .gap(px(10.))
+                    .child(div().mt(px(8.)).size(px(5.)).flex_none().rounded_full().bg(rgb(ACCENT)))
+                    .child(text(13., INK).flex_1().min_w(px(0.)).line_height(px(20.)).child(s)),
+            });
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .max_w(px(760.))
+            .child(header)
+            .child(
+                div()
+                    .p(px(22.))
+                    .rounded(px(16.))
+                    .bg(rgb(S1))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(text(13., FAINT).font_weight(FontWeight::MEDIUM).child(t("What's new")))
+                    .child(notes),
             )
     }
 }
 
 /// `2026-11-30T00:13:28Z` → `30.11.2026`.
-fn date(iso: Option<&str>) -> String {
+fn short_date(iso: Option<&str>) -> String {
     let Some(d) = iso.and_then(|s| s.get(..10)) else { return String::new() };
     let parts: Vec<&str> = d.split('-').collect();
     match parts.as_slice() {
@@ -171,37 +303,37 @@ fn date(iso: Option<&str>) -> String {
     }
 }
 
-/// `2026-11-30T00:13:28Z` → `30 November 2026, 03:13` in the computer's time zone, and how long ago.
+/// `2026-11-30T00:13:28Z` → `30 November 2026, 03:13 · 10 h ago` in the computer's time zone.
 fn date_time(iso: Option<&str>) -> String {
     let Some(when) = iso.and_then(super::mods::iso_time) else { return String::new() };
-    let local = local_time(when);
+    let (y, mo, d, h, mi) = local_time(when);
     let months_ru = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
     let months_en = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    let (y, mo, d, h, mi) = local;
-    let month = if mors_launcher::i18n::is_ru() { months_ru[(mo - 1) as usize] } else { months_en[(mo - 1) as usize] };
+    let month = if i18n::is_ru() { months_ru[(mo - 1) as usize] } else { months_en[(mo - 1) as usize] };
     format!("{d} {month} {y}, {h:02}:{mi:02} · {}", super::play::ago(when))
 }
 
 /// A time as the computer's clock shows it: year, month, day, hour, minute.
 fn local_time(when: std::time::SystemTime) -> (i64, i64, i64, i64, i64) {
     let secs = when.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    // The zone's offset from `date +%z` (the launcher has no time zone database).
-    let offset = std::process::Command::new("date")
-        .arg("+%z")
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .and_then(|s| {
-            let s = s.trim();
-            let sign = if s.starts_with('-') { -1 } else { 1 };
-            let n: i64 = s.trim_start_matches(['+', '-']).parse().ok()?;
-            Some(sign * ((n / 100) * 3600 + (n % 100) * 60))
-        })
-        .unwrap_or(0);
+    static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    let offset = *OFFSET.get_or_init(|| {
+        std::process::Command::new("date")
+            .arg("+%z")
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| {
+                let s = s.trim();
+                let sign = if s.starts_with('-') { -1 } else { 1 };
+                let n: i64 = s.trim_start_matches(['+', '-']).parse().ok()?;
+                Some(sign * ((n / 100) * 3600 + (n % 100) * 60))
+            })
+            .unwrap_or(0)
+    });
     let t = secs + offset;
     let days = t.div_euclid(86_400);
     let rem = t.rem_euclid(86_400);
-    // Civil date from days (Howard Hinnant's algorithm).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;

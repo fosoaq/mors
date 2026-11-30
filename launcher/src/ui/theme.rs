@@ -142,6 +142,30 @@ pub fn tab(id: impl Into<SharedString>, label: impl Into<SharedString>, on: bool
         .child(label.into())
 }
 
+/// A tab with an icon before its words; the icon lights with the words on hover.
+pub fn icon_tab(id: impl Into<SharedString>, name: &'static str, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    let id: SharedString = id.into();
+    let group = SharedString::from(format!("g-{id}"));
+    div()
+        .id(gpui::ElementId::Name(id))
+        .group(group.clone())
+        .px(px(12.))
+        .py(px(6.))
+        .rounded(px(9.))
+        .text_size(px(13.5))
+        .font_weight(FontWeight::MEDIUM)
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .cursor_pointer()
+        .when(on, |d| d.bg(rgb(S2)).text_color(rgb(INK)))
+        .when(!on, |d| d.text_color(rgb(DIM)).hover(|s| s.text_color(rgb(INK))))
+        .child(
+            icon(name, 14., if on { ACCENT } else { FAINT }).when(!on, |i| i.group_hover(group, |s| s.text_color(rgb(INK)))),
+        )
+        .child(label.into())
+}
+
 pub fn switch(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
     div()
         .id(gpui::ElementId::Name(id.into()))
@@ -165,7 +189,9 @@ pub fn switch(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
 
 /// A raised surface for menus and sheets.
 pub fn menu(width: f32) -> Div {
+    // Occluding: a press on the menu never reaches what lies under it (the layer that closes it).
     div()
+        .occlude()
         .w(px(width))
         .p(px(6.))
         .rounded(px(12.))

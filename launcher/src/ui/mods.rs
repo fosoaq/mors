@@ -6,10 +6,11 @@
 use super::{field::Key, t, theme::*, Launcher};
 use gpui::{div, img, prelude::*, px, rgb, ClickEvent, Context, FontWeight, Image, ImageFormat, KeyDownEvent, ObjectFit, SharedString, Window};
 use mors_launcher::{
-    cli::Cli,
+    cli::{Cli, INSTANCE},
     content::{self, Block, Datapack, Hit, Kind as CKind, Project, Server, Sort, World},
     i18n::{self, tr, trf},
     mods::{self, Item, What},
+    registry,
     stats::{self, Status},
 };
 use std::{
@@ -29,7 +30,6 @@ pub enum Tab {
 }
 
 impl Tab {
-    const ALL: [Tab; 6] = [Tab::Mods, Tab::Resource, Tab::Shaders, Tab::Datapacks, Tab::Worlds, Tab::Servers];
 
     fn label(self) -> &'static str {
         match self {
@@ -63,10 +63,6 @@ impl Tab {
         }
     }
 
-    /// Whether the tab lists what is installed (data packs live in worlds: see Worlds).
-    fn has_installed(self) -> bool {
-        matches!(self, Tab::Mods | Tab::Resource | Tab::Shaders)
-    }
 }
 
 /// An open page of one thing.
@@ -121,6 +117,11 @@ pub struct ModsState {
     pub servers_loaded: bool,
     pub statuses: HashMap<String, Option<Status>>,
     pub adding_server: bool,
+    /// Horizon's registry entries, once read, and how far the reading is.
+    pub registry: Option<Vec<registry::Entry>>,
+    pub registry_progress: Option<(usize, usize)>,
+    /// A native mod whose Install asked for trust (the next press installs it).
+    pub trust: Option<String>,
 }
 
 impl Default for ModsState {
@@ -128,7 +129,7 @@ impl Default for ModsState {
         ModsState {
             tab: Tab::Mods,
             find: false,
-            horizon: false,
+            horizon: true,
             installed: Vec::new(),
             loaded: false,
             results: Vec::new(),
@@ -161,6 +162,9 @@ impl Default for ModsState {
             servers_loaded: false,
             statuses: HashMap::new(),
             adding_server: false,
+            registry: None,
+            registry_progress: None,
+            trust: None,
         }
     }
 }
@@ -260,6 +264,7 @@ impl Launcher {
         .detach();
     }
 
+    /// Fills the catalogue's page: Horizon's registry (its mirror, read once an hour) or Modrinth.
     pub fn mods_search(&mut self, cx: &mut Context<Self>) {
         let Some(kind) = self.mods.tab.kind() else { return };
         let (q, sort, category, everything, page, per, horizon) = (
@@ -269,12 +274,56 @@ impl Launcher {
             self.mods.everything,
             self.mods.page,
             self.mods.per_page,
-            self.mods.horizon && kind != CKind::Datapack,
+            self.mods.horizon,
         );
-        let cli = self.mods_cli();
         self.mods.searching = true;
         self.mods.error = None;
-        if !horizon && !self.mods.categories.contains_key(kind_key(kind)) {
+        if horizon {
+            if let Some(all) = self.mods.registry.clone() {
+                self.registry_page(&all, kind, &q);
+                return;
+            }
+            let home = self.home.root.clone();
+            let token = mors_launcher::keychain::get(&self.home);
+            let (tx, rx) = async_channel::unbounded::<(usize, usize)>();
+            cx.spawn(async move |this, cx| {
+                while let Ok((done, all)) = rx.recv().await {
+                    if this
+                        .update(cx, |this, cx| {
+                            this.mods.registry_progress = Some((done, all));
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            cx.spawn(async move |this, cx| {
+                let r = cx
+                    .background_executor()
+                    .spawn(async move { registry::entries(&home, token.as_deref(), &mut |d, a| { let _ = tx.send_blocking((d, a)); }) })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.mods.registry_progress = None;
+                    match r {
+                        Ok(all) => {
+                            this.mods.registry = Some(all);
+                            this.mods_search(cx);
+                        }
+                        Err(e) => {
+                            this.mods.searching = false;
+                            this.mods.error = Some(e);
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        if !self.mods.categories.contains_key(kind_key(kind)) {
             cx.spawn(async move |this, cx| {
                 let list = cx.background_executor().spawn(async move { content::categories(kind) }).await;
                 if let Ok(list) = list {
@@ -289,35 +338,7 @@ impl Launcher {
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
-                .spawn(async move {
-                    if horizon {
-                        let cli = cli.ok_or_else(|| "Install Mors first.".to_owned())?;
-                        let kind = match kind {
-                            CKind::Mod => mods::Kind::Mod,
-                            CKind::Resource => mods::Kind::Resource,
-                            CKind::Shader => mods::Kind::Shader,
-                            CKind::Datapack => mods::Kind::Datapack,
-                        };
-                        let found = mods::search(&cli, kind, true, &q)?;
-                        let total = found.len() as u64;
-                        let hits = found
-                            .into_iter()
-                            .map(|f| Hit {
-                                id: f.id.clone(),
-                                slug: if f.slug.is_empty() { f.id } else { f.slug },
-                                title: f.title,
-                                summary: f.summary,
-                                author: f.author,
-                                downloads: f.downloads,
-                                page: f.page.unwrap_or_default(),
-                                ..Default::default()
-                            })
-                            .collect();
-                        Ok(content::Page { hits, total })
-                    } else {
-                        content::search(kind, &q, sort, category.as_deref(), everything, page * per, per)
-                    }
-                })
+                .spawn(async move { content::search(kind, &q, sort, category.as_deref(), everything, page * per, per) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.mods.searching = false;
@@ -325,12 +346,7 @@ impl Launcher {
                     Ok(p) => {
                         this.mods.results = p.hits;
                         this.mods.total = p.total;
-                        if this.mods.open_first {
-                            this.mods.open_first = false;
-                            if let Some(h) = this.mods.results.first().cloned() {
-                                this.open_detail(h, None, false, cx);
-                            }
-                        }
+                        this.open_first_if_asked(cx);
                     }
                     Err(e) => {
                         this.mods.results.clear();
@@ -342,6 +358,53 @@ impl Launcher {
             });
         })
         .detach();
+    }
+
+    /// The registry's entries for this tab as the page's rows.
+    fn registry_page(&mut self, all: &[registry::Entry], kind: CKind, q: &str) {
+        let kinds: &[&str] = match kind {
+            CKind::Mod => &["native-mod", "mod"],
+            CKind::Resource => &["resourcepack"],
+            CKind::Shader => &["shader", "shaderpack"],
+            CKind::Datapack => &["datapack"],
+        };
+        let mut found: Vec<&registry::Entry> = registry::search(all, kinds, q);
+        match self.mods.sort {
+            Sort::Newest | Sort::Updated => found.sort_by(|a, b| {
+                let d = |e: &registry::Entry| e.versions.iter().map(|v| v.published.clone()).max().unwrap_or_default();
+                d(b).cmp(&d(a))
+            }),
+            _ => {}
+        }
+        self.mods.total = found.len() as u64;
+        let per = self.mods.per_page as usize;
+        let start = (self.mods.page as usize * per).min(found.len());
+        self.mods.results = found[start..(start + per).min(found.len())]
+            .iter()
+            .map(|e| Hit {
+                id: e.id.clone(),
+                slug: e.id.clone(),
+                title: if e.name.is_empty() { e.id.clone() } else { e.name.clone() },
+                summary: e.summary.clone(),
+                author: e.authors.join(", "),
+                icon: e.icon_url(),
+                updated: e.versions.iter().map(|v| v.published.clone()).max().map(|d| format!("{d}T12:00:00Z")).unwrap_or_default(),
+                categories: e.categories.clone(),
+                page: e.source.clone(),
+                ..Default::default()
+            })
+            .collect();
+        self.mods.searching = false;
+    }
+
+    fn open_first_if_asked(&mut self, cx: &mut Context<Self>) {
+        if self.mods.open_first {
+            self.mods.open_first = false;
+            if let Some(h) = self.mods.results.first().cloned() {
+                let horizon = self.mods.horizon;
+                self.open_detail(h, None, horizon, cx);
+            }
+        }
     }
 
     /// Opens a thing's page and loads it from Modrinth.
@@ -394,18 +457,61 @@ impl Launcher {
         .detach();
     }
 
+    /// Installs a catalogue row: from Modrinth through Horizon's program, or a registry entry from
+    /// its author's GitHub (a native mod asks for trust in its code first).
     fn install_hit(&mut self, hit: &Hit, cx: &mut Context<Self>) {
         let kind = self.mods.tab.kind();
-        let world = (kind == Some(CKind::Datapack)).then(|| self.mods.target_world.clone().or_else(|| self.mods.worlds.first().map(|w| w.folder.clone()))).flatten();
+        let world = (kind == Some(CKind::Datapack)).then(|| self.target_world()).flatten();
         if kind == Some(CKind::Datapack) && world.is_none() {
             self.toast(tr("A data pack goes into a world: make one in the game first.").into_owned());
             return;
         }
-        let horizon = self.mods.horizon && kind != Some(CKind::Datapack);
+        let entry = self.mods.horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == hit.id).cloned())).flatten();
+        if let Some(e) = &entry {
+            if e.native() && self.mods.trust.as_deref() != Some(e.id.as_str()) {
+                // The first press asks; the page and the row say what trusting means.
+                self.mods.trust = Some(e.id.clone());
+                if self.mods.detail.is_none() {
+                    self.open_detail(hit.clone(), None, true, cx);
+                }
+                cx.notify();
+                return;
+            }
+        }
+        self.mods.trust = None;
         self.mods.installing = Some(hit.title.clone());
-        let id = if hit.slug.is_empty() { hit.id.clone() } else { hit.slug.clone() };
         self.toast(trf("Installing {name}…", &[("name", &hit.title)]));
-        self.mods_do(cx, move |cli| content::install(cli, &id, horizon, world.as_deref()));
+        match entry {
+            Some(e) => {
+                let token = mors_launcher::keychain::get(&self.home);
+                let dir = self.home.downloads().join("registry");
+                self.mods_do(cx, move |cli| {
+                    if e.native() {
+                        let repo = e.repo().ok_or("Its source is not on GitHub.")?;
+                        cli.run_quiet(&["mods", "add-github", &format!("https://github.com/{repo}"), "--mod", &e.id, "--trust-native-code", "--instance", INSTANCE])
+                            .map(drop)
+                    } else {
+                        let file = registry::download(&e, token.as_deref(), &dir)?;
+                        let f = file.to_string_lossy().into_owned();
+                        let r = match world {
+                            Some(w) => cli.run_quiet(&["worlds", "datapack-add", &w, &f, "--instance", INSTANCE]),
+                            None => cli.run_quiet(&["packs", "add", &f, "--instance", INSTANCE]),
+                        };
+                        let _ = std::fs::remove_file(&file);
+                        r.map(drop)
+                    }
+                });
+            }
+            None => {
+                let id = if hit.slug.is_empty() { hit.id.clone() } else { hit.slug.clone() };
+                self.mods_do(cx, move |cli| content::install(cli, &id, false, world.as_deref()));
+            }
+        }
+    }
+
+    /// The world a data pack goes into: the one picked, else the first.
+    fn target_world(&self) -> Option<String> {
+        self.mods.target_world.clone().filter(|w| self.mods.worlds.iter().any(|x| &x.folder == w)).or_else(|| self.mods.worlds.first().map(|w| w.folder.clone()))
     }
 
     pub fn worlds_reload(&mut self, cx: &mut Context<Self>) {
@@ -476,84 +582,69 @@ impl Launcher {
         self.mods.category = None;
         self.mods.page = 0;
         self.mods.results.clear();
-        if tab == Tab::Datapacks {
-            self.mods.find = true;
-            if !self.mods.worlds_loaded {
-                self.worlds_reload(cx);
-            }
+        self.mods.error = None;
+        if tab == Tab::Datapacks && !self.mods.worlds_loaded {
+            self.worlds_reload(cx);
         }
-        if !tab.has_installed() && tab != Tab::Datapacks {
-            self.mods.find = false;
-        }
-        if tab == Tab::Shaders && self.mods.find {
-            self.mods.horizon = true;
-        }
-        if self.mods.find {
+        if self.page == super::Page::Discover {
             self.mods_search(cx);
         }
         cx.notify();
     }
 
+    /// Opens the catalogue on `tab` (from a library list's "Find more").
+    fn discover(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.set_page(super::Page::Discover);
+        self.set_tab(tab, cx);
+    }
+
+    /// The Library (what is in the game) or Discover (the catalogue), by the page.
     pub fn mods_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let discover = self.page == super::Page::Discover;
+        self.mods.find = discover;
+        let tabs_here: &[Tab] = if discover { &[Tab::Mods, Tab::Resource, Tab::Shaders, Tab::Datapacks] } else { &[Tab::Mods, Tab::Resource, Tab::Shaders, Tab::Worlds, Tab::Servers] };
+        if !tabs_here.contains(&self.mods.tab) {
+            self.mods.tab = Tab::Mods;
+        }
         if !self.mods.loaded {
             self.mods_reload(cx);
         }
-        if self.mods.find && self.mods.results.is_empty() && !self.mods.searching && self.mods.error.is_none() {
+        if discover && self.mods.results.is_empty() && !self.mods.searching && self.mods.error.is_none() {
             self.mods_search(cx);
         }
-        let tabs = Tab::ALL
+        let tabs = tabs_here
             .iter()
             .map(|&tb| {
-                let on = self.mods.tab == tb;
-                tab(format!("ct-{tb:?}"), t(tb.label()), on)
-                    .child(icon(tb.icon(), 14., if on { ACCENT } else { FAINT }))
+                icon_tab(format!("ct-{tb:?}"), tb.icon(), t(tb.label()), self.mods.tab == tb)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_tab(tb, cx)))
             })
             .collect::<Vec<_>>();
-        let installed_count = self.installed_rows().len() + usize::from(self.mods.tab == Tab::Mods);
-        let mode = self.mods.tab.has_installed().then(|| {
-            div().flex().child(div()
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .p(px(3.))
-                .rounded(px(11.))
-                .bg(rgb(S1))
-                .child(
-                    tab("m-installed", format!("{} · {installed_count}", tr("Installed|count")), !self.mods.find).on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| {
-                            this.mods.find = false;
-                            this.mods_reload(cx);
-                        },
-                    )),
-                )
-                .child(tab("m-find", t("Find more"), self.mods.find).child(icon("search", 13., DIM)).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
-                        this.mods.find = true;
-                        if this.mods.tab == Tab::Shaders {
-                            this.mods.horizon = true;
-                        }
-                        this.mods.page = 0;
-                        this.mods_search(cx);
-                        cx.notify();
-                    },
-                ))))
-        });
         let body = match self.mods.tab {
             Tab::Worlds => self.worlds_view(cx).into_any_element(),
             Tab::Servers => self.servers_view(window, cx).into_any_element(),
-            _ if self.mods.find => self.find_view(window, cx).into_any_element(),
+            _ if discover => self.find_view(window, cx).into_any_element(),
             _ => self.installed_view(cx).into_any_element(),
         };
         div()
             .size_full()
             .px(px(36.))
-            .pt(px(22.))
+            .pt(px(24.))
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(px(16.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(text(22., INK).font_weight(FontWeight::SEMIBOLD).child(if discover { t("Discover") } else { t("Library") }))
+                    .child(text(12.5, DIM).child(if discover {
+                        t("Mods, packs and data packs for Horizon, from Horizon's registry and Modrinth")
+                    } else {
+                        t("What Mors' game has: mods, packs, worlds and servers")
+                    })),
+            )
             .child(div().flex().flex_wrap().gap(px(2.)).children(tabs))
-            .children(mode)
             .child(div().id("content-body").flex_1().min_h(px(0.)).overflow_y_scroll().pb(px(24.)).child(body))
     }
 
@@ -573,57 +664,47 @@ impl Launcher {
 
     fn installed_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.installed_rows();
+        let tab = self.mods.tab;
+        let folder = self.instance.as_ref().map(|i| {
+            i.home.join(match tab {
+                Tab::Resource => "resourcepacks",
+                Tab::Shaders => "shaderpacks",
+                _ => "horizon-mods",
+            })
+        });
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pb(px(6.))
+            .child(div().flex_1())
+            .child(icon_text_button("lib-folder", "folder-open", t("Open folder")).on_click(move |_: &ClickEvent, _, cx| {
+                if let Some(f) = &folder {
+                    let _ = std::fs::create_dir_all(f);
+                    cx.open_with_system(f);
+                }
+            }))
+            .child(
+                icon_text_button("lib-find", "search", t("Find more"))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.discover(tab, cx))),
+            );
         let mut list = div().flex().flex_col().gap(px(2.));
-        if self.mods.tab == Tab::Mods {
+        if tab == Tab::Mods {
             list = list.child(self.mors_row(cx));
         }
         let empty = rows.is_empty();
         for item in rows {
             list = list.child(self.item_row(item, cx));
         }
-        if empty {
-            let words = match self.mods.tab {
-                Tab::Mods => "Nothing else yet. Mods from Horizon's registry and Modrinth's Java mods (ported) install under Find more.",
-                Tab::Resource => "No resource packs yet. Put a .zip in the folder or find one.",
-                _ => "No shaders yet. Horizon runs its own shader packs (.hshader).",
+        let mut col = div().flex().flex_col().child(head).child(list);
+        if empty && tab != Tab::Mods {
+            let (ic, words) = match tab {
+                Tab::Resource => ("palette", "No resource packs yet"),
+                _ => ("sun", "No shaders yet"),
             };
-            let folder = self.instance.as_ref().map(|i| {
-                i.home.join(match self.mods.tab {
-                    Tab::Resource => "resourcepacks",
-                    Tab::Shaders => "shaderpacks",
-                    _ => "horizon-mods",
-                })
-            });
-            list = list.child(
-                div()
-                    .pt(px(18.))
-                    .px(px(12.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .child(text(13., FAINT).child(t(words)))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(6.))
-                            .child(icon_text_button("empty-find", "search", t("Find more")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.mods.find = true;
-                                if this.mods.tab == Tab::Shaders {
-                                    this.mods.horizon = true;
-                                }
-                                this.mods_search(cx);
-                                cx.notify();
-                            })))
-                            .child(icon_text_button("empty-folder", "folder-open", t("Open folder")).on_click(move |_: &ClickEvent, _, cx| {
-                                if let Some(f) = &folder {
-                                    let _ = std::fs::create_dir_all(f);
-                                    cx.open_with_system(f);
-                                }
-                            })),
-                    ),
-            );
+            col = col.child(empty_state(ic, t(words), t("Find one in Discover, or put a file in the folder.")));
         }
-        list
+        col
     }
 
     fn mors_row(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -914,23 +995,26 @@ impl Launcher {
 
     fn find_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let kind = self.mods.tab.kind().unwrap_or(CKind::Mod);
-        let horizon = self.mods.horizon && kind != CKind::Datapack;
-        let source = (kind != CKind::Datapack).then(|| {
+        let horizon = self.mods.horizon;
+        let source = Some(
             div()
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .child(tab("m-src-m", "Modrinth", !horizon).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.mods.horizon = false;
-                    this.mods.page = 0;
-                    this.mods_search(cx);
-                })))
-                .child(tab("m-src-h", t("Horizon's registry"), horizon).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                .p(px(3.))
+                .rounded(px(11.))
+                .bg(rgb(S1))
+                .child(tab("m-src-h", "Horizon", horizon).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.mods.horizon = true;
                     this.mods.page = 0;
                     this.mods_search(cx);
                 })))
-        });
+                .child(tab("m-src-m", "Modrinth", !horizon).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.mods.horizon = false;
+                    this.mods.page = 0;
+                    this.mods_search(cx);
+                }))),
+        );
         let search = div().w(px(250.)).child(
             self.mods_query
                 .view("mods-query", window, Some("search"))
@@ -1012,29 +1096,32 @@ impl Launcher {
                 cx.notify();
             })
         };
-        let world_pick = (kind == CKind::Datapack).then(|| {
-            let target = self.mods.target_world.clone().or_else(|| self.mods.worlds.first().map(|w| w.folder.clone()));
-            let label = target
-                .as_ref()
-                .and_then(|f| self.mods.worlds.iter().find(|w| &w.folder == f).map(|w| w.name.clone()))
-                .unwrap_or_else(|| tr("No worlds yet").into_owned());
+        let no_world = kind == CKind::Datapack && self.mods.worlds.is_empty();
+        let world_pick = (kind == CKind::Datapack && !no_world).then(|| {
+            let target = self.target_world();
+            let label = target.as_ref().and_then(|f| self.mods.worlds.iter().find(|w| &w.folder == f).map(|w| w.name.clone())).unwrap_or_default();
             let worlds = self.mods.worlds.clone();
             let menu_ = (self.mods.drop == Some("world")).then(|| {
                 let items = worlds
                     .iter()
                     .map(|w| {
                         let f = w.folder.clone();
-                        menu_item(format!("w-{}", w.folder)).child(w.name.clone()).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.mods.target_world = Some(f.clone());
-                            this.mods.drop = None;
-                            cx.notify();
-                        }))
+                        let on = target.as_deref() == Some(w.folder.as_str());
+                        menu_item(format!("w-{}", w.folder))
+                            .child(icon("earth", 15., DIM))
+                            .child(w.name.clone())
+                            .child(div().flex_1())
+                            .when(on, |d| d.child(icon("check", 14., ACCENT)))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.mods.target_world = Some(f.clone());
+                                this.mods.drop = None;
+                                cx.notify();
+                            }))
                     })
                     .collect::<Vec<_>>();
-                gpui::deferred(div().absolute().top(px(38.)).left_0().child(menu(240.).occlude().children(items))).with_priority(1)
+                gpui::deferred(div().absolute().top(px(38.)).left_0().child(menu(240.).children(items))).with_priority(1)
             });
             div()
-                .relative()
                 .flex()
                 .items_center()
                 .gap(px(8.))
@@ -1086,11 +1173,37 @@ impl Launcher {
                     })
             })
             .children(world_pick);
+        let notice = no_world.then(|| {
+            div()
+                .p(px(14.))
+                .rounded(px(12.))
+                .bg(rgb(S1))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(icon("earth", 18., WARN))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(text(13., INK).child(t("A data pack goes into a world")))
+                        .child(text(12., DIM).child(t("You have no worlds yet: make one in the game (Singleplayer), then install data packs into it."))),
+                )
+        });
+        let registry_note = (horizon && !self.mods.searching).then(|| {
+            text(11.5, FAINT).child(t("Horizon's registry is read from its mirror while the original is down; files come from their authors' GitHub, checked against the registry."))
+        });
         let hits = self.mods.results.clone();
         let installed_ids: HashSet<String> = self.mods.installed.iter().map(|i| i.id.clone()).collect();
         let mut rows = div().flex().flex_col().gap(px(2.));
         if self.mods.searching {
-            rows = rows.child(text(12.5, DIM).px(px(12.)).py(px(8.)).child(t("Searching…")));
+            let words = match self.mods.registry_progress {
+                Some((d, a)) => trf("Reading Horizon's registry… {done} of {all}", &[("done", &d.to_string()), ("all", &a.to_string())]),
+                None => tr("Searching…").into_owned(),
+            };
+            rows = rows.child(text(12.5, DIM).px(px(12.)).py(px(8.)).child(words));
         } else if let Some(e) = self.mods.error.clone() {
             rows = rows.child(
                 div()
@@ -1108,20 +1221,22 @@ impl Launcher {
                     }),
             );
         } else if hits.is_empty() {
-            rows = rows.child(text(12.5, FAINT).px(px(12.)).py(px(8.)).child(t("Nothing found.")));
+            rows = rows.child(empty_state("search", t("Nothing found"), t("Try other words, or the other catalogue.")));
         }
         for h in hits {
             let installed = installed_ids.contains(&h.slug);
-            rows = rows.child(self.hit_row(h, installed, horizon, cx));
+            rows = rows.child(self.hit_row(h, installed, horizon, no_world, cx));
         }
         let pages = (self.mods.total + self.mods.per_page - 1) / self.mods.per_page.max(1);
-        let pager = (!horizon && pages > 1 && !self.mods.searching).then(|| self.pager(pages, cx));
+        let pager = (pages > 1 && !self.mods.searching).then(|| self.pager(pages, cx));
         div()
             .flex()
             .flex_col()
             .gap(px(14.))
             .child(toolbar)
-            .when(!horizon && self.mods.total > 0 && !self.mods.searching, |d| {
+            .children(notice)
+            .children(registry_note)
+            .when(self.mods.total > 0 && !self.mods.searching, |d| {
                 d.child(text(12., FAINT).px(px(2.)).child(trf("{count} found", &[("count", &stats::thousands(self.mods.total))])))
             })
             .child(rows)
@@ -1189,7 +1304,7 @@ impl Launcher {
             )
     }
 
-    fn hit_row(&mut self, h: Hit, installed: bool, horizon: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn hit_row(&mut self, h: Hit, installed: bool, horizon: bool, no_world: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let fallback = self.mods.tab.icon();
         let tile = self.tile(h.icon.as_deref(), 52., fallback, cx);
         let busy = self.mods.installing.as_deref() == Some(h.title.as_str());
@@ -1208,6 +1323,10 @@ impl Launcher {
             meta = meta.child(pill(category_words(c)));
         }
         let support = self.mods.support.get(&h.slug).cloned();
+        let entry = horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == h.id).cloned())).flatten();
+        let native = entry.as_ref().is_some_and(|e| e.native());
+        let can = entry.as_ref().is_none_or(|e| e.installable()) && !no_world;
+        let asking = self.mods.trust.as_deref() == Some(h.id.as_str());
         row_box(gpui::ElementId::Name(format!("hit-{}", h.id).into()), false)
             .items_start()
             .cursor_pointer()
@@ -1227,17 +1346,25 @@ impl Launcher {
                             .gap(px(8.))
                             .child(text(14., INK).font_weight(FontWeight::SEMIBOLD).child(h.title.clone()))
                             .when(!h.author.is_empty(), |d| d.child(text(12., FAINT).child(trf("by {author}", &[("author", &h.author)]))))
+                            .when(native, |d| d.child(tip(div().id(gpui::ElementId::Name(format!("nat-{}", h.id).into())).child(pill("Native")), t(NATIVE_REGISTRY_HINT))))
                             .when_some(support, |d, s| d.child(text(12., if s == "Works" { GOOD } else { WARN }).child(t(&s)))),
                     )
                     .child(text(12.5, DIM).line_clamp(2).child(h.summary.clone()))
                     .child(meta),
             )
             .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(if installed {
-                text(12.5, GOOD).px(px(10.)).py(px(8.)).child(t("Installed")).into_any_element()
+                text(12.5, GOOD).px(px(10.)).py(px(8.)).child(t("Installed|item")).into_any_element()
             } else if busy {
                 text(12.5, DIM).px(px(10.)).py(px(8.)).child(t("Installing…")).into_any_element()
+            } else if !can {
+                tip(
+                    icon_text_button(format!("inst-{}", h2.id), "download", t("Install")).opacity(0.35).cursor_default(),
+                    if no_world { t("Make a world in the game first: a data pack goes into a world.") } else { t("Its file isn't anywhere the launcher can reach while Horizon's registry is down.") },
+                )
+                .into_any_element()
             } else {
-                icon_text_button(format!("inst-{}", h2.id), "download", t("Install"))
+                icon_text_button(format!("inst-{}", h2.id), if asking { "shield" } else { "download" }, if asking { t("Trust and install") } else { t("Install") })
+                    .when(asking, |d| d.bg(dim_rgba(WARN, 0x26)).text_color(rgb(WARN)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         this.install_hit(&h2, cx);
@@ -1250,7 +1377,32 @@ impl Launcher {
     /// A thing's page over the window: picture, words, counts, its description, links.
     pub fn detail_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(d) = self.mods.detail.clone() else { return div().into_any_element() };
-        let p = d.project.clone();
+        // A registry entry: its page made from the entry itself.
+        let entry = d.horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == d.hit.id).cloned())).flatten();
+        let p = d.project.clone().or_else(|| {
+            entry.as_ref().map(|e| content::Project {
+                id: e.id.clone(),
+                slug: e.id.clone(),
+                title: e.name.clone(),
+                summary: e.summary.clone(),
+                body: {
+                    let mut b = e.description.clone();
+                    for v in e.versions.iter().rev().take(5) {
+                        b.push_str(&format!("\n\n## {} {}\n{}", v.version, v.published, v.changelog));
+                    }
+                    b
+                },
+                icon: e.icon_url(),
+                updated: e.versions.iter().map(|v| v.published.clone()).max().map(|d| format!("{d}T12:00:00Z")).unwrap_or_default(),
+                license: e.license.clone(),
+                categories: e.categories.iter().chain(e.tags.iter()).cloned().collect(),
+                versions: e.versions.iter().map(|v| v.game.clone()).filter(|g| !g.is_empty()).collect::<std::collections::BTreeSet<_>>().into_iter().collect(),
+                page: if e.source.starts_with("https://") { e.source.clone() } else { String::new() },
+                ..Default::default()
+            })
+        });
+        let asking = entry.as_ref().is_some_and(|e| self.mods.trust.as_deref() == Some(e.id.as_str()));
+        let installable = entry.as_ref().is_none_or(|e| e.installable());
         let icon_url = p.as_ref().and_then(|p| p.icon.clone()).or(d.hit.icon.clone());
         let tile = if d.hit.title == "Mors" && d.installed.is_some() {
             div().size(px(64.)).rounded(px(15.)).bg(rgb(ACCENT)).flex_none().flex().items_center().justify_center().child(
@@ -1314,18 +1466,33 @@ impl Launcher {
                     .child(text(13., DIM).child(if self.settings.mors_on { t("On") } else { t("Off: the game starts as plain Horizon") })),
             );
         } else if is_installed {
-            actions = actions.child(text(13., GOOD).child(t("Installed")));
+            actions = actions.child(text(13., GOOD).child(t("Installed|item")));
         } else {
-            actions = actions.child(
-                primary("d-install", t("Install")).h(px(38.)).min_w(px(0.)).text_size(px(13.5)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.install_hit(&hit, cx);
-                    this.mods.detail = None;
-                    cx.notify();
-                })),
-            );
+            if !installable {
+                actions = actions.child(text(12.5, WARN).child(t("Its file isn't anywhere the launcher can reach while Horizon's registry is down.")));
+            } else {
+                actions = actions.child(
+                    primary("d-install", if asking { t("Trust and install") } else { t("Install") })
+                        .h(px(38.))
+                        .min_w(px(0.))
+                        .text_size(px(13.5))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.install_hit(&hit, cx);
+                            if this.mods.trust.is_none() {
+                                this.mods.detail = None;
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
         }
         if let Some(u) = page_url.clone() {
-            actions = actions.child(icon_text_button("d-page", "external-link", t("Open on Modrinth")).on_click(move |_: &ClickEvent, _, cx| cx.open_url(&u)));
+            if !u.is_empty() {
+                actions = actions.child(
+                    icon_text_button("d-page", "external-link", if d.horizon { t("Source code") } else { t("Open on Modrinth") })
+                        .on_click(move |_: &ClickEvent, _, cx| cx.open_url(&u)),
+                );
+            }
         }
         let mut facts = div().flex().flex_wrap().gap_x(px(32.)).gap_y(px(10.));
         if let Some(p) = &p {
@@ -1361,7 +1528,7 @@ impl Launcher {
                         .flex()
                         .gap(px(8.))
                         .child(text(13., FAINT).child("·"))
-                        .child(text(13., DIM).line_height(px(20.)).child(s)),
+                        .child(text(13., DIM).flex_1().min_w(px(0.)).line_height(px(20.)).child(s)),
                 });
             }
             if !p.categories.is_empty() || !p.versions.is_empty() {
@@ -1444,6 +1611,18 @@ impl Launcher {
                                     ),
                             )
                             .child(actions)
+                            .when(asking, |d| {
+                                d.child(
+                                    div()
+                                        .p(px(12.))
+                                        .rounded(px(10.))
+                                        .bg(dim_rgba(WARN, 0x1c))
+                                        .flex()
+                                        .gap(px(10.))
+                                        .child(icon("shield", 16., WARN))
+                                        .child(text(12.5, INK).flex_1().child(t(NATIVE_REGISTRY_HINT))),
+                                )
+                            })
                             .child(facts),
                     )
                     .child(div().id("detail-body").flex_1().min_h(px(0.)).overflow_y_scroll().px(px(28.)).pb(px(26.)).child(body)),
@@ -1473,7 +1652,7 @@ impl Launcher {
             .child(tip(icon_button("w-refresh", "refresh-cw", 34.), t("Refresh")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.worlds_reload(cx))));
         let mut list = div().flex().flex_col().gap(px(2.));
         if self.mods.worlds.is_empty() {
-            list = list.child(text(13., FAINT).px(px(12.)).py(px(10.)).child(t("No worlds yet: make one in the game (Singleplayer).")));
+            list = list.child(empty_state("earth", t("No worlds yet"), t("Make one in the game (Singleplayer): it shows here with its backups and data packs.")));
         }
         for w in self.mods.worlds.clone() {
             list = list.child(self.world_row(w, cx));
@@ -1661,7 +1840,7 @@ impl Launcher {
         });
         let mut list = div().flex().flex_col().gap(px(2.));
         if self.mods.servers.is_empty() {
-            list = list.child(text(13., FAINT).px(px(12.)).py(px(10.)).child(t("No servers in the list yet.")));
+            list = list.child(empty_state("server", t("No servers yet"), t("Add one with its address: the game's Multiplayer list shows it too.")));
         }
         for (n, s) in self.mods.servers.clone().into_iter().enumerate() {
             list = list.child(self.server_row(n, s, cx));
@@ -1759,6 +1938,22 @@ impl Launcher {
                     })),
             )
     }
+}
+
+const NATIVE_REGISTRY_HINT: &str = "Has its own program code: it runs inside your game with your rights and is built on this computer from its author's source. Horizon's registry reviewed it; the launcher asks before it installs one.";
+
+/// A big quiet note in the middle of an empty list.
+pub fn empty_state(name: &'static str, title: SharedString, note: SharedString) -> gpui::Div {
+    div()
+        .w_full()
+        .py(px(56.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(10.))
+        .child(div().size(px(64.)).rounded(px(18.)).bg(rgb(S1)).flex().items_center().justify_center().child(icon(name, 28., FAINT)))
+        .child(text(15., INK).font_weight(FontWeight::MEDIUM).child(title))
+        .child(text(12.5, DIM).max_w(px(360.)).text_center().child(note))
 }
 
 /// What the Native word means (Horizon's own words for it).

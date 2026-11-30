@@ -1,6 +1,6 @@
 [package]
 name = "mors-launcher"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -33,6 +33,8 @@ gpui_platform = { package = "gpui-fast-platform", version = "0.1.15", features =
 async-channel = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Horizon's registry entries (TOML) from its mirror.
+toml = { version = "0.8", default-features = false, features = ["parse"] }
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 sha2 = "0.10"
 tar = { version = "0.4", default-features = false }
