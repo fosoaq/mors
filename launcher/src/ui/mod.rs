@@ -10,6 +10,7 @@ mod settings;
 pub mod shot;
 mod theme;
 mod versions;
+mod wardrobe;
 
 use field::{Field, Key};
 use gpui::{
@@ -140,6 +141,7 @@ pub struct Launcher {
     pub launcher_ready: Option<(String, std::path::PathBuf)>,
     pub mods: mods::ModsState,
     pub mods_query: Field,
+    pub wardrobe: wardrobe::WardrobeState,
 }
 
 impl Launcher {
@@ -198,6 +200,7 @@ impl Launcher {
             launcher_ready: None,
             mods: Default::default(),
             mods_query: Field::new(cx, "Find a mod", false),
+            wardrobe: Default::default(),
         };
         mors_launcher::selfupdate::clean_up(&this.home);
         this.open_from_env();
@@ -230,6 +233,10 @@ impl Launcher {
             }
             "profiles" => self.page = Page::Profiles,
             "wardrobe" => self.page = Page::Wardrobe,
+            "shop" => {
+                self.page = Page::Wardrobe;
+                self.wardrobe.tab = wardrobe::WardrobeTab::Shop;
+            }
             "versions" => self.page = Page::Versions,
             "log" => self.play_tab = PlayTab::Log,
             "account" => self.menu = Menu::Account,
@@ -876,7 +883,7 @@ impl Render for Launcher {
             Page::Versions => self.versions_page(cx).into_any_element(),
             Page::Mods => self.mods_page(window, cx).into_any_element(),
             Page::Profiles => soon("Profiles", "Profiles from Mors, kept up to date from GitHub, and your own.").into_any_element(),
-            Page::Wardrobe => soon("Wardrobe", "Your Horizon cosmetics and the shop.").into_any_element(),
+            Page::Wardrobe => self.wardrobe_page(cx).into_any_element(),
         });
         let mut root = root.child(page).child(self.top_bar(cx));
         if self.menu != Menu::None {

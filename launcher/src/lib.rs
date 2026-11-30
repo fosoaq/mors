@@ -8,6 +8,7 @@
 
 pub mod archive;
 pub mod cli;
+pub mod cosmetics;
 pub mod flow;
 pub mod game;
 pub mod github;

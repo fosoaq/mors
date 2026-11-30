@@ -115,7 +115,7 @@ pub fn head(cache: &Path, uuid: &str) -> Option<Vec<u8>> {
             return Some(bytes);
         }
     }
-    match fetch_head(&uuid) {
+    match skin(cache, &uuid).and_then(|s| head_from_skin(&s).ok()) {
         Some(bytes) => {
             let _ = fs::create_dir_all(cache);
             let _ = fs::write(&file, &bytes);
@@ -125,7 +125,29 @@ pub fn head(cache: &Path, uuid: &str) -> Option<Vec<u8>> {
     }
 }
 
-fn fetch_head(uuid: &str) -> Option<Vec<u8>> {
+/// The account's skin (PNG), from the cache when younger than a day, else from Mojang.
+pub fn skin(cache: &Path, uuid: &str) -> Option<Vec<u8>> {
+    let uuid: String = uuid.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    let file = cache.join(format!("{uuid}-skin.png"));
+    let fresh = fs::metadata(&file)
+        .and_then(|m| m.modified())
+        .is_ok_and(|m| m.elapsed().is_ok_and(|age| age < Duration::from_secs(86_400)));
+    if fresh {
+        if let Ok(bytes) = fs::read(&file) {
+            return Some(bytes);
+        }
+    }
+    match fetch_skin(&uuid) {
+        Some(bytes) => {
+            let _ = fs::create_dir_all(cache);
+            let _ = fs::write(&file, &bytes);
+            Some(bytes)
+        }
+        None => fs::read(&file).ok(),
+    }
+}
+
+fn fetch_skin(uuid: &str) -> Option<Vec<u8>> {
     use base64_lite::decode;
     #[derive(serde::Deserialize)]
     struct Profile {
@@ -157,7 +179,7 @@ fn fetch_head(uuid: &str) -> Option<Vec<u8>> {
         &mut skin,
     )
     .ok()?;
-    head_from_skin(&skin).ok()
+    Some(skin)
 }
 
 /// Standard base64, enough for Mojang's profile properties.

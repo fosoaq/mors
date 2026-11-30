@@ -75,7 +75,14 @@ fn main() {
                     window.refresh();
                     let _ = window.draw(cx);
                 });
-                cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                let settle = std::env::var("MORS_LAUNCHER_SHOT_SETTLE").ok().and_then(|d| d.parse().ok()).unwrap_or(1500);
+                cx.background_executor().timer(std::time::Duration::from_millis(settle)).await;
+                // Pictures that arrived meanwhile start decoding on this frame.
+                let _ = any.update(cx, |_, window, cx| {
+                    window.refresh();
+                    let _ = window.draw(cx);
+                });
+                cx.background_executor().timer(std::time::Duration::from_millis(1000)).await;
                 let _ = any.update(cx, |_, window, cx| {
                     if let Err(e) = ui::shot::capture(window, cx, std::path::Path::new(&path)) {
                         eprintln!("shot: {e}");
