@@ -40,6 +40,8 @@ pub struct Settings {
     pub keep_versions: usize,
     /// Profiles from Mors update by themselves.
     pub profiles_auto: bool,
+    /// Mors plays (off: plain Horizon on the same base, from the Mods page).
+    pub mors_on: bool,
 }
 
 impl Default for Settings {
@@ -52,6 +54,7 @@ impl Default for Settings {
             version: None,
             keep_versions: 2,
             profiles_auto: true,
+            mors_on: true,
         }
     }
 }

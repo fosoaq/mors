@@ -4,6 +4,7 @@
 //! is open, so a new Mors shows without a restart.
 
 mod field;
+mod mods;
 mod play;
 mod settings;
 pub mod shot;
@@ -137,6 +138,8 @@ pub struct Launcher {
     pub toast: Option<(String, Instant)>,
     /// A newer launcher, downloaded and waiting for a restart.
     pub launcher_ready: Option<(String, std::path::PathBuf)>,
+    pub mods: mods::ModsState,
+    pub mods_query: Field,
 }
 
 impl Launcher {
@@ -193,9 +196,14 @@ impl Launcher {
             log_follow: true,
             toast: None,
             launcher_ready: None,
+            mods: Default::default(),
+            mods_query: Field::new(cx, "Find a mod", false),
         };
         mors_launcher::selfupdate::clean_up(&this.home);
         this.open_from_env();
+        if this.mods.find {
+            this.mods_search(cx);
+        }
         if this.needs_token {
             window.focus(&this.token.focus, cx);
         } else {
@@ -211,6 +219,15 @@ impl Launcher {
         let Ok(page) = std::env::var("MORS_LAUNCHER_PAGE") else { return };
         match page.as_str() {
             "mods" => self.page = Page::Mods,
+            "mods-find" => {
+                self.page = Page::Mods;
+                self.mods.find = true;
+            }
+            "mods-modrinth" => {
+                self.page = Page::Mods;
+                self.mods.find = true;
+                self.mods.horizon = false;
+            }
             "profiles" => self.page = Page::Profiles,
             "wardrobe" => self.page = Page::Wardrobe,
             "versions" => self.page = Page::Versions,
@@ -471,6 +488,8 @@ impl Launcher {
     pub fn close_top(&mut self) -> bool {
         if self.viewer.is_some() {
             self.viewer = None;
+        } else if self.mods.menu.is_some() {
+            self.mods.menu = None;
         } else if self.menu != Menu::None {
             self.menu = Menu::None;
         } else if self.settings_open {
@@ -855,7 +874,7 @@ impl Render for Launcher {
         let page = div().absolute().top(px(58.)).left_0().right_0().bottom_0().child(match self.page {
             Page::Play => self.play_page(window, cx).into_any_element(),
             Page::Versions => self.versions_page(cx).into_any_element(),
-            Page::Mods => soon("Mods", "Installed mods with their switches, and the Horizon and Modrinth catalogue.").into_any_element(),
+            Page::Mods => self.mods_page(window, cx).into_any_element(),
             Page::Profiles => soon("Profiles", "Profiles from Mors, kept up to date from GitHub, and your own.").into_any_element(),
             Page::Wardrobe => soon("Wardrobe", "Your Horizon cosmetics and the shop.").into_any_element(),
         });

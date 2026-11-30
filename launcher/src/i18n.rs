@@ -44,11 +44,13 @@ pub fn is_ru() -> bool {
     CURRENT.read().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
-/// `text` in the window's language.
+/// `text` in the window's language. A key may carry its context after `|` ("Installed|tab"):
+/// the English is the part before it.
 pub fn tr(text: &str) -> Cow<'_, str> {
+    let plain = text.split('|').next().unwrap_or(text);
     match *CURRENT.read().unwrap_or_else(|e| e.into_inner()) {
-        Some(table) => table.get(text).map_or(Cow::Borrowed(text), |t| Cow::Owned(t.clone())),
-        None => Cow::Borrowed(text),
+        Some(table) => table.get(text).map_or(Cow::Borrowed(plain), |t| Cow::Owned(t.clone())),
+        None => Cow::Borrowed(plain),
     }
 }
 

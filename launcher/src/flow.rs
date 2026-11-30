@@ -333,7 +333,14 @@ fn ready(home: &Home, tx: &Tx) -> Result<Cli, String> {
         }
         home.save(&state).map_err(|e| e.to_string())?;
     }
-    cli.instance(&client.build, log)?;
+    // Mors switched off on the Mods page: the same base, without Mors.
+    let mors_on = crate::settings::Settings::load(home).mors_on;
+    if !mors_on {
+        say(tx, Event::Status("Preparing Minecraft's files (once)…".into()));
+        cli.prepare(&client.base, log)?;
+    }
+    let version = if mors_on { &client.build } else { &client.base };
+    cli.instance(version, log)?;
     Ok(cli)
 }
 

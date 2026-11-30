@@ -145,6 +145,11 @@ impl Cli {
         }
     }
 
+    /// Runs a command, its output kept to itself: stdout, or the program's own words on failure.
+    pub fn run_quiet(&self, args: &[&str]) -> Result<String, String> {
+        self.run(args, &mut |_| {})
+    }
+
     pub fn accounts(&self) -> Result<Vec<Account>, String> {
         let out = self.run(&["account", "list", "--json"], &mut |_| {})?;
         serde_json::from_str::<Accounts>(&out)
