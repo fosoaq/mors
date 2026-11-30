@@ -7,6 +7,10 @@
 //!       A launcher for a release already out: its archive, and the release's manifest (as
 //!       downloaded) naming it, signed again. Mors' own files are untouched. Any platform's:
 //!       PATH is Mors.app for a macOS manifest, else a folder holding the program CI built.
+//!   mors-release verify DIR
+//!       A release's manifests as downloaded into DIR (each with its .minisig), checked as the
+//!       launcher checks them; with DIR/assets.json (`gh api repos/…/releases/tags/TAG`) every
+//!       file they name must be on the release with that size and checksum.
 //!   mors-release package --versions DIR --build TAG --base-name NAME --cli-app PATH
 //!                        --cli-version VER --version VER --out DIR [--no-sign yes]
 //!                        [--launcher-app PATH --launcher-version VER]
@@ -37,8 +41,9 @@ fn main() {
         Some("keygen") => keygen(args.iter().any(|a| a == "--force")),
         Some("package") => package(&flags(&args[1..])),
         Some("add-launcher") => add_launcher(&flags(&args[1..])),
+        Some("verify") => verify(Path::new(args.get(1).map(String::as_str).unwrap_or("."))),
         Some("sign-profiles") => sign_profiles(Path::new(args.get(1).map(String::as_str).unwrap_or("profiles"))),
-        _ => Err("usage: mors-release keygen [--force] | sign-profiles DIR | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
+        _ => Err("usage: mors-release keygen [--force] | sign-profiles DIR | verify DIR | add-launcher … | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
     };
     if let Err(e) = result {
         eprintln!("error: {e}");
@@ -291,6 +296,45 @@ fn write_signed(manifest: &Manifest, out: &Path, unsigned: bool) -> Result<(Path
     fs::write(&signature_path, signature.to_string()).map_err(|e| e.to_string())?;
     manifest::verify(&bytes, &signature.to_string(), manifest::PUBLIC_KEY)?;
     Ok((manifest_path, Some(signature_path)))
+}
+
+/// `verify`: a downloaded release as the launcher sees it.
+fn verify(dir: &Path) -> Result<(), String> {
+    let assets: Option<serde_json::Value> = match fs::read(dir.join("assets.json")) {
+        Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(|e| format!("assets.json: {e}"))?),
+        Err(_) => None,
+    };
+    let mut seen = 0;
+    for platform in ["macos-arm64", "windows-x64", "linux-x64"] {
+        let path = dir.join(manifest::name(platform));
+        let Ok(bytes) = fs::read(&path) else {
+            println!("{platform}: no manifest");
+            continue;
+        };
+        let signature = fs::read_to_string(dir.join(format!("{}.minisig", manifest::name(platform))))
+            .map_err(|e| format!("{platform}: the signature: {e}"))?;
+        let m = manifest::verify(&bytes, &signature, manifest::PUBLIC_KEY).map_err(|e| format!("{platform}: {e}"))?;
+        if m.platform != platform {
+            return Err(format!("{platform}: the manifest is for {}", m.platform));
+        }
+        println!("{platform}: signed, Mors {} ({}), Horizon's program {}, launcher {}", m.version, m.build, m.cli.version,
+            m.launcher.as_ref().map_or("not named", |l| l.version.as_str()));
+        let files = [Some(&m.package), Some(&m.cli.archive), m.launcher.as_ref().map(|l| &l.archive)];
+        for file in files.into_iter().flatten() {
+            let Some(assets) = &assets else { continue };
+            let asset = assets["assets"].as_array().into_iter().flatten().find(|a| a["name"] == file.file.as_str())
+                .ok_or_else(|| format!("{platform}: {} is not on the release", file.file))?;
+            if asset["size"].as_u64() != Some(file.size) || asset["digest"] != format!("sha256:{}", file.sha256).as_str() {
+                return Err(format!("{platform}: {} on the release is not the file the manifest names", file.file));
+            }
+            println!("  {} matches", file.file);
+        }
+        seen += 1;
+    }
+    if seen == 0 {
+        return Err(format!("no manifest in {}", dir.display()));
+    }
+    Ok(())
 }
 
 /// `add-launcher`: names a launcher in a release's manifest that is already out.
