@@ -14,7 +14,7 @@ symlinks = {"Applications": "/Applications"}
 icon = os.path.join(app, "Contents", "Resources", "Mors.icns")
 
 background = os.path.join(here, "background.png")
-window_rect = ((200, 160), (660, 420))
+window_rect = ((200, 160), (660, 408))
 default_view = "icon-view"
 show_status_bar = False
 show_tab_view = False
@@ -24,4 +24,4 @@ show_sidebar = False
 arrange_by = None
 icon_size = 128
 text_size = 13
-icon_locations = {os.path.basename(app): (170, 154), "Applications": (490, 154)}
+icon_locations = {os.path.basename(app): (170, 106), "Applications": (490, 106)}
