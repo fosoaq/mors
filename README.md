@@ -18,14 +18,14 @@ You only need the **launcher**. It downloads the client itself and keeps both up
 | Your computer | File on the [latest release](https://github.com/fosoaq/mors/releases/latest) |
 | --- | --- |
 | Mac with Apple silicon (M1 or newer), macOS 13 or newer | [`Mors-macOS-arm64.dmg`](https://github.com/fosoaq/mors/releases/latest/download/Mors-macOS-arm64.dmg) |
-| Windows, 64-bit | `mors-launcher-<version>-windows-x64.zip` |
-| Linux, 64-bit, glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40) | `mors-launcher-<version>-linux-x64.tar.gz` |
+| Windows, 64-bit | [`Mors-Windows-x64.zip`](https://github.com/fosoaq/mors/releases/latest/download/Mors-Windows-x64.zip) |
+| Linux, 64-bit, glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40) | [`Mors-Linux-x64.tar.gz`](https://github.com/fosoaq/mors/releases/latest/download/Mors-Linux-x64.tar.gz) |
 
 There is no build for Intel Macs. The Windows and Linux launchers are new and have not been tried on real Windows or
 Linux computers yet.
 
-**Skip the other files.** `mors-…`, `horizon-launcher-…`, `manifest-…`, `.sha256` and the macOS `.tar.gz` of the
-launcher are what the launcher downloads and checks by itself. "Source code" is added by GitHub and is not an app.
+**Skip the other files** on the release (`mors-…`, `horizon-launcher-…`, `manifest-…`, `.sha256`): the launcher
+downloads and checks what it needs by itself. "Source code" is added by GitHub and is not an app.
 
 You also need a Microsoft account that owns Minecraft: Java Edition.
 
@@ -60,7 +60,7 @@ stops it, press **More info → Run anyway**.
 ## Install on Linux
 
 ```sh
-tar -xzf mors-launcher-*-linux-x64.tar.gz
+tar -xzf Mors-Linux-x64.tar.gz
 ./mors-launcher/mors-launcher
 ```
 
