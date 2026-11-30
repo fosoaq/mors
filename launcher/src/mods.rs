@@ -181,7 +181,8 @@ pub fn remove(cli: &Cli, item: &Item) -> Result<(), String> {
         What::Pack { shader } => cli.run_quiet(&["packs", "remove", &item.id, "--kind", kind_arg(shader), "--instance", INSTANCE]).map(drop),
         What::Hmod => {
             let home = cli.instance_home();
-            if let Some(p) = &item.path {
+            // Only a file the notes may name: in horizon-mods/, a plain `.hmod`.
+            if let Some(p) = item.path.as_ref().filter(|p| p.parent() == Some(home.join("horizon-mods").as_path()) && p.file_name().is_some_and(|n| plain_hmod(&n.to_string_lossy()))) {
                 fs::remove_file(p).map_err(|e| e.to_string())?;
                 let mut notes = notes(&home);
                 notes.retain(|file, _| p.file_name().is_none_or(|n| n.to_string_lossy() != file.as_str()));
@@ -231,6 +232,16 @@ pub fn add_pack(cli: &Cli, file: &Path) -> Result<(), String> {
     turn_on_new_packs(cli, &before)
 }
 
+/// A mod id as `horizon-mods.txt` takes it: letters, digits, `_ . -` (no `:` or line breaks).
+pub fn plain_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+}
+
+/// A `.hmod` file's own name in `horizon-mods/`: one plain component, not hidden.
+fn plain_hmod(name: &str) -> bool {
+    !name.starts_with('.') && name.ends_with(".hmod") && Path::new(name).file_name().is_some_and(|f| f == name) && !name.contains("..")
+}
+
 /// What the launcher knows of the `.hmod` files it put in (their names are the authors').
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct HmodNote {
@@ -257,6 +268,7 @@ pub fn hmods(home: &Path) -> Vec<Item> {
     let lines = fs::read_to_string(home.join("horizon-mods.txt")).unwrap_or_default();
     notes(home)
         .into_iter()
+        .filter(|(file, n)| plain_hmod(file) && plain_id(&n.id))
         .filter_map(|(file, n)| {
             let path = home.join("horizon-mods").join(&file);
             path.is_file().then(|| Item {
@@ -278,6 +290,9 @@ pub fn hmods(home: &Path) -> Vec<Item> {
 pub fn add_hmod(cli: &Cli, file: &Path, id: &str, title: &str, version: &str, icon: Option<String>) -> Result<(), String> {
     let home = cli.instance_home();
     let name = file.file_name().ok_or("no file name")?.to_string_lossy().into_owned();
+    if !plain_hmod(&name) || !plain_id(id) {
+        return Err("The registry names this mod in a way the launcher doesn't take.".into());
+    }
     fs::create_dir_all(home.join("horizon-mods")).map_err(|e| e.to_string())?;
     fs::copy(file, home.join("horizon-mods").join(&name)).map_err(|e| e.to_string())?;
     let mut n = notes(&home);
@@ -288,6 +303,9 @@ pub fn add_hmod(cli: &Cli, file: &Path, id: &str, title: &str, version: &str, ic
 
 /// Sets (or with None removes) a mod's line in `horizon-mods.txt`.
 fn set_line(home: &Path, id: &str, on: Option<bool>) -> Result<(), String> {
+    if !plain_id(id) {
+        return Err("This mod's id is not one the launcher writes.".into());
+    }
     let path = home.join("horizon-mods.txt");
     let old = fs::read_to_string(&path).unwrap_or_default();
     let key = format!("mod.{id}:");
@@ -305,6 +323,18 @@ fn set_line(home: &Path, id: &str, on: Option<bool>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ids_and_files_are_plain() {
+        assert!(plain_id("additional_lights"));
+        assert!(!plain_id("x:true\nmod.y"));
+        assert!(!plain_id(""));
+        assert!(plain_hmod("clumps.hmod"));
+        assert!(!plain_hmod(".mors-launcher.json"));
+        assert!(!plain_hmod("../x.hmod"));
+        assert!(!plain_hmod("a/b.hmod"));
+        assert!(!plain_hmod("x.zip"));
+    }
 
     #[test]
     fn a_mods_line_is_set_once_and_removed() {

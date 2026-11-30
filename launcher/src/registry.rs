@@ -91,7 +91,7 @@ impl Entry {
     /// Whether the launcher can install it now (the original files are gone): a native mod with
     /// its source on GitHub, or a file in its author's GitHub releases.
     pub fn installable(&self) -> bool {
-        self.repo().is_some() && (self.native() || self.latest().is_some_and(|v| !v.file.is_empty()))
+        self.repo().is_some() && (self.native() || self.latest().is_some_and(|v| !v.file.is_empty() && v.sha256.len() == 64))
     }
 }
 
@@ -220,8 +220,12 @@ pub fn search<'a>(all: &'a [Entry], kinds: &[&str], text: &str) -> Vec<&'a Entry
 pub fn download(entry: &Entry, token: Option<&str>, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, String> {
     let repo = entry.repo().ok_or("Its source is not on GitHub, so the launcher can't fetch it.")?;
     let v = entry.latest().ok_or("It has no version for this game.")?;
-    if v.file.is_empty() || v.file.contains('/') || v.file.contains("..") {
+    if v.file.is_empty() || v.file.contains('/') || v.file.contains('\\') || v.file.contains("..") || v.file.starts_with('.') {
         return Err("Its file's name is not one the launcher takes.".into());
+    }
+    // The registry's checksum is what makes a file from an author's GitHub the one it reviewed.
+    if v.sha256.len() != 64 {
+        return Err("The registry gives no checksum for its file, so the launcher won't install it.".into());
     }
     #[derive(Deserialize)]
     struct Rel {
@@ -263,7 +267,7 @@ pub fn download(entry: &Entry, token: Option<&str>, dir: &Path, progress: &mut d
         bytes.extend_from_slice(&chunk[..n]);
         progress(bytes.len() as u64, total);
     }
-    if !v.sha256.is_empty() && github::hex(&Sha256::digest(&bytes)) != v.sha256.to_lowercase() {
+    if github::hex(&Sha256::digest(&bytes)) != v.sha256.to_lowercase() {
         return Err("The file is not the one the registry checked (its SHA-256 differs): not installed.".into());
     }
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;

@@ -3,6 +3,9 @@
 //!   mors-release keygen
 //!       A new release key: the secret in ~/.config/mors/minisign.key (never in the repository),
 //!       the public one written to launcher/mors.pub, which the launcher is built with.
+//!   mors-release add-launcher --manifest FILE --launcher-app PATH --launcher-version VER --out DIR
+//!       A launcher for a release already out: its archive, and the release's manifest (as
+//!       downloaded) naming it, signed again. Mors' own files are untouched.
 //!   mors-release package --versions DIR --build TAG --base-name NAME --cli-app PATH
 //!                        --cli-version VER --version VER --out DIR [--no-sign yes]
 //!                        [--launcher-app PATH --launcher-version VER]
@@ -32,6 +35,7 @@ fn main() {
     let result = match args.first().map(String::as_str) {
         Some("keygen") => keygen(args.iter().any(|a| a == "--force")),
         Some("package") => package(&flags(&args[1..])),
+        Some("add-launcher") => add_launcher(&flags(&args[1..])),
         Some("sign-profiles") => sign_profiles(Path::new(args.get(1).map(String::as_str).unwrap_or("profiles"))),
         _ => Err("usage: mors-release keygen [--force] | sign-profiles DIR | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
     };
@@ -220,21 +224,7 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
     // The launcher itself, when given: `--launcher-app` (Mors.app on macOS; elsewhere a folder
     // holding the program) and `--launcher-version`.
     let launcher = match (flags.get("launcher-app"), flags.get("launcher-version")) {
-        (Some(app), Some(lv)) => {
-            let app = PathBuf::from(app);
-            let name = app.file_name().ok_or("--launcher-app has no name")?.to_string_lossy().into_owned();
-            let archive_path = out.join(format!("mors-launcher-{lv}-{platform}.tar.gz"));
-            println!("packing {} …", archive_path.display());
-            archive::pack(&archive_path, &[Folder { source: &app, name: &name, skip: &[], replace: &[] }])?;
-            let program = if cfg!(target_os = "macos") {
-                name
-            } else if cfg!(windows) {
-                format!("{name}/mors-launcher.exe")
-            } else {
-                format!("{name}/mors-launcher")
-            };
-            Some(manifest::LauncherRef { version: lv.clone(), archive: file_ref(&archive_path)?, program })
-        }
+        (Some(app), Some(lv)) => Some(pack_launcher(Path::new(app), lv, &out, platform)?),
         _ => None,
     };
     let manifest = Manifest {
@@ -248,14 +238,40 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
         cli: Cli { version: cli_version.to_owned(), archive: file_ref(&cli_archive)?, program },
         launcher,
     };
-    let bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+    let (manifest_path, signature_path) = write_signed(&manifest, &out, flags.get("no-sign").is_some())?;
+    for path in [&package, &cli_archive, &manifest_path].into_iter().chain(signature_path.as_ref()) {
+        println!("{}  {}", fs::metadata(path).map(|m| m.len()).unwrap_or(0), path.display());
+    }
+    Ok(())
+}
+
+/// Packs the launcher app (`Mors.app` on macOS; elsewhere a folder holding the program).
+fn pack_launcher(app: &Path, lv: &str, out: &Path, platform: &str) -> Result<manifest::LauncherRef, String> {
+    let name = app.file_name().ok_or("--launcher-app has no name")?.to_string_lossy().into_owned();
+    let archive_path = out.join(format!("mors-launcher-{lv}-{platform}.tar.gz"));
+    println!("packing {} …", archive_path.display());
+    archive::pack(&archive_path, &[Folder { source: app, name: &name, skip: &[], replace: &[] }])?;
+    let program = if cfg!(target_os = "macos") {
+        name
+    } else if cfg!(windows) {
+        format!("{name}/mors-launcher.exe")
+    } else {
+        format!("{name}/mors-launcher")
+    };
+    Ok(manifest::LauncherRef { version: lv.to_owned(), archive: file_ref(&archive_path)?, program })
+}
+
+/// Writes the manifest and (unless `unsigned`, a trial) its signature, checked as the launcher
+/// will check it.
+fn write_signed(manifest: &Manifest, out: &Path, unsigned: bool) -> Result<(PathBuf, Option<PathBuf>), String> {
+    let platform = manifest.platform.as_str();
+    let version = manifest.version.as_str();
+    let bytes = serde_json::to_vec_pretty(manifest).map_err(|e| e.to_string())?;
     let manifest_path = out.join(manifest::name(platform));
     fs::write(&manifest_path, &bytes).map_err(|e| e.to_string())?;
-
-    // `--no-sign yes`: a trial build, the manifest left unsigned (the launcher refuses it).
-    if flags.get("no-sign").is_some() {
+    if unsigned {
         println!("not signed: {}", manifest_path.display());
-        return Ok(());
+        return Ok((manifest_path, None));
     }
     // The secret key: MORS_SIGN_KEY (CI's secret) or the key file.
     let secret = match std::env::var("MORS_SIGN_KEY") {
@@ -265,19 +281,28 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
     let sk = minisign::SecretKeyBox::from_string(&secret)
         .and_then(|b| b.into_secret_key(Some(password()?)))
         .map_err(|e| e.to_string())?;
-    let signature = minisign::sign(
-        None,
-        &sk,
-        Cursor::new(&bytes),
-        Some(&format!("mors {version} {platform}")),
-        None,
-    )
-    .map_err(|e| e.to_string())?;
+    let signature = minisign::sign(None, &sk, Cursor::new(&bytes), Some(&format!("mors {version} {platform}")), None).map_err(|e| e.to_string())?;
     let signature_path = out.join(format!("{}.minisig", manifest::name(platform)));
     fs::write(&signature_path, signature.to_string()).map_err(|e| e.to_string())?;
-    // Checked as the launcher will check it.
     manifest::verify(&bytes, &signature.to_string(), manifest::PUBLIC_KEY)?;
-    for path in [&package, &cli_archive, &manifest_path, &signature_path] {
+    Ok((manifest_path, Some(signature_path)))
+}
+
+/// `add-launcher`: names a launcher in a release's manifest that is already out.
+fn add_launcher(flags: &HashMap<String, String>) -> Result<(), String> {
+    let given = PathBuf::from(need(flags, "manifest")?);
+    let app = PathBuf::from(need(flags, "launcher-app")?);
+    let lv = need(flags, "launcher-version")?;
+    let out = PathBuf::from(need(flags, "out")?);
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let mut m: Manifest = serde_json::from_slice(&fs::read(&given).map_err(|e| format!("{}: {e}", given.display()))?)
+        .map_err(|e| format!("the manifest does not read: {e}"))?;
+    if m.platform != manifest::platform() {
+        return Err(format!("the manifest is for {}, this machine packs {}", m.platform, manifest::platform()));
+    }
+    m.launcher = Some(pack_launcher(&app, lv, &out, &m.platform.clone())?);
+    let (manifest_path, signature_path) = write_signed(&m, &out, false)?;
+    for path in [Some(&out.join(format!("mors-launcher-{lv}-{}.tar.gz", m.platform))), Some(&manifest_path), signature_path.as_ref()].into_iter().flatten() {
         println!("{}  {}", fs::metadata(path).map(|m| m.len()).unwrap_or(0), path.display());
     }
     Ok(())
