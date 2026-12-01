@@ -5,6 +5,7 @@
 use crate::{
     archive, disk,
     flow::{self, say, Event, Tx},
+    github,
     home::{remove_inside, ClientInstalled, CliInstalled, Home, State},
     i18n::tr,
     keychain,
@@ -67,15 +68,7 @@ pub fn stage(home: &Home, tx: &Tx, tag: Option<&str>, area: &Area) -> Result<Sta
     // Horizon's launcher program.
     let cli_ok = state.cli.as_ref().is_some_and(|c| c.sha256 == manifest.cli.archive.sha256 && c.present());
     if !cli_ok {
-        say(tx, Event::Status(format!("Downloading Horizon's launcher {}…", manifest.cli.version)));
-        let file = area.downloads.join(&manifest.cli.archive.file);
-        flow::download(&token, &release, &manifest.cli.archive, &file, tx)?;
-        let dir = area.dir.join("cli");
-        archive::unpack(&file, &dir)?;
-        let _ = fs::remove_file(&file);
-        if !dir.join(&manifest.cli.program).is_file() {
-            return Err(format!("{} is not in the program's archive.", manifest.cli.program));
-        }
+        stage_program(&token, &release, &manifest, tx, area)?;
     }
     // Mors: the base and the native build.
     if already(home, &state, &manifest.package.sha256).is_none() {
@@ -99,11 +92,23 @@ pub fn stage(home: &Home, tx: &Tx, tag: Option<&str>, area: &Area) -> Result<Sta
     Ok(ready)
 }
 
-/// Puts what waits in `area` into place and makes it the selected version. The caller has seen
-/// that no game runs. Interrupted, it goes on from where it stopped. Returns the version.
-pub fn apply(home: &Home, tx: &Tx, area: &Area) -> Result<String, String> {
-    let Staged { release, manifest } = staged(area).ok_or("There is no downloaded release to install.")?;
-    let mut state = home.reconcile();
+/// Downloads and unpacks Horizon's launcher program into `area`.
+fn stage_program(token: &str, release: &github::Release, manifest: &Manifest, tx: &Tx, area: &Area) -> Result<(), String> {
+    say(tx, Event::Status(format!("Downloading Horizon's launcher {}…", manifest.cli.version)));
+    fs::create_dir_all(&area.downloads).map_err(|e| format!("{}: {e}", area.downloads.display()))?;
+    let file = area.downloads.join(&manifest.cli.archive.file);
+    flow::download(token, release, &manifest.cli.archive, &file, tx)?;
+    let dir = area.dir.join("cli");
+    archive::unpack(&file, &dir)?;
+    let _ = fs::remove_file(&file);
+    if !dir.join(&manifest.cli.program).is_file() {
+        return Err(format!("{} is not in the program's archive.", manifest.cli.program));
+    }
+    Ok(())
+}
+
+/// Moves the program waiting in `area`, if one does, into place and notes it in `state`.
+fn place_program(home: &Home, state: &mut State, manifest: &Manifest, area: &Area) -> Result<(), String> {
     let program = home.cli_root().join(&manifest.cli.version).join(&manifest.cli.program);
     let fresh_cli = area.dir.join("cli");
     if fresh_cli.is_dir() {
@@ -118,8 +123,29 @@ pub fn apply(home: &Home, tx: &Tx, area: &Area) -> Result<String, String> {
             sha256: manifest.cli.archive.sha256.clone(),
             program,
         });
-        home.save(&state).map_err(|e| e.to_string())?;
+        home.save(state).map_err(|e| e.to_string())?;
     }
+    Ok(())
+}
+
+/// Horizon's launcher program alone, from the newest release: it signs in, with no Mors installed.
+pub fn program(home: &Home, tx: &Tx) -> Result<(), String> {
+    let token = keychain::get(home).ok_or("No GitHub token.")?;
+    let (release, manifest) = flow::chosen(home, &token, tx, None)?;
+    // Its own folder: an install's area may hold a download that waits.
+    let area = Area { dir: home.root.join(".mors-program"), downloads: home.downloads().join("program") };
+    remove_inside(&home.root, &area.dir).map_err(|e| e.to_string())?;
+    stage_program(&token, &release, &manifest, tx, &area)?;
+    place_program(home, &mut home.reconcile(), &manifest, &area)?;
+    remove_inside(&home.root, &area.dir).map_err(|e| e.to_string())
+}
+
+/// Puts what waits in `area` into place and makes it the selected version. The caller has seen
+/// that no game runs. Interrupted, it goes on from where it stopped. Returns the version.
+pub fn apply(home: &Home, tx: &Tx, area: &Area) -> Result<String, String> {
+    let Staged { release, manifest } = staged(area).ok_or("There is no downloaded release to install.")?;
+    let mut state = home.reconcile();
+    place_program(home, &mut state, &manifest, area)?;
     let versions = home.versions();
     fs::create_dir_all(&versions).map_err(|e| e.to_string())?;
     if already(home, &state, &manifest.package.sha256).is_none() {

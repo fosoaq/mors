@@ -17,7 +17,7 @@ mod wardrobe;
 use field::{Field, Key};
 use gpui::{
     div, img, prelude::*, px, rgb, AnyWindowHandle, App, ClickEvent, Context, FocusHandle, FontWeight, Image,
-    ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Window,
+    ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Window, WindowControlArea,
 };
 use mors_launcher::{
     cli::{Account, Instance},
@@ -203,6 +203,8 @@ pub struct Launcher {
     pub shot_aspect: f32,
     /// The sign-in program while it waits for the browser, so Cancel can stop it.
     pub signing: Option<u32>,
+    /// A sign-in the player asked for is under way.
+    pub signing_in: bool,
     pub log: Vec<String>,
     pub log_level: LogLevel,
     pub log_search: Field,
@@ -363,6 +365,7 @@ impl Launcher {
             holes: play::HOLE_ARTS.iter().map(|a| Arc::new(Image::from_bytes(ImageFormat::Jpeg, a.2.to_vec()))).collect(),
             shot_aspect: 16. / 9.,
             signing: None,
+            signing_in: false,
             log: Vec::new(),
             log_level: LogLevel::All,
             log_search: Field::new(cx, "Search the log", false),
@@ -889,8 +892,9 @@ impl Launcher {
             }
             self.version_error = Some((v, error));
         } else {
-            // The token screen shows it itself.
-            if !on_play && !self.needs_token {
+            // The token screen shows it itself. A sign-in may have been asked for far from the
+            // line under Play: its failure also comes up over the page.
+            if (!on_play || self.signing_in) && !self.needs_token {
                 self.toast(error.clone());
             }
             self.error = Some(error);
@@ -910,7 +914,11 @@ impl Launcher {
             }
             Event::Status(s) => self.status = s,
             Event::Progress(what, done, total) => self.progress = Some((what, done, total)),
-            Event::Code(link, code) => self.code = Some((link, code)),
+            Event::Code(link, code) => {
+                // What came down for the sign-in is down: no bar left standing.
+                self.progress = None;
+                self.code = Some((link, code));
+            }
             Event::SignInPid(pid) => self.signing = pid,
             Event::Account(a) => {
                 self.account = a;
@@ -971,6 +979,7 @@ impl Launcher {
                     self.token.text.clear();
                 }
                 self.finish(result);
+                self.signing_in = false;
                 self.stopping = false;
                 // At once, not at the next five minutes: a download that waited for the game
                 // goes in, and one the first look found starts.
@@ -1234,7 +1243,11 @@ impl Launcher {
                         })),
                 )
                 .child(icon("chevron-down", 11., FAINT)),
-            None => chip.child(icon("user", 15., DIM)).child(text(12.5, DIM).font_weight(FontWeight::MEDIUM).child(t("Sign in"))),
+            None => chip.child(icon("user", 15., DIM)).child(text(12.5, DIM).font_weight(FontWeight::MEDIUM).child(if self.signing_in {
+                t("Signing in…")
+            } else {
+                t("Sign in")
+            })),
         };
         let full = window.is_fullscreen();
         div()
@@ -1248,7 +1261,7 @@ impl Launcher {
             .flex()
             .items_center()
             .pl(px(if cfg!(target_os = "macos") && !full { 88. } else { 16. }))
-            .pr(px(14.))
+            .pr(px(14. + window_buttons_width(window)))
             .on_mouse_down(MouseButton::Left, |ev: &MouseDownEvent, window, _| {
                 if ev.click_count == 2 {
                     window.titlebar_double_click();
@@ -1256,8 +1269,10 @@ impl Launcher {
                     window.start_window_move();
                 }
             })
-            .child(div().flex_1())
-            .child(chip)
+            // Windows moves the window itself, by the parts marked for it (`start_window_move` does
+            // nothing there); what is pressed beside them covers them.
+            .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
+            .child(chip.occlude())
             .child(
                 tip(
                     div()
@@ -1269,6 +1284,7 @@ impl Launcher {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
+                        .occlude()
                         .when(self.settings_open, |d| d.bg(rgb(S2())))
                         .hover(|s| s.bg(rgb(S2())))
                         .child(icon("gear", 17., if self.settings_open { INK } else { DIM }))
@@ -1425,7 +1441,7 @@ impl Launcher {
                     .child(t("Add an account"))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.menu = Menu::None;
-                        this.start(cx, flow::sign_in);
+                        this.sign_in(cx);
                     })),
             )
             .child(
@@ -1440,6 +1456,17 @@ impl Launcher {
                         cx.notify();
                     })),
             )
+    }
+
+    /// Signs a Microsoft account in, from whichever button: with nothing installed yet, the program
+    /// that does it comes first.
+    pub fn sign_in(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            self.toast(tr("Wait until the game and the launcher's work are done.").into_owned());
+            return;
+        }
+        self.signing_in = true;
+        self.start(cx, flow::sign_in);
     }
 
     /// Stops a sign-in that waits for the browser.
@@ -1627,6 +1654,56 @@ pub fn sheet(width: f32) -> gpui::Div {
         .gap(px(12.))
 }
 
+/// Windows draws no buttons on a window with our own bar: the launcher does. (Pictures made on
+/// another system can show them: MORS_LAUNCHER_WINDOW_BUTTONS.)
+fn own_window_buttons(window: &Window) -> bool {
+    let wanted = cfg!(windows) || (cfg!(feature = "shot") && std::env::var_os("MORS_LAUNCHER_WINDOW_BUTTONS").is_some());
+    wanted && !window.is_fullscreen()
+}
+
+const WINDOW_BUTTON_W: f32 = 46.;
+
+/// The room the window buttons take at the top right.
+pub(crate) fn window_buttons_width(window: &Window) -> f32 {
+    if own_window_buttons(window) {
+        3. * WINDOW_BUTTON_W
+    } else {
+        0.
+    }
+}
+
+/// Minimize, maximize and close. Windows itself does what they say: each is only marked as that part
+/// of the window.
+fn window_buttons(window: &Window) -> Option<gpui::Div> {
+    if !own_window_buttons(window) {
+        return None;
+    }
+    let button = |id: &'static str, name: &'static str, size: f32, area: WindowControlArea, hover: u32| {
+        div()
+            .id(id)
+            .w(px(WINDOW_BUTTON_W))
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .occlude()
+            .window_control_area(area)
+            .hover(move |s| s.bg(rgb(hover)))
+            .child(icon(name, size, INK))
+    };
+    Some(
+        div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .flex()
+            .child(button("window-min", "minus", 15., WindowControlArea::Min, S2()))
+            .child(button("window-max", if window.is_maximized() { "copy" } else { "square" }, 12., WindowControlArea::Max, S2()))
+            // Windows' own red for close.
+            .child(button("window-close", "x", 15., WindowControlArea::Close, 0xc42b1c)),
+    )
+}
+
 /// Everything under an open menu or sheet: a click on it closes the top one.
 fn scrim(id: &'static str, dark: bool, cx: &mut Context<Launcher>) -> impl IntoElement {
     div()
@@ -1664,7 +1741,17 @@ impl Render for Launcher {
             .font_family(UI)
             .text_size(px(13.));
         if self.needs_token {
-            return root.child(self.token_screen(window, cx));
+            // No bar on this screen: its top still moves the window.
+            let top = div()
+                .id("token-top")
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(TITLE_H))
+                .window_control_area(WindowControlArea::Drag)
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move());
+            return root.child(self.token_screen(window, cx)).child(top).children(window_buttons(window));
         }
         let page = div()
             .absolute()
@@ -1688,7 +1775,7 @@ impl Render for Launcher {
         }
         if self.menu == Menu::Account {
             root = root
-                .child(div().absolute().top(px(TITLE_H - 2.)).right(px(44.)).child(self.account_menu(cx)));
+                .child(div().absolute().top(px(TITLE_H - 2.)).right(px(44. + window_buttons_width(window))).child(self.account_menu(cx)));
         }
         if self.settings_open {
             root = root.child(scrim("settings-scrim", true, cx)).child(self.settings_panel(window, cx));
@@ -1719,7 +1806,8 @@ impl Render for Launcher {
         if self.ask.is_some() {
             root = root.child(scrim("ask-scrim", true, cx)).children(self.ask_sheet(cx));
         }
-        root.children(self.toast_view())
+        // Last: no sheet or screenshot may cover them.
+        root.children(self.toast_view()).children(window_buttons(window))
     }
 }
 

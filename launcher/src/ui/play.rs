@@ -85,7 +85,7 @@ impl Launcher {
             return;
         }
         if self.account.is_none() {
-            self.start(cx, flow::sign_in);
+            self.sign_in(cx);
         } else {
             self.play_now(cx);
         }
@@ -626,13 +626,17 @@ impl Launcher {
                     .h(px(56.))
                     .flex_none()
                     .pl(px(if cfg!(target_os = "macos") && !window.is_fullscreen() { 90. } else { 20. }))
-                    .pr(px(14.))
+                    .pr(px(14. + super::window_buttons_width(window)))
                     .flex()
                     .items_center()
                     .gap(px(4.))
                     .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.start_window_move())
                     .child(
                         div()
+                            .flex_1()
+                            .h_full()
+                            .justify_center()
+                            .window_control_area(gpui::WindowControlArea::Drag)
                             .flex()
                             .flex_col()
                             .child(text(13., INK).font_weight(FontWeight::MEDIUM).child(name))
@@ -644,7 +648,6 @@ impl Launcher {
                                 if zoom > 1.01 { format!(" · {:.0}%", zoom * 100.) } else { String::new() }
                             ))),
                     )
-                    .child(div().flex_1())
                     .child(
                         tool(
                             "v-full",

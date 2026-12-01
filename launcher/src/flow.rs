@@ -369,7 +369,14 @@ pub fn clear_disk(home: &Home, tx: &Tx, kind: disk::Kind) {
 /// Signs a Microsoft account in through Horizon's program.
 pub fn sign_in(home: &Home, tx: &Tx) {
     let result = (|| {
-        let cli = cli(home).ok_or("Install Mors first: it brings the program that signs in.")?;
+        let cli = match cli(home) {
+            Some(cli) => cli,
+            // Nothing installed yet: only Horizon's program comes now, an install reuses it.
+            None => {
+                crate::update::program(home, tx)?;
+                self::cli(home).ok_or("Horizon's launcher program did not install.")?
+            }
+        };
         say(tx, Event::Status("Waiting for the sign-in in your browser…".into()));
         cli.sign_in(
             &mut |link, code| say(tx, Event::Code(link.to_owned(), code.to_owned())),

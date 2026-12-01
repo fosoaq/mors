@@ -1139,7 +1139,7 @@ impl Launcher {
             .child(
                 div().pt(px(8.)).flex().child(icon_text_button("s-add", "plus", t("Add an account")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.settings_open = false;
-                    this.start(cx, flow::sign_in);
+                    this.sign_in(cx);
                 }))),
             )
             .into_any_element()
