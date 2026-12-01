@@ -340,7 +340,7 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch) {
 /// The screen has drawn itself: the menu or the HUD editor over it.
 pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mod_api::ScreenView<'_>) {
     crate::game::remote::mors_inventory::scroller_hover(game, batch, screen.mouse);
-    if crate::game::mors_title::is_title(screen.id) {
+    if crate::game::mors_title::on_title(screen.id) {
         crate::game::mors_title::render(game, batch, screen);
         return;
     }
@@ -403,7 +403,7 @@ fn size(_game: &Game<'_>) -> [f32; 2] {
 }
 
 pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, button: i32, canceled: &mut bool) {
-    if crate::game::mors_title::is_title(screen.id) && !title_overlay(game) {
+    if crate::game::mors_title::on_title(screen.id) && !title_overlay(game) {
         crate::game::mors_title::pressed(game, screen, button, canceled);
         return;
     }

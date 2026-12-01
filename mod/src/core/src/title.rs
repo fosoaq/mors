@@ -1,8 +1,9 @@
 //! The title screen, free of game types: the panorama (a black hole, drawn as a cube of pictures
 //! turning as vanilla's panorama does), the logo with "MORS" in Morse code under it and a Latin motto,
 //! the main buttons, a row of icon buttons bottom right, the track playing and the version.
-//! `frame` lays it out and returns what to draw; `press` answers with what the last frame had
-//! under the pointer.
+//! Pointed at, the motto turns into its translation. `frame` lays it out and returns what to
+//! draw; with Mors' menu off, `original` draws only the icon buttons, over the game's own menu.
+//! `press` answers with what the last frame had under the pointer.
 //!
 //! Minimal on purpose: quiet glass plates, no icons on the main buttons, one faint line for the
 //! track. The panorama's faces are cut from NASA's black hole flyby (SVS 14576, public domain).
@@ -23,6 +24,8 @@ pub enum Choice {
     Profiles,
     Accounts,
     Mods,
+    /// Between Mors' main menu and the game's own.
+    Menu,
 }
 
 /// What the screen shows besides itself.
@@ -33,23 +36,36 @@ pub struct Facts {
     pub spin: f32,
     /// "Artist — Title" of what plays now.
     pub track: Option<String>,
-    /// The game's language is Russian (the motto's rare joke).
+    /// The game's language is Russian (the motto's translation, and its rare joke).
     pub russian: bool,
 }
 
+/// A motto and what it means.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Motto {
+    pub latin: &'static str,
+    pub english: &'static str,
+    pub russian: &'static str,
+}
+
+const fn motto(latin: &'static str, english: &'static str, russian: &'static str) -> Motto {
+    Motto { latin, english, russian }
+}
+
 /// The mottos under the logo, one per launch.
-pub const MOTTOS: [&str; 8] = [
-    "memento mori",
-    "mors certa, hora incerta",
-    "omnia mors aequat",
-    "hodie mihi, cras tibi",
-    "mors ultima linea rerum est",
-    "pallida mors aequo pulsat pede",
-    "quod sumus, hoc eritis",
-    "mors omnibus communis",
+pub const MOTTOS: [Motto; 8] = [
+    motto("memento mori", "remember that you will die", "помни о смерти"),
+    motto("mors certa, hora incerta", "death is certain, its hour is not", "смерть верна, час неведом"),
+    motto("omnia mors aequat", "death makes all things equal", "смерть всех уравнивает"),
+    motto("hodie mihi, cras tibi", "today it is me, tomorrow you", "сегодня мне, завтра тебе"),
+    motto("mors ultima linea rerum est", "death is the last line of all things", "смерть — последняя черта всего"),
+    motto("pallida mors aequo pulsat pede", "pale death knocks at every door alike", "бледная смерть стучится ко всем равно"),
+    motto("quod sumus, hoc eritis", "what we are, you will be", "чем стали мы, тем станете и вы"),
+    motto("mors omnibus communis", "death comes to all", "смерть — общий удел"),
 ];
-/// In Russian, now and then: mors is also a cranberry drink.
-pub const JOKE: &str = "mors certa, морс клюквенный";
+/// In Russian, now and then: mors is also a cranberry drink. The joke is Russian in either
+/// translation.
+pub const JOKE: Motto = motto("mors certa, морс клюквенный", "смерть неизбежна, морс клюквенный", "смерть неизбежна, морс клюквенный");
 
 /// "MORS" in Morse code.
 pub const MORSE: &str = "-- --- .-. ...";
@@ -72,14 +88,24 @@ pub const LOGO_SMALL: &str = "mors:gui/title/logo_small";
 pub const LOGO_RATIO: f32 = 212.0 / 1024.0;
 
 const MAIN: [(Choice, &str); 2] = [(Choice::Singleplayer, "Singleplayer"), (Choice::Multiplayer, "Multiplayer")];
-/// The corner's buttons: what, icon, tooltip, whether it works yet.
-const CORNER: [(Choice, &str, &str, bool); 5] = [
+/// The corner's buttons: what, icon, tooltip, whether it works yet. The menu's switch is last,
+/// so it keeps the very corner (its tooltip names the menu it goes to).
+const CORNER: [(Choice, &str, &str, bool); 6] = [
     (Choice::Modules, "mors:gui/title/icon_modules", "Modules", true),
     (Choice::Hud, "mors:gui/title/icon_hud", "HUD editor", true),
     (Choice::Profiles, "mors:gui/title/icon_profiles", "Profiles: soon", false),
     (Choice::Accounts, "mors:gui/title/icon_accounts", "Accounts: soon", false),
     (Choice::Mods, "mors:gui/title/icon_mods", "Mods", true),
+    (Choice::Menu, "mors:gui/title/icon_menu", "Original menu", true),
 ];
+/// The switch's tooltip over the game's menu.
+const BACK: &str = "Mors menu";
+/// Over the game's menu the row stands this far off the bottom, above the game's own line there.
+const ORIGINAL_BOTTOM: f32 = 12.0;
+/// The motto answers the pointer after this long on it (passing over it changes nothing), and
+/// takes this long to turn into its translation or back.
+const MOTTO_WAIT_MS: u64 = 150;
+const MOTTO_TURN_MS: f32 = 220.0;
 
 const MARGIN: f32 = 8.0;
 const BUTTON_H: f32 = 20.0;
@@ -99,6 +125,7 @@ const FILL_HOVER: u32 = 0xC81C_1D24;
 const TEXT: u32 = 0xFFB8_BCC6;
 const BRIGHT: u32 = 0xFFFF_FFFF;
 const FAINTER: u32 = 0x55FF_FFFF;
+const MOTTO_HOVER: u32 = 0xA0FF_FFFF;
 const TIP: u32 = 0xEE05_0507;
 
 #[derive(Default)]
@@ -106,7 +133,11 @@ pub struct State {
     /// When the screen was first drawn this launch (the intro and the Morse lighting run once).
     first_ms: Option<u64>,
     last_ms: Option<u64>,
-    motto: Option<&'static str>,
+    motto: Option<&'static Motto>,
+    /// Since when the pointer rests on the motto.
+    motto_pointed_ms: Option<u64>,
+    /// How far the motto has turned into its translation, 0..1.
+    motto_turn: f32,
     hits: Vec<([f32; 4], Choice, bool)>,
     /// The opening sound is due (taken by the game side once).
     pub sound_due: bool,
@@ -123,7 +154,7 @@ pub struct State {
 impl Choice {
     /// Whether the title's own request does it (`ClientHost::request_title`), not the page.
     pub fn request(self) -> bool {
-        !matches!(self, Choice::Modules | Choice::Hud | Choice::Profiles | Choice::Accounts)
+        !matches!(self, Choice::Modules | Choice::Hud | Choice::Profiles | Choice::Accounts | Choice::Menu)
     }
 }
 
@@ -289,22 +320,104 @@ impl Page<'_> {
     }
 }
 
+impl Page<'_> {
+    /// The corner's icon buttons ending at `right`, `bottom`, the last in the very corner: in
+    /// one row, or in rows of `columns` upwards. `mors`: Mors' own menu is the one showing.
+    fn corner(&mut self, right: f32, bottom: f32, columns: usize, p: f32, mors: bool) {
+        let mut tip = None;
+        for (k, (choice, icon, label, works)) in CORNER.into_iter().rev().enumerate() {
+            let (column, row) = (k % columns, k / columns);
+            // In one row the switch stands a little apart from the client's own buttons.
+            let apart = if columns >= CORNER.len() && k > 0 { GAP } else { 0.0 };
+            let x = right - ICON_BOX - column as f32 * (ICON_BOX + GAP) - apart;
+            let y = bottom - ICON_BOX - row as f32 * (ICON_BOX + GAP) + (1.0 - p) * RISE;
+            let r = [x, y, ICON_BOX, ICON_BOX];
+            let hovered = p >= 1.0 && inside(r, self.mouse);
+            self.plate(r, hovered && works, p);
+            let ink = if !works { 0x50FF_FFFF } else if hovered { BRIGHT } else { 0xB0FF_FFFF };
+            self.out.push(picture(icon, [x + 5.0, y + 5.0, ICON_BOX - 10.0, ICON_BOX - 10.0], fade(ink, p)));
+            self.hits.push((r, choice, works));
+            if hovered {
+                let label = if choice == Choice::Menu && !mors { BACK } else { label };
+                tip = Some((r[0] + r[2], r[1], label));
+            }
+        }
+        if let Some((right, y, label)) = tip {
+            self.tip(right, y, label);
+        }
+    }
+}
+
+/// How many of the corner's buttons stand in a row over the game's menu of `size` GUI px, whose
+/// own buttons reach 100 px either side of the middle down to 116 under a quarter of the height:
+/// all of them, unless the row would run into those; then as few even rows as fit beside them.
+fn original_columns([w, h]: [f32; 2]) -> usize {
+    let n = CORNER.len();
+    let row = n as f32 * ICON_BOX + n as f32 * GAP;
+    let left = w - MARGIN - row;
+    let top = h - ORIGINAL_BOTTOM - ICON_BOX;
+    let (buttons_right, buttons_bottom) = ((w / 2.0).floor() + 100.0, (h / 4.0).floor() + 48.0 + 116.0);
+    if left >= buttons_right + GAP || top >= buttons_bottom + GAP {
+        return n;
+    }
+    let room = w - MARGIN - buttons_right - GAP;
+    let fit = (((room + GAP) / (ICON_BOX + GAP)).floor().max(1.0) as usize).min(n);
+    n.div_ceil(n.div_ceil(fit))
+}
+
 impl State {
     /// What the last frame's hit under `at` asks for; nothing for a button that doesn't work yet.
     pub fn press(&self, at: [f32; 2]) -> Option<Choice> {
         self.hits.iter().find(|(r, _, _)| inside(*r, at)).and_then(|(_, c, works)| works.then_some(*c))
     }
 
+    /// Whether the last frame had a button under `at`, working or not.
+    pub fn covers(&self, at: [f32; 2]) -> bool {
+        self.hits.iter().any(|(r, _, _)| inside(*r, at))
+    }
+
+    /// The game's own menu is showing: only the corner's buttons over it, in their places at once.
+    pub fn original(&mut self, size: [f32; 2], mouse: [f32; 2], measure: &dyn Fn(&str) -> f32) -> Vec<Draw> {
+        let mut page = Page { out: Vec::new(), mouse, hits: Vec::new(), measure };
+        page.corner(size[0] - MARGIN, size[1] - ORIGINAL_BOTTOM, original_columns(size), 1.0, false);
+        self.hits = page.hits;
+        page.out
+    }
+
     /// The motto of this launch, picked by `seed` the first time.
-    fn motto(&mut self, seed: u64, russian: bool) -> &'static str {
+    fn motto(&mut self, seed: u64, russian: bool) -> &'static Motto {
         *self.motto.get_or_insert_with(|| {
             // splitmix64: a spread of the launch's clock.
             let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
             z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
             z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
             z ^= z >> 31;
-            if russian && z % 12 == 0 { JOKE } else { MOTTOS[(z >> 8) as usize % MOTTOS.len()] }
+            if russian && z % 12 == 0 { &JOKE } else { &MOTTOS[(z >> 8) as usize % MOTTOS.len()] }
         })
+    }
+
+    /// The motto centred at `y`: pointed at, it brightens, and after a moment fades out and its
+    /// translation in; back the same way once the pointer leaves. `step_ms` since the last frame.
+    #[allow(clippy::too_many_arguments)]
+    fn motto_line(&mut self, page: &mut Page<'_>, motto: &Motto, russian: bool, [w, y]: [f32; 2], p: f32, now_ms: u64, step_ms: u64) {
+        let meaning = if russian { motto.russian } else { motto.english };
+        let (latin_w, meaning_w) = ((page.measure)(motto.latin), (page.measure)(meaning));
+        // The longer of the two is pointed at, so a shorter one never slips from under the
+        // pointer and turns back.
+        let wide = latin_w.max(meaning_w) + 8.0;
+        let pointed = p >= 1.0 && inside([(w - wide) / 2.0, y - 3.0, wide, 14.0], page.mouse);
+        self.motto_pointed_ms = if pointed { self.motto_pointed_ms.or(Some(now_ms)) } else { None };
+        let turn = self.motto_pointed_ms.is_some_and(|since| now_ms.saturating_sub(since) >= MOTTO_WAIT_MS);
+        let step = step_ms as f32 / MOTTO_TURN_MS;
+        self.motto_turn = (self.motto_turn + if turn { step } else { -step }).clamp(0.0, 1.0);
+        // One text at a time: two crossing lines would read as neither.
+        let (text, tw, shown) = if self.motto_turn < 0.5 {
+            (motto.latin, latin_w, 1.0 - 2.0 * self.motto_turn)
+        } else {
+            (meaning, meaning_w, 2.0 * self.motto_turn - 1.0)
+        };
+        let color = if pointed || self.motto_turn > 0.0 { MOTTO_HOVER } else { FAINTER };
+        page.text([(w - tw) / 2.0, y], text, fade(color, p * shown));
     }
 
     /// The camera turned for this frame (vanilla's speed times `spin`); away from the screen it
@@ -346,7 +459,10 @@ impl State {
         let away = self.last_ms.is_some_and(|l| now_ms.saturating_sub(l) > AWAY_MS);
         if away {
             self.first_ms = Some(now_ms.saturating_sub(10_000));
+            self.motto_pointed_ms = None;
+            self.motto_turn = 0.0;
         }
+        let step_ms = self.last_ms.map_or(0, |l| now_ms.saturating_sub(l).min(100));
         self.last_ms = Some(now_ms);
         let elapsed = now_ms.saturating_sub(self.first_ms.unwrap_or(first)) as f32;
         let intro = |delay: f32| ease((elapsed - delay) / INTRO_MS);
@@ -363,8 +479,7 @@ impl State {
         let starts = morse_starts();
         let my = head_draws(&mut page.out, size, accent, p, &|k| ease((elapsed - starts[k] * MORSE_UNIT_MS) / 90.0));
         let pm = intro(650.0);
-        let tw = measure(motto);
-        page.text([(w - tw) / 2.0, my + 8.0 + (1.0 - pm) * RISE], motto, fade(FAINTER, pm));
+        self.motto_line(&mut page, motto, facts.russian, [w, my + 8.0 + (1.0 - pm) * RISE], pm, now_ms, step_ms);
 
         // The main buttons, in the black hole's shadow below the disk.
         let bw = (w * 0.3).clamp(120.0, 170.0);
@@ -383,25 +498,7 @@ impl State {
 
         // The corner's icon buttons.
         let p = intro(600.0);
-        let n = CORNER.len() as f32;
-        let mut ix = w - MARGIN - n * ICON_BOX - (n - 1.0) * GAP;
-        let iy = h - MARGIN - ICON_BOX + (1.0 - p) * RISE;
-        let mut tip = None;
-        for (choice, icon, label, works) in CORNER {
-            let r = [ix, iy, ICON_BOX, ICON_BOX];
-            let hovered = p >= 1.0 && inside(r, mouse);
-            page.plate(r, hovered && works, p);
-            let ink = if !works { 0x50FF_FFFF } else if hovered { BRIGHT } else { 0xB0FF_FFFF };
-            page.out.push(picture(icon, [ix + 5.0, iy + 5.0, ICON_BOX - 10.0, ICON_BOX - 10.0], fade(ink, p)));
-            page.hits.push((r, choice, works));
-            if hovered {
-                tip = Some((r[0] + r[2], label));
-            }
-            ix += ICON_BOX + GAP;
-        }
-        if let Some((right, label)) = tip {
-            page.tip(right, iy, label);
-        }
+        page.corner(w - MARGIN, h - MARGIN, CORNER.len(), p, true);
 
         // The track playing, and the version.
         let p = intro(700.0);
@@ -501,7 +598,7 @@ mod tests {
         assert!(s.sound_due, "the opening sound is asked for the first time");
         // After the intro.
         s.frame([640.0, 360.0], [0.0, 0.0], 0xFF9A_A8FF, 3_000, &facts(), &measure);
-        for c in [Choice::Singleplayer, Choice::Multiplayer, Choice::Options, Choice::Quit, Choice::Modules, Choice::Hud, Choice::Mods] {
+        for c in [Choice::Singleplayer, Choice::Multiplayer, Choice::Options, Choice::Quit, Choice::Modules, Choice::Hud, Choice::Mods, Choice::Menu] {
             assert_eq!(s.press(centre(&s, c)), Some(c), "{c:?}");
         }
         assert_eq!(s.press(centre(&s, Choice::Accounts)), None, "not there yet");
@@ -612,10 +709,98 @@ mod tests {
         assert_eq!(s.motto(2, false), a, "kept for the launch");
         let mut seen = std::collections::HashSet::new();
         for seed in 0..200 {
-            seen.insert(State::default().motto(seed, false));
+            seen.insert(State::default().motto(seed, false).latin);
         }
         assert!(seen.len() >= 6, "the launches see different mottos");
-        assert!(!seen.contains(JOKE), "the joke is for Russian only");
-        assert!((0..400).any(|seed| State::default().motto(seed, true) == JOKE));
+        assert!(!seen.contains(JOKE.latin), "the joke is for Russian only");
+        assert!((0..400).any(|seed| *State::default().motto(seed, true) == JOKE));
+    }
+
+    /// The motto's line in `draws`: the text under the Morse line.
+    fn motto_shown(draws: &[Draw], s: &State, russian: bool) -> String {
+        let m = s.motto.expect("picked");
+        let meaning = if russian { m.russian } else { m.english };
+        draws
+            .iter()
+            .find_map(|d| match d {
+                Draw::Label { text, .. } if text == m.latin || text == meaning => Some(text.clone()),
+                _ => None,
+            })
+            .expect("the motto is drawn")
+    }
+
+    #[test]
+    fn the_motto_turns_into_its_translation_under_the_pointer() {
+        for russian in [false, true] {
+            let mut s = State::default();
+            let f = Facts { russian, ..facts() };
+            let size = [640.0, 360.0];
+            let away = [0.0, 0.0];
+            s.frame(size, away, 0, 1_000, &f, &measure);
+            let m = s.motto.unwrap();
+            let mut now = 1_000;
+            let mut run = |s: &mut State, mouse, ms: u64| {
+                let mut last = Vec::new();
+                for _ in 0..ms / 16 {
+                    now += 16;
+                    last = s.frame(size, mouse, 0, now, &f, &measure);
+                }
+                last
+            };
+            // Where it stands once the intro is over.
+            let at = run(&mut s, away, 2_000)
+                .iter()
+                .find_map(|d| match d {
+                    Draw::Label { at, text, .. } if text == m.latin => Some([320.0, at[1] + 4.0]),
+                    _ => None,
+                })
+                .unwrap();
+            let passing = run(&mut s, at, 96);
+            assert_eq!(motto_shown(&passing, &s, russian), m.latin, "passing over changes nothing");
+            run(&mut s, away, 96);
+            let rested = run(&mut s, at, 600);
+            assert_eq!(motto_shown(&rested, &s, russian), if russian { m.russian } else { m.english });
+            let left = run(&mut s, away, 600);
+            assert_eq!(motto_shown(&left, &s, russian), m.latin);
+        }
+    }
+
+    #[test]
+    fn over_the_games_menu_only_the_corner_and_clear_of_its_buttons() {
+        let mut s = State::default();
+        // The smallest GUI the game makes, the test window's, and larger ones.
+        for size in [[320.0, 240.0], [427.0, 240.0], [640.0, 360.0], [960.0, 540.0], [860.0, 360.0]] {
+            let draws = s.original(size, [0.0, 0.0], &measure);
+            assert!(draws.iter().all(|d| !matches!(d, Draw::Label { .. })), "no logo, motto or version");
+            assert_eq!(s.hits.len(), CORNER.len());
+            let (w, h) = (size[0], size[1]);
+            let game = [(w / 2.0).floor() - 100.0, (h / 4.0).floor() + 48.0, 200.0, 116.0];
+            for (r, c, _) in &s.hits {
+                assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= w && r[1] + r[3] <= h - 10.0, "{c:?} {r:?} over the bottom line in {size:?}");
+                let apart = r[0] >= game[0] + game[2] || r[0] + r[2] <= game[0] || r[1] >= game[1] + game[3] || r[1] + r[3] <= game[1];
+                assert!(apart, "{c:?} {r:?} on the game's buttons in {size:?}");
+                for (o, other, _) in &s.hits {
+                    let apart = r[0] >= o[0] + o[2] || r[0] + r[2] <= o[0] || r[1] >= o[1] + o[3] || r[1] + r[3] <= o[1];
+                    assert!(c == other || apart, "{c:?} on {other:?} in {size:?}");
+                }
+            }
+            assert_eq!(s.press(centre(&s, Choice::Modules)), Some(Choice::Modules));
+            assert!(s.covers(centre(&s, Choice::Accounts)), "a dimmed one still takes its click");
+        }
+    }
+
+    #[test]
+    fn the_switch_keeps_the_corner_in_both_menus() {
+        let mut s = State::default();
+        let size = [640.0, 360.0];
+        s.frame(size, [0.0, 0.0], 0, 1_000, &facts(), &measure);
+        s.frame(size, [0.0, 0.0], 0, 9_000, &facts(), &measure);
+        let in_mors = centre(&s, Choice::Menu);
+        s.original(size, [0.0, 0.0], &measure);
+        assert_eq!(s.press(in_mors), Some(Choice::Menu), "a second click in place goes back");
+        let tip = |d: Vec<Draw>, want: &str| d.iter().any(|d| matches!(d, Draw::Label { text, .. } if text == want));
+        let over = centre(&s, Choice::Menu);
+        assert!(tip(s.original(size, over, &measure), BACK));
+        assert!(tip(s.frame(size, in_mors, 0, 9_016, &facts(), &measure), "Original menu"));
     }
 }

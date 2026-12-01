@@ -1,4 +1,5 @@
-//! Title Screen: Mors' own main menu over the game's (`crate::title`).
+//! Title Screen: Mors' own main menu over the game's (`crate::title`). Off, the game's menu
+//! shows, with Mors' buttons in its corner; the last of them switches between the two.
 
 use crate::{
     module::{Category, Info},
@@ -8,7 +9,7 @@ use crate::{
 pub const ID: &str = "title_screen";
 
 pub fn info() -> Info {
-    Info::new(ID, "Title Screen", Category::Client, "Mors' own main menu: a black hole behind, the last server a click away.")
+    Info::new(ID, "Title Screen", Category::Client, "Mors' own main menu, a black hole behind. Off: the game's menu, with Mors' buttons in its corner.")
         .on()
         .safe()
         .setting(Setting::bool("morse", "Morse sound", true).help("\"MORS\" in Morse code as the menu first opens."))

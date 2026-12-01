@@ -47,7 +47,7 @@ impl mod_api::Hooks for Mod {
             C::Options => R::Options,
             C::Quit => R::Quit,
             C::Mods => R::Mods,
-            C::Modules | C::Hud | C::Profiles | C::Accounts => return,
+            C::Modules | C::Hud | C::Profiles | C::Accounts | C::Menu => return,
         };
         let _ = host.request_title(request);
     }

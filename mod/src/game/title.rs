@@ -1,7 +1,7 @@
 // The title screen, the game side: Mors' main menu (core `title`) drawn over the cancelled `title`
 // screen, its clicks, and the track playing (asked of the system on a thread while the menu shows);
-// before the game exists, the splash drawn over the loading phase's own title (`startup`).
-// Added as `game::mors_title`.
+// with Mors' menu off, only its corner buttons over the game's own menu; before the game exists,
+// the splash drawn over the loading phase's own title (`startup`). Added as `game::mors_title`.
 use crate::game::Game;
 use ::mors::core::gui::Draw;
 use ::mors::core::modules::{hud, title_screen};
@@ -31,6 +31,12 @@ fn ours() -> bool {
 /// Whether Mors draws this screen as its main menu.
 pub(in crate::game) fn is_title(id: &str) -> bool {
     id == "title" && ours()
+}
+
+/// Whether Mors has anything on this screen: the main menu, its own or the game's with Mors'
+/// buttons in the corner. Nothing after Panic.
+pub(in crate::game) fn on_title(id: &str) -> bool {
+    id == "title" && runtime::try_with(|rt| !rt.registry.panicked()) == Some(true)
 }
 
 /// The HUD's accent as ARGB (RGBA in the setting).
@@ -133,10 +139,23 @@ fn playing() -> Option<String> {
     None
 }
 
-/// The main menu over the game's (whose own drawing `lib.rs` cancels).
+/// The main menu over the game's (whose own drawing `lib.rs` cancels), or, with it off, the
+/// corner's buttons over the game's.
 pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mod_api::ScreenView<'_>) {
     early_tick();
     let size = [batch.width, batch.height];
+    let overlay = crate::game::mors_gui::title_overlay(game);
+    // Under the menu the page doesn't follow the pointer.
+    let mouse = if overlay { [-1.0, -1.0] } else { screen.mouse };
+    if !ours() {
+        let draws = {
+            let measure = |s: &str| game.native_text_width(batch, s);
+            runtime::with(|rt| rt.modules.title.original(size, mouse, &measure))
+        };
+        crate::game::mors_gui::draw_all(game, batch, draws);
+        over(game, batch, screen, overlay);
+        return;
+    }
     let wants_track = runtime::with(|rt| rt.registry.bool(title_screen::ID, "track"));
     let facts = Facts {
         version: runtime::VERSION.to_string(),
@@ -144,9 +163,6 @@ pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mo
         track: if wants_track { track() } else { None },
         russian: horizon_client_core::lang::code().starts_with("ru"),
     };
-    let overlay = crate::game::mors_gui::title_overlay(game);
-    // Under the menu the page doesn't follow the pointer.
-    let mouse = if overlay { [-1.0, -1.0] } else { screen.mouse };
     let (draws, sound) = {
         let measure = |s: &str| game.native_text_width(batch, s);
         runtime::with(|rt| {
@@ -161,14 +177,24 @@ pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mo
         host.play_local_sound(&mod_api::SoundPlay::ui("mors:gui.morse"), 0);
     }
     crate::game::mors_gui::draw_all(game, batch, draws);
+    over(game, batch, screen, overlay);
+}
+
+/// The click GUI or the HUD editor over the title, while it is open there.
+fn over(game: &Game<'_>, batch: &mut HudBatch, screen: &mod_api::ScreenView<'_>, overlay: bool) {
     if overlay {
+        let size = [batch.width, batch.height];
         game.native_fill(batch, [0.0, 0.0, size[0], size[1]], 0x8800_0000);
         crate::game::mors_gui::menu(game, batch, screen.mouse);
     }
 }
 
-/// A press anywhere: the game's own buttons are under ours, unseen, so every press is ours.
+/// A press anywhere. On Mors' menu the game's own buttons are under ours, unseen, so every press
+/// is ours; on the game's menu only those on Mors' corner.
 pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, button: i32, canceled: &mut bool) {
+    if !ours() && runtime::with(|rt| !rt.modules.title.covers(screen.mouse)) {
+        return;
+    }
     *canceled = true;
     if button != 0 {
         return;
@@ -178,6 +204,20 @@ pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>
         // Done by the title on its next frame (`lib.rs` `render_frame_post`).
         runtime::with(|rt| rt.modules.title_asked = Some(choice));
         return;
+    }
+    match choice {
+        // The same switch as the Title Screen module's in the click GUI.
+        Choice::Menu => {
+            runtime::with(|rt| {
+                if let Some(i) = rt.registry.index(title_screen::ID) {
+                    rt.registry.toggle(i);
+                }
+            });
+            return;
+        }
+        // Not there yet.
+        Choice::Profiles | Choice::Accounts => return,
+        _ => {}
     }
     let editing = choice == Choice::Hud;
     crate::game::mors_gui::prepare(game, editing);
