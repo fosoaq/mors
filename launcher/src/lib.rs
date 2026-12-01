@@ -8,6 +8,8 @@
 
 pub mod archive;
 pub mod cli;
+#[cfg(windows)]
+pub mod console;
 pub mod content;
 pub mod cosmetics;
 pub mod disk;
@@ -26,8 +28,8 @@ pub mod settings;
 pub mod stats;
 pub mod update;
 
-/// `command` with no console window of its own on Windows (the launcher has none to lend it, so
-/// every console program would open one); its children share the hidden one, the game too.
+/// `command` with no console window of its own on Windows, where every console program would else
+/// open one. Windows ignores this for a windowed program, as Horizon's is: see `console`.
 pub fn quiet(command: &mut std::process::Command) -> &mut std::process::Command {
     #[cfg(windows)]
     {

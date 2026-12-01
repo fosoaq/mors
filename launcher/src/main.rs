@@ -111,6 +111,9 @@ impl gpui::AssetSource for Assets {
 }
 
 fn main() {
+    // Before anything starts: what the game gets its console from.
+    #[cfg(windows)]
+    mors_launcher::console::attach();
     gpui_platform::application().with_assets(Assets).run(|cx: &mut App| {
         cx.text_system()
             .add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect())

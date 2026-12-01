@@ -2,6 +2,7 @@
 
 - On Windows the window moves again, and it has its minimize, maximize and close buttons.
 - Signing in works before Mors is installed: the launcher downloads only what the sign-in needs.
+- On Windows the game no longer opens a console window beside itself.
 - On Windows the launcher has its icon.
 
 ## 0.6.0
