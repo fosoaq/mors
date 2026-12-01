@@ -206,6 +206,7 @@ pub struct Launcher {
     pub log_level: LogLevel,
     pub log_search: Field,
     pub log_follow: bool,
+    pub log_scroll: gpui::ScrollHandle,
     pub toast: Option<(String, Instant)>,
     /// A newer launcher, downloaded and waiting for a restart.
     pub launcher_ready: Option<(String, std::path::PathBuf)>,
@@ -364,6 +365,7 @@ impl Launcher {
             log_level: LogLevel::All,
             log_search: Field::new(cx, "Search the log", false),
             log_follow: true,
+            log_scroll: Default::default(),
             toast: None,
             launcher_ready: None,
             settings_menu: None,

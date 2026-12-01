@@ -152,7 +152,8 @@ fn main() {
                     let _ = window.draw(cx);
                 });
                 // MORS_LAUNCHER_CLICKS="x,y;x,y;…" (points): pressed one after another, as a player would,
-                // to see what a click does; "key:escape" presses a key.
+                // to see what a click does; "key:escape" presses a key, "wheel:x,y,lines" turns the wheel
+                // there (up is positive).
                 let steps: Vec<String> = std::env::var("MORS_LAUNCHER_CLICKS").unwrap_or_default().split(';').filter(|s| !s.is_empty()).map(str::to_owned).collect();
                 for step in steps {
                     let _ = any.update(cx, |_, window, cx| {
@@ -160,6 +161,18 @@ fn main() {
                         if let Some(key) = step.strip_prefix("key:") {
                             if let Ok(ks) = gpui::Keystroke::parse(Box::leak(key.to_owned().into_boxed_str())) {
                                 window.dispatch_event(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent { keystroke: ks, is_held: false, prefer_character_input: false }), cx);
+                            }
+                        } else if let Some(turn) = step.strip_prefix("wheel:") {
+                            let n: Vec<f32> = turn.split(',').map(|v| v.trim().parse().unwrap_or(0.)).collect();
+                            if let [x, y, lines] = n[..] {
+                                let position = gpui::point(px(x), px(y));
+                                let modifiers = gpui::Modifiers::default();
+                                window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
+                                let _ = window.draw(cx);
+                                window.dispatch_event(
+                                    gpui::PlatformInput::Scroll(gpui::ScrollEvent { position, delta: gpui::ScrollDelta::Lines(gpui::point(0., lines)), modifiers, ..Default::default() }),
+                                    cx,
+                                );
                             }
                         } else if let Some((x, y)) = step.split_once(',') {
                             let position = gpui::point(px(x.trim().parse().unwrap_or(0.)), px(y.trim().parse().unwrap_or(0.)));

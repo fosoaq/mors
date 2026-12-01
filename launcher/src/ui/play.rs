@@ -54,6 +54,10 @@ fn fade(angle: f32, from: u8, to: u8, start: f32, end: f32) -> gpui::Background 
 /// MORS in Morse: −− −−− ·−· ··· (true = dash), a gap between letters.
 const MORSE: &[&[bool]] = &[&[true, true], &[true, true, true], &[false, true, false], &[false, false, false]];
 
+/// What the Play page holds besides its picture, above and under the log; the log's least height.
+const LOG_ABOVE: f32 = 186.;
+const LOG_MIN: f32 = 240.;
+
 impl Launcher {
     pub fn press_primary(&mut self, cx: &mut Context<Self>) {
         if self.playing {
@@ -324,10 +328,6 @@ impl Launcher {
                     cx.notify();
                 },
             )));
-        let below = match self.play_tab {
-            PlayTab::Shots => self.shots_view(window, cx).into_any_element(),
-            PlayTab::Log => self.log_view(window, cx).into_any_element(),
-        };
         let header_right = match self.play_tab {
             PlayTab::Shots => self.shots_folder(cx).into_any_element(),
             PlayTab::Log => self.log_filters(window, cx).into_any_element(),
@@ -371,6 +371,15 @@ impl Launcher {
                 .child(div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(title)).line_height(px(title * 1.15)).text_color(rgb(INK)).child(name))
                 .child(text(13.5, DIM).child(t("A client for Horizon"))),
         );
+        // The log scrolls by itself, so it takes what the window has left under the tabs (the
+        // buttons, the tabs and the page's foot are `LOG_ABOVE`), never less than a few lines.
+        let below = match self.play_tab {
+            PlayTab::Shots => self.shots_view(window, cx).into_any_element(),
+            PlayTab::Log => {
+                let left = (page_h - hero_h - LOG_ABOVE).max(LOG_MIN);
+                div().h(px(left)).flex().flex_col().child(self.log_view(window, cx)).into_any_element()
+            }
+        };
         let content = div()
             .id("play-page")
             .size_full()
@@ -808,8 +817,9 @@ impl Launcher {
         let save_text = all_text.clone();
         let log_file = self.instance.as_ref().map(|i| game::log_path(&i.home));
         let rows = shown.into_iter().map(|(lv, l)| {
+            // A long line wraps: the panel scrolls only up and down.
             div()
-                .whitespace_nowrap()
+                .w_full()
                 .text_color(rgb(match lv {
                     Level::Error => BAD,
                     Level::Warn => WARN,
@@ -817,7 +827,8 @@ impl Launcher {
                 }))
                 .child(l)
         });
-        let scroll = gpui::ScrollHandle::new();
+        // The window's own, so a redraw leaves the place the player scrolled to.
+        let scroll = self.log_scroll.clone();
         if self.log_follow {
             scroll.scroll_to_bottom();
         }
@@ -841,6 +852,17 @@ impl Launcher {
                     .line_height(px(19.))
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
+                    // The wheel turned up: the player is reading, so following stops.
+                    .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
+                        let up = match ev.delta {
+                            gpui::ScrollDelta::Lines(p) => p.y > 0.,
+                            gpui::ScrollDelta::Pixels(p) => f32::from(p.y) > 0.,
+                        };
+                        if up && this.log_follow {
+                            this.log_follow = false;
+                            cx.notify();
+                        }
+                    }))
                     .when(empty, |d| {
                         d.child(text(12.5, FAINT).font_family(UI).child(if self.log.is_empty() {
                             t("The game's log shows here as soon as it starts.")
