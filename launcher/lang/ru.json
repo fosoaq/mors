@@ -647,6 +647,5 @@
   "Select this version": "Выбрать эту версию",
   "This is the selected version: the newest of the other installed ones gets selected instead. Your worlds, settings and profiles stay.": "Эта версия сейчас выбрана для игры: вместо неё выберется самая новая из остальных установленных. Миры, настройки и профили останутся.",
   "The Play button starts it from then on; Mors {cur} stays installed to go back to.": "Дальше кнопка «Играть» запускает её; Mors {cur} останется установленной, чтобы вернуться.",
-  "The Play button starts it from then on.": "Дальше кнопка «Играть» запускает её.",
-  "The Play button starts this version.": "Кнопка «Играть» запускает эту версию."
+  "The Play button starts it from then on.": "Дальше кнопка «Играть» запускает её."
 }

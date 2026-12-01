@@ -269,7 +269,6 @@ impl Launcher {
                 None => t("The Play button starts it from then on."),
             }),
             Is::Installed if job.is_none() => Some(t("Installed: switching to it needs no download.")),
-            Is::Active if job.is_none() => Some(t("The Play button starts this version.")),
             _ => None,
         };
         let failed = self.version_error.as_ref().filter(|(v, _)| *v == version).map(|(_, e)| e.clone());
