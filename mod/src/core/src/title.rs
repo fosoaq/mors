@@ -1,7 +1,7 @@
 //! The title screen, free of game types: the panorama (a black hole, drawn as a cube of pictures
 //! turning as vanilla's panorama does), the logo with "MORS" in Morse code under it and a Latin motto,
 //! the main buttons, a row of icon buttons bottom right, the track playing and the version.
-//! Pointed at, the motto turns into its translation. `frame` lays it out and returns what to
+//! Pointed at, the motto shows its translation under it. `frame` lays it out and returns what to
 //! draw; with Mors' menu off, `original` draws only the icon buttons, over the game's own menu.
 //! `press` answers with what the last frame had under the pointer.
 //!
@@ -102,10 +102,10 @@ const CORNER: [(Choice, &str, &str, bool); 6] = [
 const BACK: &str = "Mors menu";
 /// Over the game's menu the row stands this far off the bottom, above the game's own line there.
 const ORIGINAL_BOTTOM: f32 = 12.0;
-/// The motto answers the pointer after this long on it (passing over it changes nothing), and
-/// takes this long to turn into its translation or back.
-const MOTTO_WAIT_MS: u64 = 150;
-const MOTTO_TURN_MS: f32 = 220.0;
+/// The translation fades in under the motto, and out again, in this long.
+const MOTTO_FADE_MS: f32 = 180.0;
+/// Its gap under the motto's line.
+const MOTTO_GAP: f32 = 4.0;
 
 const MARGIN: f32 = 8.0;
 const BUTTON_H: f32 = 20.0;
@@ -126,6 +126,7 @@ const TEXT: u32 = 0xFFB8_BCC6;
 const BRIGHT: u32 = 0xFFFF_FFFF;
 const FAINTER: u32 = 0x55FF_FFFF;
 const MOTTO_HOVER: u32 = 0xA0FF_FFFF;
+const MOTTO_MEANING: u32 = 0x90FF_FFFF;
 const TIP: u32 = 0xEE05_0507;
 
 #[derive(Default)]
@@ -134,10 +135,8 @@ pub struct State {
     first_ms: Option<u64>,
     last_ms: Option<u64>,
     motto: Option<&'static Motto>,
-    /// Since when the pointer rests on the motto.
-    motto_pointed_ms: Option<u64>,
-    /// How far the motto has turned into its translation, 0..1.
-    motto_turn: f32,
+    /// How far the translation under the motto has come in, 0..1.
+    motto_shown: f32,
     hits: Vec<([f32; 4], Choice, bool)>,
     /// The opening sound is due (taken by the game side once).
     pub sound_due: bool,
@@ -396,28 +395,26 @@ impl State {
         })
     }
 
-    /// The motto centred at `y`: pointed at, it brightens, and after a moment fades out and its
-    /// translation in; back the same way once the pointer leaves. `step_ms` since the last frame.
+    /// The motto centred at `y`: pointed at, it brightens and its translation fades in under it
+    /// (the motto stays where it is); once the pointer leaves, the translation fades out.
+    /// `step_ms` since the last frame.
     #[allow(clippy::too_many_arguments)]
-    fn motto_line(&mut self, page: &mut Page<'_>, motto: &Motto, russian: bool, [w, y]: [f32; 2], p: f32, now_ms: u64, step_ms: u64) {
+    fn motto_line(&mut self, page: &mut Page<'_>, motto: &Motto, russian: bool, [w, y]: [f32; 2], p: f32, step_ms: u64) {
         let meaning = if russian { motto.russian } else { motto.english };
         let (latin_w, meaning_w) = ((page.measure)(motto.latin), (page.measure)(meaning));
-        // The longer of the two is pointed at, so a shorter one never slips from under the
-        // pointer and turns back.
+        // The pointed zone is as wide as the longer line, and takes in the translation while it
+        // shows, so the pointer going down to it doesn't lose it.
         let wide = latin_w.max(meaning_w) + 8.0;
-        let pointed = p >= 1.0 && inside([(w - wide) / 2.0, y - 3.0, wide, 14.0], page.mouse);
-        self.motto_pointed_ms = if pointed { self.motto_pointed_ms.or(Some(now_ms)) } else { None };
-        let turn = self.motto_pointed_ms.is_some_and(|since| now_ms.saturating_sub(since) >= MOTTO_WAIT_MS);
-        let step = step_ms as f32 / MOTTO_TURN_MS;
-        self.motto_turn = (self.motto_turn + if turn { step } else { -step }).clamp(0.0, 1.0);
-        // One text at a time: two crossing lines would read as neither.
-        let (text, tw, shown) = if self.motto_turn < 0.5 {
-            (motto.latin, latin_w, 1.0 - 2.0 * self.motto_turn)
-        } else {
-            (meaning, meaning_w, 2.0 * self.motto_turn - 1.0)
-        };
-        let color = if pointed || self.motto_turn > 0.0 { MOTTO_HOVER } else { FAINTER };
-        page.text([(w - tw) / 2.0, y], text, fade(color, p * shown));
+        let below = if self.motto_shown > 0.0 { MOTTO_GAP + 9.0 } else { 0.0 };
+        let pointed = p >= 1.0 && inside([(w - wide) / 2.0, y - 3.0, wide, 14.0 + below], page.mouse);
+        let step = step_ms as f32 / MOTTO_FADE_MS;
+        self.motto_shown = (self.motto_shown + if pointed { step } else { -step }).clamp(0.0, 1.0);
+        let color = if pointed || self.motto_shown > 0.0 { MOTTO_HOVER } else { FAINTER };
+        page.text([(w - latin_w) / 2.0, y], motto.latin, fade(color, p));
+        if self.motto_shown > 0.0 {
+            let shown = ease(self.motto_shown);
+            page.text([(w - meaning_w) / 2.0, y + 9.0 + MOTTO_GAP - (1.0 - shown) * 2.0], meaning, fade(MOTTO_MEANING, p * shown));
+        }
     }
 
     /// The camera turned for this frame (vanilla's speed times `spin`); away from the screen it
@@ -459,8 +456,7 @@ impl State {
         let away = self.last_ms.is_some_and(|l| now_ms.saturating_sub(l) > AWAY_MS);
         if away {
             self.first_ms = Some(now_ms.saturating_sub(10_000));
-            self.motto_pointed_ms = None;
-            self.motto_turn = 0.0;
+            self.motto_shown = 0.0;
         }
         let step_ms = self.last_ms.map_or(0, |l| now_ms.saturating_sub(l).min(100));
         self.last_ms = Some(now_ms);
@@ -479,7 +475,7 @@ impl State {
         let starts = morse_starts();
         let my = head_draws(&mut page.out, size, accent, p, &|k| ease((elapsed - starts[k] * MORSE_UNIT_MS) / 90.0));
         let pm = intro(650.0);
-        self.motto_line(&mut page, motto, facts.russian, [w, my + 8.0 + (1.0 - pm) * RISE], pm, now_ms, step_ms);
+        self.motto_line(&mut page, motto, facts.russian, [w, my + 8.0 + (1.0 - pm) * RISE], pm, step_ms);
 
         // The main buttons, in the black hole's shadow below the disk.
         let bw = (w * 0.3).clamp(120.0, 170.0);
@@ -716,21 +712,16 @@ mod tests {
         assert!((0..400).any(|seed| *State::default().motto(seed, true) == JOKE));
     }
 
-    /// The motto's line in `draws`: the text under the Morse line.
-    fn motto_shown(draws: &[Draw], s: &State, russian: bool) -> String {
-        let m = s.motto.expect("picked");
-        let meaning = if russian { m.russian } else { m.english };
-        draws
-            .iter()
-            .find_map(|d| match d {
-                Draw::Label { text, .. } if text == m.latin || text == meaning => Some(text.clone()),
-                _ => None,
-            })
-            .expect("the motto is drawn")
+    /// Whether `draws` has a line of text `text`, and its alpha.
+    fn line(draws: &[Draw], text: &str) -> Option<u32> {
+        draws.iter().find_map(|d| match d {
+            Draw::Label { text: t, color, .. } if t == text => Some(color >> 24),
+            _ => None,
+        })
     }
 
     #[test]
-    fn the_motto_turns_into_its_translation_under_the_pointer() {
+    fn the_translation_comes_in_under_the_motto_while_pointed_at() {
         for russian in [false, true] {
             let mut s = State::default();
             let f = Facts { russian, ..facts() };
@@ -738,6 +729,7 @@ mod tests {
             let away = [0.0, 0.0];
             s.frame(size, away, 0, 1_000, &f, &measure);
             let m = s.motto.unwrap();
+            let meaning = if russian { m.russian } else { m.english };
             let mut now = 1_000;
             let mut run = |s: &mut State, mouse, ms: u64| {
                 let mut last = Vec::new();
@@ -747,21 +739,25 @@ mod tests {
                 }
                 last
             };
-            // Where it stands once the intro is over.
-            let at = run(&mut s, away, 2_000)
+            // Where the motto stands once the intro is over.
+            let rest = run(&mut s, away, 2_000);
+            let at = rest
                 .iter()
                 .find_map(|d| match d {
                     Draw::Label { at, text, .. } if text == m.latin => Some([320.0, at[1] + 4.0]),
                     _ => None,
                 })
                 .unwrap();
-            let passing = run(&mut s, at, 96);
-            assert_eq!(motto_shown(&passing, &s, russian), m.latin, "passing over changes nothing");
-            run(&mut s, away, 96);
-            let rested = run(&mut s, at, 600);
-            assert_eq!(motto_shown(&rested, &s, russian), if russian { m.russian } else { m.english });
-            let left = run(&mut s, away, 600);
-            assert_eq!(motto_shown(&left, &s, russian), m.latin);
+            assert!(line(&rest, meaning).is_none(), "no translation unless pointed at");
+            let pointed = run(&mut s, at, 400);
+            assert!(line(&pointed, m.latin).is_some(), "the motto stays where it was");
+            assert_eq!(line(&pointed, meaning), Some(0x90), "the translation shows in full");
+            // The pointer going down to the translation keeps it.
+            let down = [at[0], at[1] + 12.0];
+            assert!(line(&run(&mut s, down, 200), meaning).is_some());
+            let left = run(&mut s, away, 400);
+            assert!(line(&left, meaning).is_none(), "gone once the pointer has left");
+            assert!(line(&left, m.latin).is_some());
         }
     }
 
