@@ -95,8 +95,14 @@ pub struct Settings {
     pub profiles_auto: bool,
     /// Mors plays (off: plain Horizon on the same base, from the Mods page).
     pub mors_on: bool,
-    /// A newer launcher downloads by itself and waits for a restart.
+    /// A newer launcher downloads by itself and goes in when the launcher is closed.
     pub launcher_auto: bool,
+    /// The launcher's version at its last start: a higher one now means it was updated.
+    pub launcher_seen: Option<String>,
+    /// The version an update of the launcher brought, said until read or put away.
+    pub launcher_news: Option<String>,
+    /// Why the waiting launcher did not go in as this one closed.
+    pub launcher_apply_error: Option<String>,
     /// How the game's window opens.
     pub game_window: GameWindow,
     /// The game window's size in points; None: wide (21:9), three quarters of the screen.
@@ -123,6 +129,9 @@ impl Default for Settings {
             profiles_auto: true,
             mors_on: true,
             launcher_auto: true,
+            launcher_seen: None,
+            launcher_news: None,
+            launcher_apply_error: None,
             game_window: GameWindow::Window,
             game_size: None,
             hole_place: HoleLayout::Tall,

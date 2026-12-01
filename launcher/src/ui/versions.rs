@@ -137,8 +137,17 @@ impl Launcher {
         }
         match &self.found {
             Some((Found::Latest, _)) => said("check", GOOD, t("Nothing newer is out")),
-            Some((Found::New(v), _)) if self.installed.as_ref() != Some(v) && !self.kept.contains(v) => {
-                said("download", ACCENT, trf("Mors {new} is out.", &[("new", v)]).into())
+            Some((Found::New { mors, launcher }, _)) => {
+                // Installed since the check: no longer news.
+                let mors = mors.as_ref().filter(|v| self.installed.as_ref() != Some(v) && !self.kept.contains(v));
+                // As it is now: the launcher's may have come or gone since.
+                let launcher = launcher.as_ref().and(self.newer_launcher());
+                match (mors, launcher) {
+                    (Some(m), Some(_)) => said("download", ACCENT, trf("Mors {new} and a launcher update are out.", &[("new", m)]).into()),
+                    (Some(m), None) => said("download", ACCENT, trf("Mors {new} is out.", &[("new", m)]).into()),
+                    (None, Some(v)) => said("download", ACCENT, trf("A launcher update is out: {v}.", &[("v", &v)]).into()),
+                    (None, None) => line().child(text(11.5, FAINT).child(t("Checked just now"))).into_any_element(),
+                }
             }
             Some((Found::Failed(why), _)) => div()
                 .flex()
@@ -359,21 +368,11 @@ impl Launcher {
             );
         // The notes, as headings, points and paragraphs.
         let blocks = content::blocks(&content::changes(r.body.as_deref().unwrap_or_default()));
-        let mut notes = div().flex().flex_col().gap(px(10.));
-        if blocks.is_empty() {
-            notes = notes.child(text(13., DIM).child(t("No notes for this version.")));
-        }
-        for b in blocks {
-            notes = notes.child(match b {
-                Block::Heading(h) => text(15., INK).font_weight(FontWeight::SEMIBOLD).pt(px(6.)).child(h),
-                Block::Para(p) => text(13., DIM).line_height(px(20.)).child(p),
-                Block::Item(s) => div()
-                    .flex()
-                    .gap(px(10.))
-                    .child(div().mt(px(8.)).size(px(5.)).flex_none().rounded_full().bg(rgb(ACCENT)))
-                    .child(text(13., INK).flex_1().min_w(px(0.)).line_height(px(20.)).child(s)),
-            });
-        }
+        let notes = if blocks.is_empty() {
+            div().child(text(13., DIM).child(t("No notes for this version.")))
+        } else {
+            notes_column(blocks)
+        };
         div()
             .flex()
             .flex_col()
@@ -392,6 +391,23 @@ impl Launcher {
                     .child(notes),
             )
     }
+}
+
+/// Notes as headings, points and paragraphs.
+pub fn notes_column(blocks: Vec<Block>) -> gpui::Div {
+    let mut notes = div().flex().flex_col().gap(px(10.));
+    for b in blocks {
+        notes = notes.child(match b {
+            Block::Heading(h) => text(15., INK).font_weight(FontWeight::SEMIBOLD).pt(px(6.)).child(h),
+            Block::Para(p) => text(13., DIM).line_height(px(20.)).child(p),
+            Block::Item(s) => div()
+                .flex()
+                .gap(px(10.))
+                .child(div().mt(px(8.)).size(px(5.)).flex_none().rounded_full().bg(rgb(ACCENT)))
+                .child(text(13., INK).flex_1().min_w(px(0.)).line_height(px(20.)).child(s)),
+        });
+    }
+    notes
 }
 
 /// `2026-11-30T00:13:28Z` → `30.11.2026`.

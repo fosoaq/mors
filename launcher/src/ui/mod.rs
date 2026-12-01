@@ -4,6 +4,7 @@
 //! is open, so a new Mors shows without a restart.
 
 mod field;
+mod launcher_update;
 mod mods;
 mod play;
 mod profiles;
@@ -208,8 +209,8 @@ pub struct Launcher {
     pub log_follow: bool,
     pub log_scroll: gpui::ScrollHandle,
     pub toast: Option<(String, Instant)>,
-    /// A newer launcher, downloaded and waiting for a restart.
-    pub launcher_ready: Option<(String, std::path::PathBuf)>,
+    /// A newer launcher: out, coming down, waiting, or just come in.
+    pub own: launcher_update::SelfUpdate,
     /// An open dropdown in Settings (its row's key).
     pub settings_menu: Option<&'static str>,
     pub mods: mods::ModsState,
@@ -234,8 +235,8 @@ pub struct Updating {
 pub enum Found {
     /// Nothing that isn't on the computer already.
     Latest,
-    /// This version is out and not here.
-    New(String),
+    /// What is out and not here: a Mors version, a newer launcher, or both.
+    New { mors: Option<String>, launcher: Option<String> },
     Failed(String),
 }
 
@@ -266,6 +267,7 @@ impl Ask {
 impl Launcher {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let home = Home::locate();
+        let used_before = ["settings.json", "state.json"].iter().any(|f| home.root.join(f).is_file());
         let mut settings = Settings::load(&home);
         // MORS_LAUNCHER_LOOK="place,picture,colours" for pictures of other looks (never saved).
         if let Ok(look) = std::env::var("MORS_LAUNCHER_LOOK") {
@@ -367,7 +369,7 @@ impl Launcher {
             log_follow: true,
             log_scroll: Default::default(),
             toast: None,
-            launcher_ready: None,
+            own: Default::default(),
             settings_menu: None,
             mods: Default::default(),
             mods_query: Field::new(cx, "Search", false),
@@ -378,6 +380,7 @@ impl Launcher {
             ask: None,
         };
         mors_launcher::selfupdate::clean_up(&this.home);
+        this.launcher_update_start(used_before);
         let thumbs = this.home.root.join("thumbs");
         cx.background_executor().spawn(async move { game::clean_thumbs(&thumbs) }).detach();
         this.kept = this.home.load().kept.into_iter().map(|k| k.version).collect();
@@ -523,6 +526,7 @@ impl Launcher {
         self.checking = true;
         self.found = None;
         self.update_failed = None;
+        self.launcher_retry_download();
         let (tx, rx) = async_channel::unbounded();
         let home = self.home.clone();
         std::thread::spawn(move || flow::check(&home, &tx));
@@ -546,13 +550,17 @@ impl Launcher {
                     Err(e) => Found::Failed(tr(&e).into_owned()),
                     Ok(()) => {
                         this.checked = Some(Instant::now());
-                        match &this.newest {
-                            Some((v, false)) => Found::New(v.clone()),
-                            _ => Found::Latest,
+                        let mors = match &this.newest {
+                            Some((v, false)) => Some(v.clone()),
+                            _ => None,
+                        };
+                        match (mors, this.newer_launcher()) {
+                            (None, None) => Found::Latest,
+                            (mors, launcher) => Found::New { mors, launcher },
                         }
                     }
                 };
-                if let Found::New(v) = &found {
+                if let Found::New { mors: Some(v), .. } = &found {
                     // The new one opens, its notes and Install at hand.
                     this.release_selected = Some(format!("mors-v{v}"));
                 }
@@ -576,6 +584,7 @@ impl Launcher {
             return;
         }
         self.update_failed = None;
+        self.launcher_retry_download();
         self.quiet(cx, flow::check);
         self.profiles_sync(cx);
     }
@@ -933,7 +942,7 @@ impl Launcher {
             }
             Event::Release { version, installed } => self.newest = Some((version, installed)),
             Event::Releases(list) => self.releases = list,
-            Event::LauncherReady(v, path) => self.launcher_ready = Some((v, path)),
+            Event::Launcher(offer) => self.launcher_offer(offer, cx),
             Event::Installed(v) => {
                 self.installed = v;
                 self.kept = self.home.load().kept.into_iter().map(|k| k.version).collect();
@@ -1040,6 +1049,8 @@ impl Launcher {
     pub fn close_top(&mut self) -> bool {
         if self.ask.is_some() {
             self.ask = None;
+        } else if self.own.sheet.is_some() {
+            self.own.sheet = None;
         } else if self.viewer.is_some() {
             self.viewer = None;
         } else if self.code.is_some() {
@@ -1246,22 +1257,6 @@ impl Launcher {
                 }
             })
             .child(div().flex_1())
-            .children(self.launcher_ready.clone().map(|(v, path)| {
-                link("restart", i18n::trf("Launcher {v} is ready: restart", &[("v", &v)]))
-                    .text_color(rgb(ACCENT))
-                    .mr(px(8.))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if this.playing {
-                            this.toast(tr("Close the game first: the launcher keeps an eye on it.").into_owned());
-                            return;
-                        }
-                        match mors_launcher::selfupdate::restart_into(&path) {
-                            Ok(()) => cx.quit(),
-                            Err(e) => this.toast(e),
-                        }
-                    }))
-            }))
             .child(chip)
             .child(
                 tip(
@@ -1344,6 +1339,7 @@ impl Launcher {
             .gap(px(2.))
             .children(items)
             .child(div().flex_1())
+            .children(self.launcher_card(cx))
             .children(self.horizon_live(cx))
     }
 
@@ -1714,6 +1710,11 @@ impl Render for Launcher {
         }
         if self.viewer.is_some() {
             root = root.child(self.viewer_view(window, cx));
+        }
+        if let Some(sheet) = self.launcher_sheet(cx) {
+            root = root
+                .child(scrim("changes-scrim", true, cx))
+                .child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(sheet));
         }
         if self.ask.is_some() {
             root = root.child(scrim("ask-scrim", true, cx)).children(self.ask_sheet(cx));

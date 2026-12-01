@@ -43,6 +43,7 @@ enum Row {
     Accounts,
     AutoInstall,
     LauncherAuto,
+    Launcher,
     ProfilesAuto,
     KeepVersions,
     Prune,
@@ -72,7 +73,7 @@ enum Row {
 }
 
 impl Row {
-    const ALL: [Row; 31] = [
+    const ALL: [Row; 32] = [
         Row::Language,
         Row::WhilePlaying,
         Row::Accounts,
@@ -81,6 +82,7 @@ impl Row {
         Row::ProfilesAuto,
         Row::KeepVersions,
         Row::Prune,
+        Row::Launcher,
         Row::CheckNow,
         Row::GameWindow,
         Row::GameSize,
@@ -111,7 +113,7 @@ impl Row {
             Row::Language | Row::WhilePlaying => 0,
             Row::HoleLayout | Row::HoleArt | Row::WholePage | Row::TitleSize | Row::Palette => 1,
             Row::Accounts => 2,
-            Row::AutoInstall | Row::LauncherAuto | Row::ProfilesAuto | Row::KeepVersions | Row::Prune | Row::CheckNow => 3,
+            Row::AutoInstall | Row::LauncherAuto | Row::Launcher | Row::ProfilesAuto | Row::KeepVersions | Row::Prune | Row::CheckNow => 3,
             Row::GameWindow | Row::GameSize | Row::GameArgs | Row::Architecture | Row::Wrapper | Row::Env | Row::PreLaunch | Row::PostExit | Row::Shortcut => 4,
             Row::Proxy => 5,
             Row::Disk | Row::CacheLimit | Row::Folder => 6,
@@ -127,7 +129,8 @@ impl Row {
             Row::WhilePlaying => ("While the game runs", "What the launcher's window does"),
             Row::Accounts => ("Microsoft accounts", "The one that plays, the others, adding and signing out"),
             Row::AutoInstall => ("Install new versions of Mors by themselves", "While the launcher is open: downloaded beside the game, installed once it is closed"),
-            Row::LauncherAuto => ("Download launcher updates by themselves", "A new launcher waits for a restart; it never restarts by itself"),
+            Row::LauncherAuto => ("Update the launcher by itself", "Downloaded in the background, installed when you close the launcher"),
+            Row::Launcher => ("Launcher version", "A newer launcher: its download, installing it, what changed"),
             Row::ProfilesAuto => ("Keep the profiles from Mors up to date", "A profile you changed is never overwritten"),
             Row::KeepVersions => ("Versions kept after an update", "The one in use is always kept"),
             Row::Prune => ("Delete old game builds", "Horizon's program removes builds no one uses after an install"),
@@ -531,10 +534,12 @@ impl Launcher {
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.settings.launcher_auto = !this.settings.launcher_auto;
                         this.save_settings();
+                        this.launcher_step(cx);
                         cx.notify();
                     }))
                     .into_any_element(),
             ),
+            Row::Launcher => self.launcher_row(cx),
             Row::ProfilesAuto => line(
                 switch("s-profiles-auto", self.settings.profiles_auto)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1003,7 +1008,7 @@ impl Launcher {
                         }
                         if this.playing {
                             this.disk_error = Some(tr("Close the game first.").into_owned());
-                        } else if this.busy || this.updating.is_some() || !this.mods.jobs.is_empty() {
+                        } else if this.busy || this.updating.is_some() || this.launcher_downloading() || !this.mods.jobs.is_empty() {
                             this.disk_error = Some(tr("Wait: the launcher is busy with another step.").into_owned());
                         } else {
                             this.disk_job = Some(kind);
@@ -1142,7 +1147,7 @@ impl Launcher {
 
     /// Moves the data folder somewhere else (a folder the player picks), then restarts.
     fn move_data(&mut self, cx: &mut Context<Self>) {
-        if self.playing || self.busy || self.updating.is_some() {
+        if self.playing || self.busy || self.updating.is_some() || self.launcher_downloading() {
             self.toast(tr("Wait until the game and the launcher's work are done.").into_owned());
             return;
         }

@@ -116,6 +116,12 @@ fn main() {
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("ctrl-q", Quit, None)]);
         cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
         cx.on_window_closed(|cx: &mut App, _| cx.quit()).detach();
+        // A downloaded launcher goes in as this one closes, so the next start is the new one.
+        cx.on_app_quit(|_| {
+            mors_launcher::selfupdate::apply_on_quit(&mors_launcher::home::Home::locate());
+            async {}
+        })
+        .detach();
         // Wide: a 21:9 screenshot shows whole, three to a row. 1480×860 where the screen has room
         // (MORS_LAUNCHER_SIZE="w,h" for pictures of other sizes).
         let screen = cx.primary_display().map(|d| d.visible_bounds().size);

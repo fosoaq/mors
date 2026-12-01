@@ -95,6 +95,7 @@ impl Launcher {
         if self.settings.updated_to.take().is_some() {
             self.save_settings();
         }
+        self.read_launcher_news();
         self.starting = true;
         let extra = self.game_window_args(cx);
         self.start(cx, move |home, tx| flow::play(home, tx, &extra));

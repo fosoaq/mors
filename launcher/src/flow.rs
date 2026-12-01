@@ -39,7 +39,8 @@ pub enum Event {
     /// Mors' releases, newest first.
     Releases(Vec<github::Release>),
     /// A newer launcher is downloaded and waits here: its version and where it is.
-    LauncherReady(String, std::path::PathBuf),
+    /// The newest release names a newer launcher, or none.
+    Launcher(Option<Box<crate::selfupdate::Offer>>),
     /// The step is over.
     Done(Result<(), String>),
 }
@@ -121,16 +122,30 @@ pub fn check(home: &Home, tx: &Tx) {
             list.join().unwrap_or_else(|_| Err("The release list did not read.".into()))?;
             found
         })?;
-        // A newer launcher in the same signed manifest, last: it is a download, and the
-        // answers above must not wait for it.
-        let auto = crate::settings::Settings::load(home).launcher_auto;
-        if let Some(l) = manifest.launcher.as_ref().filter(|l| auto && crate::selfupdate::newer(&l.version)) {
-            match crate::selfupdate::stage(home, &token, &release, l) {
-                Ok(path) => say(tx, Event::LauncherReady(l.version.clone(), path)),
-                Err(e) => say(tx, Event::Log(e)),
-            }
-        }
+        // A newer launcher in the same signed manifest is only named here: the window downloads
+        // it by itself, so this answer never waits for it.
+        let offer = manifest
+            .launcher
+            .filter(|l| crate::selfupdate::newer(&l.version))
+            .map(|launcher| Box::new(crate::selfupdate::Offer { release, launcher }));
+        say(tx, Event::Launcher(offer));
         Ok(())
+    });
+    say(tx, Event::Done(result));
+}
+
+/// Downloads the launcher `offer` names, beside whatever else runs.
+pub fn download_launcher(home: &Home, tx: &Tx, offer: &crate::selfupdate::Offer, asked: bool) {
+    let result = keychain::get(home).ok_or_else(|| "No GitHub token.".to_string()).and_then(|token| {
+        let mut told = 0;
+        crate::selfupdate::stage(home, &token, offer, asked, &mut |done, total| {
+            // Every quarter of a megabyte is often enough for a bar.
+            if done == total || done >= told + (1 << 18) {
+                told = done;
+                say(tx, Event::Progress("launcher".into(), done, total));
+            }
+        })
+        .map(drop)
     });
     say(tx, Event::Done(result));
 }
