@@ -2,12 +2,11 @@
 //! `Event`s; the window only shows them.
 
 use crate::{
-    archive,
     cli::{self, Cli},
     disk, github,
-    home::{remove_inside, ClientInstalled, CliInstalled, Home, State},
+    home::{ClientInstalled, CliInstalled, Home, State},
     i18n::{tr, trf},
-    keychain, manifest,
+    keychain, manifest, update,
 };
 use std::{fs, path::Path};
 
@@ -23,7 +22,7 @@ pub enum Event {
     Code(String, String),
     /// The account that plays, if any.
     Account(Option<String>),
-    /// The newest release's Mors version, and whether it is installed.
+    /// The newest release's Mors version, and whether it is on the computer.
     Release { version: String, installed: bool },
     /// Mors as installed now.
     Installed(Option<String>),
@@ -47,7 +46,7 @@ pub enum Event {
 
 pub type Tx = async_channel::Sender<Event>;
 
-fn say(tx: &Tx, event: Event) {
+pub(crate) fn say(tx: &Tx, event: Event) {
     let _ = tx.send_blocking(event);
 }
 
@@ -56,20 +55,14 @@ fn cli(home: &Home) -> Option<Cli> {
     Some(Cli::new(cli.program, home))
 }
 
-/// What the window shows on start: account, installed Mors, and the newest release.
+/// What the window shows on start from this computer alone: the installed Mors and the account.
+/// Nothing here waits for the network, so Play is ready at once; [`check`] runs beside it.
 pub fn look(home: &Home, tx: &Tx) {
     say(tx, Event::Installed(home.reconcile().client.map(|c| c.version)));
     if let Some(cli) = cli(home) {
         account(&cli, tx);
     }
-    let result = keychain::get(home).ok_or_else(|| "No GitHub token.".to_string()).and_then(|token| {
-        newest(home, &token, tx)?;
-        if let Ok(list) = github::releases(&token) {
-            say(tx, Event::Releases(list));
-        }
-        Ok(())
-    });
-    say(tx, Event::Done(result));
+    say(tx, Event::Done(Ok(())));
 }
 
 fn account(cli: &Cli, tx: &Tx) {
@@ -118,11 +111,25 @@ pub fn account_do(home: &Home, tx: &Tx, what: &str, uuid: &str) {
     say(tx, Event::Done(result));
 }
 
-/// Only the newest release and the whole list, for the window's quiet check while it is open.
+/// The newest release and the whole list, asked of GitHub at once: the window's check on start
+/// and while it is open.
 pub fn check(home: &Home, tx: &Tx) {
     let result = keychain::get(home).ok_or_else(|| "No GitHub token.".to_string()).and_then(|token| {
-        newest(home, &token, tx)?;
-        say(tx, Event::Releases(github::releases(&token)?));
+        let (release, manifest) = std::thread::scope(|s| {
+            let list = s.spawn(|| github::releases(&token).map(|l| say(tx, Event::Releases(l))));
+            let found = newest(home, &token, tx);
+            list.join().unwrap_or_else(|_| Err("The release list did not read.".into()))?;
+            found
+        })?;
+        // A newer launcher in the same signed manifest, last: it is a download, and the
+        // answers above must not wait for it.
+        let auto = crate::settings::Settings::load(home).launcher_auto;
+        if let Some(l) = manifest.launcher.as_ref().filter(|l| auto && crate::selfupdate::newer(&l.version)) {
+            match crate::selfupdate::stage(home, &token, &release, l) {
+                Ok(path) => say(tx, Event::LauncherReady(l.version.clone(), path)),
+                Err(e) => say(tx, Event::Log(e)),
+            }
+        }
         Ok(())
     });
     say(tx, Event::Done(result));
@@ -134,7 +141,7 @@ fn newest(home: &Home, token: &str, tx: &Tx) -> Result<(github::Release, manifes
 }
 
 /// A release (the newest, or the one tagged `tag`) and its verified manifest.
-fn chosen(
+pub(crate) fn chosen(
     home: &Home,
     token: &str,
     tx: &Tx,
@@ -151,26 +158,21 @@ fn chosen(
             .ok_or_else(|| format!("There is no release {tag}."))?,
     };
     let name = manifest::name(manifest::platform());
-    let bytes = github::fetch(token, release.asset(&name)?)?;
-    let signature = github::fetch(token, release.asset(&format!("{name}.minisig"))?)?;
+    let (file, signed) = (release.asset(&name)?, release.asset(&format!("{name}.minisig"))?);
+    let (bytes, signature) = std::thread::scope(|s| {
+        let signature = s.spawn(|| github::fetch(token, signed));
+        let bytes = github::fetch(token, file);
+        (bytes, signature.join().unwrap_or_else(|_| Err("The release's signature did not download.".into())))
+    });
+    let (bytes, signature) = (bytes?, signature?);
     let signature = String::from_utf8(signature).map_err(|_| "The release's signature is not text.".to_string())?;
     let manifest = manifest::verify(&bytes, &signature, manifest::PUBLIC_KEY)?;
     if manifest.platform != manifest::platform() {
         return Err(format!("The release is for {}, not {}.", manifest.platform, manifest::platform()));
     }
-    // A newer launcher in the same signed manifest: ready it in the background.
-    let auto = crate::settings::Settings::load(home).launcher_auto;
-    if let Some(l) = manifest.launcher.as_ref().filter(|l| auto && crate::selfupdate::newer(&l.version)) {
-        match crate::selfupdate::stage(home, token, &release, l) {
-            Ok(path) => say(tx, Event::LauncherReady(l.version.clone(), path)),
-            Err(e) => say(tx, Event::Log(e)),
-        }
-    }
     if tag.is_none() {
-        let installed = home
-            .load()
-            .client
-            .is_some_and(|c| c.sha256 == manifest.package.sha256 && c.present(home));
+        // On the computer at all, selected or not: selecting an older one is not an update.
+        let installed = home.load().installed().any(|c| c.sha256 == manifest.package.sha256 && c.present(home));
         say(tx, Event::Release { version: manifest.version.clone(), installed });
     }
     Ok((release, manifest))
@@ -197,7 +199,7 @@ pub fn install_tag(home: &Home, tx: &Tx, tag: &str) {
     say(tx, Event::Done(result));
 }
 
-fn download(token: &str, release: &github::Release, file: &manifest::FileRef, dest: &Path, tx: &Tx) -> Result<(), String> {
+pub(crate) fn download(token: &str, release: &github::Release, file: &manifest::FileRef, dest: &Path, tx: &Tx) -> Result<(), String> {
     let asset = release.asset(&file.file)?;
     if asset.size != file.size {
         return Err(format!("{} on GitHub is not the size the manifest names.", file.file));
@@ -217,111 +219,42 @@ fn download(token: &str, release: &github::Release, file: &manifest::FileRef, de
     Ok(())
 }
 
+/// An install the player waits for: both steps at once.
 fn install_steps(home: &Home, tx: &Tx, tag: Option<&str>) -> Result<(), String> {
-    let token = keychain::get(home).ok_or("No GitHub token.")?;
-    let (release, manifest) = chosen(home, &token, tx, tag)?;
-    let mut state = home.reconcile();
-    fs::create_dir_all(home.downloads()).map_err(|e| e.to_string())?;
-
-    // Horizon's launcher program.
-    let cli_ok = state
-        .cli
-        .as_ref()
-        .is_some_and(|c| c.sha256 == manifest.cli.archive.sha256 && c.present());
-    if !cli_ok {
-        say(tx, Event::Status(format!("Downloading Horizon's launcher {}…", manifest.cli.version)));
-        let file = home.downloads().join(&manifest.cli.archive.file);
-        download(&token, &release, &manifest.cli.archive, &file, tx)?;
-        let dir = home.cli_root().join(&manifest.cli.version);
-        remove_inside(&home.root, &dir).map_err(|e| e.to_string())?;
-        archive::unpack(&file, &dir)?;
-        let _ = fs::remove_file(&file);
-        let program = dir.join(&manifest.cli.program);
-        if !program.is_file() {
-            return Err(format!("{} is not in the program's archive.", manifest.cli.program));
-        }
-        state.cli = Some(CliInstalled {
-            version: manifest.cli.version.clone(),
-            sha256: manifest.cli.archive.sha256.clone(),
-            program,
-        });
-        home.save(&state).map_err(|e| e.to_string())?;
-    }
-    // Mors: the base and the native build.
-    let client_ok = state
-        .client
-        .as_ref()
-        .is_some_and(|c| c.sha256 == manifest.package.sha256 && c.present(home));
-    if !client_ok {
-        say(tx, Event::Status(format!("Downloading Mors {}…", manifest.version)));
-        let file = home.downloads().join(&manifest.package.file);
-        download(&token, &release, &manifest.package, &file, tx)?;
-        say(tx, Event::Status("Unpacking…".into()));
-        let incoming = home.launcher().join(".mors-incoming");
-        remove_inside(&home.root, &incoming).map_err(|e| e.to_string())?;
-        archive::unpack(&file, &incoming)?;
-        let versions = home.versions();
-        fs::create_dir_all(&versions).map_err(|e| e.to_string())?;
-        for tag in [&manifest.base, &manifest.build] {
-            let from = incoming.join("versions").join(tag);
-            if !from.join(".installed").is_file() {
-                return Err(format!("The package holds no complete {tag}."));
-            }
-            let to = versions.join(tag);
-            // Minecraft's files prepared for this very tag stay with it: other installed
-            // versions share the base's.
-            let prepared = to.join(".local");
-            if prepared.is_dir() && !from.join(".local").exists() {
-                fs::rename(&prepared, from.join(".local")).map_err(|e| e.to_string())?;
-            }
-            remove_inside(&home.root, &to).map_err(|e| e.to_string())?;
-            fs::rename(&from, &to).map_err(|e| e.to_string())?;
-        }
-        remove_inside(&home.root, &incoming).map_err(|e| e.to_string())?;
-        let _ = fs::remove_file(&file);
-        // The previous Mors stays installed to go back to; the oldest beyond the setting go.
-        if let Some(old) = state.client.take() {
-            if old.version != manifest.version {
-                state.kept.retain(|k| k.version != old.version);
-                state.kept.insert(0, old);
-            }
-        }
-        state.kept.retain(|k| k.version != manifest.version);
-        let keep = crate::settings::Settings::load(home).keep_versions.max(1) - 1;
-        let mut dropped = Vec::new();
-        while state.kept.len() > keep {
-            dropped.extend(state.kept.pop());
-        }
-        state.removed.retain(|v| *v != manifest.version);
-        state.client = Some(ClientInstalled {
-            release: release.tag_name.clone(),
-            version: manifest.version.clone(),
-            horizon: manifest.horizon.clone(),
-            base: manifest.base.clone(),
-            build: manifest.build.clone(),
-            sha256: manifest.package.sha256.clone(),
-        });
-        home.save(&state).map_err(|e| e.to_string())?;
-        // After the save: what stays installed is what the folders are checked against.
-        for gone in &dropped {
-            if let Err(e) = drop_folders(home, &state, gone) {
-                say(tx, Event::Log(e));
-            }
-        }
-    }
-    say(tx, Event::Installed(Some(manifest.version.clone())));
+    let area = update::Area::direct(home);
+    let release = update::stage(home, tx, tag, &area)?;
+    nothing_runs(home)?;
+    let version = update::apply(home, tx, &area)?;
+    say(tx, Event::Installed(Some(version.clone())));
     if tag.is_none() {
-        say(tx, Event::Release { version: manifest.version, installed: true });
-    } else {
-        // An older one went in: whether the newest is installed is now "no".
-        let _ = newest(home, &token, tx);
+        say(tx, Event::Release { version, installed: true });
+    } else if let Some(token) = keychain::get(home) {
+        // Whether the newest is on the computer, after an older one went in.
+        if let Err(e) = newest(home, &token, tx) {
+            say(tx, Event::Log(format!("{}: {e}", release.release)));
+        }
     }
     say(tx, Event::Status("Mors is installed.".into()));
     Ok(())
 }
 
+/// Downloads the newest release to wait beside the installed ones; nothing of theirs changes.
+pub fn download_update(home: &Home, tx: &Tx) {
+    let result = update::stage(home, tx, None, &update::Area::background(home)).map(drop);
+    say(tx, Event::Done(result));
+}
+
+/// Puts the downloaded release into place.
+pub fn apply_update(home: &Home, tx: &Tx) {
+    let result = nothing_runs(home).and_then(|()| update::apply(home, tx, &update::Area::background(home))).map(|version| {
+        say(tx, Event::Installed(Some(version.clone())));
+        say(tx, Event::Release { version, installed: true });
+    });
+    say(tx, Event::Done(result));
+}
+
 /// Deletes the folders of `gone` that no version in `state` uses.
-fn drop_folders(home: &Home, state: &State, gone: &ClientInstalled) -> Result<(), String> {
+pub(crate) fn drop_folders(home: &Home, state: &State, gone: &ClientInstalled) -> Result<(), String> {
     for tag in [&gone.build, &gone.base] {
         // A tag is one folder's name; anything else (an empty one, `..`) deletes nothing.
         let one_name = matches!(Path::new(tag).components().collect::<Vec<_>>()[..], [std::path::Component::Normal(_)]);

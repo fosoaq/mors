@@ -21,7 +21,7 @@ use gpui::{
 use mors_launcher::{
     cli::{Account, Instance},
     flow::{self, Event},
-    disk, game, github,
+    disk, game, github, update,
     home::Home,
     i18n::{self, tr, trf},
     keychain,
@@ -169,6 +169,20 @@ pub struct Launcher {
     pub playing_now: Option<u64>,
     pub on_smp: Option<u64>,
     pub checked: Option<Instant>,
+    /// A newer release on its way in, beside whatever else runs.
+    pub updating: Option<Updating>,
+    /// The version whose download is whole and waits for the game to close.
+    pub waiting: Option<String>,
+    /// The version the player pressed Update for.
+    pub update_asked: Option<String>,
+    /// The version that did not come in, and why; the next check tries again.
+    pub update_failed: Option<(String, String)>,
+    /// The version the step that runs now puts into place.
+    pub applying: Option<String>,
+    /// Versions removed by hand: they don't come back by themselves.
+    pub removed: Vec<String>,
+    /// The game ran in the step that is ending.
+    pub played: bool,
     /// A check the player asked for: under way, then what it found.
     pub checking: bool,
     pub found: Option<(Found, Instant)>,
@@ -205,6 +219,14 @@ pub struct Launcher {
     pub profiles: profiles::ProfilesState,
     /// A question over everything (deleting a world, removing a mod…): Cancel or the action.
     pub ask: Option<Ask>,
+}
+
+/// The download of a newer release: how far it is.
+pub struct Updating {
+    pub version: String,
+    pub done: u64,
+    pub total: u64,
+    pub unpacking: bool,
 }
 
 /// What a check the player asked for found.
@@ -318,6 +340,13 @@ impl Launcher {
             playing_now: None,
             on_smp: None,
             checked: None,
+            updating: None,
+            waiting: None,
+            update_asked: None,
+            update_failed: None,
+            applying: None,
+            removed: Vec::new(),
+            played: false,
             checking: false,
             found: None,
             play_tab: PlayTab::Shots,
@@ -358,7 +387,7 @@ impl Launcher {
             window.focus(&this.token.focus, cx);
         } else {
             window.focus(&focus, cx);
-            this.start(cx, flow::look);
+            this.first_look(cx);
             // Discover's catalogue gets ready meanwhile.
             this.registry_load(cx);
         }
@@ -491,6 +520,7 @@ impl Launcher {
         }
         self.checking = true;
         self.found = None;
+        self.update_failed = None;
         let (tx, rx) = async_channel::unbounded();
         let home = self.home.clone();
         std::thread::spawn(move || flow::check(&home, &tx));
@@ -515,7 +545,7 @@ impl Launcher {
                     Ok(()) => {
                         this.checked = Some(Instant::now());
                         match &this.newest {
-                            Some((v, false)) if this.installed.as_ref() != Some(v) && !this.kept.contains(v) => Found::New(v.clone()),
+                            Some((v, false)) => Found::New(v.clone()),
                             _ => Found::Latest,
                         }
                     }
@@ -539,9 +569,11 @@ impl Launcher {
 
     /// Asks GitHub for a new Mors now, without a word (the window's own check).
     pub fn check_now(&mut self, cx: &mut Context<Self>) {
-        if self.needs_token || self.busy {
+        // While the game runs too: a new release can come down beside it.
+        if self.needs_token || (self.busy && !self.playing) {
             return;
         }
+        self.update_failed = None;
         self.quiet(cx, flow::check);
         self.profiles_sync(cx);
     }
@@ -584,6 +616,13 @@ impl Launcher {
         .detach();
     }
 
+    /// What this computer knows, then GitHub's answer beside it: Play never waits for the
+    /// network.
+    fn first_look(&mut self, cx: &mut Context<Self>) {
+        self.start(cx, flow::look);
+        self.quiet(cx, flow::check);
+    }
+
     /// Runs `step` on a worker thread and shows what it reports; one at a time.
     pub fn start(&mut self, cx: &mut Context<Self>, step: impl FnOnce(&Home, &flow::Tx) + Send + 'static) {
         if self.busy {
@@ -613,14 +652,18 @@ impl Launcher {
                     .update(cx, |this, cx| {
                         match event {
                             Event::Done(result) if !main => {
+                                if result.is_ok() {
+                                    this.checked = Some(Instant::now());
+                                }
                                 if let Err(e) = result {
                                     if !e.contains("No GitHub token") {
                                         this.toast(e);
                                     }
                                 }
-                                this.checked = Some(Instant::now());
                                 this.after_check(cx);
                             }
+                            // The status line is the main step's.
+                            Event::Status(_) if !main => {}
                             event => this.apply(event, cx),
                         }
                         cx.notify();
@@ -635,19 +678,146 @@ impl Launcher {
         cx.notify();
     }
 
-    /// A new release seen by the quiet check installs by itself when the setting says so.
-    fn after_check(&mut self, cx: &mut Context<Self>) {
+    /// The newest release, when it is not on the computer while some version is.
+    pub fn pending(&self) -> Option<&str> {
+        match &self.newest {
+            Some((v, false)) if self.installed.is_some() => Some(v),
+            _ => None,
+        }
+    }
+
+    fn situation(&self) -> update::Situation<'_> {
+        let pending = self.pending();
+        update::Situation {
+            pending,
+            auto: self.settings.auto_install,
+            removed: pending.is_some_and(|v| self.removed.iter().any(|r| r == v)),
+            asked: pending.is_some() && self.update_asked.as_deref() == pending,
+            waiting: self.waiting.as_deref(),
+            downloading: self.updating.is_some(),
+            failed: self.update_failed.is_some(),
+            idle: !self.busy && !self.playing,
+        }
+    }
+
+    /// Whether the Play button offers the update instead of doing it: installing by itself is
+    /// off and the player hasn't asked yet.
+    pub fn offers_update(&self) -> bool {
+        let s = self.situation();
+        s.pending.is_some() && !s.auto && !s.asked && !s.removed && !s.downloading
+    }
+
+    /// Something about versions the player hasn't seen: the dot on the Versions page's name.
+    fn version_news(&self) -> bool {
+        let s = self.situation();
+        (s.pending.is_some() && !s.removed) || self.settings.updated_to.is_some()
+    }
+
+    /// The Update button, and "Try again" after a failure.
+    pub fn ask_update(&mut self, cx: &mut Context<Self>) {
+        self.update_asked = self.pending().map(str::to_owned);
+        self.update_failed = None;
+        self.after_check(cx);
+        cx.notify();
+    }
+
+    /// Opens a version's notes.
+    pub fn open_notes(&mut self, version: &str) {
+        self.release_selected = Some(format!("mors-v{version}"));
+        self.set_page(Page::Versions);
+    }
+
+    /// The notes of the version an update brought are on the screen: the news is read.
+    pub fn read_notes(&mut self, tag: &str) {
+        if self.settings.updated_to.as_ref().is_some_and(|v| tag == format!("mors-v{v}")) {
+            self.settings.updated_to = None;
+            self.save_settings();
+        }
+    }
+
+    /// After anything that may change what is out or what is installed: takes the newer
+    /// release's next step, if it is time for one.
+    pub fn after_check(&mut self, cx: &mut Context<Self>) {
         if !self.busy {
             self.reread_installed();
         }
-        // A version removed by hand stays removed until the player installs it.
-        let outdated = self.installed.is_some()
-            && matches!(&self.newest, Some((v, false)) if !self.home.load().removed.contains(v));
-        if outdated && self.settings.auto_install && !self.playing && !self.busy {
-            // Its card on Versions shows the progress, as for an install by hand.
-            self.version_job = self.newest.as_ref().map(|(v, _)| (v.clone(), "Getting ready…"));
-            self.start(cx, flow::install);
+        // Nothing is known before the first answer: a download that waits stays.
+        if self.newest.is_none() {
+            return;
         }
+        let area = update::Area::background(&self.home);
+        if self.updating.is_none() {
+            self.waiting = update::staged(&area).map(|s| s.manifest.version);
+        }
+        if self.situation().stale() {
+            self.waiting = None;
+            let home = self.home.clone();
+            // It is moved aside at once, so a new download may start beside the erasing.
+            std::thread::spawn(move || disk::delete(&home, &update::Area::background(&home).dir));
+        }
+        match self.situation().next() {
+            update::Next::Nothing => {}
+            // Not while the player's own install of it runs.
+            update::Next::Download => {
+                let by_hand = self.busy && self.version_job.as_ref().is_some_and(|(v, _)| Some(v.as_str()) == self.pending());
+                if !by_hand {
+                    self.start_update(cx);
+                }
+            }
+            update::Next::Apply => {
+                // A game started from outside this window waits too.
+                if !disk::game_running(&self.home) {
+                    self.applying = self.waiting.clone();
+                    // Not `start`: what the last step said (the game's error) stays on screen.
+                    self.busy = true;
+                    self.run(cx, flow::apply_update, true);
+                }
+            }
+        }
+    }
+
+    /// Downloads the pending release on its own thread; Play stays as it is.
+    fn start_update(&mut self, cx: &mut Context<Self>) {
+        let Some(version) = self.pending().map(str::to_owned) else { return };
+        self.updating = Some(Updating { version: version.clone(), done: 0, total: 0, unpacking: false });
+        let (tx, rx) = async_channel::unbounded();
+        let home = self.home.clone();
+        std::thread::spawn(move || flow::download_update(&home, &tx));
+        cx.spawn(async move |this, cx| {
+            loop {
+                let event = rx.recv().await.unwrap_or_else(|_| Event::Done(Err("The download stopped without an answer.".into())));
+                let done = matches!(event, Event::Done(_));
+                let alive = this.update(cx, |this, cx| {
+                    match event {
+                        Event::Progress(_, so_far, total) => {
+                            if let Some(u) = &mut this.updating {
+                                (u.done, u.total) = (so_far, total);
+                            }
+                        }
+                        // The status line is the main step's.
+                        Event::Status(s) => {
+                            if let Some(u) = &mut this.updating {
+                                u.unpacking = s.starts_with("Unpacking");
+                            }
+                        }
+                        Event::Done(result) => {
+                            this.updating = None;
+                            match result {
+                                Ok(()) => this.after_check(cx),
+                                Err(e) => this.update_failed = Some((version.clone(), tr(&e).into_owned())),
+                            }
+                        }
+                        event => this.apply(event, cx),
+                    }
+                    cx.notify();
+                });
+                if done || alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     /// What is installed, as the disk bears it out now (files may have left it by another way).
@@ -656,8 +826,9 @@ impl Launcher {
         let state = self.home.reconcile();
         self.installed = state.client.map(|c| c.version);
         self.kept = state.kept.into_iter().map(|k| k.version).collect();
+        self.removed = state.removed;
         if let Some((newest, installed)) = &mut self.newest {
-            if self.installed.as_ref() != Some(newest) {
+            if self.installed.as_ref() != Some(newest) && !self.kept.contains(newest) {
                 *installed = false;
             }
         }
@@ -665,6 +836,17 @@ impl Launcher {
 
     /// A step ended: its error goes where the player started it, not only to the Play page.
     fn finish(&mut self, result: Result<(), String>) {
+        if let Some(version) = self.applying.take() {
+            match result {
+                Ok(()) => {
+                    self.update_asked = None;
+                    self.settings.updated_to = Some(version);
+                    self.save_settings();
+                }
+                Err(e) => self.update_failed = Some((version, tr(&e).into_owned())),
+            }
+            return;
+        }
         let version = self.version_job.take();
         let clearing = self.disk_job.take();
         if clearing.is_some() {
@@ -756,6 +938,7 @@ impl Launcher {
             }
             Event::Pid(pid) => self.pid = pid,
             Event::Playing(p) => {
+                self.played |= p;
                 self.playing = p;
                 self.starting = false;
                 self.since = p.then(Instant::now);
@@ -778,6 +961,12 @@ impl Launcher {
                 }
                 self.finish(result);
                 self.stopping = false;
+                // At once, not at the next five minutes: a download that waited for the game
+                // goes in, and one the first look found starts.
+                self.after_check(cx);
+                if std::mem::take(&mut self.played) {
+                    self.check_now(cx);
+                }
             }
         }
     }
@@ -838,6 +1027,12 @@ impl Launcher {
         self.page = page;
         self.menu = Menu::None;
         self.viewer = None;
+        if page == Page::Versions {
+            let shown = self.release_selected.clone().or_else(|| self.releases.first().map(|r| r.tag_name.clone()));
+            if let Some(tag) = shown {
+                self.read_notes(&tag);
+            }
+        }
     }
 
     pub fn close_top(&mut self) -> bool {
@@ -1093,6 +1288,7 @@ impl Launcher {
 
     /// The pages, on the left: an icon and a name each.
     fn side_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let news = self.version_news();
         let items = Page::ALL
             .iter()
             .enumerate()
@@ -1119,6 +1315,9 @@ impl Launcher {
                                 .group_hover(group, |s| s.text_color(rgb(INK)))
                                 .child(t(p.label())),
                         )
+                        .when(news && !on && p == Page::Versions, |d| {
+                            d.child(div().flex_1()).child(div().size(px(7.)).flex_none().rounded_full().bg(rgb(ACCENT)))
+                        })
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.settings_open = false;
                             this.set_page(p);
@@ -1369,7 +1568,7 @@ impl Launcher {
             cx.background_executor().timer(Duration::from_millis(300)).await;
             let Ok(ready) = this.update(cx, |this, cx| {
                 if !this.busy && !this.needs_token {
-                    this.start(cx, flow::look);
+                    this.first_look(cx);
                     return true;
                 }
                 !this.busy && this.error.is_some()

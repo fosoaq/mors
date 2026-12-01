@@ -126,7 +126,7 @@ impl Row {
             Row::Language => ("Language", "The launcher's; the game has its own"),
             Row::WhilePlaying => ("While the game runs", "What the launcher's window does"),
             Row::Accounts => ("Microsoft accounts", "The one that plays, the others, adding and signing out"),
-            Row::AutoInstall => ("Install new versions of Mors by themselves", "In the background while the launcher is open"),
+            Row::AutoInstall => ("Install new versions of Mors by themselves", "While the launcher is open: downloaded beside the game, installed once it is closed"),
             Row::LauncherAuto => ("Download launcher updates by themselves", "A new launcher waits for a restart; it never restarts by itself"),
             Row::ProfilesAuto => ("Keep the profiles from Mors up to date", "A profile you changed is never overwritten"),
             Row::KeepVersions => ("Versions kept after an update", "The one in use is always kept"),
@@ -519,6 +519,8 @@ impl Launcher {
                 switch("s-auto", self.settings.auto_install)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.settings.auto_install = !this.settings.auto_install;
+                        this.update_failed = None;
+                        this.after_check(cx);
                         this.save_settings();
                         cx.notify();
                     }))
@@ -1001,7 +1003,7 @@ impl Launcher {
                         }
                         if this.playing {
                             this.disk_error = Some(tr("Close the game first.").into_owned());
-                        } else if this.busy || !this.mods.jobs.is_empty() {
+                        } else if this.busy || this.updating.is_some() || !this.mods.jobs.is_empty() {
                             this.disk_error = Some(tr("Wait: the launcher is busy with another step.").into_owned());
                         } else {
                             this.disk_job = Some(kind);
@@ -1140,7 +1142,7 @@ impl Launcher {
 
     /// Moves the data folder somewhere else (a folder the player picks), then restarts.
     fn move_data(&mut self, cx: &mut Context<Self>) {
-        if self.playing || self.busy {
+        if self.playing || self.busy || self.updating.is_some() {
             self.toast(tr("Wait until the game and the launcher's work are done.").into_owned());
             return;
         }

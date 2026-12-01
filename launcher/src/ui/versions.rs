@@ -6,7 +6,7 @@ use super::{t, theme::*, Ask, Found, Launcher};
 use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, SharedString};
 use mors_launcher::{
     content::{self, Block},
-    flow, github,
+    flow, github, manifest,
     i18n::{self, tr, trf},
 };
 
@@ -74,6 +74,7 @@ impl Launcher {
                     }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.release_selected = Some(tag.clone());
+                        this.read_notes(&tag);
                         cx.notify();
                     })),
             );
@@ -206,10 +207,21 @@ impl Launcher {
         let version = r.version().unwrap_or(&r.tag_name).to_owned();
         let is = self.release_state(&r, newest);
         let tag = r.tag_name.clone();
-        let size = r.assets.iter().filter(|a| a.name.starts_with("mors-") && a.name.ends_with(".tar.gz")).map(|a| a.size).max();
+        let size = r.package_size(manifest::platform());
         // This version's own job (install, switch, remove) while it runs.
         let job = self.version_job.clone().filter(|(v, _)| *v == version && self.busy);
         let other_busy = self.busy && job.is_none();
+        // The newer release's own way in, beside whatever else runs.
+        let pending = self.pending() == Some(version.as_str());
+        let coming = if self.applying.as_deref() == Some(version.as_str()) {
+            Some((trf("Installing Mors {v}…", &[("v", &version)]), None))
+        } else {
+            self.updating.as_ref().filter(|u| u.version == version).map(|u| {
+                let share = (u.total > 0 && !u.unpacking).then(|| u.done as f32 / u.total as f32);
+                (super::play::updating_words(u), share)
+            })
+        };
+        let waits = pending && coming.is_none() && !self.offers_update() && self.waiting.as_deref() == Some(version.as_str()) && self.update_failed.is_none();
         let (pill_word, pill_color) = match is {
             Is::Active => (t("Selected|version"), ACCENT),
             Is::Installed => (t("Installed"), DIM),
@@ -229,7 +241,18 @@ impl Launcher {
             metas = metas.child(meta("info", tr("Pre-release").into_owned()));
         }
         // The actions, or the progress where they were.
-        let actions: gpui::AnyElement = if let Some((_, what)) = &job {
+        let actions: gpui::AnyElement = if let Some((words, share)) = coming.clone() {
+            div()
+                .w(px(300.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(div().flex().items_center().gap(px(12.)).child(super::play::morse_dots()).child(text(12.5, DIM).child(words)))
+                .children(share.map(|s| progress(s, 300.)))
+                .into_any_element()
+        } else if waits {
+            text(13., DIM).child(trf("Mors {v} is downloaded: it installs when the game closes.", &[("v", &version)])).into_any_element()
+        } else if let Some((_, what)) = &job {
             let (label, share, mb) = match &self.progress {
                 Some((what_, done, total)) if *total > 0 => (
                     trf("Downloading {what}", &[("what", what_)]),
@@ -282,7 +305,10 @@ impl Launcher {
                 }
                 Is::New | Is::Older => {
                     let install = primary("rel-install", trf("Install {version}", &[("version", &version)])).h(px(38.)).min_w(px(0.)).text_size(px(13.5)).child(icon("download", 15., ON_ACCENT));
-                    if disabled {
+                    if pending {
+                        // It downloads beside the game, so nothing is in its way.
+                        row = row.child(install.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_update(cx))));
+                    } else if disabled {
                         row = row.child(tip(install.opacity(0.4).cursor_default(), why));
                     } else {
                         let v = version.clone();
@@ -297,6 +323,7 @@ impl Launcher {
             row.into_any_element()
         };
         let hint: Option<SharedString> = match is {
+            _ if coming.is_some() || waits => None,
             Is::New | Is::Older if job.is_none() => Some(match &self.installed {
                 Some(cur) => trf("The Play button starts it from then on; Mors {cur} stays installed to go back to.", &[("cur", cur)]).into(),
                 None => t("The Play button starts it from then on."),
@@ -304,7 +331,7 @@ impl Launcher {
             Is::Installed if job.is_none() => Some(t("Installed: switching to it needs no download.")),
             _ => None,
         };
-        let failed = self.version_error.as_ref().filter(|(v, _)| *v == version).map(|(_, e)| e.clone());
+        let failed = self.version_error.as_ref().or(self.update_failed.as_ref()).filter(|(v, _)| *v == version).map(|(_, e)| e.clone());
         let header = div()
             .p(px(22.))
             .rounded(px(16.))

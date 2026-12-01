@@ -1,7 +1,7 @@
 //! The launcher's steps without its window: look, install, and everything Play does before it
 //! starts the game. For checking a release on a machine someone is using.
 //!
-//!   MORS_LAUNCHER_HOME=DIR MORS_GITHUB_TOKEN=… mors-check [look|install|ready|signin]...
+//!   MORS_LAUNCHER_HOME=DIR MORS_GITHUB_TOKEN=… mors-check [look|check|install|download-update|apply-update|ready|signin]...
 
 use mors_launcher::{
     flow::{self, Event},
@@ -11,11 +11,14 @@ use mors_launcher::{
 fn main() {
     let home = Home::locate();
     let steps: Vec<String> = std::env::args().skip(1).collect();
-    let steps = if steps.is_empty() { vec!["look".into(), "install".into(), "ready".into()] } else { steps };
+    let steps = if steps.is_empty() { vec!["look".into(), "check".into(), "install".into(), "ready".into()] } else { steps };
     for name in steps {
         let step: fn(&Home, &flow::Tx) = match name.as_str() {
             "look" => flow::look,
+            "check" => flow::check,
             "install" => flow::install,
+            "download-update" => flow::download_update,
+            "apply-update" => flow::apply_update,
             "ready" => flow::get_ready,
             "signin" => flow::sign_in,
             other => {

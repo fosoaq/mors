@@ -24,6 +24,7 @@ pub mod registry;
 pub mod selfupdate;
 pub mod settings;
 pub mod stats;
+pub mod update;
 
 /// `command` with no console window of its own on Windows (the launcher has none to lend it, so
 /// every console program would open one); its children share the hidden one, the game too.

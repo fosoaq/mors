@@ -67,6 +67,11 @@ pub fn paths(home: &Home, kind: Kind) -> Vec<PathBuf> {
                 .collect();
             v.extend(children(&home.downloads()));
             v.push(launcher.join(".mors-incoming"));
+            // A whole download that waits to be installed is no leftover.
+            let update = crate::update::Area::background(home);
+            if crate::update::staged(&update).is_none() {
+                v.push(update.dir);
+            }
             for dir in [home.root.clone(), launcher.clone()] {
                 v.extend(children(&dir).into_iter().filter(|p| named(p).starts_with(TRASH)));
             }

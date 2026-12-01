@@ -38,6 +38,14 @@ pub struct Release {
 }
 
 impl Release {
+    /// The bytes of the game package for `platform` (`mors-<version>-<horizon>-<platform>.tar.gz`):
+    /// what installing the release downloads.
+    pub fn package_size(&self, platform: &str) -> Option<u64> {
+        let start = format!("mors-{}-", self.version()?);
+        let end = format!("-{platform}.tar.gz");
+        self.assets.iter().find(|a| a.name.starts_with(&start) && a.name.ends_with(&end)).map(|a| a.size)
+    }
+
     /// The Mors version a `mors-vX.Y.Z` tag names.
     pub fn version(&self) -> Option<&str> {
         self.tag_name.strip_prefix("mors-v")
@@ -53,13 +61,20 @@ impl Release {
     }
 }
 
+/// One for the whole run: its connections stay open, so only the first request to a host pays
+/// for the handshake.
 fn agent() -> ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     // Redirects are followed by hand: the token must not go to the storage host they lead to.
-    ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(20))
-        .timeout_read(Duration::from_secs(120))
-        .build()
+    AGENT
+        .get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .redirects(0)
+                .timeout_connect(Duration::from_secs(20))
+                .timeout_read(Duration::from_secs(120))
+                .build()
+        })
+        .clone()
 }
 
 fn api(agent: &ureq::Agent, token: &str, url: &str, accept: &str) -> ureq::Request {

@@ -82,6 +82,9 @@ pub struct Settings {
     pub while_playing: WhilePlaying,
     /// A new release installs by itself in the background.
     pub auto_install: bool,
+    /// The version an update just brought, said on the Play page until its notes are opened or
+    /// the game is started.
+    pub updated_to: Option<String>,
     /// The game sends Horizon's anonymous "I'm playing" ping (off: `HORIZON_NO_HEARTBEAT=1`).
     pub ping: bool,
     /// The installed version Play starts (a Mors version, `0.13.1`); None follows the newest.
@@ -113,6 +116,7 @@ impl Default for Settings {
             language: Language::System,
             while_playing: WhilePlaying::Minimize,
             auto_install: true,
+            updated_to: None,
             ping: true,
             version: None,
             keep_versions: 2,

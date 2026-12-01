@@ -7,7 +7,7 @@ use gpui::{
     SharedString, Window,
 };
 use mors_launcher::{
-    cli, flow,
+    cli, manifest, flow,
     game::{self, Level},
     i18n::{self, tr, trf},
     settings::{GameWindow, HoleLayout},
@@ -66,21 +66,31 @@ impl Launcher {
         if self.busy {
             return;
         }
-        match (&self.installed, &self.newest) {
-            (None, _) => self.start(cx, flow::install),
-            (Some(_), Some((_, false))) => self.start(cx, flow::install),
-            (Some(_), _) if self.account.is_none() => self.start(cx, flow::sign_in),
-            (Some(_), _) => self.play_now(cx),
+        if self.installed.is_none() {
+            self.start(cx, flow::install);
+        } else if self.offers_update() {
+            self.ask_update(cx);
+        } else {
+            self.play_anyway(cx);
         }
     }
 
+    /// Plays the selected version, a newer one out or not; signs in first when no account can.
     fn play_anyway(&mut self, cx: &mut Context<Self>) {
-        if !self.busy && !self.playing && self.account.is_some() {
+        if self.busy || self.playing {
+            return;
+        }
+        if self.account.is_none() {
+            self.start(cx, flow::sign_in);
+        } else {
             self.play_now(cx);
         }
     }
 
     fn play_now(&mut self, cx: &mut Context<Self>) {
+        if self.settings.updated_to.take().is_some() {
+            self.save_settings();
+        }
         self.starting = true;
         let extra = self.game_window_args(cx);
         self.start(cx, move |home, tx| flow::play(home, tx, &extra));
@@ -123,11 +133,14 @@ impl Launcher {
             let label = if self.status.is_empty() { t("Working…") } else { status_words(&self.status) };
             return quiet_big("primary").text_size(px(13.5)).child(label).into_any_element();
         }
-        let label = match (&self.installed, &self.newest) {
-            (None, _) => t("Install"),
-            (Some(_), Some((_, false))) => t("Update"),
-            (Some(_), _) if self.account.is_none() => t("Sign in with Microsoft"),
-            (Some(_), _) => t("Play"),
+        let label = if self.installed.is_none() {
+            t("Install")
+        } else if self.offers_update() {
+            t("Update")
+        } else if self.account.is_none() {
+            t("Sign in with Microsoft")
+        } else {
+            t("Play")
         };
         primary("primary", label)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.press_primary(cx)))
@@ -156,30 +169,64 @@ impl Launcher {
         if let Some(e) = &self.error {
             return text(12.5, BAD).max_w(px(620.)).child(e.clone()).into_any_element();
         }
-        if let (Some(v), Some((n, false))) = (&self.installed, &self.newest) {
-            let v = v.clone();
-            return div()
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .child(text(12.5, DIM).child(trf("Mors {new} is out.", &[("new", n)])))
-                .child(
-                    link("notes-new", t("What's new"))
-                        .text_size(px(12.5))
-                        .text_color(rgb(ACCENT))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.release_selected = None;
-                            this.set_page(Page::Versions);
-                            cx.notify();
-                        })),
-                )
-                .when(self.account.is_some(), |d| {
-                    d.child(
-                        link("play-old", trf("Play {version} instead", &[("version", &v)]))
+        self.update_line(cx)
+    }
+
+    /// The newer release under the button: coming down, waiting for the game to close, offered,
+    /// or just come in.
+    fn update_line(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let on_its_way = |words: String| div().flex().items_center().gap(px(12.)).child(morse_dots()).child(text(12.5, DIM).child(words)).into_any_element();
+        if let Some(v) = &self.applying {
+            return on_its_way(trf("Installing Mors {v}…", &[("v", v)]));
+        }
+        if let Some(words) = self.updating.as_ref().map(updating_words) {
+            return on_its_way(words);
+        }
+        let row = || div().flex().items_center().gap(px(2.));
+        let notes = |id: &'static str, version: String, cx: &mut Context<Self>| {
+            link(id, t("What's new")).text_size(px(12.5)).text_color(rgb(ACCENT)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.open_notes(&version);
+                cx.notify();
+            }))
+        };
+        if let Some(new) = self.pending().map(str::to_owned) {
+            if let Some((_, why)) = self.update_failed.as_ref().filter(|(v, _)| *v == new) {
+                return div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(4.))
+                    .child(text(12.5, BAD).max_w(px(620.)).child(trf("Mors {v} was not installed: {why}", &[("v", &new), ("why", why)])))
+                    .child(link("update-again", t("Try again")).ml(px(-8.)).text_size(px(12.5)).text_color(rgb(ACCENT)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_update(cx))))
+                    .into_any_element();
+            }
+            if self.waiting.as_deref() == Some(new.as_str()) && !self.offers_update() {
+                return text(12.5, DIM).child(trf("Mors {v} is downloaded: it installs when the game closes.", &[("v", &new)])).into_any_element();
+            }
+            let size = self.releases.iter().find(|r| r.version() == Some(new.as_str())).and_then(|r| r.package_size(manifest::platform()));
+            let mut words = trf("Mors {new} is out.", &[("new", &new)]);
+            if let Some(size) = size.filter(|_| self.offers_update() && self.waiting.is_none()) {
+                words = format!("{words} {}", trf("{size} MB to download.", &[("size", &format!("{:.0}", size as f64 / 1e6))]));
+            }
+            let mut line = row().child(text(12.5, DIM).mr(px(6.)).child(words)).child(notes("notes-new", new, cx));
+            if self.offers_update() {
+                if let Some(current) = &self.installed {
+                    line = line.child(
+                        link("play-old", trf("Play {version} instead", &[("version", current)]))
                             .text_size(px(12.5))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.play_anyway(cx))),
-                    )
-                })
+                    );
+                }
+            } else {
+                // Removed by hand: Play stays Play, the update is here when wanted.
+                line = line.child(link("update-anyway", t("Update")).text_size(px(12.5)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_update(cx))));
+            }
+            return line.into_any_element();
+        }
+        if let Some(v) = self.settings.updated_to.clone() {
+            return row()
+                .child(text(12.5, DIM).mr(px(6.)).child(trf("Mors was updated to {v}.", &[("v", &v)])))
+                .child(notes("notes-updated", v, cx))
                 .into_any_element();
         }
         div().into_any_element()
@@ -1015,6 +1062,20 @@ fn morse_in(color: u32) -> gpui::Div {
     row
 }
 
+
+/// How far the download of a newer release is, in words.
+pub fn updating_words(u: &super::Updating) -> String {
+    if u.unpacking {
+        trf("Unpacking Mors {v}…", &[("v", &u.version)])
+    } else if u.total > 0 {
+        trf(
+            "Downloading Mors {v} · {done} of {total} MB",
+            &[("v", &u.version), ("done", &format!("{:.0}", u.done as f64 / 1e6)), ("total", &format!("{:.0}", u.total as f64 / 1e6))],
+        )
+    } else {
+        trf("Downloading Mors {v}…", &[("v", &u.version)])
+    }
+}
 
 pub fn ago(when: SystemTime) -> String {
     let secs = SystemTime::now().duration_since(when).map(|d| d.as_secs()).unwrap_or(0);

@@ -275,7 +275,6 @@
   "Horizon's own count, every minute. Opens its statistics.": "Счёт самого Horizon, раз в минуту. Откроет его статистику.",
   "Horizon's program removes builds no one uses after an install": "После установки программа Horizon удаляет сборки, которыми никто не пользуется",
   "Horizon's registry": "Реестр Horizon",
-  "In the background while the launcher is open": "В фоне, пока лаунчер открыт",
   "In the game now": "Сейчас в игре",
   "Install Mors first.": "Сначала установите Mors.",
   "Install new versions of Mors by themselves": "Ставить новые версии Mors самостоятельно",
@@ -651,5 +650,15 @@
   "The check failed": "Не удалось проверить",
   "The check stopped without an answer.": "Проверка оборвалась без ответа.",
   "GitHub refused the token: it is wrong or has expired. Enter a new one.": "GitHub не принял токен: он неверный или истёк. Введите новый.",
-  "GitHub refused the request: the token lacks access or the rate limit was hit. Try again in a minute.": "GitHub отклонил запрос: у токена нет доступа или превышен лимит запросов. Попробуйте через минуту."
+  "GitHub refused the request: the token lacks access or the rate limit was hit. Try again in a minute.": "GitHub отклонил запрос: у токена нет доступа или превышен лимит запросов. Попробуйте через минуту.",
+  "Mors {v} was not installed: {why}": "Mors {v} не установился: {why}",
+  "Mors {v} is downloaded: it installs when the game closes.": "Mors {v} скачан и установится, когда вы закроете игру.",
+  "{size} MB to download.": "Скачать: {size} МБ.",
+  "Mors was updated to {v}.": "Mors обновлён до {v}.",
+  "Installing Mors {v}…": "Ставим Mors {v}…",
+  "Unpacking Mors {v}…": "Распаковываем Mors {v}…",
+  "Downloading Mors {v} · {done} of {total} MB": "Скачиваем Mors {v} · {done} из {total} МБ",
+  "The download stopped without an answer.": "Загрузка оборвалась без ответа.",
+  "The downloaded files are no longer whole. Download them again.": "Скачанные файлы повреждены. Скачайте их ещё раз.",
+  "While the launcher is open: downloaded beside the game, installed once it is closed": "Пока лаунчер открыт: скачиваются, не мешая игре, и ставятся после её закрытия"
 }
