@@ -313,6 +313,25 @@ pub enum Block {
     Item(String),
 }
 
+/// What a release's notes say changed. A release page may open with things only its visitors need
+/// (what to download, how to install); the launcher's reader has done both. With a "What's new"
+/// heading, that section alone, without the heading (the card has its own), up to the next one of
+/// its rank; without it, the notes whole.
+pub fn changes(notes: &str) -> String {
+    let rank = |l: &str| l.trim_start().chars().take_while(|&c| c == '#').count();
+    let mut lines = notes.lines();
+    let found = lines.by_ref().find(|l| {
+        rank(l) > 0 && l.trim_start().trim_start_matches('#').trim().to_lowercase().replace('\u{2019}', "'").starts_with("what's new")
+    });
+    match found {
+        Some(heading) => {
+            let top = rank(heading);
+            lines.take_while(|l| !(1..=top).contains(&rank(l))).collect::<Vec<_>>().join("\n")
+        }
+        None => notes.to_owned(),
+    }
+}
+
 pub fn blocks(markdown: &str) -> Vec<Block> {
     let mut out = Vec::new();
     let mut para = String::new();
@@ -507,6 +526,14 @@ fn encode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_shows_only_what_changed() {
+        let page = "## Download\n| a | b |\n\n## What\u{2019}s new in 1.2\n\nBetter.\n### Fixes\n- one\n\n## Checksums\nabc";
+        assert_eq!(changes(page), "\nBetter.\n### Fixes\n- one\n");
+        // The older releases have no such heading.
+        assert_eq!(changes("2 new modules:\n- one"), "2 new modules:\n- one");
+    }
 
     #[test]
     fn markdown_reads_as_plain_blocks() {

@@ -331,7 +331,7 @@ impl Launcher {
                     .children(hint.map(|h| text(12., FAINT).child(h))),
             );
         // The notes, as headings, points and paragraphs.
-        let blocks = content::blocks(&r.body.clone().unwrap_or_default());
+        let blocks = content::blocks(&content::changes(r.body.as_deref().unwrap_or_default()));
         let mut notes = div().flex().flex_col().gap(px(10.));
         if blocks.is_empty() {
             notes = notes.child(text(13., DIM).child(t("No notes for this version.")));
