@@ -487,6 +487,17 @@ bindings = [
   { name = "batch", ty = "&mut HudBatch", value = "&mut *batch" },
 ]
 
+# The first-launch accessibility screen the loading phase's title starts with is skipped.
+[[native.mixin]]
+id = "skip_onboarding"
+kind = "RETURN"
+target = "horizon_client::game::startup_menu::StartupMenu::set_root"
+helper = "src/mixins/skip_onboarding.rs"
+bindings = [
+  { name = "_done", ty = "()", value = "$value" },
+  { name = "menu", ty = "&mut StartupMenu", value = "&mut *self" },
+]
+
 [[native.mixin]]
 id = "title_startup_input"
 kind = "HEAD"
