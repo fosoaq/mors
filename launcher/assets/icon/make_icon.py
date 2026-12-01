@@ -41,6 +41,24 @@ def icon(px, small):
     return img.resize((px, px), Image.LANCZOS)
 
 
+def full_icon(px):
+    """The same icon for Windows: the plate fills the square (no macOS margin, no shadow)."""
+    n = 1024 * SS
+    img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((0, 0, n - 1, n - 1), 205 * SS, fill=BG)
+    letters(d, n / 2, 72 * n / 100, "M", int(60 * n / 100), AMBER, 0)
+    return img.resize((px, px), Image.LANCZOS)
+
+
+def windows(out):
+    """mors.ico (the launcher's .exe) and the game window's icon, which Mors itself sets."""
+    sizes = (16, 20, 24, 32, 40, 48, 64, 128, 256)
+    images = [full_icon(px) for px in sizes]
+    images[-1].save(os.path.join(out, "mors.ico"), sizes=[(px, px) for px in sizes], append_images=images[:-1])
+    full_icon(64).save(os.path.join(HERE, "..", "..", "..", "mod", "assets", "mors", "textures", "window_icon.png"))
+
+
 def main(out):
     os.makedirs(out, exist_ok=True)
     s = os.path.join(out, "Mors.iconset")
@@ -52,6 +70,7 @@ def main(out):
             icon(px, small=True).save(os.path.join(s, name))
     icon(1024, True).save(os.path.join(out, "mors-icon-1024.png"))
     icon(1024, False).save(os.path.join(out, "mors-wordmark-1024.png"))
+    windows(out)
 
 
 if __name__ == "__main__":

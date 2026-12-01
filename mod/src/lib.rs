@@ -14,6 +14,19 @@ pub const VERSION: &str = mors_core::runtime::VERSION;
 #[derive(Default)]
 struct Mod;
 
+/// Mors' icon on the game window and, on Windows, the taskbar; once, with the first frame: at
+/// `client_setup` there is no window yet. macOS and Wayland take a window's icon from the app
+/// itself, so nothing changes there.
+fn window_icon(host: &mut dyn mod_api::ClientHost) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if !DONE.swap(true, Ordering::Relaxed) {
+        if !host.set_window_icon(include_bytes!("../assets/mors/textures/window_icon.png")) {
+            eprintln!("Mors: the window icon did not go on");
+        }
+    }
+}
+
 /// Empty listeners: the game fires these hooks (whose native twins Mors hooks) only while some
 /// mod listens to them.
 #[mod_api::horizon_mod]
@@ -24,6 +37,7 @@ impl mod_api::Hooks for Mod {
     fn screen_render_post(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::ScreenRenderPostEvent<'_>) {}
     // The main menu's buttons, asked for by a click, done through the title (also with no world).
     fn render_frame_post(&self, host: &mut dyn mod_api::ClientHost, _event: &mut mod_api::RenderFramePostEvent) {
+        window_icon(host);
         use mors_core::title::Choice as C;
         use mod_api::TitleRequest as R;
         let Some(Some(choice)) = mors_core::runtime::try_with(|rt| rt.modules.title_asked.take()) else { return };

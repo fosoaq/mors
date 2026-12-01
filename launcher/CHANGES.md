@@ -1,3 +1,9 @@
+## 0.6.1
+
+- On Windows the window moves again, and it has its minimize, maximize and close buttons.
+- Signing in works before Mors is installed: the launcher downloads only what the sign-in needs.
+- On Windows the launcher has its icon.
+
 ## 0.6.0
 
 - A launcher update now says so: a card on every page tells you it is out, downloading or ready.
