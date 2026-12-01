@@ -2,7 +2,7 @@
 //! is new), the chosen one on the right: when it came out, its size, what it does next (install,
 //! play this one, remove) with the progress where the button was, and its notes.
 
-use super::{t, theme::*, Ask, Launcher};
+use super::{t, theme::*, Ask, Found, Launcher};
 use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, SharedString};
 use mors_launcher::{
     content::{self, Block},
@@ -36,10 +36,6 @@ impl Launcher {
     pub fn versions_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let releases = self.listed_releases();
         let selected = self.release_selected.clone().or_else(|| releases.first().map(|r| r.tag_name.clone()));
-        let checked: SharedString = match self.checked {
-            Some(at) => trf("Checked {when}", &[("when", &super::play::ago(std::time::SystemTime::now() - at.elapsed()))]).into(),
-            None => t("Checking every five minutes"),
-        };
         let mut list = div().id("rel-list").flex().flex_col().gap(px(4.)).overflow_y_scroll().flex_1().min_h(px(0.)).pb(px(20.));
         for (n, r) in releases.iter().enumerate() {
             let tag = r.tag_name.clone();
@@ -101,15 +97,17 @@ impl Launcher {
                     .child(
                         div()
                             .flex_1()
+                            .min_w(px(0.))
                             .flex()
                             .flex_col()
                             .child(text(18., INK).font_weight(FontWeight::SEMIBOLD).child(t("Versions")))
-                            .child(text(11.5, FAINT).child(checked)),
+                            .child(self.check_view()),
                     )
-                    .child(tip(icon_button("check-now", "refresh-cw", 32.), t("Check for updates")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.check_now(cx);
-                        this.toast(tr("Asking GitHub…").into_owned());
-                    }))),
+                    .child(
+                        tip(icon_button("check-now", "refresh-cw", 32.), t("Check for updates"))
+                            .when(self.checking, |d| d.opacity(0.35).cursor_default())
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.check_by_hand(cx))),
+                    ),
             )
             .child(list);
         let main = match selected.as_deref().and_then(|s| releases.iter().position(|r| r.tag_name == s)) {
@@ -124,6 +122,38 @@ impl Launcher {
             Some(i) => self.release_view(releases[i].clone(), i == 0 && !self.releases.is_empty(), cx).into_any_element(),
         };
         div().size_full().flex().child(side).child(div().id("rel-main").flex_1().min_w(px(0.)).h_full().overflow_y_scroll().pl(px(14.)).pr(px(36.)).pt(px(24.)).pb(px(30.)).child(main))
+    }
+
+    /// The line of the update check: when it last looked; while the player's own check runs, the
+    /// Morse line; then its answer.
+    pub fn check_view(&self) -> gpui::AnyElement {
+        let line = || div().min_h(px(18.)).flex().items_center().gap(px(7.));
+        let said = |name: &'static str, color: u32, words: SharedString| {
+            line().child(icon(name, 13., color)).child(text(11.5, color).child(words)).into_any_element()
+        };
+        if self.checking {
+            return line().gap(px(10.)).child(super::play::morse_dots()).child(text(11.5, DIM).child(t("Checking…"))).into_any_element();
+        }
+        match &self.found {
+            Some((Found::Latest, _)) => said("check", GOOD, t("Nothing newer is out")),
+            Some((Found::New(v), _)) if self.installed.as_ref() != Some(v) && !self.kept.contains(v) => {
+                said("download", ACCENT, trf("Mors {new} is out.", &[("new", v)]).into())
+            }
+            Some((Found::Failed(why), _)) => div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(said("info", BAD, t("The check failed")))
+                .child(text(11.5, FAINT).w_full().line_height(px(16.)).child(why.clone()))
+                .into_any_element(),
+            _ => {
+                let checked: SharedString = match self.checked {
+                    Some(at) => trf("Checked {when}", &[("when", &super::play::ago(std::time::SystemTime::now() - at.elapsed()))]).into(),
+                    None => t("Checking every five minutes"),
+                };
+                line().child(text(11.5, FAINT).child(checked)).into_any_element()
+            }
+        }
     }
 
     /// GitHub's releases, then every installed version they don't name (no network, or a release
@@ -187,7 +217,10 @@ impl Launcher {
             Is::Older => (t("Not installed"), FAINT),
         };
         let meta = |name: &'static str, words: String| div().flex().items_center().gap(px(7.)).child(icon(name, 13., FAINT)).child(text(12.5, DIM).child(words));
-        let mut metas = div().flex().flex_wrap().gap_x(px(20.)).gap_y(px(8.)).child(meta("clock", date_time(r.published_at.as_deref())));
+        let mut metas = div().flex().flex_wrap().gap_x(px(20.)).gap_y(px(8.));
+        if r.published_at.is_some() {
+            metas = metas.child(meta("clock", date_time(r.published_at.as_deref())));
+        }
         if let Some(s) = size {
             metas = metas.child(meta("download", format!("{:.0} {}", s as f64 / 1e6, if i18n::is_ru() { "МБ" } else { "MB" })));
         }

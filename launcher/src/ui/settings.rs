@@ -568,11 +568,16 @@ impl Launcher {
                 )
             }
             Row::CheckNow => line(
-                icon_text_button("s-check", "refresh-cw", t("Check"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.check_now(cx);
-                        this.toast(tr("Asking GitHub…").into_owned());
-                    }))
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .child(div().max_w(px(230.)).child(self.check_view()))
+                    .child(
+                        icon_text_button("s-check", "refresh-cw", t("Check"))
+                            .when(self.checking, |d| d.opacity(0.35).cursor_default())
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.check_by_hand(cx))),
+                    )
                     .into_any_element(),
             ),
             Row::GameArgs => line(self.setting_field("s-args", |l| &mut l.game_args, |this, cx| {

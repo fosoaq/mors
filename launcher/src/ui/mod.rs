@@ -169,6 +169,9 @@ pub struct Launcher {
     pub playing_now: Option<u64>,
     pub on_smp: Option<u64>,
     pub checked: Option<Instant>,
+    /// A check the player asked for: under way, then what it found.
+    pub checking: bool,
+    pub found: Option<(Found, Instant)>,
 
     pub play_tab: PlayTab,
     pub shots: Vec<game::Shot>,
@@ -203,6 +206,19 @@ pub struct Launcher {
     /// A question over everything (deleting a world, removing a mod…): Cancel or the action.
     pub ask: Option<Ask>,
 }
+
+/// What a check the player asked for found.
+pub enum Found {
+    /// Nothing that isn't on the computer already.
+    Latest,
+    /// This version is out and not here.
+    New(String),
+    Failed(String),
+}
+
+/// The least a check shows itself for: one whole pass of the Morse line, so an answer that comes
+/// at once still reads as a check that happened.
+const CHECK_SHOWN: Duration = Duration::from_millis(2400);
 
 /// A question that waits for a yes: what, why it matters, the action's word, and what it does.
 pub struct Ask {
@@ -302,6 +318,8 @@ impl Launcher {
             playing_now: None,
             on_smp: None,
             checked: None,
+            checking: false,
+            found: None,
             play_tab: PlayTab::Shots,
             shots: Vec::new(),
             thumbs: HashMap::new(),
@@ -445,6 +463,11 @@ impl Launcher {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             if this
                 .update(cx, |this, cx| {
+                    // "Nothing new" has been read: the line goes back to when it was checked.
+                    if matches!(&this.found, Some((Found::Latest, at)) if at.elapsed() > Duration::from_secs(6)) {
+                        this.found = None;
+                        cx.notify();
+                    }
                     if this.playing || this.toast.is_some() {
                         if this.toast.as_ref().is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(4)) {
                             this.toast = None;
@@ -460,7 +483,61 @@ impl Launcher {
         .detach();
     }
 
-    /// Asks GitHub for a new Mors now (the window's quiet check, and "Check for updates").
+    /// "Check for updates": the same question, with the wait and the answer shown where the
+    /// button is (`check_view`).
+    pub fn check_by_hand(&mut self, cx: &mut Context<Self>) {
+        if self.needs_token || self.checking {
+            return;
+        }
+        self.checking = true;
+        self.found = None;
+        let (tx, rx) = async_channel::unbounded();
+        let home = self.home.clone();
+        std::thread::spawn(move || flow::check(&home, &tx));
+        cx.spawn(async move |this, cx| {
+            let started = Instant::now();
+            let mut events = Vec::new();
+            let result = loop {
+                match rx.recv().await {
+                    Ok(Event::Done(result)) => break result,
+                    Ok(event) => events.push(event),
+                    Err(_) => break Err("The check stopped without an answer.".to_owned()),
+                }
+            };
+            cx.background_executor().timer(CHECK_SHOWN.saturating_sub(started.elapsed())).await;
+            let _ = this.update(cx, |this, cx| {
+                for event in events {
+                    this.apply(event, cx);
+                }
+                this.checking = false;
+                let found = match result {
+                    Err(e) => Found::Failed(tr(&e).into_owned()),
+                    Ok(()) => {
+                        this.checked = Some(Instant::now());
+                        match &this.newest {
+                            Some((v, false)) if this.installed.as_ref() != Some(v) && !this.kept.contains(v) => Found::New(v.clone()),
+                            _ => Found::Latest,
+                        }
+                    }
+                };
+                if let Found::New(v) = &found {
+                    // The new one opens, its notes and Install at hand.
+                    this.release_selected = Some(format!("mors-v{v}"));
+                }
+                let answered = !matches!(found, Found::Failed(_));
+                this.found = Some((found, Instant::now()));
+                if answered {
+                    this.after_check(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        self.profiles_sync(cx);
+        cx.notify();
+    }
+
+    /// Asks GitHub for a new Mors now, without a word (the window's own check).
     pub fn check_now(&mut self, cx: &mut Context<Self>) {
         if self.needs_token || self.busy {
             return;
@@ -567,6 +644,8 @@ impl Launcher {
         let outdated = self.installed.is_some()
             && matches!(&self.newest, Some((v, false)) if !self.home.load().removed.contains(v));
         if outdated && self.settings.auto_install && !self.playing && !self.busy {
+            // Its card on Versions shows the progress, as for an install by hand.
+            self.version_job = self.newest.as_ref().map(|(v, _)| (v.clone(), "Getting ready…"));
             self.start(cx, flow::install);
         }
     }

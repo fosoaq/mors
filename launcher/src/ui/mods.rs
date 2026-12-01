@@ -189,6 +189,14 @@ fn kind_key(k: CKind) -> &'static str {
     k.cli()
 }
 
+/// Mors' own icon as the app's is drawn (assets/icon): an amber M in the logo's font, on a plate
+/// that stands off the page (the app's graphite would be lost in it).
+fn mors_tile(size: f32) -> impl IntoElement {
+    div().size(px(size)).rounded(px((size * 0.24).round())).bg(rgb(S2())).flex_none().flex().items_center().justify_center().child(
+        div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px((size * 0.52).round())).text_color(rgb(ACCENT)).child("M"),
+    )
+}
+
 impl Launcher {
     fn mods_cli(&self) -> Option<Cli> {
         let c = self.home.load().cli.filter(|c| c.present())?;
@@ -997,9 +1005,7 @@ impl Launcher {
                 };
                 this.open_detail(hit, Some(mors.clone()), true, cx);
             }))
-            .child(div().size(px(40.)).rounded(px(10.)).bg(rgb(ACCENT)).flex_none().flex().items_center().justify_center().child(
-                div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(13.)).text_color(rgb(ON_ACCENT)).child("M"),
-            ))
+            .child(mors_tile(40.))
             .child(
                 div()
                     .flex_1()
@@ -1641,9 +1647,7 @@ impl Launcher {
         });
         let icon_url = p.as_ref().and_then(|p| p.icon.clone()).or(d.hit.icon.clone());
         let tile = if d.hit.title == "Mors" && d.installed.is_some() {
-            div().size(px(64.)).rounded(px(15.)).bg(rgb(ACCENT)).flex_none().flex().items_center().justify_center().child(
-                div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(20.)).text_color(rgb(ON_ACCENT)).child("M"),
-            ).into_any_element()
+            mors_tile(64.).into_any_element()
         } else {
             self.tile(icon_url.as_deref(), 64., self.mods.tab.icon(), cx)
         };

@@ -77,7 +77,6 @@
   "signature checked on install": "подпись проверяется при установке",
   "Install new versions by themselves": "Устанавливать новые версии сами",
   "Check for updates": "Проверить обновления",
-  "Asking GitHub…": "Спрашиваем GitHub…",
   "Star on GitHub": "Звезда на GitHub",
   "Accounts": "Аккаунты",
   "Updates": "Обновления",
@@ -647,5 +646,10 @@
   "Select this version": "Выбрать эту версию",
   "This is the selected version: the newest of the other installed ones gets selected instead. Your worlds, settings and profiles stay.": "Эта версия сейчас выбрана для игры: вместо неё выберется самая новая из остальных установленных. Миры, настройки и профили останутся.",
   "The Play button starts it from then on; Mors {cur} stays installed to go back to.": "Дальше кнопка «Играть» запускает её; Mors {cur} останется установленной, чтобы вернуться.",
-  "The Play button starts it from then on.": "Дальше кнопка «Играть» запускает её."
+  "The Play button starts it from then on.": "Дальше кнопка «Играть» запускает её.",
+  "Nothing newer is out": "Новых версий нет",
+  "The check failed": "Не удалось проверить",
+  "The check stopped without an answer.": "Проверка оборвалась без ответа.",
+  "GitHub refused the token: it is wrong or has expired. Enter a new one.": "GitHub не принял токен: он неверный или истёк. Введите новый.",
+  "GitHub refused the request: the token lacks access or the rate limit was hit. Try again in a minute.": "GitHub отклонил запрос: у токена нет доступа или превышен лимит запросов. Попробуйте через минуту."
 }
