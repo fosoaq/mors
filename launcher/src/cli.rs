@@ -295,10 +295,6 @@ impl Cli {
         Ok(())
     }
 
-    pub fn remove(&self, version: &str, log: &mut dyn FnMut(String)) -> Result<(), String> {
-        self.run(&["remove", version], log).map(drop)
-    }
-
     /// Starts the game; its lines go to `tx` while it runs. `ping`: the game may send Horizon's
     /// anonymous "I'm playing" ping. The program and the game run in a process group of their own,
     /// so [`stop`] ends both.
@@ -358,7 +354,7 @@ pub fn stop_one(pid: u32) {
 }
 
 /// The program's own words for a failure: its last lines.
-fn last_words(err: &str, out: &str) -> String {
+pub(crate) fn last_words(err: &str, out: &str) -> String {
     let text = if err.trim().is_empty() { out } else { err };
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let tail = &lines[lines.len().saturating_sub(3)..];

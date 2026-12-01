@@ -4,8 +4,9 @@
 use crate::{
     archive,
     cli::{self, Cli},
-    github,
-    home::{remove_inside, ClientInstalled, CliInstalled, Home},
+    disk, github,
+    home::{remove_inside, ClientInstalled, CliInstalled, Home, State},
+    i18n::{tr, trf},
     keychain, manifest,
 };
 use std::{fs, path::Path};
@@ -57,8 +58,7 @@ fn cli(home: &Home) -> Option<Cli> {
 
 /// What the window shows on start: account, installed Mors, and the newest release.
 pub fn look(home: &Home, tx: &Tx) {
-    let state = home.load();
-    say(tx, Event::Installed(state.client.filter(|c| c.present(home)).map(|c| c.version)));
+    say(tx, Event::Installed(home.reconcile().client.map(|c| c.version)));
     if let Some(cli) = cli(home) {
         account(&cli, tx);
     }
@@ -220,7 +220,7 @@ fn download(token: &str, release: &github::Release, file: &manifest::FileRef, de
 fn install_steps(home: &Home, tx: &Tx, tag: Option<&str>) -> Result<(), String> {
     let token = keychain::get(home).ok_or("No GitHub token.")?;
     let (release, manifest) = chosen(home, &token, tx, tag)?;
-    let mut state = home.load();
+    let mut state = home.reconcile();
     fs::create_dir_all(home.downloads()).map_err(|e| e.to_string())?;
 
     // Horizon's launcher program.
@@ -247,8 +247,6 @@ fn install_steps(home: &Home, tx: &Tx, tag: Option<&str>) -> Result<(), String> 
         });
         home.save(&state).map_err(|e| e.to_string())?;
     }
-    let cli = cli(home).ok_or("Horizon's launcher program is missing after its install.")?;
-
     // Mors: the base and the native build.
     let client_ok = state
         .client
@@ -270,6 +268,12 @@ fn install_steps(home: &Home, tx: &Tx, tag: Option<&str>) -> Result<(), String> 
                 return Err(format!("The package holds no complete {tag}."));
             }
             let to = versions.join(tag);
+            // Minecraft's files prepared for this very tag stay with it: other installed
+            // versions share the base's.
+            let prepared = to.join(".local");
+            if prepared.is_dir() && !from.join(".local").exists() {
+                fs::rename(&prepared, from.join(".local")).map_err(|e| e.to_string())?;
+            }
             remove_inside(&home.root, &to).map_err(|e| e.to_string())?;
             fs::rename(&from, &to).map_err(|e| e.to_string())?;
         }
@@ -284,10 +288,11 @@ fn install_steps(home: &Home, tx: &Tx, tag: Option<&str>) -> Result<(), String> 
         }
         state.kept.retain(|k| k.version != manifest.version);
         let keep = crate::settings::Settings::load(home).keep_versions.max(1) - 1;
+        let mut dropped = Vec::new();
         while state.kept.len() > keep {
-            let gone = state.kept.pop().unwrap();
-            drop_build(home, &cli, &state, &manifest.base, &manifest.build, &gone, tx);
+            dropped.extend(state.kept.pop());
         }
+        state.removed.retain(|v| *v != manifest.version);
         state.client = Some(ClientInstalled {
             release: release.tag_name.clone(),
             version: manifest.version.clone(),
@@ -295,9 +300,14 @@ fn install_steps(home: &Home, tx: &Tx, tag: Option<&str>) -> Result<(), String> 
             base: manifest.base.clone(),
             build: manifest.build.clone(),
             sha256: manifest.package.sha256.clone(),
-            prepared: false,
         });
         home.save(&state).map_err(|e| e.to_string())?;
+        // After the save: what stays installed is what the folders are checked against.
+        for gone in &dropped {
+            if let Err(e) = drop_folders(home, &state, gone) {
+                say(tx, Event::Log(e));
+            }
+        }
     }
     say(tx, Event::Installed(Some(manifest.version.clone())));
     if tag.is_none() {
@@ -310,51 +320,101 @@ fn install_steps(home: &Home, tx: &Tx, tag: Option<&str>) -> Result<(), String> 
     Ok(())
 }
 
-/// Removes a version's folders unless another installed version still uses them.
-fn drop_build(home: &Home, cli: &Cli, state: &crate::home::State, base: &str, build: &str, gone: &ClientInstalled, tx: &Tx) {
-    let versions = home.versions();
-    let used = |tag: &str| tag == base || tag == build || state.kept.iter().any(|k| k.base == tag || k.build == tag);
+/// Deletes the folders of `gone` that no version in `state` uses.
+fn drop_folders(home: &Home, state: &State, gone: &ClientInstalled) -> Result<(), String> {
     for tag in [&gone.build, &gone.base] {
-        if !used(tag) && versions.join(tag).exists() && cli.remove(tag, &mut |l| say(tx, Event::Log(l))).is_err() {
-            let _ = remove_inside(&home.root, &versions.join(tag));
+        // A tag is one folder's name; anything else (an empty one, `..`) deletes nothing.
+        let one_name = matches!(Path::new(tag).components().collect::<Vec<_>>()[..], [std::path::Component::Normal(_)]);
+        if one_name && !state.installed().any(|c| c.base == *tag || c.build == *tag) {
+            disk::delete(home, &home.versions().join(tag))?;
         }
     }
+    Ok(())
+}
+
+/// Deleting under a running game would break it; one started outside this window too.
+fn nothing_runs(home: &Home) -> Result<(), String> {
+    if disk::game_running(home) {
+        return Err(tr("The game is running. Close it first.").into_owned());
+    }
+    Ok(())
 }
 
 /// Makes an installed version the one Play starts (no download).
 pub fn activate(home: &Home, tx: &Tx, version: &str) {
     let result = (|| {
-        let mut state = home.load();
-        let i = state.kept.iter().position(|k| k.version == version).ok_or("That version is not installed.")?;
+        let mut state = home.reconcile();
+        let Some(i) = state.kept.iter().position(|k| k.version == version) else {
+            say(tx, Event::Installed(state.client.map(|c| c.version)));
+            return Err(trf("Mors {version}'s files are gone from the disk. Install it again.", &[("version", version)]));
+        };
         let next = state.kept.remove(i);
-        if !next.present(home) {
-            return Err(format!("Mors {version}'s files are missing: install it again."));
-        }
         if let Some(cur) = state.client.replace(next) {
             state.kept.insert(0, cur);
         }
         home.save(&state).map_err(|e| e.to_string())?;
         say(tx, Event::Installed(Some(version.to_owned())));
-        let token = keychain::get(home).ok_or("No GitHub token.")?;
-        let _ = newest(home, &token, tx);
+        // Whether the newest is the one installed: no news without GitHub, the switch is done.
+        if let Some(token) = keychain::get(home) {
+            if let Err(e) = newest(home, &token, tx) {
+                say(tx, Event::Log(e));
+            }
+        }
         Ok(())
     })();
     say(tx, Event::Done(result));
 }
 
-/// Removes an installed version that is not the one in use.
+/// Removes any installed version, the one in use too: the highest left then plays, or Mors is
+/// not installed any more. Worlds, settings and profiles are the instance's and stay.
 pub fn remove_version(home: &Home, tx: &Tx, version: &str) {
     let result = (|| {
-        let cli = cli(home).ok_or("Horizon's launcher program is missing.")?;
-        let mut state = home.load();
-        let i = state.kept.iter().position(|k| k.version == version).ok_or("That version is not installed.")?;
-        let gone = state.kept.remove(i);
-        let (base, build) = state.client.as_ref().map(|c| (c.base.clone(), c.build.clone())).unwrap_or_default();
-        drop_build(home, &cli, &state, &base, &build, &gone, tx);
+        nothing_runs(home)?;
+        let was = home.reconcile();
+        let mut state = was.clone();
+        let gone = if state.client.as_ref().is_some_and(|c| c.version == version) {
+            state.client.take()
+        } else {
+            state.kept.iter().position(|k| k.version == version).map(|i| state.kept.remove(i))
+        };
+        // Gone already: what was asked for is so.
+        let Some(gone) = gone else {
+            say(tx, Event::Installed(state.client.map(|c| c.version)));
+            return Ok(());
+        };
+        state.promote();
+        state.removed.retain(|v| v != version);
+        state.removed.push(version.to_owned());
         home.save(&state).map_err(|e| e.to_string())?;
-        say(tx, Event::Status(format!("Mors {version} is removed.")));
+        let deleted = drop_folders(home, &state, &gone);
+        if let Err(e) = &deleted {
+            // Still whole (its build could not be moved): it stays installed.
+            if gone.present(home) {
+                home.save(&was).map_err(|e| e.to_string())?;
+                return Err(e.clone());
+            }
+        }
+        say(tx, Event::Installed(state.client.as_ref().map(|c| c.version.clone())));
+        // The instance leaves the removed build; Play sets it again if this fails.
+        if let (Some(cli), Some(next)) = (cli(home), &state.client) {
+            if let Err(e) = cli.instance(&next.build, &mut |l| say(tx, Event::Log(l))) {
+                say(tx, Event::Log(e));
+            }
+        }
+        deleted?;
+        say(tx, Event::Status(trf("Mors {version} is removed.", &[("version", version)])));
         Ok(())
     })();
+    say(tx, Event::Done(result));
+}
+
+/// Deletes one kind of what Mors keeps (Settings → Disk space).
+pub fn clear_disk(home: &Home, tx: &Tx, kind: disk::Kind) {
+    let result = nothing_runs(home).and_then(|()| {
+        // So a version whose files are gone doesn't keep its remains out of the leftovers.
+        home.reconcile();
+        disk::clear(home, kind)
+    });
     say(tx, Event::Done(result));
 }
 
@@ -377,23 +437,14 @@ pub fn sign_in(home: &Home, tx: &Tx) {
 /// Minecraft's files prepared (once) and the Mors instance on the installed build.
 fn ready(home: &Home, tx: &Tx) -> Result<Cli, String> {
     let cli = cli(home).ok_or("Install Mors first.")?;
-    let mut state = home.load();
-    let client = state.client.clone().filter(|c| c.present(home)).ok_or("Install Mors first.")?;
+    let client = home.reconcile().client.ok_or("Install Mors first.")?;
     let log = &mut |l: String| say(tx, Event::Log(l));
-    if !client.prepared {
+    if !client.prepared(home) {
         say(tx, Event::Status("Preparing Minecraft's files (once)…".into()));
         cli.prepare(&client.build, log)?;
-        if let Some(c) = state.client.as_mut() {
-            c.prepared = true;
-        }
-        home.save(&state).map_err(|e| e.to_string())?;
     }
     // Mors switched off on the Mods page: the same base, without Mors.
     let mors_on = crate::settings::Settings::load(home).mors_on;
-    if !mors_on {
-        say(tx, Event::Status("Preparing Minecraft's files (once)…".into()));
-        cli.prepare(&client.base, log)?;
-    }
     let version = if mors_on { &client.build } else { &client.base };
     cli.instance(version, log)?;
     Ok(cli)
@@ -413,13 +464,22 @@ pub fn play(home: &Home, tx: &Tx, extra: &[String]) {
         say(tx, Event::Status("Starting Mors…".into()));
         let (lines, rx) = std::sync::mpsc::channel();
         let ping = crate::settings::Settings::load(home).ping;
+        let started = std::time::SystemTime::now();
         let mut child = cli.play(lines, ping, extra)?;
         say(tx, Event::Pid(Some(child.id())));
         say(tx, Event::Playing(true));
+        // The program's last words: why, if it fails.
+        let (mut out, mut err) = (Vec::new(), Vec::new());
         for line in rx {
-            match line {
-                cli::Line::Out(s) | cli::Line::Err(s) => say(tx, Event::Log(s)),
+            let (kept, s) = match line {
+                cli::Line::Out(s) => (&mut out, s),
+                cli::Line::Err(s) => (&mut err, s),
+            };
+            kept.push(s.clone());
+            if kept.len() > 40 {
+                kept.remove(0);
             }
+            say(tx, Event::Log(s));
         }
         let status = child.wait().map_err(|e| e.to_string())?;
         say(tx, Event::Pid(None));
@@ -429,10 +489,16 @@ pub fn play(home: &Home, tx: &Tx, extra: &[String]) {
         }
         if status.success() {
             say(tx, Event::Status("The game ended.".into()));
-            Ok(())
-        } else {
-            Err("The game ended with an error; the log above says why.".into())
+            return Ok(());
         }
+        let why = cli::last_words(&err.join("\n"), &out.join("\n"));
+        // The Log tab showed the game's own log while it ran: the program's lines go under it.
+        for s in out.into_iter().chain(err) {
+            say(tx, Event::Log(s));
+        }
+        let wrote = crate::game::wrote_log_since(&cli.instance_home(), started);
+        let what = if wrote { "The game ended with an error: {why}" } else { "The game did not start: {why}" };
+        Err(trf(what, &[("why", &why)]))
     })();
     say(tx, Event::Done(result));
 }

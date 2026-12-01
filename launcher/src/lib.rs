@@ -10,6 +10,7 @@ pub mod archive;
 pub mod cli;
 pub mod content;
 pub mod cosmetics;
+pub mod disk;
 pub mod flow;
 pub mod game;
 pub mod github;

@@ -746,7 +746,8 @@ impl Launcher {
 
     fn log_view(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.playing {
-            if let Some(i) = &self.instance {
+            let launched = self.since.map(|s| std::time::SystemTime::now() - s.elapsed());
+            if let Some(i) = self.instance.as_ref().filter(|i| launched.is_some_and(|at| game::wrote_log_since(&i.home, at))) {
                 let fresh = game::read_log(&i.home, 5000);
                 if !fresh.is_empty() {
                     self.log = fresh;
@@ -887,7 +888,7 @@ impl Launcher {
                 d.child(
                     menu_item("ver-installed")
                         .bg(rgb(S2()))
-                        .child(two_lines(format!("Mors {v}"), Some(t("Plays now"))))
+                        .child(two_lines(format!("Mors {v}"), Some(t("Selected|version"))))
                         .child(div().flex_1())
                         .child(icon("check", 15., ACCENT)),
                 )

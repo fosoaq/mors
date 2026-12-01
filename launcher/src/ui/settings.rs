@@ -2,10 +2,10 @@
 //! them, every change saved at once. The launcher's own (settings.json) beside the game's, which
 //! Horizon's program keeps (`settings`, `game-args`, `instance launch`, `data`, `storage`).
 
-use super::{field::Key, t, theme::*, Launcher, REPO_LINK, TOKEN_LINK};
+use super::{field::Key, t, theme::*, Launcher, Page, REPO_LINK, TOKEN_LINK};
 use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Window};
 use mors_launcher::{
-    cli, flow,
+    cli, disk, flow,
     i18n::{self, tr, trf},
     keychain,
     settings::{GameWindow, HoleLayout, Language, TitleSize, WhilePlaying},
@@ -34,7 +34,6 @@ pub struct CliSettings {
     pub settings: Option<Value>,
     pub launch: Option<Value>,
     pub data: Option<Value>,
-    pub storage: Option<Value>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -141,7 +140,7 @@ impl Row {
             Row::PostExit => ("After the game exits", "A shell command; Enter saves"),
             Row::Shortcut => ("Desktop shortcut", "An app on the desktop that plays Mors in one click"),
             Row::Proxy => ("Proxy", "http://host:port or socks5://host:port for the launcher's downloads; empty for none; Enter saves"),
-            Row::Disk => ("Disk space", "What Horizon's program keeps and can clear"),
+            Row::Disk => ("Disk space", "What Mors keeps on this computer"),
             Row::CacheLimit => ("Cache limit", "Older caches go once they take more than this"),
             Row::Folder => ("Data folder", "Mors' builds, Minecraft's files, downloads and the game's worlds"),
             Row::Ping => (
@@ -191,7 +190,7 @@ impl Launcher {
         let Some(c) = self.settings_cli() else { return };
         self.cli_settings.loaded = true;
         cx.spawn(async move |this, cx| {
-            let (s, l, d, st) = cx
+            let (s, l, d) = cx
                 .background_executor()
                 .spawn(async move {
                     let json = |args: &[&str]| c.run_quiet(args).ok().and_then(|o| serde_json::from_str::<Value>(&o).ok());
@@ -199,7 +198,6 @@ impl Launcher {
                         json(&["settings", "--json"]),
                         json(&["instance", "launch", cli::INSTANCE, "--json"]),
                         json(&["data", "status", "--json"]),
-                        json(&["storage", "--json"]),
                     )
                 })
                 .await;
@@ -208,7 +206,6 @@ impl Launcher {
                 cs.settings = s.or(cs.settings.take());
                 cs.launch = l.or(cs.launch.take());
                 cs.data = d.or(cs.data.take());
-                cs.storage = st.or(cs.storage.take());
                 let get = |v: &Option<Value>, k: &str| v.as_ref().and_then(|v| v[k].as_str()).unwrap_or_default().to_owned();
                 if this.game_args.text.is_empty() {
                     this.game_args.text = get(&this.cli_settings.settings, "game_args");
@@ -928,55 +925,90 @@ impl Launcher {
             .into_any_element()
     }
 
+    /// Measures what Mors keeps, in the background, unless the numbers are fresh.
+    fn read_disk(&mut self, cx: &mut Context<Self>) {
+        if self.disk_reading || self.disk.as_ref().is_some_and(|(at, _)| at.elapsed().as_secs() < 5) {
+            return;
+        }
+        self.disk_reading = true;
+        let home = self.home.clone();
+        cx.spawn(async move |this, cx| {
+            let report = cx.background_executor().spawn(async move { disk::report(&home) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.disk = Some((std::time::Instant::now(), report));
+                this.disk_reading = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn disk_rows(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let rows = self.cli_settings.storage.as_ref().and_then(|s| s["rows"].as_array().cloned()).unwrap_or_default();
-        let total = self.cli_settings.storage.as_ref().and_then(|s| s["total_bytes"].as_u64()).unwrap_or(0);
-        let mut col = div()
-            .py(px(10.))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(two_lines(t("Disk space"), Some(trf("Horizon's program keeps {size} it can clear", &[("size", &bytes(total))]).into())));
-        if rows.is_empty() {
-            col = col.child(text(12.5, FAINT).child(t("Reading…")));
-        }
-        for r in rows {
-            let cat = r["category"].as_str().unwrap_or_default().to_owned();
-            let size = r["bytes"].as_u64().unwrap_or(0);
-            let name = match cat.as_str() {
-                "build-files" => "Build files",
-                "prebuilt-games" => "Prebuilt games",
-                "spare-game-builds" => "Spare game builds",
-                "rust-compiler" => "Rust compiler",
-                "other-caches" => "Other caches",
-                _ => "Other",
+        self.read_disk(cx);
+        let report = self.disk.as_ref().map(|(_, r)| *r);
+        let size = |n: Option<u64>| n.map_or_else(|| tr("Reading…").into_owned(), bytes);
+        let clearable = report.map(|r| r.kinds.iter().sum::<u64>());
+        let row = |name: &'static str, note: &'static str, size: String, end: gpui::AnyElement| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(10.))
+                .bg(rgb(BG()))
+                .child(div().flex_1().min_w(px(0.)).child(two_lines(t(name), Some(t(note)))))
+                .child(text(12.5, DIM).child(size))
+                .child(end)
+        };
+        let mut col = div().py(px(10.)).flex().flex_col().gap(px(8.)).child(two_lines(
+            t("Disk space"),
+            clearable.map(|n| trf("{size} can be cleared", &[("size", &bytes(n))]).into()),
+        ));
+        col = col.child(row(
+            "Installed versions",
+            "Each is removed on the Versions page",
+            size(report.map(|r| r.versions)),
+            link("disk-versions", t("Manage"))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.settings_open = false;
+                    this.set_page(Page::Versions);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ));
+        for (i, kind) in disk::KINDS.into_iter().enumerate() {
+            let (name, note) = match kind {
+                disk::Kind::GameCache => ("Game cache", "Made again when the game next starts"),
+                disk::Kind::BuildFiles => ("Build files", "Only building mods needs them"),
+                disk::Kind::Leftovers => ("Leftovers", "Old builds, downloads and half-deleted folders"),
             };
-            let c2 = cat.clone();
-            col = col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .px(px(12.))
-                    .py(px(8.))
-                    .rounded(px(10.))
-                    .bg(rgb(BG()))
-                    .child(text(13., INK).flex_1().child(t(name)))
-                    .child(text(12.5, DIM).child(bytes(size)))
-                    .child(
-                        link(format!("clear-{cat}"), t("Clear"))
-                            .when(size == 0, |d| d.opacity(0.3))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                if this.playing {
-                                    this.toast(tr("Close the game first.").into_owned());
-                                    return;
-                                }
-                                this.cli_set(vec!["storage".into(), "--clear".into(), c2.clone()], "Cleared what could be cleared.", cx);
-                            })),
-                    ),
-            );
+            let n = report.map(|r| r.kinds[i]);
+            let end = if self.disk_job == Some(kind) {
+                text(12.5, DIM).child(t("Clearing…")).into_any_element()
+            } else {
+                // Empty folders count as nothing: nothing to press for.
+                link(format!("clear-{i}"), t("Clear"))
+                    .when(n.is_none_or(|n| n == 0), |d| d.opacity(0.3))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if n.is_none_or(|n| n == 0) {
+                            return;
+                        }
+                        if this.playing {
+                            this.disk_error = Some(tr("Close the game first.").into_owned());
+                        } else if this.busy || !this.mods.jobs.is_empty() {
+                            this.disk_error = Some(tr("Wait: the launcher is busy with another step.").into_owned());
+                        } else {
+                            this.disk_job = Some(kind);
+                            this.start(cx, move |h, tx| flow::clear_disk(h, tx, kind));
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            };
+            col = col.child(row(name, note, size(n), end));
         }
-        col.into_any_element()
+        col.children(self.disk_error.clone().map(|e| text(12.5, BAD).line_height(px(18.)).child(e))).into_any_element()
     }
 
     fn collection_rows(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {

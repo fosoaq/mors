@@ -63,6 +63,22 @@ impl Home {
             .unwrap_or_default()
     }
 
+    /// The state as the disk bears it out: a version whose files are gone is not installed. If
+    /// that was the one in use, the newest left takes its place.
+    pub fn reconcile(&self) -> State {
+        let was = self.load();
+        let mut state = was.clone();
+        state.kept.retain(|k| k.present(self));
+        if state.client.as_ref().is_some_and(|c| !c.present(self)) {
+            state.client = None;
+            state.promote();
+        }
+        if state != was {
+            let _ = self.save(&state);
+        }
+        state
+    }
+
     pub fn save(&self, state: &State) -> io::Result<()> {
         fs::create_dir_all(&self.root)?;
         let path = self.state_path();
@@ -145,6 +161,9 @@ pub struct State {
     /// Other installed versions of Mors, kept to go back to (newest first).
     #[serde(default)]
     pub kept: Vec<ClientInstalled>,
+    /// Versions the player removed: installing by itself must not bring one back.
+    #[serde(default)]
+    pub removed: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -168,9 +187,24 @@ pub struct ClientInstalled {
     /// The native build folder with Mors (`native-ae632ed-…`), the version the instance plays.
     pub build: String,
     pub sha256: String,
-    /// Whether the CLI prepared Minecraft's files for it.
-    #[serde(default)]
-    pub prepared: bool,
+}
+
+impl State {
+    /// Every installed version, the one in use first.
+    pub fn installed(&self) -> impl Iterator<Item = &ClientInstalled> {
+        self.client.iter().chain(&self.kept)
+    }
+
+    /// With no version in use, the highest one kept becomes it.
+    pub fn promote(&mut self) {
+        if self.client.is_some() {
+            return;
+        }
+        let number = |c: &ClientInstalled| c.version.split('.').map(|n| n.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+        if let Some(i) = (0..self.kept.len()).max_by_key(|&i| number(&self.kept[i])) {
+            self.client = Some(self.kept.remove(i));
+        }
+    }
 }
 
 impl CliInstalled {
@@ -180,6 +214,18 @@ impl CliInstalled {
 }
 
 impl ClientInstalled {
+    /// Whether Minecraft's files the CLI prepares are on the disk. A native build shares its
+    /// base's, in `.local/`. Asked of the disk each time: a remembered "prepared" outlived the
+    /// files once (a reinstall of the shared base), and the game then never started.
+    pub fn prepared(&self, home: &Home) -> bool {
+        let made = home.versions().join(&self.base).join(".local").join("horizon-client");
+        fs::read_dir(made)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|v| fs::metadata(v.path().join("horizon-resources.json")).is_ok_and(|m| m.len() > 0))
+    }
+
     pub fn present(&self, home: &Home) -> bool {
         [&self.base, &self.build]
             .iter()
@@ -221,8 +267,34 @@ mod tests {
             }),
             client: None,
             kept: Vec::new(),
+            removed: Vec::new(),
         };
         home.save(&state).unwrap();
+        assert_eq!(home.load(), state);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_version_without_files_is_forgotten_and_the_newest_left_plays() {
+        let dir = std::env::temp_dir().join(format!("mors-reconcile-{}", std::process::id()));
+        let home = Home::at(&dir);
+        let one = |version: &str| ClientInstalled {
+            release: String::new(),
+            version: version.into(),
+            horizon: String::new(),
+            base: format!("base-{version}"),
+            build: format!("build-{version}"),
+            sha256: String::new(),
+        };
+        for version in ["0.9.0", "0.10.0"] {
+            for tag in [one(version).base, one(version).build] {
+                fs::create_dir_all(home.versions().join(&tag)).unwrap();
+                fs::write(home.versions().join(&tag).join(".installed"), "").unwrap();
+            }
+        }
+        home.save(&State { client: Some(one("0.13.1")), kept: vec![one("0.9.0"), one("0.13.0"), one("0.10.0")], ..State::default() }).unwrap();
+        let state = home.reconcile();
+        assert_eq!(state.installed().map(|c| c.version.as_str()).collect::<Vec<_>>(), ["0.10.0", "0.9.0"]);
         assert_eq!(home.load(), state);
         fs::remove_dir_all(dir).unwrap();
     }

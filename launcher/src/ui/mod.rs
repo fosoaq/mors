@@ -21,9 +21,9 @@ use gpui::{
 use mors_launcher::{
     cli::{Account, Instance},
     flow::{self, Event},
-    game, github,
+    disk, game, github,
     home::Home,
-    i18n::{self, tr},
+    i18n::{self, tr, trf},
     keychain,
     settings::{Settings, WhilePlaying},
     stats,
@@ -156,6 +156,15 @@ pub struct Launcher {
     pub kept: Vec<String>,
     /// The version a step works on now and what it does (Versions shows its progress there).
     pub version_job: Option<(String, &'static str)>,
+    /// Why that version's last step failed: Versions shows it where the progress was.
+    pub version_error: Option<(String, String)>,
+    /// What Mors keeps on disk (Settings → Disk space), when it was measured, and a measuring
+    /// under way.
+    pub disk: Option<(Instant, disk::Report)>,
+    pub disk_reading: bool,
+    /// What a step is deleting, and why the last such step failed: shown in the same section.
+    pub disk_job: Option<disk::Kind>,
+    pub disk_error: Option<String>,
     pub instance: Option<Instance>,
     pub playing_now: Option<u64>,
     pub on_smp: Option<u64>,
@@ -284,6 +293,11 @@ impl Launcher {
             release_selected: None,
             kept: Vec::new(),
             version_job: None,
+            version_error: None,
+            disk: None,
+            disk_reading: false,
+            disk_job: None,
+            disk_error: None,
             instance: None,
             playing_now: None,
             on_smp: None,
@@ -500,6 +514,8 @@ impl Launcher {
         }
         self.busy = true;
         self.error = None;
+        self.version_error = None;
+        self.disk_error = None;
         self.progress = None;
         self.run(cx, step, true);
     }
@@ -544,9 +560,68 @@ impl Launcher {
 
     /// A new release seen by the quiet check installs by itself when the setting says so.
     fn after_check(&mut self, cx: &mut Context<Self>) {
-        let outdated = matches!(&self.newest, Some((_, false))) && self.installed.is_some();
+        if !self.busy {
+            self.reread_installed();
+        }
+        // A version removed by hand stays removed until the player installs it.
+        let outdated = self.installed.is_some()
+            && matches!(&self.newest, Some((v, false)) if !self.home.load().removed.contains(v));
         if outdated && self.settings.auto_install && !self.playing && !self.busy {
             self.start(cx, flow::install);
+        }
+    }
+
+    /// What is installed, as the disk bears it out now (files may have left it by another way).
+    /// Not while a step runs: it writes the same state.
+    pub fn reread_installed(&mut self) {
+        let state = self.home.reconcile();
+        self.installed = state.client.map(|c| c.version);
+        self.kept = state.kept.into_iter().map(|k| k.version).collect();
+        if let Some((newest, installed)) = &mut self.newest {
+            if self.installed.as_ref() != Some(newest) {
+                *installed = false;
+            }
+        }
+    }
+
+    /// A step ended: its error goes where the player started it, not only to the Play page.
+    fn finish(&mut self, result: Result<(), String>) {
+        let version = self.version_job.take();
+        let clearing = self.disk_job.take();
+        if clearing.is_some() {
+            self.disk = None;
+        }
+        let error = match result {
+            Ok(()) => {
+                if clearing.is_some() {
+                    self.toast(tr("Cleared.").into_owned());
+                } else if let Some((v, "Removing…")) = version {
+                    self.toast(trf("Mors {version} is removed.", &[("version", &v)]));
+                }
+                return;
+            }
+            Err(_) if self.stopping => return,
+            Err(e) => tr(&e).into_owned(),
+        };
+        let on_play = self.page == Page::Play && !self.settings_open;
+        if clearing.is_some() {
+            if !self.settings_open {
+                self.toast(error.clone());
+            }
+            self.disk_error = Some(error);
+        } else if let Some((v, _)) = version {
+            if on_play {
+                self.error = Some(error.clone());
+            } else if self.page != Page::Versions || self.settings_open {
+                self.toast(error.clone());
+            }
+            self.version_error = Some((v, error));
+        } else {
+            // The token screen shows it itself.
+            if !on_play && !self.needs_token {
+                self.toast(error.clone());
+            }
+            self.error = Some(error);
         }
     }
 
@@ -617,18 +692,12 @@ impl Launcher {
                 self.code = None;
                 self.signing = None;
                 self.status.clear();
-                self.version_job = None;
-                self.kept = self.home.load().kept.into_iter().map(|k| k.version).collect();
-                match result {
-                    Ok(()) => {
-                        if self.needs_token {
-                            self.needs_token = false;
-                            self.token.text.clear();
-                        }
-                    }
-                    Err(_) if self.stopping => {}
-                    Err(e) => self.error = Some(e),
+                self.reread_installed();
+                if result.is_ok() && self.needs_token {
+                    self.needs_token = false;
+                    self.token.text.clear();
                 }
+                self.finish(result);
                 self.stopping = false;
             }
         }
@@ -684,6 +753,9 @@ impl Launcher {
     }
 
     pub fn set_page(&mut self, page: Page) {
+        if !self.busy {
+            self.reread_installed();
+        }
         self.page = page;
         self.menu = Menu::None;
         self.viewer = None;

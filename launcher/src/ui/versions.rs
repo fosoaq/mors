@@ -34,19 +34,20 @@ impl Launcher {
     }
 
     pub fn versions_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected = self.release_selected.clone().or_else(|| self.releases.first().map(|r| r.tag_name.clone()));
+        let releases = self.listed_releases();
+        let selected = self.release_selected.clone().or_else(|| releases.first().map(|r| r.tag_name.clone()));
         let checked: SharedString = match self.checked {
             Some(at) => trf("Checked {when}", &[("when", &super::play::ago(std::time::SystemTime::now() - at.elapsed()))]).into(),
             None => t("Checking every five minutes"),
         };
         let mut list = div().id("rel-list").flex().flex_col().gap(px(4.)).overflow_y_scroll().flex_1().min_h(px(0.)).pb(px(20.));
-        for (n, r) in self.releases.clone().into_iter().enumerate() {
+        for (n, r) in releases.iter().enumerate() {
             let tag = r.tag_name.clone();
             let version = r.version().unwrap_or(&r.tag_name).to_owned();
             let on = selected.as_deref() == Some(&r.tag_name);
-            let is = self.release_state(&r, n == 0);
+            let is = self.release_state(r, n == 0 && !self.releases.is_empty());
             let chip = match is {
-                Is::Active => Some((t("In use"), ACCENT)),
+                Is::Active => Some((t("Selected|version"), ACCENT)),
                 Is::Installed => Some((t("Installed"), DIM)),
                 Is::New => Some((t("New"), GOOD)),
                 Is::Older => None,
@@ -111,31 +112,76 @@ impl Launcher {
                     }))),
             )
             .child(list);
-        let main = match selected.as_deref().and_then(|s| self.releases.iter().position(|r| r.tag_name == s)) {
+        let main = match selected.as_deref().and_then(|s| releases.iter().position(|r| r.tag_name == s)) {
             None => div()
                 .pt(px(40.))
                 .child(super::mods::empty_state(
                     "history",
-                    if self.releases.is_empty() { t("Looking for Mors' versions…") } else { t("Pick a version") },
+                    if releases.is_empty() { t("Looking for Mors' versions…") } else { t("Pick a version") },
                     t("Every Mors release, its notes, and the ones on this computer."),
                 ))
                 .into_any_element(),
-            Some(i) => self.release_view(i, cx).into_any_element(),
+            Some(i) => self.release_view(releases[i].clone(), i == 0 && !self.releases.is_empty(), cx).into_any_element(),
         };
         div().size_full().flex().child(side).child(div().id("rel-main").flex_1().min_w(px(0.)).h_full().overflow_y_scroll().pl(px(14.)).pr(px(36.)).pt(px(24.)).pb(px(30.)).child(main))
     }
 
-    fn release_view(&mut self, i: usize, cx: &mut Context<Self>) -> impl IntoElement {
-        let r = self.releases[i].clone();
+    /// GitHub's releases, then every installed version they don't name (no network, or a release
+    /// taken back): what is on the computer can always be seen and removed here.
+    fn listed_releases(&self) -> Vec<github::Release> {
+        let mut list = self.releases.clone();
+        for version in self.installed.iter().chain(&self.kept) {
+            if !list.iter().any(|r| r.version() == Some(version.as_str())) {
+                list.push(github::Release {
+                    tag_name: format!("mors-v{version}"),
+                    assets: Vec::new(),
+                    body: None,
+                    published_at: None,
+                    prerelease: false,
+                    draft: false,
+                });
+            }
+        }
+        list
+    }
+
+    /// The Remove button of an installed version: it asks first.
+    fn remove_button(&self, version: &str, disabled: Option<SharedString>, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let button = icon_text_button("rel-remove", "trash-2", t("Remove")).h(px(38.));
+        if let Some(why) = disabled {
+            return tip(button.opacity(0.4).cursor_default(), why).into_any_element();
+        }
+        let note = if self.installed.as_deref() != Some(version) {
+            "Its build leaves the computer; your worlds, settings and profiles stay. You can install it again from this page."
+        } else if self.kept.is_empty() {
+            "It is the only version here: Mors has to be installed again to play. Your worlds, settings and profiles stay."
+        } else {
+            "This is the selected version: the newest of the other installed ones gets selected instead. Your worlds, settings and profiles stay."
+        };
+        let v = version.to_owned();
+        button
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let v = v.clone();
+                this.ask = Some(Ask::new("Remove Mors {name}?", &v.clone(), note, "Remove", move |this, cx| {
+                    let v = v.clone();
+                    this.version_job = Some((v.clone(), "Removing…"));
+                    this.start(cx, move |h, tx| flow::remove_version(h, tx, &v));
+                }));
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn release_view(&mut self, r: github::Release, newest: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let version = r.version().unwrap_or(&r.tag_name).to_owned();
-        let is = self.release_state(&r, i == 0);
+        let is = self.release_state(&r, newest);
         let tag = r.tag_name.clone();
         let size = r.assets.iter().filter(|a| a.name.starts_with("mors-") && a.name.ends_with(".tar.gz")).map(|a| a.size).max();
         // This version's own job (install, switch, remove) while it runs.
         let job = self.version_job.clone().filter(|(v, _)| *v == version && self.busy);
         let other_busy = self.busy && job.is_none();
         let (pill_word, pill_color) = match is {
-            Is::Active => (t("In use"), ACCENT),
+            Is::Active => (t("Selected|version"), ACCENT),
             Is::Installed => (t("Installed"), DIM),
             Is::New => (t("New"), GOOD),
             Is::Older => (t("Not installed"), FAINT),
@@ -175,47 +221,31 @@ impl Launcher {
             let disabled = other_busy || self.playing;
             let why = if self.playing { t("Close the game first.") } else { t("Wait: the launcher is busy with another step.") };
             let v1 = version.clone();
-            let v2 = version.clone();
+            let blocked = disabled.then(|| why.clone());
             let mut row = div().flex().items_center().gap(px(8.));
             match is {
                 Is::Active => {
                     let dir = self.instance.as_ref().map(|i| i.home.clone());
                     row = row
-                        .child(div().flex().items_center().gap(px(8.)).px(px(14.)).h(px(38.)).rounded(px(10.)).bg(dim_rgba(ACCENT, 0x1e)).child(icon("check", 15., ACCENT)).child(text(13., ACCENT).font_weight(FontWeight::MEDIUM).child(t("Plays now"))))
                         .child(icon_text_button("rel-folder", "folder-open", t("Game folder")).h(px(38.)).on_click(move |_: &ClickEvent, _, cx| {
                             if let Some(d) = &dir {
                                 cx.open_with_system(d);
                             }
-                        }));
+                        }))
+                        .child(self.remove_button(&version, blocked, cx));
                 }
                 Is::Installed => {
-                    let play = primary("rel-use", t("Play this version")).h(px(38.)).min_w(px(0.)).text_size(px(13.5));
-                    let remove = icon_text_button("rel-remove", "trash-2", t("Remove")).h(px(38.));
+                    let play = primary("rel-use", t("Select this version")).h(px(38.)).min_w(px(0.)).text_size(px(13.5));
                     if disabled {
-                        row = row.child(tip(play.opacity(0.4).cursor_default(), why.clone())).child(tip(remove.opacity(0.4).cursor_default(), why));
+                        row = row.child(tip(play.opacity(0.4).cursor_default(), why.clone()));
                     } else {
-                        row = row
-                            .child(play.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                let v = v1.clone();
-                                this.version_job = Some((v.clone(), "Switching…"));
-                                this.start(cx, move |h, tx| flow::activate(h, tx, &v));
-                            })))
-                            .child(remove.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                let v = v2.clone();
-                                this.ask = Some(Ask::new(
-                                    "Remove Mors {name}?",
-                                    &v2,
-                                    "Its build leaves the computer; your worlds, settings and profiles stay. You can install it again from this page.",
-                                    "Remove",
-                                    move |this, cx| {
-                                        let v = v.clone();
-                                        this.version_job = Some((v.clone(), "Removing…"));
-                                        this.start(cx, move |h, tx| flow::remove_version(h, tx, &v));
-                                    },
-                                ));
-                                cx.notify();
-                            })));
+                        row = row.child(play.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            let v = v1.clone();
+                            this.version_job = Some((v.clone(), "Switching…"));
+                            this.start(cx, move |h, tx| flow::activate(h, tx, &v));
+                        })));
                     }
+                    row = row.child(self.remove_button(&version, blocked, cx));
                 }
                 Is::New | Is::Older => {
                     let install = primary("rel-install", trf("Install {version}", &[("version", &version)])).h(px(38.)).min_w(px(0.)).text_size(px(13.5)).child(icon("download", 15., ON_ACCENT));
@@ -235,12 +265,14 @@ impl Launcher {
         };
         let hint: Option<SharedString> = match is {
             Is::New | Is::Older if job.is_none() => Some(match &self.installed {
-                Some(cur) => trf("It plays from then on; Mors {cur} stays installed to go back to.", &[("cur", cur)]).into(),
-                None => t("It plays from then on."),
+                Some(cur) => trf("The Play button starts it from then on; Mors {cur} stays installed to go back to.", &[("cur", cur)]).into(),
+                None => t("The Play button starts it from then on."),
             }),
             Is::Installed if job.is_none() => Some(t("Installed: switching to it needs no download.")),
+            Is::Active if job.is_none() => Some(t("The Play button starts this version.")),
             _ => None,
         };
+        let failed = self.version_error.as_ref().filter(|(v, _)| *v == version).map(|(_, e)| e.clone());
         let header = div()
             .p(px(22.))
             .rounded(px(16.))
@@ -257,7 +289,15 @@ impl Launcher {
                     .child(div().px(px(9.)).py(px(3.)).rounded(px(7.)).bg(dim_rgba(pill_color, 0x22)).text_size(px(12.)).text_color(rgb(pill_color)).child(pill_word)),
             )
             .child(metas)
-            .child(div().flex().flex_col().gap(px(8.)).child(actions).children(hint.map(|h| text(12., FAINT).child(h))));
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(actions)
+                    .children(failed.map(|e| text(12.5, BAD).line_height(px(18.)).child(e)))
+                    .children(hint.map(|h| text(12., FAINT).child(h))),
+            );
         // The notes, as headings, points and paragraphs.
         let blocks = content::blocks(&r.body.clone().unwrap_or_default());
         let mut notes = div().flex().flex_col().gap(px(10.));

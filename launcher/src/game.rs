@@ -96,6 +96,12 @@ pub fn log_path(instance_home: &Path) -> PathBuf {
     instance_home.join("logs").join("latest.log")
 }
 
+/// Whether the game wrote its log after `then`: it got as far as starting. Until it does, the
+/// file is the run before's.
+pub fn wrote_log_since(instance_home: &Path, then: std::time::SystemTime) -> bool {
+    fs::metadata(log_path(instance_home)).and_then(|m| m.modified()).is_ok_and(|at| at >= then)
+}
+
 /// The last `max` lines of the instance's log.
 pub fn read_log(instance_home: &Path, max: usize) -> Vec<String> {
     let Ok(bytes) = fs::read(log_path(instance_home)) else {
