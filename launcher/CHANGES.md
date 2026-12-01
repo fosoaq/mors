@@ -5,4 +5,5 @@
 - After an update the launcher says it was updated and shows what changed.
 - Updates of Mors download beside the game and go in once it is closed. Play never waits for them.
 - "Check for updates" also reports a newer launcher, and a failed update says why.
+- The log on Play shows long lines whole, follows the newest ones and keeps its buttons on screen.
 - Deleting works for every version, the selected one too. Release notes show only what's new.
