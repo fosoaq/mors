@@ -1,0 +1,54 @@
+From 2fa1f3fc3fe398d12fd6ead242676a33dbd0690c Mon Sep 17 00:00:00 2001
+From: fosoaq <68387943+fosoaq@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 12:02:00 +0200
+Subject: [PATCH 3/8] mesher: the hidden states turn to air in a replaceable
+ `Mesher::hide_states`
+
+So a native mod can hide by position too, such as ores no air touches.
+---
+ crates/horizon-client-render/src/mesher.rs | 22 +++++++++++++++-------
+ 1 file changed, 15 insertions(+), 7 deletions(-)
+
+diff --git a/crates/horizon-client-render/src/mesher.rs b/crates/horizon-client-render/src/mesher.rs
+index 6b226ec49a..819cee2a6b 100644
+--- a/crates/horizon-client-render/src/mesher.rs
++++ b/crates/horizon-client-render/src/mesher.rs
+@@ -2514,6 +2514,20 @@ impl Mesher<'_> {
+             &mut MeshScratch::default(),
+         )
+     }
++    /// Turns the states a mod hides (`hidden_states`) to air in a padded section's `blocks`
++    /// (`pi` order, a `B`-block border around the 16³ section). Its own function so a native
++    /// mod can hide by position too, such as ores no air touches.
++    #[horizon_mod_api_macros::replaceable]
++    fn hide_states(&self, blocks: &mut [u32]) {
++        if self.hidden_states.is_empty() {
++            return;
++        }
++        for id in blocks {
++            if self.hidden_states[*id as usize] {
++                *id = 0;
++            }
++        }
++    }
+     /// The meshing workers' path: `out`'s buffers and `scratch` are reused
+     /// rather than allocated per section.
+     pub fn mesh_reusing(
+@@ -2594,13 +2608,7 @@ impl Mesher<'_> {
+         }
+         let own = scratch.own.get_or_insert_with(|| Box::new([0; 4096]));
+         scratch.padded.fill(region, sy, own);
+-        if !self.hidden_states.is_empty() {
+-            for id in &mut scratch.padded.blocks {
+-                if self.hidden_states[*id as usize] {
+-                    *id = 0;
+-                }
+-            }
+-        }
++        self.hide_states(&mut scratch.padded.blocks);
+         let pad = &scratch.padded;
+         solid_rows(pad, &self.tables.solid, &mut scratch.solid_rows);
+         let opaque = &scratch.solid_rows;
+-- 
+2.54.0 (Apple Git-157)
+

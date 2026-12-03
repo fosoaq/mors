@@ -61,6 +61,15 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' mod/horizon-mod.toml | head -1)
           [ -n "$horizon" ] && [ -n "$version" ]
           short=${horizon:0:7}
+          # The fork = upstream Horizon + Mors' hook commits (horizon-patches/<upstream short>/),
+          # applied in CI so the fork itself stays private. Exporters, the wasm std and the base
+          # name follow upstream: the hooks change none of them.
+          patches=$(ls -d horizon-patches/*/ | head -1)
+          upstream=$(cat "${patches}UPSTREAM")
+          [ "$(ls -d horizon-patches/*/ | wc -l)" -eq 1 ] && [ -n "$upstream" ]
+          echo "patches=$patches" >> "$GITHUB_OUTPUT"
+          echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
+          echo "ushort=${upstream:0:7}" >> "$GITHUB_OUTPUT"
           echo "horizon=$horizon" >> "$GITHUB_OUTPUT"
           echo "short=$short" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -83,13 +92,13 @@ jobs:
           mkdir -p "$W/deps" && cd "$W/deps"
           gh release download deps -R "$GITHUB_REPOSITORY" \
             -p "horizon-launcher-$LAUNCHER-linux-x86_64.tar.gz" \
-            -p "exporters-${{ steps.pin.outputs.short }}.tar.gz" \
-            -p "horizon-wasm-std-${{ steps.pin.outputs.short }}.wasm" \
+            -p "exporters-${{ steps.pin.outputs.ushort }}.tar.gz" \
+            -p "horizon-wasm-std-${{ steps.pin.outputs.ushort }}.wasm" \
             -p "horizon-mixins-${MIXINS_REV:0:12}.tar.gz"
           printf '%s  %s\n' \
             "$LAUNCHER_SHA256" "horizon-launcher-$LAUNCHER-linux-x86_64.tar.gz" \
-            "$EXPORTERS_SHA256" "exporters-${{ steps.pin.outputs.short }}.tar.gz" \
-            "$WASM_SHA256" "horizon-wasm-std-${{ steps.pin.outputs.short }}.wasm" \
+            "$EXPORTERS_SHA256" "exporters-${{ steps.pin.outputs.ushort }}.tar.gz" \
+            "$WASM_SHA256" "horizon-wasm-std-${{ steps.pin.outputs.ushort }}.wasm" \
             "$MIXINS_SHA256" "horizon-mixins-${MIXINS_REV:0:12}.tar.gz" | sha256sum -c -
           mkdir -p horizon-launcher
           tar -xzf "horizon-launcher-$LAUNCHER-linux-x86_64.tar.gz" -C horizon-launcher
@@ -106,14 +115,19 @@ jobs:
           rustup default "$RUST"
           (cd launcher && CARGO_TARGET_DIR="$W/target-launcher" cargo build --release --locked --no-default-features --bin mors-release)
 
-      - name: Horizon at the pin (the public mirror of horizon-rust/horizon)
+      - name: Horizon at the pin (the public mirror of horizon-rust/horizon + horizon-patches)
         run: |
           git init -q "$W/horizon"
           cd "$W/horizon"
-          git fetch -q --depth 1 https://github.com/rdbtCVS/horizon "${{ steps.pin.outputs.horizon }}"
+          git fetch -q --depth 1 https://github.com/rdbtCVS/horizon "${{ steps.pin.outputs.upstream }}"
           git checkout -q FETCH_HEAD
+          # The hook commits, unsigned and dated as in the fork, come out with the fork's own hashes.
+          from=$(sed -n 's/^From: \(.*\) <\(.*\)>$/\1|\2/p' "$GITHUB_WORKSPACE/${{ steps.pin.outputs.patches }}"0001-*.patch | head -1)
+          GIT_COMMITTER_NAME="${from%%|*}" GIT_COMMITTER_EMAIL="${from#*|}" \
+            git -c commit.gpgsign=false am -q --committer-date-is-author-date "$GITHUB_WORKSPACE/${{ steps.pin.outputs.patches }}"*.patch
           git log -1 --format='%H %s'
-          tar -xzf "$W/deps/exporters-${{ steps.pin.outputs.short }}.tar.gz" -C "$W/horizon"
+          [ "$(git rev-parse HEAD)" = "${{ steps.pin.outputs.horizon }}" ] || { echo "::error::the patches don't make the pin"; exit 1; }
+          tar -xzf "$W/deps/exporters-${{ steps.pin.outputs.ushort }}.tar.gz" -C "$W/horizon"
           # The archive was made on macOS: its AppleDouble `._*` entries come out as files here, and the launcher
           # then refuses the exporters (classes the manifest doesn't list).
           find "$W/horizon/exporters" -name '._*' -delete
@@ -150,7 +164,7 @@ jobs:
           mkdir -p "$W/bin"
           cp "$CARGO_TARGET_DIR/release/horizon-official" "$W/bin/horizon-client"
           cp "$CARGO_TARGET_DIR/release/"{horizon-ctl,horizon-prepare,horizon-server} "$W/bin/"
-          cp "$W/deps/horizon-wasm-std-${{ steps.pin.outputs.short }}.wasm" "$W/bin/horizon-wasm-std.wasm"
+          cp "$W/deps/horizon-wasm-std-${{ steps.pin.outputs.ushort }}.wasm" "$W/bin/horizon-wasm-std.wasm"
           # The programs are out: their build files make room for the SDK's build.
           rm -rf "$CARGO_TARGET_DIR/release"
           python3 tools/prebuilt_game.py build "$W/sdk"
@@ -258,7 +272,7 @@ jobs:
           mkdir -p "$W/dist"
           sign=$([ "$SIGN" = "true" ] || echo "--no-sign yes")
           "$W/target-launcher/release/mors-release" package --versions "$VERSIONS" --build "$BUILD" \
-            --base-name "nightly-2026-11-24-${{ steps.pin.outputs.short }}" \
+            --base-name "nightly-2026-11-24-${{ steps.pin.outputs.ushort }}" \
             --cli-app "$W/deps/horizon-launcher" --cli-version "$LAUNCHER" \
             --version "${{ steps.pin.outputs.version }}" --out "$W/dist" $sign
           ls -la "$W/dist"

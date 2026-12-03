@@ -1,0 +1,48 @@
+From bf446e7615e8602c64afe763667404f941d8f335 Mon Sep 17 00:00:00 2001
+From: fosoaq <68387943+fosoaq@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 12:06:00 +0200
+Subject: [PATCH 7/8] mesher: the direction order check inside `direction_info`
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+An unnamed `const _` at the module's top made the mixin tool write `pub use …::mesher::_`
+when it copied a mesher function: no mod could target one.
+---
+ crates/horizon-client-render/src/mesher.rs | 18 ++++++++++--------
+ 1 file changed, 10 insertions(+), 8 deletions(-)
+
+diff --git a/crates/horizon-client-render/src/mesher.rs b/crates/horizon-client-render/src/mesher.rs
+index 37bd5d4391..c1b2f2d641 100644
+--- a/crates/horizon-client-render/src/mesher.rs
++++ b/crates/horizon-client-render/src/mesher.rs
+@@ -1784,16 +1784,18 @@ const DIRECTIONS: [(Direction, [i32; 3], u8); 6] = [
+     direction_info(Direction::East),
+ ];
+ const fn direction_info(d: Direction) -> (Direction, [i32; 3], u8) {
++    // Inside a function, not at the module's top: the mixin tool re-exports a module's items
++    // by name, and an unnamed `const _` there gave it `pub use …::mesher::_`.
++    const _: () = {
++        assert!(Direction::Down as u8 == ModelDirection::Down as u8);
++        assert!(Direction::Up as u8 == ModelDirection::Up as u8);
++        assert!(Direction::North as u8 == ModelDirection::North as u8);
++        assert!(Direction::South as u8 == ModelDirection::South as u8);
++        assert!(Direction::West as u8 == ModelDirection::West as u8);
++        assert!(Direction::East as u8 == ModelDirection::East as u8);
++    };
+     (d, d.normal(), d.opposite() as u8)
+ }
+-const _: () = {
+-    assert!(Direction::Down as u8 == ModelDirection::Down as u8);
+-    assert!(Direction::Up as u8 == ModelDirection::Up as u8);
+-    assert!(Direction::North as u8 == ModelDirection::North as u8);
+-    assert!(Direction::South as u8 == ModelDirection::South as u8);
+-    assert!(Direction::West as u8 == ModelDirection::West as u8);
+-    assert!(Direction::East as u8 == ModelDirection::East as u8);
+-};
+ /// `step_index` of each direction's normal, indexed like `DIRECTIONS`: the
+ /// padded index of a block's neighbour is its own plus one of these.
+ const OFFSETS: [isize; 6] = {
+-- 
+2.54.0 (Apple Git-157)
+
