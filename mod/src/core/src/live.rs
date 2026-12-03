@@ -11,8 +11,22 @@ use std::sync::{
 static PING_DELAY: AtomicU64 = AtomicU64::new(0);
 /// Server Spoof's brand while it is on.
 static BRAND: RwLock<Option<String>> = RwLock::new(None);
+/// X-Ray's ghost terrain: its colour (RGB), bit 33 for frosted glass, bit 32 set while on; 0
+/// while off.
+static GHOST: AtomicU64 = AtomicU64::new(0);
 /// X-Ray's states shown only where they touch a non-solid block, while that option is on.
 static EXPOSED: RwLock<Option<Arc<[bool]>>> = RwLock::new(None);
+
+static IGNORE_BORDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Collisions' Ignore border, read by the player's motion.
+pub fn set_ignore_border(on: bool) {
+    IGNORE_BORDER.store(on, Ordering::Relaxed);
+}
+
+pub fn ignore_border() -> bool {
+    IGNORE_BORDER.load(Ordering::Relaxed)
+}
 
 pub fn set_ping_delay(ms: u64) {
     PING_DELAY.store(ms, Ordering::Relaxed);
@@ -31,6 +45,43 @@ pub fn set_brand(brand: Option<String>) {
 
 pub fn brand() -> Option<String> {
     BRAND.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+pub fn set_ghost(look: Option<(u32, bool)>) {
+    GHOST.store(look.map_or(0, |(c, frosted)| 1 << 32 | u64::from(frosted) << 33 | u64::from(c & 0xFF_FFFF)), Ordering::Relaxed);
+}
+
+/// X-Ray's ghost terrain: its colour (RGB) and whether the glass is frosted, while it is on.
+pub fn ghost() -> Option<(u32, bool)> {
+    let g = GHOST.load(Ordering::Relaxed);
+    (g >> 32 & 1 != 0).then_some((g as u32 & 0xFF_FFFF, g >> 33 & 1 != 0))
+}
+
+/// The faces X-Ray's ghost terrain draws in a padded section (`side`³ cells, x fastest, then
+/// z, then y; `border` cells around the 16³ section): for each cell of the section itself that
+/// was a `solid` block and is hidden now (`blocks` 0, `unhidden` not), the directions
+/// (0 down, 1 up, 2 north, 3 south, 4 west, 5 east) where the block before hiding wasn't solid
+/// (air, water, plants). Returned as (x, y, z in the section, direction).
+pub fn ghost_faces(unhidden: &[u32], blocks: &[u32], side: usize, border: usize, solid: impl Fn(u32) -> bool) -> Vec<([u8; 3], u8)> {
+    let at = |x: usize, y: usize, z: usize| x + side * z + side * side * y;
+    let mut out = Vec::new();
+    for y in border..border + 16 {
+        for z in border..border + 16 {
+            for x in border..border + 16 {
+                let i = at(x, y, z);
+                if blocks[i] != 0 || unhidden[i] == 0 || !solid(unhidden[i]) {
+                    continue;
+                }
+                let around = [at(x, y - 1, z), at(x, y + 1, z), at(x, y, z - 1), at(x, y, z + 1), at(x - 1, y, z), at(x + 1, y, z)];
+                for (d, &n) in around.iter().enumerate() {
+                    if !solid(unhidden[n]) {
+                        out.push(([(x - border) as u8, (y - border) as u8, (z - border) as u8], d as u8));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 pub fn set_exposed(table: Option<Arc<[bool]>>) {
@@ -68,6 +119,23 @@ pub fn unexposed(blocks: &[u32], side: usize, border: usize, exposed: &[bool], s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ghost_faces_are_where_hidden_stone_meets_air() {
+        let (side, border) = (20, 2);
+        let at = |x: usize, y: usize, z: usize| x + side * z + side * side * y;
+        let mut unhidden = vec![1u32; side * side * side];
+        unhidden[at(5, 6, 5)] = 0; // air over (5,5,5)
+        let blocks = vec![0u32; side * side * side]; // all stone hidden
+        let faces = ghost_faces(&unhidden, &blocks, side, border, |id| id == 1);
+        // The air cell's six neighbours each show one face toward it.
+        assert_eq!(faces.len(), 6);
+        assert!(faces.contains(&([3, 3, 3], 1)));
+        // A shown block (not hidden) gets none.
+        let mut shown = blocks.clone();
+        shown[at(5, 5, 5)] = 1;
+        assert_eq!(ghost_faces(&unhidden, &shown, side, border, |id| id == 1).len(), 5);
+    }
 
     #[test]
     fn an_ore_inside_stone_hides_and_one_by_air_stays() {

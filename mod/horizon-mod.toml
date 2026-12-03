@@ -936,3 +936,27 @@ bindings = [
   { name = "mob", ty = "&Mob", value = "mob" },
   { name = "see_through", ty = "Option<u32>", value = "$value" },
 ]
+
+# X-Ray ghost terrain: faint glass faces where hidden terrain met air or water.
+[[native.mixin]]
+id = "xray_ghost"
+kind = "HEAD"
+target = "horizon_client_render::mesher::Mesher<'_>::hidden_geometry"
+helper = "src/mixins/xray_ghost.rs"
+bindings = [
+  { name = "mesher", ty = "&Mesher<'_>", value = "&*self" },
+  { name = "unhidden", ty = "&[u32]", value = "unhidden" },
+  { name = "blocks", ty = "&[u32]", value = "blocks" },
+  { name = "origin", ty = "[i32; 3]", value = "origin" },
+  { name = "out", ty = "&mut SectionMesh", value = "&mut *out" },
+]
+
+
+# Collisions ignore border: the border the game gives the player's moves each tick, left out.
+[[native.mixin]]
+id = "ignore_border"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::commands::terrain_cmds::Game<'_>::player_border"
+helper = "src/mixins/ignore_border.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]

@@ -45,6 +45,9 @@ pub fn info() -> Info {
         )
         .setting(Setting::choice("fluids", "Fluids shown", FLUIDS, "none").help("Which fluids stay drawn."))
         .setting(Setting::bool("fullbright", "Fullbright", true).help("Lights what is left, deep underground too."))
+        .setting(Setting::bool("ghost", "Ghost terrain", false).help("A faint glass shell where the hidden terrain meets air or water, so caves and the surface stay readable."))
+        .setting(Setting::choice("ghost_glass", "Ghost glass", &["clear", "frosted"], "clear").shown_when("ghost", &["true"]).help("Clear shows the blocks' outlines, frosted a milky shell."))
+        .setting(Setting::color("ghost_color", "Ghost colour", 0xb4c8ffff).shown_when("ghost", &["true"]))
         .setting(Setting::bool("exposed_only", "Exposed only", false).help("Shows a chosen block only where it touches air, water or another see-through block."))
 }
 
@@ -92,6 +95,9 @@ pub struct State {
     pub built: Option<View>,
     /// Whether the sections were meshed with exposed-only on.
     pub exposed: bool,
+    /// The ghost terrain's colour (RGB) and frosted glass the sections were meshed with, None
+    /// while off.
+    pub ghost: Option<(u32, bool)>,
 }
 
 #[cfg(test)]

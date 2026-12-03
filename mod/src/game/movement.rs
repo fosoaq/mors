@@ -867,6 +867,7 @@ fn shapes(game: &mut Game<'_>) {
         let walk = if r.is_on(bw::ID) { r.list(bw::ID, "blocks").to_vec() } else { Vec::new() };
         let collide = if r.is_on(co::ID) { r.list(co::ID, "blocks").to_vec() } else { Vec::new() };
         let magma_full = r.is_on(co::ID) && r.bool(co::ID, "magma");
+        ::mors::core::live::set_ignore_border(r.is_on(co::ID) && r.bool(co::ID, "ignore_border"));
         let walls = (r.is_on(ph::ID) && r.choice(ph::ID, "mode") == "walls").then(|| sh::Walls { sink: r.bool(ph::ID, "sink") });
         (avoid, walk, collide, magma_full, walls)
     });

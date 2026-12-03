@@ -39,15 +39,17 @@ static HIDDEN: RwLock<Option<Arc<[bool]>>> = RwLock::new(None);
 /// Once a tick: when X-Ray's view changes (on, off, blocks, fluids), the game's table of hidden
 /// states is built again and every section meshed again.
 pub(in crate::game) fn xray_tick(game: &mut Game<'_>) {
-    let (wanted, built, exposed, was_exposed) = runtime::with(|rt| {
+    let (wanted, built, exposed, was_exposed, ghost, was_ghost) = runtime::with(|rt| {
         let r = &rt.registry;
         let on = r.is_on(xray::ID);
         let wanted = on.then(|| xray::View::new(r.list(xray::ID, "blocks"), r.choice(xray::ID, "fluids")));
-        (wanted, rt.modules.xray.built.clone(), on && r.bool(xray::ID, "exposed_only"), rt.modules.xray.exposed)
+        let ghost = (on && r.bool(xray::ID, "ghost")).then(|| (r.color(xray::ID, "ghost_color") >> 8, r.choice(xray::ID, "ghost_glass") == "frosted"));
+        (wanted, rt.modules.xray.built.clone(), on && r.bool(xray::ID, "exposed_only"), rt.modules.xray.exposed, ghost, rt.modules.xray.ghost)
     });
-    if wanted == built && exposed == was_exposed {
+    if wanted == built && exposed == was_exposed && ghost == was_ghost {
         return;
     }
+    ::mors::core::live::set_ghost(ghost);
     let registry = game.pack.assets.registry;
     let names: Vec<&str> = (0..registry.len()).map(|i| registry.state(BlockStateId(i as u32)).map_or("", |s| s.name.as_str())).collect();
     let table = wanted.as_ref().map(|view| Arc::<[bool]>::from(view.hidden(names.iter().copied())));
@@ -61,8 +63,8 @@ pub(in crate::game) fn xray_tick(game: &mut Game<'_>) {
     ::mors::core::live::set_exposed(checked);
     *HIDDEN.write().unwrap_or_else(|e| e.into_inner()) = table;
     if wanted == built {
-        // Only exposed-only changed: the hidden table is the same, so the sections are meshed
-        // again by hand.
+        // Only exposed-only or the ghost terrain changed: the hidden table is the same, so the
+        // sections are meshed again by hand.
         let context = game.worker_context();
         game.streaming.reload_resources(&mut game.world, context);
     } else {
@@ -71,6 +73,7 @@ pub(in crate::game) fn xray_tick(game: &mut Game<'_>) {
     runtime::with(|rt| {
         rt.modules.xray.built = wanted;
         rt.modules.xray.exposed = exposed;
+        rt.modules.xray.ghost = ghost;
     });
 }
 
