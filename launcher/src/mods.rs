@@ -16,6 +16,9 @@ pub enum What {
     /// A Horizon mod (`.hmod`) the launcher put in `horizon-mods/` from Horizon's registry:
     /// switched by its line in `horizon-mods.txt`, as the game reads it.
     Hmod,
+    /// A native mod compiled into Mors' game build beside Mors (`native-mods.json` of the build):
+    /// it comes and goes with the build, so it has no switch of its own.
+    Built,
 }
 
 #[derive(Clone, Debug)]
@@ -172,6 +175,7 @@ pub fn switch(cli: &Cli, item: &Item, on: bool) -> Result<(), String> {
         What::Mod => cli.run_quiet(&["mods", if on { "enable" } else { "disable" }, &item.id, "--instance", INSTANCE]).map(drop),
         What::Pack { shader } => cli.run_quiet(&["packs", if on { "on" } else { "off" }, &item.id, "--kind", kind_arg(shader), "--instance", INSTANCE]).map(drop),
         What::Hmod => set_line(&cli.instance_home(), &item.id, Some(on)),
+        What::Built => Err("It is part of the game's build: it can't be switched alone.".into()),
     }
 }
 
@@ -179,6 +183,7 @@ pub fn remove(cli: &Cli, item: &Item) -> Result<(), String> {
     match item.what {
         What::Mod => cli.run_quiet(&["mods", "remove", &item.id, "--instance", INSTANCE]).map(drop),
         What::Pack { shader } => cli.run_quiet(&["packs", "remove", &item.id, "--kind", kind_arg(shader), "--instance", INSTANCE]).map(drop),
+        What::Built => Err("It is part of the game's build: it can't be removed alone.".into()),
         What::Hmod => {
             let home = cli.instance_home();
             // Only a file the notes may name: in horizon-mods/, a plain `.hmod`.
@@ -264,6 +269,41 @@ fn save_notes(home: &Path, notes: &BTreeMap<String, HmodNote>) -> Result<(), Str
 }
 
 /// The `.hmod` files the launcher put in, with their switches from `horizon-mods.txt`.
+/// The native mods compiled into the build `build` (in `versions`), Mors itself left out: its
+/// own row is above the list.
+pub fn built_in(versions: &Path, build: &str) -> Vec<Item> {
+    if build.is_empty() || build.contains(['/', '\\']) || build.starts_with('.') {
+        return Vec::new();
+    }
+    let Ok(text) = fs::read_to_string(versions.join(build).join("native-mods.json")) else { return Vec::new() };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
+    v.get("mods")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|m| (s(m, "id"), s(m, "version")))
+        .filter(|(id, _)| !id.is_empty() && id != "mors")
+        .map(|(id, version)| Item {
+            what: What::Built,
+            title: built_title(&id),
+            id,
+            version,
+            note: String::new(),
+            on: true,
+            path: None,
+            project: None,
+            icon: None,
+        })
+        .collect()
+}
+
+/// A built-in mod's name: the known ones by name, else its id.
+fn built_title(id: &str) -> String {
+    match id {
+        _ => id.into(),
+    }
+}
+
 pub fn hmods(home: &Path) -> Vec<Item> {
     let lines = fs::read_to_string(home.join("horizon-mods.txt")).unwrap_or_default();
     notes(home)

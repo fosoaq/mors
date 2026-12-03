@@ -258,8 +258,19 @@ impl Launcher {
     pub fn mods_reload(&mut self, cx: &mut Context<Self>) {
         let Some(cli) = self.mods_cli() else { return };
         self.mods.loaded = true;
+        // Mods compiled into the build Play starts (none while Mors is switched off: the base plays).
+        let state = self.home.load();
+        let build = state.client.filter(|_| self.settings.mors_on).map(|c| c.build).unwrap_or_default();
+        let versions = self.home.versions();
         cx.spawn(async move |this, cx| {
-            let list = cx.background_executor().spawn(async move { mods::installed(&cli) }).await;
+            let list = cx
+                .background_executor()
+                .spawn(async move { mods::installed(&cli).map(|mut l| {
+                    let mut built = mods::built_in(&versions, &build);
+                    built.append(&mut l);
+                    built
+                }) })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 match list {
                     Ok(mut l) => {
@@ -505,7 +516,7 @@ impl Launcher {
     pub fn ask_remove(&mut self, item: Item) {
         let name = if item.title.is_empty() { item.id.clone() } else { item.title.clone() };
         let note = match item.what {
-            What::Mod | What::Hmod => "It leaves the game, and the worlds lose what only it adds. You can install it again from Discover.",
+            What::Mod | What::Hmod | What::Built => "It leaves the game, and the worlds lose what only it adds. You can install it again from Discover.",
             What::Pack { shader: true } => "The shader leaves the game. You can install it again from Discover.",
             What::Pack { .. } => "The pack leaves the game. You can install it again from Discover.",
         };
@@ -850,7 +861,7 @@ impl Launcher {
             .installed
             .iter()
             .filter(|i| match self.mods.tab {
-                Tab::Mods => matches!(i.what, What::Mod | What::Hmod),
+                Tab::Mods => matches!(i.what, What::Mod | What::Hmod | What::Built),
                 Tab::Resource => i.what == What::Pack { shader: false },
                 Tab::Shaders => i.what == What::Pack { shader: true },
                 _ => false,
@@ -1068,7 +1079,7 @@ impl Launcher {
                 .into_any_element();
         }
         let fallback = match item.what {
-            What::Mod | What::Hmod => "box",
+            What::Mod | What::Hmod | What::Built => "box",
             What::Pack { shader: false } => "palette",
             What::Pack { shader: true } => "sun",
         };
@@ -1083,12 +1094,17 @@ impl Launcher {
             (What::Mod, Some(_)) => tr("Modrinth · ported to Horizon").into_owned(),
             (What::Mod, None) => tr("Horizon's registry").into_owned(),
             (What::Hmod, _) => tr("Horizon's registry · a Horizon mod").into_owned(),
+            (What::Built, _) => tr("Built into this Mors build · a native mod").into_owned(),
             (What::Pack { .. }, _) => item.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         };
         let note = if item.note.is_empty() || item.note.starts_with('"') || item.what == What::Mod { source } else { item.note.clone() };
+        let built = item.what == What::Built;
         row_box(gpui::ElementId::Name(format!("row-{key}").into()), open)
-            .cursor_pointer()
+            .when(!built, |d| d.cursor_pointer())
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if click_item.what == What::Built {
+                    return;
+                }
                 let it = click_item.clone();
                 let hit = Hit {
                     id: it.project.clone().unwrap_or_default(),
@@ -1122,15 +1138,18 @@ impl Launcher {
                     )
                     .child(text(12., DIM).whitespace_nowrap().overflow_hidden().text_ellipsis().child(note)),
             )
-            .child(status(if item.on { (t("On"), GOOD) } else { (t("Off"), FAINT) }))
-            .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(switch(format!("sw-{key}"), item.on).on_click(
-                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    let (it, on) = (sw_item.clone(), !sw_item.on);
-                    this.mods_do(cx, move |cli| mods::switch(cli, &it, on));
-                }),
-            )))
-            .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(more))
+            .child(status(if built { (t("In the build"), GOOD) } else if item.on { (t("On"), GOOD) } else { (t("Off"), FAINT) }))
+            .when(!built, |d| {
+                d.child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(switch(format!("sw-{key}"), item.on).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        let (it, on) = (sw_item.clone(), !sw_item.on);
+                        this.mods_do(cx, move |cli| mods::switch(cli, &it, on));
+                    }),
+                )))
+                .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(more))
+            })
+            .when(built, |d| d.child(div().w(px(30.))))
     }
 
     fn item_menu(&mut self, item: Item, cx: &mut Context<Self>) -> impl IntoElement {

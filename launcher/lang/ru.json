@@ -690,5 +690,9 @@
   "Launcher version": "Версия лаунчера",
   "A newer launcher: its download, installing it, what changed": "Новый лаунчер: загрузка, установка, что изменилось",
   "This is the newest the last check found": "Это последняя версия",
-  "Not checked yet": "Ещё не проверяли"
+  "Not checked yet": "Ещё не проверяли",
+  "In the build": "В сборке",
+  "Built into this Mors build · a native mod": "Встроен в эту сборку Mors · native-мод",
+  "It is part of the game's build: it can't be switched alone.": "Он часть сборки игры: отдельно его не выключить.",
+  "It is part of the game's build: it can't be removed alone.": "Он часть сборки игры: отдельно его не удалить."
 }
