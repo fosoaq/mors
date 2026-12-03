@@ -541,6 +541,9 @@ fn target_strafe(game: &mut Game<'_>) {
 }
 
 pub(in crate::game) fn physics(game: &mut Game<'_>) {
+    shapes(game);
+    no_clip(game);
+    phase_clip(game);
     anchor(game);
     target_strafe(game);
     boat_fly(game);
@@ -851,4 +854,115 @@ pub(in crate::game) fn no_slow(game: &mut Game<'_>) {
     if sprint {
         p.item_use_slows_sprint = false;
     }
+}
+
+/// Phase, Avoid Hazards, Block Walk, Collisions: what the player's own moves collide with, for
+/// the motion hook (`mors::shape`). A table by state, rebuilt when the settings change; the
+/// cells over magma each tick.
+fn shapes(game: &mut Game<'_>) {
+    use ::mors::core::modules::{avoid_hazards as ah, block_walk as bw, collisions as co, phase as ph, shapes as sh};
+    let (avoid, walk, collide, magma_full, walls) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let avoid: Vec<&'static str> = if r.is_on(ah::ID) { ah::AVOID.iter().copied().filter(|h| r.has(ah::ID, "avoid", h)).collect() } else { Vec::new() };
+        let walk = if r.is_on(bw::ID) { r.list(bw::ID, "blocks").to_vec() } else { Vec::new() };
+        let collide = if r.is_on(co::ID) { r.list(co::ID, "blocks").to_vec() } else { Vec::new() };
+        let magma_full = r.is_on(co::ID) && r.bool(co::ID, "magma");
+        let walls = (r.is_on(ph::ID) && r.choice(ph::ID, "mode") == "walls").then(|| sh::Walls { sink: r.bool(ph::ID, "sink") });
+        (avoid, walk, collide, magma_full, walls)
+    });
+    let me = game.player.as_ref().map(|p| p.entity_id);
+    let key = format!("{avoid:?}|{walk:?}|{collide:?}");
+    let rebuild = runtime::with(|rt| rt.modules.shapes.built.as_ref() != Some(&key));
+    let states = rebuild.then(|| {
+        let registry = &game.pack.assets.registry;
+        (0..registry.len() as u32)
+            .map(|i| {
+                let Some(s) = registry.state(horizon_world::registry::BlockStateId(i)) else { return 0 };
+                let name = s.name.as_str();
+                if sh::listed(&walk, name) || sh::listed(&collide, name) {
+                    return sh::Shape::Full.code();
+                }
+                match ah::shape(&avoid, name) {
+                    Some(true) => sh::Shape::Full.code(),
+                    Some(false) => sh::Shape::Cap.code(),
+                    None => 0,
+                }
+            })
+            .collect::<Vec<u8>>()
+    });
+    // The air over magma blocks near the player: a cap (Avoid Hazards) or a full block
+    // (Collisions, unless sneaking).
+    let avoid_magma = avoid.contains(&"Magma");
+    let sneaking = game.player.as_ref().is_some_and(|p| p.shift_key_down);
+    let mut cells = std::collections::HashMap::new();
+    if (avoid_magma || (magma_full && !sneaking)) && let Some(p) = game.player.as_ref() {
+        let code = if magma_full && !sneaking { sh::Shape::Full.code() } else { sh::Shape::Cap.code() };
+        let (fx, fy, fz) = (p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32);
+        for x in fx - 3..=fx + 3 {
+            for z in fz - 3..=fz + 3 {
+                for y in fy - 2..=fy + 2 {
+                    let below = game.world.block(x, y - 1, z);
+                    let is_magma = game.pack.assets.registry.state(below).is_some_and(|s| s.name == "minecraft:magma_block");
+                    if is_magma && game.res.facts().is_air(game.world.block(x, y, z)) {
+                        cells.insert([x, y, z], code);
+                    }
+                }
+            }
+        }
+    }
+    runtime::with(|rt| {
+        let s = &mut rt.modules.shapes;
+        s.me = me;
+        s.walls = walls;
+        s.cells = cells;
+        if let Some(states) = states {
+            s.states = states;
+            s.built = Some(key);
+        }
+    });
+}
+
+/// NoClip: the player flies through blocks (the motion hook turns collisions off), steered by
+/// the keys.
+fn no_clip(game: &mut Game<'_>) {
+    use ::mors::core::modules::no_clip as nc;
+    let Some(speed) = runtime::with(|rt| rt.registry.is_on(nc::ID).then(|| rt.registry.float(nc::ID, "speed"))) else { return };
+    let playing = game.playing();
+    let jump = playing && game.keys.held(Action::Jump);
+    let sneak = playing && game.keys.held(Action::Sneak);
+    let input = [
+        f32::from(u8::from(playing && game.keys.held(Action::Left))) - f32::from(u8::from(playing && game.keys.held(Action::Right))),
+        f32::from(u8::from(playing && game.keys.held(Action::Forward))) - f32::from(u8::from(playing && game.keys.held(Action::Back))),
+    ];
+    let dir = moves::heading(game.yaw, input);
+    let Some(p) = game.player.as_mut() else { return };
+    if p.is_passenger {
+        return;
+    }
+    let (x, y, z) = flight::velocity(dir, speed, speed, jump, sneak);
+    p.velocity.x = x;
+    p.velocity.y = y;
+    p.velocity.z = z;
+    p.fall_distance = 0.0;
+    p.ground.on_ground = false;
+}
+
+/// Phase in Clip mode: one move to the middle of the player's block, slightly lower, then off.
+fn phase_clip(game: &mut Game<'_>) {
+    use ::mors::core::modules::phase as ph;
+    if !runtime::with(|rt| rt.registry.is_on(ph::ID) && rt.registry.choice(ph::ID, "mode") == "clip") {
+        return;
+    }
+    if let Some(p) = game.player.as_mut() {
+        let to = ph::clip_to([p.position.x, p.position.y, p.position.z]);
+        p.position.x = to[0];
+        p.position.y = to[1];
+        p.position.z = to[2];
+    }
+    runtime::with(|rt| {
+        if let Some(i) = rt.registry.index(ph::ID) {
+            rt.registry.set_on(i, false);
+            rt.registry.notify(::mors::core::registry::NoticeKind::Info, "Phase: clipped".to_string());
+        }
+    });
 }

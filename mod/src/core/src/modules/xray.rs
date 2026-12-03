@@ -45,6 +45,7 @@ pub fn info() -> Info {
         )
         .setting(Setting::choice("fluids", "Fluids shown", FLUIDS, "none").help("Which fluids stay drawn."))
         .setting(Setting::bool("fullbright", "Fullbright", true).help("Lights what is left, deep underground too."))
+        .setting(Setting::bool("exposed_only", "Exposed only", false).help("Shows a chosen block only where it touches air, water or another see-through block."))
 }
 
 /// `minecraft:` added to an id that has no namespace, lower case.
@@ -89,6 +90,8 @@ impl View {
 #[derive(Default)]
 pub struct State {
     pub built: Option<View>,
+    /// Whether the sections were meshed with exposed-only on.
+    pub exposed: bool,
 }
 
 #[cfg(test)]

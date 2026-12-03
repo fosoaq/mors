@@ -22,6 +22,8 @@ thread_local! {
     static FOUND: RefCell<Vec<block_esp::Found>> = const { RefCell::new(Vec::new()) };
     /// Entity id → outline colour (RGB), from the last tick.
     static GLOW: RefCell<HashMap<u32, u32>> = RefCell::new(HashMap::new());
+    /// Entity id → Chams colour (a vertex colour), from the last tick.
+    static CHAMS: RefCell<HashMap<u32, u32>> = RefCell::new(HashMap::new());
     /// The world Logout Spots last saw (its spots belong to it).
     static LOGOUT_WORLD: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Hole ESP's holes, rescanned every few ticks.
@@ -821,16 +823,30 @@ pub(in crate::game) fn tick(game: &Game<'_>) {
     damage_tick(game);
     let Some(eye) = view(game).map(|v| v.camera) else {
         GLOW.with_borrow_mut(HashMap::clear);
+        CHAMS.with_borrow_mut(HashMap::clear);
         return;
     };
     let es = entities(game, 1.0);
-    let glow: HashMap<u32, u32> = runtime::with(|rt| {
+    let me = game.player.as_ref().map(|p| p.entity_id as u32);
+    let (glow, chams): (HashMap<u32, u32>, HashMap<u32, u32>) = runtime::with(|rt| {
         if rt.registry.is_on(::mors::core::modules::hide::ID) {
-            return HashMap::new();
+            return (HashMap::new(), HashMap::new());
         }
-        es.iter().filter_map(|e| esp::outline(&rt.registry, e, eye).map(|c| (e.id, c))).collect()
+        let glow = es.iter().filter_map(|e| esp::outline(&rt.registry, e, eye).map(|c| (e.id, c))).collect();
+        let chams = es
+            .iter()
+            .filter(|e| Some(e.id) != me)
+            .filter_map(|e| ::mors::core::modules::chams::see_through(&rt.registry, e, eye).map(|c| (e.id, c)))
+            .collect();
+        (glow, chams)
     });
     GLOW.with_borrow_mut(|g| *g = glow);
+    CHAMS.with_borrow_mut(|c| *c = chams);
+}
+
+/// Chams: the colour the game draws entity `id` in over everything, if any.
+pub(in crate::game) fn chams(id: u32) -> Option<u32> {
+    CHAMS.with_borrow(|c| c.get(&id).copied())
 }
 
 /// The game asks an entity's outline colour: ESP's glow wins over none.

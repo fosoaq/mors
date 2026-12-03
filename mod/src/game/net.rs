@@ -31,6 +31,10 @@ struct Held {
 thread_local! {
     static KNOCK: RefCell<Option<Knock>> = const { RefCell::new(None) };
     static HELD: RefCell<Held> = RefCell::new(Held::default());
+    /// Ping Spoof: pongs held back, with the time each goes.
+    static PONGS: RefCell<Vec<(u64, horizon_protocol::packets::configuration::Ping)>> = const { RefCell::new(Vec::new()) };
+    /// Ping Spoof is sending a held pong: it passes the hook.
+    static PONG_SENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Auto Sign: the editor's own text for this sign is dropped (Auto Sign's goes instead).
     static DROP_SIGN: RefCell<Option<[i32; 3]>> = const { RefCell::new(None) };
 }
@@ -66,6 +70,7 @@ fn velocity_of(game: &Game<'_>) -> Option<[f64; 3]> {
 /// A packet from the server, before the game applies it: Velocity notes a push on the player.
 pub(in crate::game) fn packet(game: &Game<'_>, packet: &C) {
     teleported(packet);
+    setback_off(packet);
     let Some(before) = velocity_of(game) else { return };
     let (on, kb, h, v, ex, eh, ev) = runtime::with(|rt| {
         let r = &rt.registry;
@@ -94,6 +99,73 @@ pub(in crate::game) fn packet(game: &Game<'_>, packet: &C) {
     if knock.is_some() {
         KNOCK.with_borrow_mut(|k| *k = knock);
     }
+}
+
+/// The server moved the player back: NoClip and Phase turn off, if so set.
+fn setback_off(packet: &C) {
+    use ::mors::core::modules::{no_clip, phase};
+    if !matches!(packet, C::PlayerPosition(_)) {
+        return;
+    }
+    runtime::with(|rt| {
+        for id in [no_clip::ID, phase::ID] {
+            if rt.registry.is_on(id) && rt.registry.bool(id, "setback_off")
+                && let Some(i) = rt.registry.index(id)
+            {
+                rt.registry.set_on(i, false);
+                let name = rt.registry.info(i).name;
+                rt.registry.notify(::mors::core::registry::NoticeKind::Warn, format!("{name}: the server set you back"));
+            }
+        }
+    });
+}
+
+/// Ping Spoof: a pong held back, sent once its time comes (`PONGS`, in `tick`).
+fn hold_pong(packet: &S) -> bool {
+    let S::Pong(p) = packet else { return false };
+    if PONG_SENDING.get() {
+        return false;
+    }
+    let delay = ::mors::core::live::ping_delay();
+    if delay == 0 {
+        return false;
+    }
+    PONGS.with_borrow_mut(|q| q.push((now_ms() + delay, p.clone())));
+    true
+}
+
+fn release_pongs(game: &mut Game<'_>) {
+    let now = now_ms();
+    let due: Vec<horizon_protocol::packets::configuration::Ping> = PONGS.with_borrow_mut(|q| {
+        let (due, rest): (Vec<_>, Vec<_>) = q.drain(..).partition(|(at, _)| *at <= now || ::mors::core::live::ping_delay() == 0);
+        *q = rest;
+        due.into_iter().map(|(_, p)| p).collect()
+    });
+    for p in due {
+        PONG_SENDING.set(true);
+        game.send(S::Pong(p));
+        PONG_SENDING.set(false);
+    }
+}
+
+/// Server Spoof: a plugin message on a blocked channel.
+fn blocked_channel(packet: &S) -> bool {
+    use ::mors::core::modules::server_spoof as ss;
+    let S::CustomPayload(p) = packet else { return false };
+    runtime::with(|rt| rt.registry.is_on(ss::ID) && rt.registry.bool(ss::ID, "block_channels") && ss::blocked(rt.registry.list(ss::ID, "channels"), &p.channel))
+}
+
+/// What the network thread reads without the lock: Ping Spoof's delay, Server Spoof's brand.
+fn live() {
+    use ::mors::core::modules::{ping_spoof as ps, server_spoof as ss};
+    let (delay, brand) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let delay = if r.is_on(ps::ID) { r.int(ps::ID, "delay").max(0) as u64 } else { 0 };
+        let brand = (r.is_on(ss::ID) && !r.text(ss::ID, "brand").trim().is_empty()).then(|| r.text(ss::ID, "brand").trim().to_string());
+        (delay, brand)
+    });
+    ::mors::core::live::set_ping_delay(delay);
+    ::mors::core::live::set_brand(brand);
 }
 
 /// The server moved the player: Blink's held moves are void (they lead from where it was).
@@ -149,6 +221,9 @@ pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool
         return ControlFlow::Continue(());
     }
     if crate::game::remote::mors_misc::fake_player_outgoing(packet) {
+        return ControlFlow::Break(true);
+    }
+    if hold_pong(packet) || blocked_channel(packet) {
         return ControlFlow::Break(true);
     }
     if crate::game::remote::mors_inventory::xcarry(packet) {
@@ -263,6 +338,8 @@ fn cancel(game: &mut Game<'_>) {
 
 /// After the client's tick (also after Panic: Blink lets its packets go).
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
+    live();
+    release_pongs(game);
     backtrack_release(game);
     let (on, end, pulse, limit) = runtime::with(|rt| {
         let r = &rt.registry;

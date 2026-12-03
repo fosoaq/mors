@@ -142,6 +142,16 @@ pub mod enderman_look;
 pub mod click_tp;
 pub mod clutch;
 pub mod slippy;
+pub mod no_web;
+pub mod no_clip;
+pub mod phase;
+pub mod avoid_hazards;
+pub mod block_walk;
+pub mod collisions;
+pub mod server_spoof;
+pub mod ping_spoof;
+pub mod chams;
+pub mod shapes;
 pub mod sound_blocker;
 pub mod no_fov;
 pub mod speed_mine;
@@ -301,6 +311,11 @@ pub fn all() -> Vec<Info> {
         no_slow::info(),
         terrain_speed::info(),
         slippy::info(),
+        no_web::info(),
+        no_clip::info(),
+        phase::info(),
+        avoid_hazards::info(),
+        block_walk::info(),
         jesus::info(),
         elytra_fly::info(),
         elytra_boost::info(),
@@ -378,6 +393,7 @@ pub fn all() -> Vec<Info> {
         no_mining_trace::info(),
         auto_break::info(),
         nuker::info(),
+        collisions::info(),
         packet_mine::info(),
         vein_miner::info(),
         echest_farmer::info(),
@@ -418,6 +434,7 @@ pub fn all() -> Vec<Info> {
         bed_plates::info(),
         marker::info(),
         light_overlay::info(),
+        chams::info(),
         new_chunks::info(),
         void_esp::info(),
         tunnel_esp::info(),
@@ -462,6 +479,8 @@ pub fn all() -> Vec<Info> {
         anticheat_detect::info(),
         anti_reduced_debug_info::info(),
         kick::info(),
+        server_spoof::info(),
+        ping_spoof::info(),
         flag_check::info(),
         name_collector::info(),
         message_aura::info(),
@@ -587,6 +606,8 @@ pub struct States {
     /// Better Chat: the local time as its stamp shows it (the game side sets it each tick).
     pub clock: String,
     pub slippy: slippy::State,
+    /// The shapes the player's own moves meet (Phase, Avoid Hazards, Block Walk, Collisions).
+    pub shapes: shapes::State,
     pub hitboxes: hitboxes::State,
     pub true_sight: true_sight::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).

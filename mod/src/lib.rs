@@ -389,3 +389,34 @@ fn hides(what: &str) -> bool {
     mors_core::runtime::with(|rt| mors_core::modules::no_render::hides(&rt.registry, what))
 }
 
+
+/// No Web: whether the local player's slowdown `by` (a cobweb's when `cobweb`) is skipped.
+pub fn no_web(by: mors_core::modules::no_web::Stuck, cobweb: bool) -> bool {
+    use mors_core::modules::no_web::{self as nw, Stuck};
+    mors_core::runtime::try_with(|rt| {
+        let r = &rt.registry;
+        r.is_on(nw::ID)
+            && match (cobweb, by) {
+                (true, _) => r.bool(nw::ID, "cobwebs"),
+                (false, Stuck::BerryBush) => r.bool(nw::ID, "berry_bushes"),
+                (false, Stuck::PowderSnow) => r.bool(nw::ID, "powder_snow"),
+                (false, Stuck::Other) => false,
+            }
+    })
+    .unwrap_or(false)
+}
+
+/// NoClip: whether the player `entity` (the local one) moves through everything.
+pub fn no_clip(entity: i32) -> bool {
+    mors_core::runtime::try_with(|rt| rt.registry.is_on(mors_core::modules::no_clip::ID) && rt.modules.shapes.me == Some(entity)).unwrap_or(false)
+}
+
+/// Whether the player `entity`'s own moves meet shapes a module changed.
+pub fn shapes_active(entity: i32) -> bool {
+    mors_core::runtime::try_with(|rt| rt.modules.shapes.active_for(entity)).unwrap_or(false)
+}
+
+/// The shape a module gives block `state` at `cell` as the player `entity` (feet at `feet`) meets it.
+pub fn shape(entity: i32, state: u32, cell: [i32; 3], feet: f64, on_ground: bool, sneaking: bool) -> Option<mors_core::modules::shapes::Shape> {
+    mors_core::runtime::try_with(|rt| rt.modules.shapes.shape(entity, state, cell, feet, on_ground, sneaking)).flatten()
+}

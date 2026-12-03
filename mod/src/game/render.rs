@@ -39,22 +39,39 @@ static HIDDEN: RwLock<Option<Arc<[bool]>>> = RwLock::new(None);
 /// Once a tick: when X-Ray's view changes (on, off, blocks, fluids), the game's table of hidden
 /// states is built again and every section meshed again.
 pub(in crate::game) fn xray_tick(game: &mut Game<'_>) {
-    let (wanted, built) = runtime::with(|rt| {
+    let (wanted, built, exposed, was_exposed) = runtime::with(|rt| {
         let r = &rt.registry;
-        let wanted = r.is_on(xray::ID).then(|| xray::View::new(r.list(xray::ID, "blocks"), r.choice(xray::ID, "fluids")));
-        (wanted, rt.modules.xray.built.clone())
+        let on = r.is_on(xray::ID);
+        let wanted = on.then(|| xray::View::new(r.list(xray::ID, "blocks"), r.choice(xray::ID, "fluids")));
+        (wanted, rt.modules.xray.built.clone(), on && r.bool(xray::ID, "exposed_only"), rt.modules.xray.exposed)
     });
-    if wanted == built {
+    if wanted == built && exposed == was_exposed {
         return;
     }
-    let table = wanted.as_ref().map(|view| {
-        let registry = game.pack.assets.registry;
-        let names = (0..registry.len()).map(|i| registry.state(BlockStateId(i as u32)).map_or("", |s| s.name.as_str()));
-        Arc::<[bool]>::from(view.hidden(names))
-    });
+    let registry = game.pack.assets.registry;
+    let names: Vec<&str> = (0..registry.len()).map(|i| registry.state(BlockStateId(i as u32)).map_or("", |s| s.name.as_str())).collect();
+    let table = wanted.as_ref().map(|view| Arc::<[bool]>::from(view.hidden(names.iter().copied())));
+    // Exposed only: the shown blocks (not the fluids) checked for air around them while meshing.
+    let checked = match (&wanted, exposed) {
+        (Some(view), true) => Some(Arc::<[bool]>::from(
+            names.iter().enumerate().map(|(i, n)| i != 0 && !matches!(*n, "minecraft:water" | "minecraft:lava") && view.shows(n)).collect::<Vec<bool>>(),
+        )),
+        _ => None,
+    };
+    ::mors::core::live::set_exposed(checked);
     *HIDDEN.write().unwrap_or_else(|e| e.into_inner()) = table;
-    game.refresh_render_visibility();
-    runtime::with(|rt| rt.modules.xray.built = wanted);
+    if wanted == built {
+        // Only exposed-only changed: the hidden table is the same, so the sections are meshed
+        // again by hand.
+        let context = game.worker_context();
+        game.streaming.reload_resources(&mut game.world, context);
+    } else {
+        game.refresh_render_visibility();
+    }
+    runtime::with(|rt| {
+        rt.modules.xray.built = wanted;
+        rt.modules.xray.exposed = exposed;
+    });
 }
 
 /// Whether the game asks every state now: while X-Ray hides any.

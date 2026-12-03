@@ -13,7 +13,7 @@ capabilities = ["registries"]
 # commit (fosoaq/mors-horizon, branch mors-hooks/ae632ed).
 [native]
 game = "26.3"
-horizon = "ae632edf48f6cae3ba52a5c81523ec712488c9cc"
+horizon = "0bc8ef679b6cf44b0022d4e1f369373a566a486e"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
 # ---- The event bus: one row per game hook; the core dispatches inside the crate.
@@ -836,4 +836,103 @@ bindings = [
   { name = "stack", ty = "&horizon_client::items::ItemStack", value = "stack" },
   { name = "x", ty = "f32", value = "x" },
   { name = "y", ty = "f32", value = "y" },
+]
+
+# ---- The fork's hooks (mors-hooks): the player's own motion, the network thread, the mesher,
+# entities over everything.
+
+# No Web: the cobweb's slowdown, and a berry bush's or powder snow's as chosen.
+[[native.mixin]]
+id = "no_web"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client_lib::motion::MotionWorld<'_, '_, '_>::web_inside"
+helper = "src/mixins/no_web.rs"
+bindings = [{ name = "world", ty = "&MotionWorld<'_, '_, '_>", value = "&*self" }]
+
+[[native.mixin]]
+id = "no_web_stuck"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client_lib::motion::MotionWorld<'_, '_, '_>::make_stuck_in_block"
+helper = "src/mixins/no_web_stuck.rs"
+bindings = [
+  { name = "world", ty = "&MotionWorld<'_, '_, '_>", value = "&*self" },
+  { name = "multiplier", ty = "&Vec3", value = "&multiplier" },
+]
+
+# NoClip: no physics for the local player's own moves.
+[[native.mixin]]
+id = "no_clip"
+kind = "RETURN"
+target = "horizon_client_lib::motion::MotionWorld<'_, '_, '_>::self_no_physics"
+helper = "src/mixins/no_clip.rs"
+bindings = [
+  { name = "world", ty = "&MotionWorld<'_, '_, '_>", value = "&*self" },
+  { name = "no_physics", ty = "bool", value = "$value" },
+]
+
+# Phase, Avoid Hazards, Block Walk, Collisions: the shapes the local player's moves meet.
+[[native.mixin]]
+id = "shapes_changed"
+kind = "RETURN"
+target = "horizon_client_lib::motion::self_shapes_changed"
+helper = "src/mixins/shapes_changed.rs"
+bindings = [
+  { name = "subject", ty = "&ShapeSubject", value = "subject" },
+  { name = "changed", ty = "bool", value = "$value" },
+]
+
+[[native.mixin]]
+id = "block_shape"
+kind = "RETURN"
+target = "horizon_client_lib::motion::self_block_shape"
+helper = "src/mixins/block_shape.rs"
+bindings = [
+  { name = "subject", ty = "&ShapeSubject", value = "subject" },
+  { name = "state", ty = "BlockStateId", value = "state" },
+  { name = "p", ty = "BlockPos", value = "p" },
+  { name = "shape", ty = "VoxelShape", value = "$value" },
+]
+
+# Server Spoof: the brand told on joining.
+[[native.mixin]]
+id = "brand"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client_lib::net::brand"
+helper = "src/mixins/brand.rs"
+
+# Ping Spoof: the play keep-alive answered late (the network thread answers it).
+[[native.mixin]]
+id = "ping_spoof"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client_lib::net::answer_keep_alive"
+helper = "src/mixins/ping_spoof.rs"
+bindings = [
+  { name = "keep_alive", ty = "&cfg::KeepAlive", value = "&keep_alive" },
+  { name = "writer", ty = "&Arc<Mutex<Option<QueuedWriter>>>", value = "writer" },
+]
+
+# X-Ray exposed only: shown blocks no air touches are hidden too, while meshing.
+[[native.mixin]]
+id = "xray_exposed"
+kind = "HEAD"
+target = "horizon_client_render::mesher::Mesher<'_>::hide_states"
+helper = "src/mixins/xray_exposed.rs"
+bindings = [
+  { name = "mesher", ty = "&Mesher<'_>", value = "&*self" },
+  { name = "blocks", ty = "&mut [u32]", value = "&mut *blocks" },
+]
+
+# Chams: players and mobs drawn again over everything.
+[[native.mixin]]
+id = "chams"
+kind = "RETURN"
+target = "horizon_client::game::glowing::Game<'_>::mob_see_through"
+helper = "src/mixins/chams.rs"
+bindings = [
+  { name = "mob", ty = "&Mob", value = "mob" },
+  { name = "see_through", ty = "Option<u32>", value = "$value" },
 ]
