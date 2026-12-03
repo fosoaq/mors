@@ -1,7 +1,8 @@
 From bf446e7615e8602c64afe763667404f941d8f335 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:06:00 +0200
-Subject: [PATCH 7/9] mesher: the direction order check inside `direction_info`
+Subject: [PATCH 07/11] mesher: the direction order check inside
+ `direction_info`
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

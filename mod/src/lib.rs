@@ -76,6 +76,8 @@ impl mod_api::Hooks for Mod {
         mod_api::Flow::Continue
     }
     fn menu_background(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::MenuBackgroundEvent<'_>) {}
+    // No Pose's sneak height: the client's own player's size is asked through its native twin.
+    fn entity_size(&self, _host: &dyn mod_api::Host, _event: &mut mod_api::EntitySizeEvent<'_>) {}
 
     // No Render: the game's own hooks, answered from the client's settings.
     fn hurt_camera(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::HurtCameraEvent) -> mod_api::Flow {
@@ -404,6 +406,37 @@ pub fn no_web(by: mors_core::modules::no_web::Stuck, cobweb: bool) -> bool {
             }
     })
     .unwrap_or(false)
+}
+
+/// Abort Breaking: whether the client keeps the dig it would stop.
+pub fn abort_breaking() -> bool {
+    mors_core::runtime::try_with(|rt| rt.registry.is_on(mors_core::modules::abort_breaking::ID)).unwrap_or(false)
+}
+
+/// No Interpolation: the steps an entity whose type steps over `steps` ticks walks in.
+pub fn interpolation_steps(steps: i32) -> i32 {
+    use mors_core::modules::no_interpolation as ni;
+    mors_core::runtime::try_with(|rt| {
+        let r = &rt.registry;
+        if r.is_on(ni::ID) { ni::steps(steps, r.int(ni::ID, "reduce_by")) } else { steps }
+    })
+    .unwrap_or(steps)
+}
+
+/// No Pose: whether the client's own player stays out of the swimming (and crawling) pose.
+pub fn no_swim() -> bool {
+    use mors_core::modules::no_pose as np;
+    mors_core::runtime::try_with(|rt| rt.registry.is_on(np::ID) && rt.registry.bool(np::ID, "no_swim")).unwrap_or(false)
+}
+
+/// No Pose: the client's own sneaking box at `scale`, when a version other than today's is chosen.
+pub fn sneak_size(scale: f32) -> Option<[f32; 3]> {
+    use mors_core::modules::no_pose as np;
+    mors_core::runtime::try_with(|rt| {
+        let r = &rt.registry;
+        if r.is_on(np::ID) { np::sneak_size(r.choice(np::ID, "sneak_height"), scale) } else { None }
+    })
+    .flatten()
 }
 
 /// NoClip: whether the player `entity` (the local one) moves through everything.

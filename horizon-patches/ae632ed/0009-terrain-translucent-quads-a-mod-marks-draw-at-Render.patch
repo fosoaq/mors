@@ -1,7 +1,7 @@
 From 8f82028aab2dff389c6c3daeb5f81c7f0996d3a9 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:08:00 +0200
-Subject: [PATCH 9/9] terrain: translucent quads a mod marks draw at
+Subject: [PATCH 09/11] terrain: translucent quads a mod marks draw at
  `Renderer::terrain_fade`
 
 A translucent terrain quad whose layer carries `mesher::OPAQUE_LAYER` (a bit with no

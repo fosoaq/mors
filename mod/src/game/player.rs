@@ -1,6 +1,6 @@
-// Player and combat modules, the game side: Auto Totem, Auto Respawn, Auto Tool. Added as `game::mors_player`.
+// Player and combat modules, the game side: Auto Totem, Auto Respawn, Auto Tool, Sleep Walker. Added as `game::mors_player`.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{auto_respawn, auto_tool, auto_totem as at};
+use ::mors::core::modules::{auto_respawn, auto_tool, auto_totem as at, sleep_walker};
 use ::mors::core::runtime;
 use ::mors::core::NoticeKind;
 use horizon_client::items::ItemStack;
@@ -86,6 +86,18 @@ pub(in crate::game) fn popped(game: &mut Game<'_>, id: i32) {
         refill(game, &totems, true);
     } else if seen.on && !seen.guarded && !seen.spare {
         runtime::with(|rt| rt.registry.notify(NoticeKind::Bad, "Totem used: none left"));
+    }
+}
+
+/// Sleep Walker, at the start of a tick: a player the server has asleep stands up on this side
+/// (`clearSleepingPos`): the bed no longer holds them still, the in-bed chat closes by itself.
+pub(in crate::game) fn sleep_walker(game: &mut Game<'_>) {
+    if game.sleeping.is_none() || !runtime::with(|rt| rt.registry.is_on(sleep_walker::ID)) {
+        return;
+    }
+    game.sleeping = None;
+    if let Some(p) = game.player.as_mut() {
+        let _ = p.set_sleeping(false);
     }
 }
 

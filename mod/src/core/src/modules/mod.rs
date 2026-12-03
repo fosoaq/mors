@@ -6,6 +6,7 @@ pub mod ambience;
 pub mod anti_afk;
 pub mod anti_bot;
 pub mod anti_hunger;
+pub mod sleep_walker;
 pub mod anti_levitation;
 pub mod anti_reduced_debug_info;
 pub mod anti_vanish;
@@ -77,6 +78,7 @@ pub mod long_jump;
 pub mod macros;
 pub mod name_protect;
 pub mod nametags;
+pub mod no_interpolation;
 pub mod new_chunks;
 pub mod no_fall;
 pub mod notebot;
@@ -143,6 +145,7 @@ pub mod click_tp;
 pub mod clutch;
 pub mod slippy;
 pub mod no_web;
+pub mod no_pose;
 pub mod no_clip;
 pub mod phase;
 pub mod avoid_hazards;
@@ -237,6 +240,7 @@ pub mod mace_kill;
 pub mod target_lock;
 pub mod vehicle_one_hit;
 pub mod instant_rebreak;
+pub mod abort_breaking;
 pub mod auto_rod;
 pub mod light_overlay;
 pub mod trident_boost;
@@ -312,6 +316,7 @@ pub fn all() -> Vec<Info> {
         terrain_speed::info(),
         slippy::info(),
         no_web::info(),
+        no_pose::info(),
         no_clip::info(),
         phase::info(),
         avoid_hazards::info(),
@@ -366,6 +371,7 @@ pub fn all() -> Vec<Info> {
         rotation::info(),
         no_fall::info(),
         anti_hunger::info(),
+        sleep_walker::info(),
         damage::info(),
         offhand_interact::info(),
         auto_crafter::info(),
@@ -414,6 +420,7 @@ pub fn all() -> Vec<Info> {
         auto_smelter::info(),
         auto_brewer::info(),
         instant_rebreak::info(),
+        abort_breaking::info(),
         auto_sign::info(),
         book_bot::info(),
         timer::info(),
@@ -449,6 +456,7 @@ pub fn all() -> Vec<Info> {
         fake_coords::info(),
         fake_player::info(),
         fullbright::info(),
+        no_interpolation::info(),
         no_render::info(),
         anti_blind::info(),
         true_sight::info(),

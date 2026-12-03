@@ -13,7 +13,7 @@ capabilities = ["registries"]
 # commit (fosoaq/mors-horizon, branch mors-hooks/ae632ed).
 [native]
 game = "26.3"
-horizon = "8f82028aab2dff389c6c3daeb5f81c7f0996d3a9"
+horizon = "963cb7f374f28bc275c6f93545c95d5d33463483"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
 # ---- The event bus: one row per game hook; the core dispatches inside the crate.
@@ -960,3 +960,45 @@ cancellable = true
 target = "horizon_client::game::commands::terrain_cmds::Game<'_>::player_border"
 helper = "src/mixins/ignore_border.rs"
 bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+
+# Abort Breaking: the client's dig is never stopped (no abort sent, the progress kept).
+[[native.mixin]]
+id = "abort_breaking"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::remote::Game<'_>::stop_remote_mining"
+helper = "src/mixins/abort_breaking.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+
+# No Interpolation: a living entity's interpolation steps, shortened (fork: `interpolation_steps`).
+[[native.mixin]]
+id = "no_interpolation"
+kind = "RETURN"
+target = "horizon_client::game::remote::interpolation_steps"
+helper = "src/mixins/no_interpolation.rs"
+bindings = [{ name = "steps", ty = "i32", value = "$value" }]
+
+# No Pose: no swimming/crawling pose for the client's own player (fork: `pose::self_pose`).
+[[native.mixin]]
+id = "no_swim"
+kind = "RETURN"
+target = "horizon_client_lib::pose::self_pose"
+helper = "src/mixins/no_swim.rs"
+bindings = [
+  { name = "pose", ty = "Pose", value = "$value" },
+  { name = "client", ty = "bool", value = "client" },
+  { name = "current", ty = "Pose", value = "current" },
+]
+
+# No Pose: an older sneaking box for the client's own player, asked through `entity_size`.
+[[native.mixin]]
+id = "sneak_height"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::entity_size::Game<'_>::native_entity_size"
+helper = "src/mixins/sneak_height.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "entity", ty = "mod_api::EntityRef", value = "entity" },
+  { name = "pose", ty = "mod_api::Pose", value = "pose" },
+  { name = "size", ty = "&mut [f32; 3]", value = "&mut *size" },
+]
