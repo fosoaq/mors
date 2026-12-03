@@ -137,6 +137,16 @@ fn status_effects(game: &mut Game<'_>) {
     });
     if !hidden.is_empty() {
         game.potions.effects.list.retain(|e| !hidden.contains(&e.id));
+        // The effects that act through an attribute modifier the server sent keep acting
+        // without it: those modifiers go too (the server sends them again when the effect
+        // changes).
+        if let Some(p) = game.player.as_mut() {
+            for id in &hidden {
+                if let Some(attribute) = ns::attribute(id) {
+                    let _ = p.set_modifier(attribute, &format!("minecraft:effect.{id}"), 0.0, "add_value", false);
+                }
+            }
+        }
     }
     potion_spoof(game);
 }
@@ -340,11 +350,31 @@ fn enderman(game: &mut Game<'_>) {
     if !runtime::with(|rt| rt.registry.is_on(enderman_look::ID)) {
         return;
     }
-    let Some(pick) = game.crosshair_entity(false) else { return };
-    let crate::game::remote_vehicles::PickKind::Mob(i) = pick.kind else { return };
-    if &*game.mobs[i].kind.id == "minecraft:enderman" {
+    if stared_enderman(game) {
         game.pitch = (game.pitch + 35.0).min(90.0);
     }
+}
+
+/// `Enderman.isBeingStaredBy` from this side: an enderman within 64 blocks whose eyes lie in the
+/// cone of 0.025 / distance around the view, in sight (the crosshair's reach doesn't matter).
+fn stared_enderman(game: &Game<'_>) -> bool {
+    let Some(Some(eye)) = game.player.as_ref().map(|_| game.eye_position()) else { return false };
+    // A carved pumpkin on the head: endermen don't mind.
+    if game.armor[0].as_ref().is_some_and(|h| &*h.item == "minecraft:carved_pumpkin") {
+        return false;
+    }
+    let (yaw, pitch) = (f64::from(game.yaw).to_radians(), f64::from(game.pitch).to_radians());
+    let look = [-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos()];
+    game.mobs.iter().filter(|m| &*m.kind.id == "minecraft:enderman").any(|m| {
+        let to = [m.position.x, m.eye_y(), m.position.z];
+        let d = [to[0] - eye[0], to[1] - eye[1], to[2] - eye[2]];
+        let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if !(1.0e-6..=64.0).contains(&dist) {
+            return false;
+        }
+        let dot = (look[0] * d[0] + look[1] * d[1] + look[2] * d[2]) / dist;
+        dot > 1.0 - 0.025 / dist && game.clip_ray(eye, [d[0] / dist, d[1] / dist, d[2] / dist], dist).is_none()
+    })
 }
 
 fn exp(game: &mut Game<'_>) {

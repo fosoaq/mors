@@ -10,3 +10,14 @@ pub fn info() -> Info {
     Info::new(ID, "No Status Effects", Category::Player, "Takes the effects you choose off on your side.")
         .setting(Setting::multi("effects", "Effects", EFFECTS, &["slowness", "mining_fatigue", "levitation"]))
 }
+
+/// The attribute an effect changes through its own modifier (`minecraft:effect.<id>`), if it does.
+pub fn attribute(effect: &str) -> Option<&'static str> {
+    match effect {
+        "slowness" => Some("minecraft:movement_speed"),
+        "mining_fatigue" => Some("minecraft:block_break_speed"),
+        "weakness" => Some("minecraft:attack_damage"),
+        "jump_boost" => Some("minecraft:safe_fall_distance"),
+        _ => None,
+    }
+}
