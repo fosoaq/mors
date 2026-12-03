@@ -7,6 +7,14 @@ use ::mors::core::runtime;
 
 /// After the game set the renderer's fullbright (each tick): held on while the module is.
 pub(in crate::game) fn fullbright(game: &mut Game<'_>) {
+    // X-Ray's ghost terrain in the Blocks look: the marked quads' alpha.
+    let fade = match ::mors::core::live::ghost() {
+        Some(::mors::core::live::Ghost::Blocks { opacity }) => f32::from(opacity) / 100.0,
+        _ => 1.0,
+    };
+    if let Some(r) = game.renderer.as_mut() {
+        r.terrain_fade = fade;
+    }
     let lit = runtime::with(|rt| {
         let r = &rt.registry;
         r.is_on(fullbright::ID) || (r.is_on(xray::ID) && r.bool(xray::ID, "fullbright"))
@@ -43,13 +51,30 @@ pub(in crate::game) fn xray_tick(game: &mut Game<'_>) {
         let r = &rt.registry;
         let on = r.is_on(xray::ID);
         let wanted = on.then(|| xray::View::new(r.list(xray::ID, "blocks"), r.choice(xray::ID, "fluids")));
-        let ghost = (on && r.bool(xray::ID, "ghost")).then(|| (r.color(xray::ID, "ghost_color") >> 8, r.choice(xray::ID, "ghost_glass") == "frosted"));
+        use ::mors::core::live::Ghost;
+        let ghost = (on && r.bool(xray::ID, "ghost")).then(|| match r.choice(xray::ID, "ghost_look") {
+            "glass" => Ghost::Glass { rgb: r.color(xray::ID, "ghost_color") >> 8 },
+            _ => Ghost::Blocks { opacity: r.int(xray::ID, "ghost_opacity").clamp(5, 100) as u8 },
+        });
         (wanted, rt.modules.xray.built.clone(), on && r.bool(xray::ID, "exposed_only"), rt.modules.xray.exposed, ghost, rt.modules.xray.ghost)
     });
     if wanted == built && exposed == was_exposed && ghost == was_ghost {
         return;
     }
-    ::mors::core::live::set_ghost(ghost);
+    // The Blocks look: each state's sprite, found once (the mesh workers read the table).
+    let layers = matches!(ghost, Some(::mors::core::live::Ghost::Blocks { .. })).then(|| {
+        let registry = game.pack.assets.registry;
+        let sprites = &game.pack.render.sprite_layers;
+        Arc::<[u32]>::from(
+            (0..registry.len())
+                .map(|i| {
+                    let Some(s) = registry.state(BlockStateId(i as u32)) else { return u32::MAX };
+                    ::mors::core::live::ghost_sprites(&s.name).iter().find_map(|n| sprites.get(n).copied()).unwrap_or(u32::MAX)
+                })
+                .collect::<Vec<u32>>(),
+        )
+    });
+    ::mors::core::live::set_ghost(ghost, layers);
     let registry = game.pack.assets.registry;
     let names: Vec<&str> = (0..registry.len()).map(|i| registry.state(BlockStateId(i as u32)).map_or("", |s| s.name.as_str())).collect();
     let table = wanted.as_ref().map(|view| Arc::<[bool]>::from(view.hidden(names.iter().copied())));

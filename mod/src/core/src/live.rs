@@ -11,9 +11,20 @@ use std::sync::{
 static PING_DELAY: AtomicU64 = AtomicU64::new(0);
 /// Server Spoof's brand while it is on.
 static BRAND: RwLock<Option<String>> = RwLock::new(None);
-/// X-Ray's ghost terrain: its colour (RGB), bit 33 for frosted glass, bit 32 set while on; 0
-/// while off.
-static GHOST: AtomicU64 = AtomicU64::new(0);
+/// X-Ray's ghost terrain while it is on.
+static GHOST: RwLock<Option<Ghost>> = RwLock::new(None);
+/// By block state id, the block sprite layer ghost terrain draws a hidden block with (u32::MAX:
+/// none found), for the Blocks look.
+static GHOST_LAYERS: RwLock<Option<Arc<[u32]>>> = RwLock::new(None);
+
+/// How X-Ray's ghost terrain looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ghost {
+    /// The blocks' own textures, see-through (the renderer's `terrain_fade`, in percent).
+    Blocks { opacity: u8 },
+    /// Clear glass tinted RGB.
+    Glass { rgb: u32 },
+}
 /// X-Ray's states shown only where they touch a non-solid block, while that option is on.
 static EXPOSED: RwLock<Option<Arc<[bool]>>> = RwLock::new(None);
 
@@ -47,14 +58,24 @@ pub fn brand() -> Option<String> {
     BRAND.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-pub fn set_ghost(look: Option<(u32, bool)>) {
-    GHOST.store(look.map_or(0, |(c, frosted)| 1 << 32 | u64::from(frosted) << 33 | u64::from(c & 0xFF_FFFF)), Ordering::Relaxed);
+pub fn set_ghost(ghost: Option<Ghost>, layers: Option<Arc<[u32]>>) {
+    *GHOST_LAYERS.write().unwrap_or_else(|e| e.into_inner()) = layers;
+    *GHOST.write().unwrap_or_else(|e| e.into_inner()) = ghost;
 }
 
-/// X-Ray's ghost terrain: its colour (RGB) and whether the glass is frosted, while it is on.
-pub fn ghost() -> Option<(u32, bool)> {
-    let g = GHOST.load(Ordering::Relaxed);
-    (g >> 32 & 1 != 0).then_some((g as u32 & 0xFF_FFFF, g >> 33 & 1 != 0))
+pub fn ghost() -> Option<Ghost> {
+    *GHOST.read().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn ghost_layers() -> Option<Arc<[u32]>> {
+    GHOST_LAYERS.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The block sprites to try for block `name` (a full id), in order: its own, then its side's,
+/// top's and first frame's.
+pub fn ghost_sprites(name: &str) -> [String; 4] {
+    let (ns, path) = name.split_once(':').unwrap_or(("minecraft", name));
+    [format!("{ns}:block/{path}"), format!("{ns}:block/{path}_side"), format!("{ns}:block/{path}_top"), format!("{ns}:block/{path}_0")]
 }
 
 /// The faces X-Ray's ghost terrain draws in a padded section (`side`³ cells, x fastest, then
@@ -119,6 +140,12 @@ pub fn unexposed(blocks: &[u32], side: usize, border: usize, exposed: &[bool], s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ghost_sprites_try_the_usual_names() {
+        assert_eq!(ghost_sprites("minecraft:grass_block")[1], "minecraft:block/grass_block_side");
+        assert_eq!(ghost_sprites("stone")[0], "minecraft:block/stone");
+    }
 
     #[test]
     fn ghost_faces_are_where_hidden_stone_meets_air() {
