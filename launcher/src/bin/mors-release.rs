@@ -47,6 +47,7 @@ fn main() {
         Some("add-launcher") => add_launcher(&flags(&args[1..])),
         Some("dmg") => dmg(&flags(&args[1..])),
         Some("sdk-pack") => sdk_pack(&flags(&args[1..])),
+        Some("add-sdk") => add_sdk(&flags(&args[1..])),
         Some("verify") => verify(Path::new(args.get(1).map(String::as_str).unwrap_or("."))),
         Some("sign-profiles") => sign_profiles(Path::new(args.get(1).map(String::as_str).unwrap_or("profiles"))),
         _ => Err("usage: mors-release keygen [--force] | sign-profiles DIR | verify DIR | add-launcher … | dmg --launcher-app Mors.app --out DIR | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
@@ -285,6 +286,22 @@ fn sdk_pack(flags: &HashMap<String, String>) -> Result<(), String> {
         .ok_or("developer.json names no revision")?;
     let sdk = pack_sdk(Path::new(need(flags, "sdk")?), &developer, Path::new(need(flags, "mixins")?), &horizon, &out, manifest::platform())?;
     println!("{}  {}  {}", sdk.tag, sdk.revision, sdk.archive.file);
+    Ok(())
+}
+
+/// `add-sdk --manifest FILE --sdk DIR --developer DIR --mixins DIR --out DIR`: puts the mod tools
+/// into a release's manifest (as `add-launcher` does the launcher) and signs it again.
+fn add_sdk(flags: &HashMap<String, String>) -> Result<(), String> {
+    let given = PathBuf::from(need(flags, "manifest")?);
+    let out = PathBuf::from(need(flags, "out")?);
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let mut m: Manifest = serde_json::from_slice(&fs::read(&given).map_err(|e| format!("{}: {e}", given.display()))?)
+        .map_err(|e| format!("the manifest does not read: {e}"))?;
+    m.sdk = Some(pack_sdk(Path::new(need(flags, "sdk")?), Path::new(need(flags, "developer")?), Path::new(need(flags, "mixins")?), &m.horizon.clone(), &out, &m.platform.clone())?);
+    let (manifest_path, signature_path) = write_signed(&m, &out, flags.get("no-sign").is_some())?;
+    for path in [Some(&out.join(&m.sdk.as_ref().map(|s| s.archive.file.clone()).unwrap_or_default())), Some(&manifest_path), signature_path.as_ref()].into_iter().flatten() {
+        println!("{}  {}", fs::metadata(path).map(|m| m.len()).unwrap_or(0), path.display());
+    }
     Ok(())
 }
 

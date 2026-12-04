@@ -333,6 +333,23 @@ pub fn native_files(native_home: &Path, versions: &Path, playing: &str) -> Vec<I
     out
 }
 
+/// Puts a native `.hmod` in the native mods folder, where Build picks it up. A file of that name
+/// already there is never replaced unless it is the same file: the player may have put it there.
+pub fn add_native(cli: &Cli, file: &Path) -> Result<(), String> {
+    let name = file.file_name().ok_or("no file name")?.to_string_lossy().into_owned();
+    if !plain_hmod(&name) {
+        return Err("Its file's name is not one the launcher takes.".into());
+    }
+    let home = cli.native_home();
+    fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+    let to = home.join(&name);
+    if to.exists() {
+        let same = fs::read(&to).ok().zip(fs::read(file).ok()).is_some_and(|(a, b)| a == b);
+        return if same { Ok(()) } else { Err("A different file of this name is already in the native mods folder. Delete it first.".into()) };
+    }
+    fs::copy(file, &to).map(drop).map_err(|e| e.to_string())
+}
+
 /// A built-in mod's name: the known ones by name, else its id.
 fn built_title(id: &str) -> String {
     match id {

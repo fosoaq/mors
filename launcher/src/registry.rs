@@ -326,6 +326,38 @@ fn author_file_url(entry: &Entry, file: &str, token: Option<&str>) -> Result<Str
         .ok_or_else(|| "Its author's GitHub releases don't hold its file: the launcher can't install it while Horizon's registry is down.".to_owned())
 }
 
+/// Whether the registry's own entry names the same file with the same SHA-256 as the download
+/// mirror's: two sources that don't share a host, so a file swapped on one is caught by the other.
+fn agrees(mirror: &Entry, registry: &Entry) -> bool {
+    let (Some(a), Some(b)) = (mirror.latest(), registry.versions.iter().find(|v| v.version == mirror.latest().map(|m| m.version.clone()).unwrap_or_default())) else {
+        return false;
+    };
+    a.sha256.len() == 64 && a.file == b.file && a.sha256.eq_ignore_ascii_case(&b.sha256)
+}
+
+/// A native mod runs with full access, so the download mirror's checksum alone is not enough for it:
+/// the registry's entry (read from `MIRROR` on GitHub, another host) must give the same one.
+pub fn verify_native(entry: &Entry) -> Result<(), String> {
+    if entry.download.is_empty() {
+        return Ok(());
+    }
+    if !crate::mods::plain_id(&entry.id) {
+        return Err("Its id is not one the launcher takes.".into());
+    }
+    let text = agent()
+        .get(&format!("{RAW}/mods/{}.toml", entry.id))
+        .call()
+        .map_err(|_| "A native mod is installed only when the registry's own entry confirms its checksum, and that entry could not be read. Try again later.".to_owned())?
+        .into_string()
+        .map_err(|e| e.to_string())?;
+    let registry: Entry = toml::from_str(&text).map_err(|_| "The registry's entry for it did not read.".to_owned())?;
+    if agrees(entry, &registry) {
+        Ok(())
+    } else {
+        Err("The registry's entry does not confirm this file's checksum, so it is not installed.".into())
+    }
+}
+
 /// Downloads an entry's file from the download mirror, else from its author's GitHub release, checked against the entry's SHA-256:
 /// where it now is.
 pub fn download(entry: &Entry, token: Option<&str>, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, String> {
@@ -395,6 +427,19 @@ sha256 = "ab"
     }
 
     #[test]
+    fn a_native_file_needs_the_registry_to_agree() {
+        let v = |file: &str, sha: &str| Version { version: "1".into(), file: file.into(), sha256: sha.into(), ..Version::default() };
+        let sha = "a".repeat(64);
+        let mirror = Entry { id: "x".into(), download: "u".into(), versions: vec![v("x-1.hmod", &sha)], ..Entry::default() };
+        let same = Entry { id: "x".into(), versions: vec![v("x-1.hmod", &sha.to_uppercase())], ..Entry::default() };
+        let other = Entry { id: "x".into(), versions: vec![v("x-1.hmod", &"b".repeat(64))], ..Entry::default() };
+        let renamed = Entry { id: "x".into(), versions: vec![v("y-1.hmod", &sha)], ..Entry::default() };
+        let none = Entry { id: "x".into(), ..Entry::default() };
+        assert!(agrees(&mirror, &same));
+        assert!(!agrees(&mirror, &other) && !agrees(&mirror, &renamed) && !agrees(&mirror, &none));
+    }
+
+    #[test]
     fn the_download_mirrors_page_reads_into_entries() {
         let page = r#"<script>const ITEMS = [{"id":"skins_3d","name":"3D Skins","kind":"native-mod","summary":"s","authors":["a"],"categories":[],"tags":[],"license":"MIT","version":"2.0.1","published":"2026-11-20","game":"26.3","file":"skins_3d-2.0.1.hmod","sha256":"a0248c381a0e5f803aa5f4e85152ed8813a7e049699b066506a569e93db1b695","runtime":"native","size":1}];
 let x = 1;</script>"#;
@@ -413,5 +458,16 @@ let x = 1;</script>"#;
         let all = fetch_dl(DL_MIRROR.unwrap()).unwrap();
         assert!(all.len() > 100, "{}", all.len());
         assert!(all.iter().all(|e| e.installable()));
+    }
+
+    /// Needs the network: the download mirror's native entries against the registry's own.
+    #[test]
+    #[ignore]
+    fn live_native_entries_agree() {
+        let all = fetch_dl(DL_MIRROR.unwrap()).unwrap();
+        let natives: Vec<&Entry> = all.iter().filter(|e| e.native()).take(12).collect();
+        let ok = natives.iter().filter(|e| verify_native(e).is_ok()).count();
+        println!("{ok} of {} agree", natives.len());
+        assert!(ok * 2 >= natives.len());
     }
 }

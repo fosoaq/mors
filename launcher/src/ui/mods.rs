@@ -653,10 +653,7 @@ impl Launcher {
                                 (_, Some(w)) => cli.run_quiet(&["worlds", "datapack-add", w, &file.to_string_lossy(), "--instance", INSTANCE]).map(drop),
                                 ("mod", _) => mods::add_hmod(&cli, &file, &e.id, &title, &version, e.icon_url()),
                                 // A native mod waits in its folder for Build.
-                                ("native-mod", _) => std::fs::create_dir_all(cli.native_home())
-                                    .and_then(|()| std::fs::copy(&file, cli.native_home().join(file.file_name().unwrap_or_default())))
-                                    .map(drop)
-                                    .map_err(|e| e.to_string()),
+                                ("native-mod", _) => registry::verify_native(&e).and_then(|()| mods::add_native(&cli, &file)),
                                 _ => mods::add_pack(&cli, &file),
                             };
                             let _ = std::fs::remove_file(&file);
