@@ -1,0 +1,22 @@
+[[native.mixin]]
+id = "aspect"
+kind = "RETURN"
+target = "horizon_client_render::camera::world_aspect"
+helper = "src/mixins/aspect.rs"
+bindings = [{ name = "aspect", ty = "f32", value = "$value" }]
+
+# Item Physics: a dropped item's pose (the fork's replaceable `item_draw::dropped_item_pose`).
+[[native.mixin]]
+id = "item_physics"
+kind = "RETURN"
+target = "horizon_client::game::item_draw::dropped_item_pose"
+helper = "src/mixins/item_physics.rs"
+bindings = [
+  { name = "pose", ty = "glam::Mat4", value = "$value" },
+  { name = "pos", ty = "glam::Vec3", value = "pos" },
+  { name = "bob", ty = "f32", value = "bob" },
+  { name = "min_offset_y", ty = "f32", value = "min_offset_y" },
+  { name = "spin", ty = "f32", value = "spin" },
+  { name = "depth", ty = "f32", value = "depth" },
+  { name = "bob_offset", ty = "f32", value = "bob_offset" },
+]

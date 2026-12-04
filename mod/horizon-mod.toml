@@ -1,6 +1,6 @@
 id = "mors"
 name = "Mors"
-version = "0.14.0"
+version = "0.15.0"
 description = "Mors, a utility client for Horizon."
 authors = ["fosoaq"]
 license = "GPL-3.0-or-later"
@@ -13,7 +13,7 @@ capabilities = ["registries"]
 # commit (fosoaq/mors-horizon, branch mors-hooks/ae632ed).
 [native]
 game = "26.3"
-horizon = "07e0b8c7b92dd2d00fa97f548661af008b0df160"
+horizon = "963cb7f374f28bc275c6f93545c95d5d33463483"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
 # ---- The event bus: one row per game hook; the core dispatches inside the crate.
@@ -1064,27 +1064,4 @@ bindings = [
   { name = "drawn", ty = "(String, bool)", value = "$value" },
   { name = "uuid", ty = "u128", value = "uuid" },
   { name = "game", ty = "&Game<'_>", value = "&*self" },
-]
-
-[[native.mixin]]
-id = "aspect"
-kind = "RETURN"
-target = "horizon_client_render::camera::world_aspect"
-helper = "src/mixins/aspect.rs"
-bindings = [{ name = "aspect", ty = "f32", value = "$value" }]
-
-# Item Physics: a dropped item's pose (the fork's replaceable `item_draw::dropped_item_pose`).
-[[native.mixin]]
-id = "item_physics"
-kind = "RETURN"
-target = "horizon_client::game::item_draw::dropped_item_pose"
-helper = "src/mixins/item_physics.rs"
-bindings = [
-  { name = "pose", ty = "glam::Mat4", value = "$value" },
-  { name = "pos", ty = "glam::Vec3", value = "pos" },
-  { name = "bob", ty = "f32", value = "bob" },
-  { name = "min_offset_y", ty = "f32", value = "min_offset_y" },
-  { name = "spin", ty = "f32", value = "spin" },
-  { name = "depth", ty = "f32", value = "depth" },
-  { name = "bob_offset", ty = "f32", value = "bob_offset" },
 ]
