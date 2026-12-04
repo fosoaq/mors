@@ -83,6 +83,9 @@ pub struct Job {
 }
 
 pub struct ModsState {
+    /// The Library's folders watch: running, and what they held at the last look.
+    pub watching: bool,
+    pub seen: u64,
     pub tab: Tab,
     pub find: bool,
     pub horizon: bool,
@@ -142,6 +145,8 @@ pub struct ModsState {
 impl Default for ModsState {
     fn default() -> Self {
         ModsState {
+            watching: false,
+            seen: 0,
             tab: Tab::Mods,
             find: false,
             horizon: true,
@@ -874,10 +879,119 @@ impl Launcher {
         self.set_tab(tab, cx);
     }
 
+    /// What the folders the Library lists hold, as one number: names, sizes and times.
+    fn folders_look(cli: &Cli, instance: Option<&std::path::Path>) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut folders = vec![cli.native_home()];
+        if let Some(i) = instance {
+            folders.extend(["horizon-mods", "resourcepacks", "shaderpacks", "saves"].map(|f| i.join(f)));
+            i.join("horizon-mods.txt").hash(&mut h);
+            std::fs::metadata(i.join("horizon-mods.txt")).ok().and_then(|m| m.modified().ok()).hash(&mut h);
+        }
+        for f in folders {
+            f.hash(&mut h);
+            let mut names: Vec<_> = std::fs::read_dir(&f)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| (e.file_name(), e.metadata().ok().map(|m| (m.len(), m.modified().ok()))))
+                .collect();
+            names.sort_by(|a, b| a.0.cmp(&b.0));
+            names.hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// While the window lives: looks at the Library's folders twice a second and lists them
+    /// again when something came or went (a file dropped in by hand, a pack from another tool).
+    fn watch_folders(&mut self, cx: &mut Context<Self>) {
+        if self.mods.watching {
+            return;
+        }
+        self.mods.watching = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+            let Ok(Some((cli, instance, seen))) = this.update(cx, |this, _| {
+                let page = matches!(this.page, super::Page::Library | super::Page::Discover);
+                (this.mods.loaded && page && this.mods.build.is_none()).then(|| this.mods_cli().map(|c| (c, this.instance.as_ref().map(|i| i.home.clone()), this.mods.seen))).flatten()
+            }) else {
+                if this.update(cx, |_, _| ()).is_err() {
+                    break;
+                }
+                continue;
+            };
+            let now = cx.background_executor().spawn(async move { Self::folders_look(&cli, instance.as_deref()) }).await;
+            let changed = this
+                .update(cx, |this, cx| {
+                    if seen != 0 && now != seen && this.mods.seen == seen {
+                        this.mods.seen = now;
+                        this.mods_reload(cx);
+                        this.worlds_reload(cx);
+                        cx.notify();
+                    } else if this.mods.seen == 0 || this.mods.seen == seen {
+                        this.mods.seen = now;
+                    }
+                })
+                .is_ok();
+            if !changed {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// Files dropped on the Library: mods into the mods folders, packs into the game's packs.
+    fn drop_files(&mut self, paths: Vec<std::path::PathBuf>, tab: Tab, cx: &mut Context<Self>) {
+        let Some(cli) = self.mods_cli() else { return };
+        cx.spawn(async move |this, cx| {
+            let said = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut said: Vec<String> = Vec::new();
+                    let mut native = false;
+                    for file in paths {
+                        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let ext = file.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+                        let done = match tab {
+                            Tab::Mods if ext == "hmod" => match mors_launcher::native::read(&file) {
+                                Ok(p) if p.native => {
+                                    native = true;
+                                    mods::add_native(&cli, &file)
+                                }
+                                Ok(p) => mods::add_hmod(&cli, &file, &p.id, &if p.name.is_empty() { p.id.clone() } else { p.name.clone() }, &p.version, None),
+                                Err(e) => Err(e),
+                            },
+                            Tab::Mods => Err(format!("{name} is not a Horizon mod (.hmod). Java mods do not run in Horizon.")),
+                            Tab::Resource | Tab::Shaders if matches!(ext.as_str(), "zip" | "hshader") => mods::add_pack(&cli, &file),
+                            _ => Err(format!("{name} is not a pack (.zip).")),
+                        };
+                        if let Err(e) = done {
+                            said.push(format!("{name}: {e}"));
+                        }
+                    }
+                    if said.is_empty() && native {
+                        said.push("Added. A native mod waits for Build: press it to make it part of the game.".into());
+                    }
+                    said
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if !said.is_empty() {
+                    this.toast(said.join(" "));
+                }
+                this.mods_reload(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The Library (what is in the game) or Discover (the catalogue), by the page.
     pub fn mods_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let discover = self.page == super::Page::Discover;
         self.mods.find = discover;
+        self.watch_folders(cx);
         let tabs_here: &[Tab] = if discover { &[Tab::Mods, Tab::Resource, Tab::Shaders, Tab::Datapacks] } else { &[Tab::Mods, Tab::Resource, Tab::Shaders, Tab::Worlds, Tab::Servers] };
         if !tabs_here.contains(&self.mods.tab) {
             self.mods.tab = Tab::Mods;
@@ -901,13 +1015,41 @@ impl Launcher {
             _ if discover => self.find_view(window, cx).into_any_element(),
             _ => self.installed_view(cx).into_any_element(),
         };
+        let drop_tab = self.mods.tab;
+        let droppable = !discover && matches!(drop_tab, Tab::Mods | Tab::Resource | Tab::Shaders);
+        let drop_words = match drop_tab {
+            Tab::Mods => t("Drop a mod here to add it"),
+            Tab::Resource => t("Drop a resource pack here to add it"),
+            _ => t("Drop a shader pack here to add it"),
+        };
         div()
+            .group("lib-drop")
+            .relative()
             .size_full()
             .px(px(36.))
             .pt(px(24.))
             .flex()
             .flex_col()
             .gap(px(16.))
+            .when(droppable, |d| {
+                d.on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, _, cx| this.drop_files(paths.paths().to_vec(), drop_tab, cx)))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .m(px(12.))
+                            .rounded(px(16.))
+                            .border_2()
+                            .border_color(rgb(ACCENT))
+                            .bg(gpui::rgba(0x0b0b0ce6))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .opacity(0.)
+                            .group_drag_over::<gpui::ExternalPaths>("lib-drop", |s| s.opacity(1.))
+                            .child(text(16., INK).font_weight(FontWeight::MEDIUM).child(drop_words)),
+                    )
+            })
             .child(
                 div()
                     .flex()
@@ -1171,7 +1313,7 @@ impl Launcher {
         let source = match (&item.what, &item.project) {
             (What::Mod, Some(_)) => tr("Modrinth · ported to Horizon").into_owned(),
             (What::Mod, None) => tr("Horizon's registry").into_owned(),
-            (What::Hmod, _) => tr("Horizon's registry · a Horizon mod").into_owned(),
+            (What::Hmod, _) => tr("A Horizon mod").into_owned(),
             (What::Built, _) => tr("Built into this Mors build · a native mod").into_owned(),
             (What::Native, _) => tr("Your native mod").into_owned(),
             (What::Pack { .. }, _) => item.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),

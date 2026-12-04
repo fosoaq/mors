@@ -328,6 +328,7 @@ pub fn play_second(home: &Home, tx: &Tx, version: &str, extra: &[String]) {
         let ping = crate::settings::Settings::load(home).ping;
         let started = std::time::SystemTime::now();
         let mut child = cli.play(lines, ping, extra)?;
+        brand_when_written(home, &cli);
         let pid = child.id();
         say(tx, Event::Second(pid, true));
         let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -442,7 +443,9 @@ fn ready(home: &Home, tx: &Tx) -> Result<Cli, String> {
     }
     // Mors switched off on the Mods page: the same base, without Mors.
     let mors_on = crate::settings::Settings::load(home).mors_on;
-    let version = if mors_on { &client.build } else { &client.base };
+    // With the player's mods built in, their build; else the one that came with Mors.
+    let own = if mors_on { crate::native::own_build(home, &client.build) } else { None };
+    let version = if mors_on { own.as_deref().unwrap_or(&client.build) } else { &client.base };
     cli.instance(version, log)?;
     Ok(cli)
 }
@@ -451,6 +454,24 @@ fn ready(home: &Home, tx: &Tx) -> Result<Cli, String> {
 pub fn get_ready(home: &Home, tx: &Tx) {
     let result = ready(home, tx).map(drop);
     say(tx, Event::Done(result));
+}
+
+/// Horizon puts its own name and icon on the game app each time it plays, just before it starts
+/// the game: so Mors' are put back at once after, for a few seconds, on a thread of its own.
+fn brand_when_written(home: &Home, cli: &Cli) {
+    if !crate::settings::Settings::load(home).mors_on {
+        return;
+    }
+    let Some(client) = home.reconcile().client else { return };
+    let build = crate::native::own_build(home, &client.build).unwrap_or(client.build);
+    let app = home.versions().join(build).join("Horizon.app");
+    let _ = cli;
+    std::thread::spawn(move || {
+        for _ in 0..200 {
+            crate::brand::game_app(&app);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    });
 }
 
 /// Prepares what is missing, then starts the game and reports until it ends.
@@ -463,6 +484,7 @@ pub fn play(home: &Home, tx: &Tx, extra: &[String]) {
         let ping = crate::settings::Settings::load(home).ping;
         let started = std::time::SystemTime::now();
         let mut child = cli.play(lines, ping, extra)?;
+        brand_when_written(home, &cli);
         say(tx, Event::Pid(Some(child.id())));
         say(tx, Event::Playing(true));
         // The program's last words: why, if it fails.

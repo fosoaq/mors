@@ -575,7 +575,6 @@
   "From 1800 × 1000 points, full screen on most monitors; a smaller window keeps the choice above": "От 1800 × 1000 точек, то есть во весь экран почти на любом мониторе; в окне поменьше остаётся выбор выше",
   "Horizon carries over what is data in them: blocks, items, recipes, world generation, textures. A mod that is only Java code doesn't run, and the install says so. Horizon's own mods are on the Horizon tab.": "Horizon переносит из них то, что является данными: блоки, предметы, рецепты, генерацию мира, текстуры. Мод, состоящий только из Java-кода, не запустится — установка об этом скажет. Собственные моды Horizon — на вкладке Horizon.",
   "Horizon's registry is down for now": "Реестр Horizon сейчас не работает",
-  "Horizon's registry · a Horizon mod": "Реестр Horizon · мод Horizon",
   "Huge": "Огромная",
   "It didn't install: {error}": "Не установилось: {error}",
   "It goes to the trash, with its backups left where they are. You can bring it back from the trash.": "Он отправится в корзину, резервные копии останутся на месте. Его можно вернуть из корзины.",
@@ -709,5 +708,9 @@
   "Its file leaves the native mods folder. The mod stays in the game until you press Build.": "Его файл уходит из папки нативных модов. В игре мод останется, пока вы не нажмёте «Собрать».",
   "Native mods run with full access to your computer. Build only mods whose source you have read. The first build downloads Mors' mod tools (about 430 MB) and takes a few minutes. You can play meanwhile: the new build starts with the game's next launch.": "Нативные моды работают с полным доступом к компьютеру. Собирайте только те моды, исходники которых вы прочитали. Первая сборка скачивает инструменты Mors (около 430 МБ) и идёт несколько минут. Играть можно и во время сборки: новый билд запустится со следующим запуском игры.",
   "Your native mod": "Ваш нативный мод",
-  "Start it as a second game": "Запустить второй игрой"
+  "Start it as a second game": "Запустить второй игрой",
+  "A Horizon mod": "Мод для Horizon",
+  "Drop a mod here to add it": "Перетащите мод сюда, чтобы добавить",
+  "Drop a resource pack here to add it": "Перетащите ресурспак сюда, чтобы добавить",
+  "Drop a shader pack here to add it": "Перетащите шейдеры сюда, чтобы добавить"
 }

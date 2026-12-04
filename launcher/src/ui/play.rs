@@ -381,10 +381,15 @@ impl Launcher {
                 div().h(px(left)).flex().flex_col().child(self.log_view(window, cx)).into_any_element()
             }
         };
+        if let Some(at) = self.page_pin.take() {
+            self.page_scroll.set_offset(at);
+        }
+        self.page_rest = self.page_scroll.offset();
         let content = div()
             .id("play-page")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.page_scroll)
             .pb(px(28.))
             .flex()
             .flex_col()
@@ -858,6 +863,9 @@ impl Launcher {
                     .track_scroll(&scroll)
                     // The wheel turned up: the player is reading, so following stops.
                     .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
+                        // The log takes the wheel: the page behind it must not move with it.
+                        cx.stop_propagation();
+                        this.page_pin = Some(this.page_rest);
                         let up = match ev.delta {
                             gpui::ScrollDelta::Lines(p) => p.y > 0.,
                             gpui::ScrollDelta::Pixels(p) => f32::from(p.y) > 0.,

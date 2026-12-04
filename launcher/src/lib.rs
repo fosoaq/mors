@@ -7,6 +7,7 @@
 //! native build with Mors in it) and puts it in the CLI's own data folder inside Mors' home.
 
 pub mod archive;
+pub mod brand;
 pub mod cli;
 #[cfg(windows)]
 pub mod console;

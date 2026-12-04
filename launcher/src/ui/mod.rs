@@ -212,6 +212,11 @@ pub struct Launcher {
     pub log_search: Field,
     pub log_follow: bool,
     pub log_scroll: gpui::ScrollHandle,
+    /// The Play page's own scroll, and where it stood when the wheel turned over the log: the
+    /// page's own handler runs after the log's and would move too, so the place is put back.
+    pub page_scroll: gpui::ScrollHandle,
+    pub page_pin: Option<gpui::Point<gpui::Pixels>>,
+    pub page_rest: gpui::Point<gpui::Pixels>,
     pub toast: Option<(String, Instant)>,
     /// A newer launcher: out, coming down, waiting, or just come in.
     pub own: launcher_update::SelfUpdate,
@@ -374,6 +379,9 @@ impl Launcher {
             log_search: Field::new(cx, "Search the log", false),
             log_follow: true,
             log_scroll: Default::default(),
+            page_scroll: Default::default(),
+            page_pin: None,
+            page_rest: Default::default(),
             toast: None,
             own: Default::default(),
             settings_menu: None,

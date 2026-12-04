@@ -185,6 +185,12 @@ fn sibling(current: &Path, suffix: &str) -> PathBuf {
 /// Puts the launcher at `staged` where `current` is. The new one is copied whole beside it first,
 /// then two renames: stopped at any point, a whole launcher stays where it was or beside it.
 fn swap(staged: &Path, current: &Path) -> Result<(), String> {
+    // An app bundle keeps its own folder: the Dock and Finder follow a bundle by its identity,
+    // not its path, so renaming it away left the Dock's icon pointing at the deleted old one.
+    // Only what is inside is exchanged.
+    if current.join("Contents").is_dir() && staged.join("Contents").is_dir() {
+        return swap_inside(staged, current);
+    }
     let fresh = sibling(current, "new");
     remove_any(&fresh).map_err(|e| format!("{}: {e}", fresh.display()))?;
     if let Err(e) = copy_all(staged, &fresh) {
@@ -203,6 +209,29 @@ fn swap(staged: &Path, current: &Path) -> Result<(), String> {
         let _ = remove_any(&fresh);
         return Err(format!("{}: {e}", current.display()));
     }
+    Ok(())
+}
+
+/// [`swap`] for a macOS app: `Contents` is copied beside, then two renames inside the same bundle,
+/// which stays the same folder (a touch makes macOS read its icon and name again).
+fn swap_inside(staged: &Path, current: &Path) -> Result<(), String> {
+    let (fresh, old, live) = (current.join("Contents.new"), current.join("Contents.old"), current.join("Contents"));
+    remove_any(&fresh).map_err(|e| format!("{}: {e}", fresh.display()))?;
+    if let Err(e) = copy_all(&staged.join("Contents"), &fresh) {
+        let _ = remove_any(&fresh);
+        return Err(format!("{}: {e}", fresh.display()));
+    }
+    let _ = remove_any(&old);
+    if let Err(e) = fs::rename(&live, &old) {
+        let _ = remove_any(&fresh);
+        return Err(format!("{}: {e}", live.display()));
+    }
+    if let Err(e) = fs::rename(&fresh, &live) {
+        let _ = fs::rename(&old, &live);
+        let _ = remove_any(&fresh);
+        return Err(format!("{}: {e}", live.display()));
+    }
+    let _ = std::process::Command::new("touch").arg(current).status();
     Ok(())
 }
 
@@ -257,6 +286,7 @@ pub fn clean_up(home: &Home) {
     if let Some(current) = installed_at() {
         for left in ["old", "new"] {
             let _ = remove_any(&sibling(&current, left));
+            let _ = remove_any(&current.join(format!("Contents.{left}")));
         }
     }
     if let Ok(entries) = fs::read_dir(updates(home)) {
@@ -454,17 +484,22 @@ mod tests {
         assert!(!newer("0.0.1"));
     }
 
+    #[cfg(unix)]
     #[test]
-    fn a_swap_keeps_the_old_one_beside() {
+    fn a_swap_keeps_the_bundle_folder_itself() {
+        use std::os::unix::fs::MetadataExt;
         let dir = scratch("swap");
         let (current, next) = (dir.join("Mors.app"), dir.join("staged/Mors.app"));
         app(&current, "old");
         app(&next, "new");
+        let before = fs::metadata(&current).unwrap().ino();
         swap(&next, &current).unwrap();
+        // The Dock follows the folder: it must stay the same one.
+        assert_eq!(fs::metadata(&current).unwrap().ino(), before);
         assert_eq!(says(&current), "new");
-        assert_eq!(says(&sibling(&current, "old")), "old");
+        assert_eq!(fs::read_to_string(current.join("Contents.old/MacOS/x")).unwrap(), "old");
         assert_eq!(says(&next), "new");
-        assert!(!sibling(&current, "new").exists());
+        assert!(!current.join("Contents.new").exists());
         fs::remove_dir_all(dir).unwrap();
     }
 

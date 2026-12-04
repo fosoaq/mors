@@ -204,7 +204,30 @@ pub fn build(home: &Home, cli: &crate::cli::Cli, log: &mut dyn FnMut(String)) ->
     let root = sdk_root(home, &client.horizon);
     prepare_developer(&home.versions(), &client.base, &tag, &root.join("developer"))?;
     install_source(home, &client.horizon, &root.join("developer/developer-source.tar"))?;
-    cli.build_native(&tag, &client.horizon, &root.join("sdk"), log)
+    cli.build_native(&tag, &client.horizon, &root.join("sdk"), log)?;
+    // Play must keep to this build: it is Mors' build with the player's mods in it.
+    if let Some(own) = playing(&home.launcher(), crate::cli::INSTANCE).filter(|p| *p != client.build) {
+        remember_build(home, &client.build, &own);
+    }
+    Ok(())
+}
+
+fn own_build_file(home: &Home) -> PathBuf {
+    home.launcher().join("mors-own-build.txt")
+}
+
+/// Notes that `own` is the build made from the stock Mors build `stock` with the player's mods.
+pub fn remember_build(home: &Home, stock: &str, own: &str) {
+    let _ = fs::write(own_build_file(home), format!("{stock}\n{own}\n"));
+}
+
+/// The player's own build of the installed Mors build `stock`, when there is one on the disk. A
+/// newer Mors has another stock build: the old own build is not used for it.
+pub fn own_build(home: &Home, stock: &str) -> Option<String> {
+    let text = fs::read_to_string(own_build_file(home)).ok()?;
+    let mut lines = text.lines();
+    let (was, own) = (lines.next()?, lines.next()?);
+    (was == stock && home.versions().join(own).is_dir()).then(|| own.to_owned())
 }
 
 /// Unpacks the mod tools archive `file` into place for `revision`.
