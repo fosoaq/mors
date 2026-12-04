@@ -11,6 +11,8 @@ pub const ID: &str = "mors";
 /// The client's version; keep it equal to `version` in horizon-mod.toml (and the core's).
 pub const VERSION: &str = mors_core::runtime::VERSION;
 
+mod wings_layer;
+
 #[derive(Default)]
 struct Mod;
 
@@ -209,6 +211,15 @@ impl mod_api::Hooks for Mod {
             let Ok(id) = mod_api::Identifier::parse(look.id()) else { continue };
             let blend = if look.additive() { mod_api::PipelineBlend::Additive } else { mod_api::PipelineBlend::Translucent };
             event.pipelines.push(mod_api::RenderPipeline::new(id.clone(), id, blend, mod_api::WorldDepth::Tested).optional());
+        }
+    }
+    // Wings: an entity layer on every player (it draws only for those Wings is on for).
+    fn register_entity_layers(&self, _context: &mod_api::RegistrationContext, event: &mut mod_api::RegisterEntityLayersEvent<'_>) {
+        let layer = std::sync::Arc::new(wings_layer::WingsLayer);
+        for model in [mod_api::PlayerModel::Wide, mod_api::PlayerModel::Slim] {
+            if let Err(e) = event.layers.add(mod_api::LayerTarget::Player(model), layer.clone()) {
+                eprintln!("Mors: wings layer: {e}");
+            }
         }
     }
     // No FOV: the speed and item widening held at one value.
