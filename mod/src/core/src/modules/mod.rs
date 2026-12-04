@@ -13,6 +13,8 @@ pub mod item_chams;
 pub mod pop_chams;
 pub mod crystal_view;
 pub mod skin_changer;
+pub mod aspect;
+pub mod item_physics;
 pub mod sword_block;
 pub mod wings;
 pub mod totem_effect;
@@ -399,6 +401,8 @@ pub fn all() -> Vec<Info> {
         sword_block::info(),
         item_chams::info(),
         skin_changer::info(),
+        aspect::info(),
+        item_physics::info(),
         crystal_view::info(),
         pop_chams::info(),
         wings::info(),
