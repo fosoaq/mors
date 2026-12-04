@@ -303,6 +303,7 @@ pub fn all() -> Vec<Info> {
         notebot::info(),
         inventory_tracker::info(),
         ghost_block::info(),
+        ghost_hand::info(),
         auto_web::info(),
         self_web::info(),
         no_miss_cooldown::info(),

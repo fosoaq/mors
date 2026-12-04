@@ -1,6 +1,6 @@
 //! Ghost Hand: the use button opens a chest, barrel or other container behind the blocks you look
 //! at, within reach.
-//! Not in the menu yet: in the offscreen test its tick never saw the use press (3 tries, 2026-11-29).
+//! Seen 2026-12-05 opening a chest through a stone wall (it had been left out of `modules::all()`).
 
 use crate::module::{Category, Info};
 
