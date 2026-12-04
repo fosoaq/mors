@@ -19,6 +19,11 @@ use std::{
 };
 
 pub const MIRROR: &str = "rdbtCVS/horizon-mods";
+/// Horizon's temporary download mirror (announced on their Discord): an `index.html` holding the
+/// catalogue and every file under `files/`, each with its SHA-256. It is read first while it
+/// stands. Set this to `None` once Horizon's own registry is back: the catalogue then reads the
+/// entries from `MIRROR` and files come from their authors, as before.
+pub const DL_MIRROR: Option<&str> = Some("https://dl.playhorizon.dev/mods");
 const RAW: &str = "https://raw.githubusercontent.com/rdbtCVS/horizon-mods/main";
 /// How long the read entries are used before they are read again.
 const FRESH: Duration = Duration::from_secs(3600);
@@ -63,6 +68,9 @@ pub struct Entry {
     pub tags: Vec<String>,
     #[serde(default)]
     pub versions: Vec<Version>,
+    /// Where the latest version's file is downloaded from, when the download mirror gave the entry.
+    #[serde(default)]
+    pub download: String,
 }
 
 impl Entry {
@@ -91,6 +99,9 @@ impl Entry {
     /// Whether the launcher can install it now (the original files are gone): a native mod with
     /// its source on GitHub, or a file in its author's GitHub releases.
     pub fn installable(&self) -> bool {
+        if !self.download.is_empty() {
+            return self.latest().is_some_and(|v| !v.file.is_empty() && v.sha256.len() == 64);
+        }
         self.repo().is_some() && (self.native() || self.latest().is_some_and(|v| !v.file.is_empty() && v.sha256.len() == 64))
     }
 }
@@ -112,13 +123,88 @@ pub fn cached(home: &Path) -> Option<(Vec<Entry>, bool)> {
 /// Reads every entry from the mirror and keeps them (`progress(done, all)` while it reads).
 pub fn refresh(home: &Path, token: Option<&str>, progress: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String> {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let from_dl = DL_MIRROR.and_then(|base| fetch_dl(base).ok());
     // One GraphQL request carries all ~300 entries (~4 s); without a token, one request each.
-    let entries = match token.map(fetch_at_once) {
-        Some(Ok(e)) => e,
-        _ => fetch(token, progress)?,
+    let entries = match from_dl {
+        Some(e) => e,
+        None => match token.map(fetch_at_once) {
+            Some(Ok(e)) => e,
+            _ => fetch(token, progress)?,
+        },
     };
     let _ = fs::write(home.join("horizon-registry.json"), serde_json::to_vec(&Cached { at: now, entries: entries.clone() }).unwrap_or_default());
     Ok(entries)
+}
+
+/// The download mirror's catalogue: the `ITEMS` array in its `index.html`.
+fn fetch_dl(base: &str) -> Result<Vec<Entry>, String> {
+    let page = agent()
+        .get(&format!("{base}/index.html"))
+        .call()
+        .map_err(|_| "The download mirror could not be reached.".to_owned())?
+        .into_string()
+        .map_err(|e| e.to_string())?;
+    parse_dl(&page, base)
+}
+
+fn parse_dl(page: &str, base: &str) -> Result<Vec<Entry>, String> {
+    #[derive(Deserialize)]
+    struct Item {
+        id: String,
+        #[serde(default)]
+        kind: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        summary: String,
+        #[serde(default)]
+        authors: Vec<String>,
+        #[serde(default)]
+        license: String,
+        #[serde(default)]
+        categories: Vec<String>,
+        #[serde(default)]
+        tags: Vec<String>,
+        #[serde(default)]
+        version: String,
+        #[serde(default)]
+        published: String,
+        #[serde(default)]
+        game: String,
+        #[serde(default)]
+        file: String,
+        #[serde(default)]
+        sha256: String,
+    }
+    const MARK: &str = "const ITEMS = ";
+    let start = page.find(MARK).ok_or("The mirror's page has no catalogue.")? + MARK.len();
+    let items: Vec<Item> = serde_json::Deserializer::from_str(&page[start..])
+        .into_iter::<Vec<Item>>()
+        .next()
+        .ok_or("The mirror's catalogue is empty.")?
+        .map_err(|e| format!("The mirror's catalogue did not read: {e}"))?;
+    let mut out: Vec<Entry> = items
+        .into_iter()
+        .filter(|i| !i.id.is_empty() && !i.file.is_empty())
+        .map(|i| Entry {
+            download: format!("{base}/files/{}", i.file),
+            versions: vec![Version { version: i.version, published: i.published, game: i.game, file: i.file, sha256: i.sha256, changelog: String::new() }],
+            id: i.id,
+            kind: i.kind,
+            name: i.name,
+            summary: i.summary,
+            authors: i.authors,
+            license: i.license,
+            categories: i.categories,
+            tags: i.tags,
+            ..Entry::default()
+        })
+        .collect();
+    if out.is_empty() {
+        return Err("The mirror gave no entries.".into());
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(out)
 }
 
 /// Every entry in one GraphQL request (needs a GitHub token).
@@ -215,18 +301,9 @@ pub fn search<'a>(all: &'a [Entry], kinds: &[&str], text: &str) -> Vec<&'a Entry
         .collect()
 }
 
-/// Downloads an entry's file from its author's GitHub release, checked against the entry's SHA-256:
-/// where it now is.
-pub fn download(entry: &Entry, token: Option<&str>, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, String> {
+/// The address of `file` in its author's GitHub releases.
+fn author_file_url(entry: &Entry, file: &str, token: Option<&str>) -> Result<String, String> {
     let repo = entry.repo().ok_or("Its source is not on GitHub, so the launcher can't fetch it.")?;
-    let v = entry.latest().ok_or("It has no version for this game.")?;
-    if v.file.is_empty() || v.file.contains('/') || v.file.contains('\\') || v.file.contains("..") || v.file.starts_with('.') {
-        return Err("Its file's name is not one the launcher takes.".into());
-    }
-    // The registry's checksum is what makes a file from an author's GitHub the one it reviewed.
-    if v.sha256.len() != 64 {
-        return Err("The registry gives no checksum for its file, so the launcher won't install it.".into());
-    }
     #[derive(Deserialize)]
     struct Rel {
         assets: Vec<Asset>,
@@ -241,12 +318,26 @@ pub fn download(entry: &Entry, token: Option<&str>, dir: &Path, progress: &mut d
         req = req.set("Authorization", &format!("Bearer {t}"));
     }
     let releases: Vec<Rel> = req.call().map_err(|_| "Its author's GitHub releases could not be read.".to_owned())?.into_json().map_err(|e| e.to_string())?;
-    let url = releases
+    releases
         .iter()
         .flat_map(|r| &r.assets)
-        .find(|a| a.name == v.file)
+        .find(|a| a.name == file)
         .map(|a| a.browser_download_url.clone())
-        .ok_or("Its author's GitHub releases don't hold its file: the launcher can't install it while Horizon's registry is down.")?;
+        .ok_or_else(|| "Its author's GitHub releases don't hold its file: the launcher can't install it while Horizon's registry is down.".to_owned())
+}
+
+/// Downloads an entry's file from the download mirror, else from its author's GitHub release, checked against the entry's SHA-256:
+/// where it now is.
+pub fn download(entry: &Entry, token: Option<&str>, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, String> {
+    let v = entry.latest().ok_or("It has no version for this game.")?;
+    if v.file.is_empty() || v.file.contains('/') || v.file.contains('\\') || v.file.contains("..") || v.file.starts_with('.') {
+        return Err("Its file's name is not one the launcher takes.".into());
+    }
+    // The registry's checksum is what makes a file from an author's GitHub the one it reviewed.
+    if v.sha256.len() != 64 {
+        return Err("The registry gives no checksum for its file, so the launcher won't install it.".into());
+    }
+    let url = if entry.download.is_empty() { author_file_url(entry, &v.file, token)? } else { entry.download.clone() };
     let r = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(60))
@@ -301,5 +392,26 @@ sha256 = "ab"
         assert!(e.installable());
         assert_eq!(e.latest().unwrap().version, "0.1.0");
         assert!(e.icon_url().unwrap().ends_with("/icons/x.png"));
+    }
+
+    #[test]
+    fn the_download_mirrors_page_reads_into_entries() {
+        let page = r#"<script>const ITEMS = [{"id":"skins_3d","name":"3D Skins","kind":"native-mod","summary":"s","authors":["a"],"categories":[],"tags":[],"license":"MIT","version":"2.0.1","published":"2026-11-20","game":"26.3","file":"skins_3d-2.0.1.hmod","sha256":"a0248c381a0e5f803aa5f4e85152ed8813a7e049699b066506a569e93db1b695","runtime":"native","size":1}];
+let x = 1;</script>"#;
+        let e = parse_dl(page, "https://dl.example/mods").unwrap();
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].download, "https://dl.example/mods/files/skins_3d-2.0.1.hmod");
+        assert!(e[0].native() && e[0].installable());
+        assert_eq!(e[0].latest().unwrap().version, "2.0.1");
+        assert!(parse_dl("nothing", "x").is_err());
+    }
+
+    /// Needs the network: `cargo test -- --ignored live_mirror`.
+    #[test]
+    #[ignore]
+    fn live_mirror_reads() {
+        let all = fetch_dl(DL_MIRROR.unwrap()).unwrap();
+        assert!(all.len() > 100, "{}", all.len());
+        assert!(all.iter().all(|e| e.installable()));
     }
 }
