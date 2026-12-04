@@ -6,6 +6,7 @@
 //! the installed build holds it, and each `.hmod` unpacked beside it. No `horizon-mods.txt`
 //! switch is needed: a mod in the build is in the game.
 
+use crate::home::Home;
 use serde_json::Value;
 use std::{
     fs,
@@ -81,9 +82,30 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// `manifest` with its `[native] horizon` pin set to `revision`. The launcher builds every mod
+/// against the one game Mors runs on (a developer base takes only mods pinned to it), so a mod made
+/// for another build is repinned, as `cargo horizon-mod update --horizon` does; the compile then
+/// decides whether it still works, and a mod that does not is left out of the build.
+fn repin(manifest: &str, revision: &str) -> String {
+    let mut section = String::new();
+    let mut out = String::with_capacity(manifest.len());
+    for line in manifest.split_inclusive('\n') {
+        let t = line.trim();
+        if t.starts_with('[') {
+            section = t.trim_matches(|c| c == '[' || c == ']').trim().to_owned();
+        } else if section == "native" && t.split('=').next().is_some_and(|k| k.trim() == "horizon") && t.contains('=') {
+            let end = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
+            out.push_str(&format!("horizon = \"{revision}\"{}", if line.ends_with('\n') { end } else { "" }));
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
 /// Stage `out`: Mors' source from `mors_src`, then each native `.hmod` of `hmods`. Returns what was
 /// left out and why (a content mod, a second Mors, a file that did not read).
-pub fn stage(hmods: &Path, mors_src: &Path, out: &Path) -> Result<Vec<String>, String> {
+pub fn stage(hmods: &Path, mors_src: &Path, out: &Path, revision: &str) -> Result<Vec<String>, String> {
     let _ = fs::remove_dir_all(out);
     copy_dir(mors_src, &out.join("mors")).map_err(|e| format!("Mors' source did not copy: {e}"))?;
     let mut left = Vec::new();
@@ -106,7 +128,11 @@ pub fn stage(hmods: &Path, mors_src: &Path, out: &Path) -> Result<Vec<String>, S
                     left.push(format!("{name}: another file has the id {}", p.id));
                     continue;
                 }
-                unpack(&file, &out.join(&p.id)).map_err(|e| format!("{name}: {e}"))?;
+                let dir = out.join(&p.id);
+                unpack(&file, &dir).map_err(|e| format!("{name}: {e}"))?;
+                let manifest = dir.join("horizon-mod.toml");
+                let text = fs::read_to_string(&manifest).map_err(|e| format!("{name}: {e}"))?;
+                fs::write(&manifest, repin(&text, revision)).map_err(|e| format!("{name}: {e}"))?;
             }
         }
     }
@@ -132,6 +158,169 @@ pub fn built_ids(versions: &Path, version: &str) -> Vec<String> {
         .collect()
 }
 
+/// Where the mod tools of the Horizon commit `revision` are kept: `<root>/sdk/<short>/`, holding
+/// `sdk/` (the SDK folder the build reads) and `developer/` (the base's provenance).
+pub fn sdk_root(home: &Home, revision: &str) -> PathBuf {
+    home.root.join("sdk").join(&revision[..7.min(revision.len())])
+}
+
+/// Whether the mod tools for `revision` are on the computer, whole.
+pub fn sdk_present(home: &Home, revision: &str) -> bool {
+    let root = sdk_root(home, revision);
+    root.join("sdk/horizon-prebuilt.json").is_file() && root.join("developer/developer.json").is_file() && root.join(".complete").is_file()
+}
+
+/// The developer base's tag the mod tools of `revision` build on.
+pub fn sdk_tag(home: &Home, revision: &str) -> Option<String> {
+    let tag = fs::read_to_string(sdk_root(home, revision).join(".tag")).ok()?;
+    let tag = tag.trim();
+    tag.starts_with("developer-").then(|| tag.to_owned())
+}
+
+/// Builds the native mods of the instance beside Mors, fetching the mod tools first when they are
+/// not on the computer. `log` gets the build's lines.
+pub fn build(home: &Home, cli: &crate::cli::Cli, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    let client = home.load().client.ok_or("Mors is not installed.")?;
+    let (tx, _rx) = async_channel::unbounded();
+    if !sdk_present(home, &client.horizon) {
+        log("Downloading the mod tools…".into());
+    }
+    get_sdk(home, &tx)?;
+    let tag = sdk_tag(home, &client.horizon).ok_or("The mod tools do not name their base.")?;
+    let root = sdk_root(home, &client.horizon);
+    prepare_developer(&home.versions(), &client.base, &tag, &root.join("developer"))?;
+    install_source(home, &client.horizon, &root.join("developer/developer-source.tar"))?;
+    cli.build_native(&tag, &client.horizon, &root.join("sdk"), log)
+}
+
+/// Unpacks the mod tools archive `file` into place for `revision`.
+pub fn install_sdk(home: &Home, file: &Path, revision: &str, tag: &str) -> Result<(), String> {
+    let root = sdk_root(home, revision);
+    let partial = root.with_extension("partial");
+    let _ = fs::remove_dir_all(&partial);
+    crate::archive::unpack(file, &partial)?;
+    if !partial.join("sdk/horizon-prebuilt.json").is_file() || !partial.join("developer/developer.json").is_file() {
+        let _ = fs::remove_dir_all(&partial);
+        return Err("The mod tools archive is not the one the launcher expects.".into());
+    }
+    // The horizon-mixins tool goes where the launcher's build looks for it.
+    let tools = partial.join("tools");
+    if tools.is_dir() {
+        copy_new(&tools, &home.launcher().join("native").join("tools"))?;
+        let _ = fs::remove_dir_all(&tools);
+    }
+    fs::write(partial.join(".tag"), tag).map_err(|e| e.to_string())?;
+    fs::write(partial.join(".complete"), "").map_err(|e| e.to_string())?;
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.parent().unwrap_or(&root)).map_err(|e| e.to_string())?;
+    fs::rename(&partial, &root).map_err(|e| e.to_string())
+}
+
+/// `from`'s files copied into `to`, those already there kept.
+fn copy_new(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for e in fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        if e.file_type().map_err(|e| e.to_string())?.is_dir() {
+            copy_new(&src, &dst)?;
+        } else if !dst.exists() {
+            fs::copy(&src, &dst).map_err(|e| format!("{}: {e}", src.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// `to` as a tree of hard links to `from`'s files: the game's files, not copied twice.
+fn link_tree(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for e in fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        let kind = e.file_type().map_err(|e| e.to_string())?;
+        if kind.is_dir() {
+            link_tree(&src, &dst)?;
+        } else if kind.is_file() {
+            fs::hard_link(&src, &dst).or_else(|_| fs::copy(&src, &dst).map(drop)).map_err(|e| format!("{}: {e}", src.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes the developer base `tag` from the installed base `base` (both in `versions`): the same
+/// game files, linked, with the provenance a developer base carries. Mors ships its base without
+/// it, so a build with the fork's SDK has to restore it. Does nothing when `tag` is there.
+pub fn prepare_developer(versions: &Path, base: &str, tag: &str, developer: &Path) -> Result<(), String> {
+    let plain = |n: &str| !n.is_empty() && !n.contains(['/', '\\']) && !n.starts_with('.');
+    if !plain(base) || !plain(tag) || !tag.starts_with("developer-") {
+        return Err("The base's name is not one the launcher takes.".into());
+    }
+    let target = versions.join(tag);
+    if target.join(".installed").is_file() && target.join("developer.json").is_file() {
+        return Ok(());
+    }
+    let from = versions.join(base);
+    if !from.join(".installed").is_file() {
+        return Err("Mors' base is not installed.".into());
+    }
+    let partial = versions.join(format!(".{tag}.partial"));
+    let _ = fs::remove_dir_all(&partial);
+    link_tree(&from, &partial)?;
+    for name in ["developer.json", "developer-source.tar"] {
+        let _ = fs::remove_file(partial.join(name));
+        fs::copy(developer.join(name), partial.join(name)).map_err(|e| format!("{name}: {e}"))?;
+    }
+    let _ = fs::remove_dir_all(&target);
+    fs::rename(&partial, &target).map_err(|e| e.to_string())
+}
+
+/// Puts the game's source at `revision` where a build looks for it (`native/source/<revision>/`,
+/// from the developer base's own snapshot: the commit's download no longer exists). Mixins are
+/// applied to it. Links in the snapshot are left out.
+pub fn install_source(home: &Home, revision: &str, snapshot: &Path) -> Result<(), String> {
+    if revision.len() != 40 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("The revision is not a commit.".into());
+    }
+    let native = home.launcher().join("native").join("source");
+    let dir = native.join(revision);
+    if dir.join(".horizon-revision").is_file() {
+        return Ok(());
+    }
+    let partial = native.join(format!(".{revision}.partial"));
+    let _ = fs::remove_dir_all(&partial);
+    fs::create_dir_all(&partial).map_err(|e| e.to_string())?;
+    let mut archive = tar::Archive::new(std::io::BufReader::new(fs::File::open(snapshot).map_err(|e| format!("{}: {e}", snapshot.display()))?));
+    for entry in archive.entries().map_err(|e| e.to_string())? {
+        let mut entry = entry.map_err(|e| e.to_string())?;
+        if entry.header().entry_type().is_file() || entry.header().entry_type().is_dir() {
+            // `unpack_in` refuses a path that leaves `partial`.
+            entry.unpack_in(&partial).map_err(|e| e.to_string())?;
+        }
+    }
+    fs::write(partial.join(".horizon-revision"), revision).map_err(|e| e.to_string())?;
+    let _ = fs::remove_dir_all(&dir);
+    fs::rename(&partial, &dir).map_err(|e| e.to_string())
+}
+
+/// Downloads the mod tools of the installed Mors release, checked against its signed manifest.
+pub fn get_sdk(home: &Home, tx: &crate::flow::Tx) -> Result<(), String> {
+    let client = home.load().client.ok_or("Mors is not installed.")?;
+    if sdk_present(home, &client.horizon) {
+        return Ok(());
+    }
+    let token = crate::keychain::get(home).ok_or("No GitHub token.")?;
+    let (release, manifest) = crate::flow::chosen(home, &token, tx, Some(&client.release))?;
+    let sdk = manifest.sdk.ok_or("This Mors release comes without mod tools. Update Mors.")?;
+    if sdk.revision != client.horizon {
+        return Err("The mod tools of this release are for another game build.".into());
+    }
+    let dir = home.downloads().join("sdk");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join(&sdk.archive.file);
+    crate::flow::download(&token, &release, &sdk.archive, &file, tx)?;
+    let result = install_sdk(home, &file, &sdk.revision, &sdk.tag);
+    let _ = fs::remove_file(&file);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +337,27 @@ mod tests {
     }
 
     #[test]
+    fn a_developer_base_is_made_from_the_installed_one() {
+        let dir = std::env::temp_dir().join(format!("mors-dev-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (versions, dev) = (dir.join("versions"), dir.join("dev"));
+        fs::create_dir_all(versions.join("base/sub")).unwrap();
+        fs::write(versions.join("base/.installed"), "").unwrap();
+        fs::write(versions.join("base/sub/game"), "x").unwrap();
+        fs::create_dir_all(&dev).unwrap();
+        fs::write(dev.join("developer.json"), "{}").unwrap();
+        fs::write(dev.join("developer-source.tar"), "t").unwrap();
+        prepare_developer(&versions, "base", "developer-ab", &dev).unwrap();
+        let made = versions.join("developer-ab");
+        assert!(made.join("sub/game").is_file() && made.join(".installed").is_file());
+        assert!(made.join("developer.json").is_file() && made.join("developer-source.tar").is_file());
+        // The shipped base is untouched.
+        assert!(!versions.join("base/developer.json").exists());
+        assert!(prepare_developer(&versions, "base", "nightly-x", &dev).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_native_hmod_is_staged_beside_mors_and_others_are_left_out() {
         let dir = std::env::temp_dir().join(format!("mors-stage-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -155,16 +365,35 @@ mod tests {
         fs::create_dir_all(&mods).unwrap();
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("horizon-mod.toml"), "id = \"mors\"").unwrap();
-        hmod(&mods.join("a.hmod"), "id = \"skins_3d\"\nname = \"3D\"\nversion = \"2\"\n[native]\ngame = \"26.3\"\n");
+        hmod(&mods.join("a.hmod"), "id = \"skins_3d\"\nname = \"3D\"\nversion = \"2\"\n[native]\ngame = \"26.3\"\nhorizon = \"0a875da\"\n[[native.mixin]]\nhorizon = \"keep\"\n");
         hmod(&mods.join("b.hmod"), "id = \"pack\"\n");
         hmod(&mods.join("c.hmod"), "id = \"mors\"\n[native]\n");
         fs::write(mods.join("d.hmod"), "not a zip").unwrap();
-        let left = stage(&mods, &src, &out).unwrap();
+        let left = stage(&mods, &src, &out, "963cb7f").unwrap();
+        assert!(fs::read_to_string(out.join("skins_3d/horizon-mod.toml")).unwrap().contains("horizon = \"963cb7f\""));
         assert!(out.join("mors/horizon-mod.toml").is_file());
         assert!(out.join("skins_3d/src/lib.rs").is_file());
         assert!(!out.join("pack").exists());
         assert_eq!(left.len(), 3, "{left:?}");
         assert_eq!(read(&mods.join("a.hmod")).unwrap().id, "skins_3d");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The whole way on a copy of a launcher's folder, which takes minutes and a mod tools archive:
+    /// `MORS_TEST_HOME=copy MORS_TEST_SDK_ARCHIVE=file cargo test -- --ignored whole_build`.
+    #[test]
+    #[ignore]
+    fn whole_build() {
+        let home = Home::at(std::env::var("MORS_TEST_HOME").expect("MORS_TEST_HOME"));
+        let archive = PathBuf::from(std::env::var("MORS_TEST_SDK_ARCHIVE").expect("MORS_TEST_SDK_ARCHIVE"));
+        let client = home.load().client.expect("an installed Mors");
+        let tag = std::env::var("MORS_TEST_TAG").expect("MORS_TEST_TAG");
+        install_sdk(&home, &archive, &client.horizon, &tag).unwrap();
+        assert!(sdk_present(&home, &client.horizon));
+        let cli = crate::cli::Cli::new(home.load().cli.expect("a program").program, &home);
+        let root = sdk_root(&home, &client.horizon);
+        prepare_developer(&home.versions(), &client.base, &tag, &root.join("developer")).unwrap();
+        install_source(&home, &client.horizon, &root.join("developer/developer-source.tar")).unwrap();
+        cli.build_native(&tag, &client.horizon, &root.join("sdk"), &mut |l| println!("{l}")).unwrap();
     }
 }

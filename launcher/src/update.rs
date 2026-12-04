@@ -315,6 +315,7 @@ mod tests {
             package: file("package"),
             cli: Cli { version: "c".into(), archive: file("cli"), program: "program".into() },
             launcher: None,
+            sdk: None,
         };
         put(area.note());
         fs::write(area.note(), serde_json::to_vec(&Staged { release: "mors-v2".into(), manifest }).unwrap()).unwrap();

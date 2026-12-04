@@ -38,6 +38,20 @@ pub struct Manifest {
     /// The Mors launcher of this release (launchers before 0.2.0 don't read it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launcher: Option<LauncherRef>,
+    /// The mod tools: what building native mods beside Mors needs (older releases have none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sdk: Option<SdkRef>,
+}
+
+/// The fork's prebuilt mod SDK and the developer provenance of the base, as one archive holding
+/// `sdk/` (the SDK folder) and `developer/` (`developer.json` and `developer-source.tar`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SdkRef {
+    /// The developer base's version tag the build runs on (`developer-<digest>`).
+    pub tag: String,
+    /// The Horizon commit the SDK was built from.
+    pub revision: String,
+    pub archive: FileRef,
 }
 
 /// The launcher itself: its version and the archive holding it (`program` inside it: the app on
@@ -123,6 +137,7 @@ mod tests {
             package: file.clone(),
             cli: Cli { version: "0.2.107".into(), archive: file, program: "Horizon.app/x".into() },
             launcher: None,
+            sdk: None,
         })
         .unwrap()
     }

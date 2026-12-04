@@ -539,9 +539,10 @@ impl Launcher {
             "Build",
             move |this, cx| {
                 let Some(cli) = this.mods_cli() else { return };
+                let home = this.home.clone();
                 this.toast(tr("Building…").into_owned());
                 cx.spawn(async move |this, cx| {
-                    let r = cx.background_executor().spawn(async move { cli.build_native(&mut |_| {}) }).await;
+                    let r = cx.background_executor().spawn(async move { mors_launcher::native::build(&home, &cli, &mut |_| {}) }).await;
                     let _ = this.update(cx, |this, cx| {
                         match r {
                             Ok(()) => this.toast(tr("Built. It works from the game's next start.").into_owned()),

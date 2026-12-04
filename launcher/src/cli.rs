@@ -100,7 +100,7 @@ impl Cli {
     /// (from the build the instance plays) and the mods unpacked go into one folder, which
     /// Horizon's `native-build` builds as the instance's next version. The player has agreed to
     /// run native code before this is called.
-    pub fn build_native(&self, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    pub fn build_native(&self, base: &str, revision: &str, sdk: &std::path::Path, log: &mut dyn FnMut(String)) -> Result<(), String> {
         let versions = self.launcher.join("versions");
         let playing = crate::native::playing(&self.launcher, INSTANCE).ok_or("Mors' instance plays no version yet.")?;
         let mors = versions.join(&playing).join("horizon-native-mods").join("mors");
@@ -108,11 +108,12 @@ impl Cli {
             return Err("The build Mors plays has no source of Mors to build beside your mods.".into());
         }
         let stage = self.launcher.join("mors-native-stage");
-        for why in crate::native::stage(&self.native_home(), &mors, &stage)? {
+        for why in crate::native::stage(&self.native_home(), &mors, &stage, revision)? {
             log(format!("Left out: {why}"));
         }
         let stage_arg = stage.to_string_lossy().into_owned();
-        let mut command = self.command(&["native-build", &stage_arg, "--instance", INSTANCE, "--trust-native-code"]);
+        let mut command = self.command(&["native-build", &stage_arg, "--instance", INSTANCE, "--version", base, "--trust-native-code"]);
+        command.env("HORIZON_LAUNCHER_DEVELOPER_SDK", sdk);
         let mut child = command.spawn().map_err(|e| format!("Horizon's launcher program did not start: {e}"))?;
         let (tx, rx) = mpsc::channel();
         let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());

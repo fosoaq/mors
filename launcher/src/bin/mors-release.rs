@@ -46,6 +46,7 @@ fn main() {
         Some("package") => package(&flags(&args[1..])),
         Some("add-launcher") => add_launcher(&flags(&args[1..])),
         Some("dmg") => dmg(&flags(&args[1..])),
+        Some("sdk-pack") => sdk_pack(&flags(&args[1..])),
         Some("verify") => verify(Path::new(args.get(1).map(String::as_str).unwrap_or("."))),
         Some("sign-profiles") => sign_profiles(Path::new(args.get(1).map(String::as_str).unwrap_or("profiles"))),
         _ => Err("usage: mors-release keygen [--force] | sign-profiles DIR | verify DIR | add-launcher … | dmg --launcher-app Mors.app --out DIR | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
@@ -245,6 +246,13 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
         }
         _ => None,
     };
+    let sdk = match (flags.get("sdk"), flags.get("developer"), flags.get("mixins")) {
+        (Some(sdk), Some(developer), Some(mixins)) => {
+            Some(pack_sdk(Path::new(sdk), Path::new(developer), Path::new(mixins), &horizon, &out, platform)?)
+        }
+        (None, None, None) => None,
+        _ => return Err("--sdk, --developer and --mixins go together".into()),
+    };
     let manifest = Manifest {
         format: manifest::FORMAT,
         version: version.to_owned(),
@@ -255,12 +263,80 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
         package: file_ref(&package)?,
         cli: Cli { version: cli_version.to_owned(), archive: file_ref(&cli_archive)?, program },
         launcher,
+        sdk,
     };
     let (manifest_path, signature_path) = write_signed(&manifest, &out, flags.get("no-sign").is_some())?;
     for path in [&package, &cli_archive, &manifest_path].into_iter().chain(signature_path.as_ref()) {
         println!("{}  {}", fs::metadata(path).map(|m| m.len()).unwrap_or(0), path.display());
     }
     Ok(())
+}
+
+/// `sdk-pack --sdk DIR --developer DIR --out DIR`: the mod tools archive alone (`package` makes it
+/// too, with `--sdk` and `--developer`).
+fn sdk_pack(flags: &HashMap<String, String>) -> Result<(), String> {
+    let developer = PathBuf::from(need(flags, "developer")?);
+    let out = PathBuf::from(need(flags, "out")?);
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let record = fs::read(developer.join("developer.json")).map_err(|e| format!("developer.json: {e}"))?;
+    let horizon = serde_json::from_slice::<serde_json::Value>(&record)
+        .ok()
+        .and_then(|v| v["revision"].as_str().map(str::to_owned))
+        .ok_or("developer.json names no revision")?;
+    let sdk = pack_sdk(Path::new(need(flags, "sdk")?), &developer, Path::new(need(flags, "mixins")?), &horizon, &out, manifest::platform())?;
+    println!("{}  {}  {}", sdk.tag, sdk.revision, sdk.archive.file);
+    Ok(())
+}
+
+/// Packs the mod tools: the SDK folder (`--sdk`, the fork's prebuilt SDK for this computer) and the
+/// developer base's provenance (`--developer`, its `versions/developer-<digest>` folder: only
+/// `developer.json` and `developer-source.tar` go in, the game itself is in the main package).
+fn pack_sdk(sdk: &Path, developer: &Path, mixins: &Path, horizon: &str, out: &Path, platform: &str) -> Result<manifest::SdkRef, String> {
+    let tag = developer.file_name().ok_or("--developer has no name")?.to_string_lossy().into_owned();
+    if !tag.starts_with("developer-") {
+        return Err("--developer is not a developer-… version folder".into());
+    }
+    let record = fs::read(developer.join("developer.json")).map_err(|e| format!("developer.json: {e}"))?;
+    let revision = serde_json::from_slice::<serde_json::Value>(&record)
+        .ok()
+        .and_then(|v| v["revision"].as_str().map(str::to_owned))
+        .ok_or("developer.json names no revision")?;
+    if revision != horizon {
+        return Err(format!("the developer base is {revision}, the release {horizon}"));
+    }
+    if !sdk.join("horizon-prebuilt.json").is_file() {
+        return Err("--sdk is not the fork's prebuilt SDK folder (no horizon-prebuilt.json)".into());
+    }
+    // The patched horizon-mixins tool (`native/tools/<pin>/patched-<hash>` of a launcher that built
+    // Mors): the game's own source for it is gone, so a player's launcher cannot build it.
+    let (pin, patched) = match (mixins.parent().and_then(Path::file_name), mixins.file_name()) {
+        (Some(pin), Some(patched)) if patched.to_string_lossy().starts_with("patched-") => (pin.to_string_lossy().into_owned(), patched.to_string_lossy().into_owned()),
+        _ => return Err("--mixins is not a native/tools/<pin>/patched-<hash> folder".into()),
+    };
+    let tool = format!("bin/horizon-mixins{}", std::env::consts::EXE_SUFFIX);
+    if !mixins.join(&tool).is_file() {
+        return Err(format!("--mixins holds no {tool}"));
+    }
+    let tools_name = format!("tools/{pin}/{patched}");
+    let stage = out.join(".developer-stage");
+    let _ = fs::remove_dir_all(&stage);
+    fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
+    for name in ["developer.json", "developer-source.tar"] {
+        fs::copy(developer.join(name), stage.join(name)).map_err(|e| format!("{name}: {e}"))?;
+    }
+    let short = &horizon[..7.min(horizon.len())];
+    let archive = out.join(format!("mors-sdk-{short}-{platform}.tar.gz"));
+    println!("packing {} …", archive.display());
+    archive::pack(
+        &archive,
+        &[
+            Folder { source: sdk, name: "sdk", skip: &[], replace: &[] },
+            Folder { source: &stage, name: "developer", skip: &[], replace: &[] },
+            Folder { source: mixins, name: &tools_name, skip: &[".last-used"], replace: &[] },
+        ],
+    )?;
+    let _ = fs::remove_dir_all(&stage);
+    Ok(manifest::SdkRef { tag, revision, archive: file_ref(&archive)? })
 }
 
 /// Packs the launcher app (`Mors.app` on macOS; elsewhere a folder holding the program).
