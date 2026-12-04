@@ -38,6 +38,8 @@ pub struct Item {
     pub project: Option<String>,
     /// Its picture's address, when known without Modrinth (a registry mod).
     pub icon: Option<String>,
+    /// A native mod (`Native`, `Built`): the current build holds it. `on` then says it is not turned off.
+    pub built: bool,
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -75,6 +77,7 @@ pub fn installed(cli: &Cli) -> Result<Vec<Item>, String> {
             on: m.get("enabled").and_then(Value::as_bool).unwrap_or_else(|| lines.lines().any(|l| l.trim() == format!("mod.{}:true", s(m, "slug")))),
             path: None,
             icon: None,
+            built: false,
         });
     }
     out.extend(hmods(&cli.instance_home()));
@@ -97,6 +100,7 @@ pub fn installed(cli: &Cli) -> Result<Vec<Item>, String> {
             path: p.get("path").and_then(Value::as_str).map(Into::into),
             project: known.map(|k| k.0),
             icon: None,
+            built: false,
         });
     }
     Ok(out)
@@ -178,8 +182,7 @@ pub fn switch(cli: &Cli, item: &Item, on: bool) -> Result<(), String> {
         What::Mod => cli.run_quiet(&["mods", if on { "enable" } else { "disable" }, &item.id, "--instance", INSTANCE]).map(drop),
         What::Pack { shader } => cli.run_quiet(&["packs", if on { "on" } else { "off" }, &item.id, "--kind", kind_arg(shader), "--instance", INSTANCE]).map(drop),
         What::Hmod => set_line(&cli.instance_home(), &item.id, Some(on)),
-        What::Built => Err("It is part of the game's build: it can't be switched alone.".into()),
-        What::Native => Err("A native mod is turned on in horizon-mods.txt and built with Build.".into()),
+        What::Native | What::Built => set_line(&cli.instance_home(), &item.id, Some(on)),
     }
 }
 
@@ -188,7 +191,18 @@ pub fn remove(cli: &Cli, item: &Item) -> Result<(), String> {
         What::Mod => cli.run_quiet(&["mods", "remove", &item.id, "--instance", INSTANCE]).map(drop),
         What::Pack { shader } => cli.run_quiet(&["packs", "remove", &item.id, "--kind", kind_arg(shader), "--instance", INSTANCE]).map(drop),
         What::Built => Err("It is part of the game's build: it can't be removed alone.".into()),
-        What::Native => Err("Delete its file from the native mods folder, then build again.".into()),
+        What::Native => {
+            // Only a plain `.hmod` straight in the native mods folder.
+            let home = cli.native_home();
+            match item.path.as_ref().filter(|p| p.parent() == Some(home.as_path()) && p.file_name().is_some_and(|n| plain_hmod(&n.to_string_lossy()))) {
+                Some(p) => {
+                    fs::remove_file(p).map_err(|e| e.to_string())?;
+                    // Its switch goes with it.
+                    set_line(&cli.instance_home(), &item.id, None)
+                }
+                None => Err("This file is not in the native mods folder.".into()),
+            }
+        }
         What::Hmod => {
             let home = cli.instance_home();
             // Only a file the notes may name: in horizon-mods/, a plain `.hmod`.
@@ -248,7 +262,7 @@ pub fn plain_id(id: &str) -> bool {
 }
 
 /// A `.hmod` file's own name in `horizon-mods/`: one plain component, not hidden.
-fn plain_hmod(name: &str) -> bool {
+pub(crate) fn plain_hmod(name: &str) -> bool {
     !name.starts_with('.') && name.ends_with(".hmod") && Path::new(name).file_name().is_some_and(|f| f == name) && !name.contains("..")
 }
 
@@ -276,7 +290,7 @@ fn save_notes(home: &Path, notes: &BTreeMap<String, HmodNote>) -> Result<(), Str
 /// The `.hmod` files the launcher put in, with their switches from `horizon-mods.txt`.
 /// The native mods compiled into the build `build` (in `versions`), Mors itself left out: its
 /// own row is above the list.
-pub fn built_in(versions: &Path, build: &str) -> Vec<Item> {
+pub fn built_in(versions: &Path, build: &str, off: &std::collections::HashSet<String>) -> Vec<Item> {
     if build.is_empty() || build.contains(['/', '\\']) || build.starts_with('.') {
         return Vec::new();
     }
@@ -291,20 +305,32 @@ pub fn built_in(versions: &Path, build: &str) -> Vec<Item> {
         .map(|(id, version)| Item {
             what: What::Built,
             title: built_title(&id),
+            on: !off.contains(&id),
             id,
             version,
             note: String::new(),
-            on: true,
             path: None,
             project: None,
             icon: None,
+            built: true,
         })
         .collect()
 }
 
-/// The `.hmod` files in `native_home` (`horizon-native-mods/`): a native one is in the game when
-/// the build Mors plays holds its id; one added since waits for a Build.
-pub fn native_files(native_home: &Path, versions: &Path, playing: &str) -> Vec<Item> {
+/// The ids of the native mods the player turned off (`mod.<id>:false` in `horizon-mods.txt`): the
+/// game lets them rest, and a Build leaves them out.
+pub fn disabled_ids(home: &Path) -> std::collections::HashSet<String> {
+    fs::read_to_string(home.join("horizon-mods.txt"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("mod.")?.strip_suffix(":false").map(str::to_owned))
+        .collect()
+}
+
+/// The native `.hmod` files in `native_home` (`horizon-native-mods/`): each with its switch
+/// (`off`: the ones turned off) and whether the build Mors plays holds it (one added since waits for
+/// a Build).
+pub fn native_files(native_home: &Path, versions: &Path, playing: &str, off: &std::collections::HashSet<String>) -> Vec<Item> {
     let built = crate::native::built_ids(versions, playing);
     let mut out: Vec<Item> = fs::read_dir(native_home)
         .into_iter()
@@ -319,8 +345,9 @@ pub fn native_files(native_home: &Path, versions: &Path, playing: &str) -> Vec<I
             Some(Item {
                 what: What::Native,
                 title: if p.name.is_empty() { p.id.clone() } else { p.name },
-                on: built.contains(&p.id),
-                id: name,
+                on: !off.contains(&p.id),
+                built: built.contains(&p.id),
+                id: p.id,
                 version: p.version,
                 note: String::new(),
                 path: Some(e.path()),
@@ -329,8 +356,28 @@ pub fn native_files(native_home: &Path, versions: &Path, playing: &str) -> Vec<I
             })
         })
         .collect();
-    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
     out
+}
+
+/// A `.hmod` without native code dropped in the native mods folder belongs in `horizon-mods/`:
+/// moved there and turned on, as the registry's are. A file that does not read stays where it is.
+pub fn adopt_content(cli: &Cli) {
+    let home = cli.native_home();
+    for e in fs::read_dir(&home).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !plain_hmod(&name) {
+            continue;
+        }
+        let Ok(p) = crate::native::read(&e.path()) else { continue };
+        if p.native || !plain_id(&p.id) {
+            continue;
+        }
+        let title = if p.name.is_empty() { p.id.clone() } else { p.name.clone() };
+        if add_hmod(cli, &e.path(), &p.id, &title, &p.version, None).is_ok() {
+            let _ = fs::remove_file(e.path());
+        }
+    }
 }
 
 /// Puts a native `.hmod` in the native mods folder, where Build picks it up. A file of that name
@@ -374,6 +421,7 @@ pub fn hmods(home: &Path) -> Vec<Item> {
                 path: Some(path),
                 project: None,
                 icon: n.icon,
+                built: false,
             })
         })
         .collect()
@@ -427,6 +475,16 @@ mod tests {
         assert!(!plain_hmod("../x.hmod"));
         assert!(!plain_hmod("a/b.hmod"));
         assert!(!plain_hmod("x.zip"));
+    }
+
+    #[test]
+    fn turned_off_native_mods_are_read_from_the_list() {
+        let dir = std::env::temp_dir().join(format!("mors-off-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("horizon-mods.txt"), "mod.a:true\nmod.b:false\nzoom:true\nmod.c:false\n").unwrap();
+        let off = disabled_ids(&dir);
+        assert!(off.contains("b") && off.contains("c") && !off.contains("a") && off.len() == 2);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

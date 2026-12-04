@@ -105,7 +105,7 @@ fn repin(manifest: &str, revision: &str) -> String {
 
 /// Stage `out`: Mors' source from `mors_src`, then each native `.hmod` of `hmods`. Returns what was
 /// left out and why (a content mod, a second Mors, a file that did not read).
-pub fn stage(hmods: &Path, mors_src: &Path, out: &Path, revision: &str) -> Result<Vec<String>, String> {
+pub fn stage(hmods: &Path, mors_src: &Path, out: &Path, revision: &str, off: &std::collections::HashSet<String>) -> Result<Vec<String>, String> {
     let _ = fs::remove_dir_all(out);
     copy_dir(mors_src, &out.join("mors")).map_err(|e| format!("Mors' source did not copy: {e}"))?;
     let mut left = Vec::new();
@@ -123,6 +123,7 @@ pub fn stage(hmods: &Path, mors_src: &Path, out: &Path, revision: &str) -> Resul
             Err(why) => left.push(format!("{name}: {why}")),
             Ok(p) if p.id == "mors" => left.push(format!("{name}: Mors comes with the game, not from this folder")),
             Ok(p) if !p.native => left.push(format!("{name}: not a native mod; put it in horizon-mods/")),
+            Ok(p) if off.contains(&p.id) => left.push(format!("{name}: turned off")),
             Ok(p) => {
                 if out.join(&p.id).exists() {
                     left.push(format!("{name}: another file has the id {}", p.id));
@@ -155,6 +156,19 @@ pub fn built_ids(versions: &Path, version: &str) -> Vec<String> {
         .into_iter()
         .flatten()
         .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect()
+}
+
+/// The ids of the native `.hmod` files in `folder` (the ones Build would make part of the game).
+pub fn folder_ids(folder: &Path) -> Vec<String> {
+    fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| crate::mods::plain_hmod(&e.file_name().to_string_lossy()))
+        .filter_map(|e| read(&e.path()).ok())
+        .filter(|p| p.native)
+        .map(|p| p.id)
         .collect()
 }
 
@@ -369,13 +383,18 @@ mod tests {
         hmod(&mods.join("b.hmod"), "id = \"pack\"\n");
         hmod(&mods.join("c.hmod"), "id = \"mors\"\n[native]\n");
         fs::write(mods.join("d.hmod"), "not a zip").unwrap();
-        let left = stage(&mods, &src, &out, "963cb7f").unwrap();
+        let left = stage(&mods, &src, &out, "963cb7f", &Default::default()).unwrap();
         assert!(fs::read_to_string(out.join("skins_3d/horizon-mod.toml")).unwrap().contains("horizon = \"963cb7f\""));
         assert!(out.join("mors/horizon-mod.toml").is_file());
         assert!(out.join("skins_3d/src/lib.rs").is_file());
         assert!(!out.join("pack").exists());
         assert_eq!(left.len(), 3, "{left:?}");
         assert_eq!(read(&mods.join("a.hmod")).unwrap().id, "skins_3d");
+        // A mod turned off is left out of the build.
+        let off: std::collections::HashSet<String> = ["skins_3d".to_owned()].into();
+        let left = stage(&mods, &src, &out, "963cb7f", &off).unwrap();
+        assert!(!out.join("skins_3d").exists());
+        assert!(left.iter().any(|l| l.contains("turned off")), "{left:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 

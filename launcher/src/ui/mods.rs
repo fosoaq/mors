@@ -117,6 +117,8 @@ pub struct ModsState {
     /// An open dropdown: "sort", "per", "cat", "world".
     pub drop: Option<&'static str>,
     pub mors_menu: bool,
+    /// A Build under way: its latest step.
+    pub build: Option<String>,
     pub worlds: Vec<World>,
     pub worlds_loaded: bool,
     pub world_open: Option<String>,
@@ -167,6 +169,7 @@ impl Default for ModsState {
             open_first: false,
             drop: None,
             mors_menu: false,
+            build: None,
             worlds: Vec::new(),
             worlds_loaded: false,
             world_open: None,
@@ -265,10 +268,15 @@ impl Launcher {
         cx.spawn(async move |this, cx| {
             let list = cx
                 .background_executor()
-                .spawn(async move { mods::installed(&cli).map(|mut l| {
-                    let mut built = mods::built_in(&versions, &build);
+                .spawn(async move { mods::adopt_content(&cli); mods::installed(&cli).map(|mut l| {
+                    // The build the instance plays now (a Build makes a new one), else the installed one.
                     let playing = mors_launcher::native::playing(&cli.launcher_dir(), INSTANCE).unwrap_or_default();
-                    built.extend(mods::native_files(&cli.native_home(), &versions, &playing));
+                    let off = mods::disabled_ids(&cli.instance_home());
+                    let mut built = mods::built_in(&versions, if playing.is_empty() { &build } else { &playing }, &off);
+                    // A mod from the native mods folder has its own row: not one more for the build.
+                    let own = mors_launcher::native::folder_ids(&cli.native_home());
+                    built.retain(|b| !own.contains(&b.id));
+                    built.extend(mods::native_files(&cli.native_home(), &versions, &playing, &off));
                     built.append(&mut l);
                     built
                 }) })
@@ -518,7 +526,8 @@ impl Launcher {
     pub fn ask_remove(&mut self, item: Item) {
         let name = if item.title.is_empty() { item.id.clone() } else { item.title.clone() };
         let note = match item.what {
-            What::Mod | What::Hmod | What::Built | What::Native => "It leaves the game, and the worlds lose what only it adds. You can install it again from Discover.",
+            What::Native => "Its file leaves the native mods folder. The mod stays in the game until you press Build.",
+            What::Mod | What::Hmod | What::Built => "It leaves the game, and the worlds lose what only it adds. You can install it again from Discover.",
             What::Pack { shader: true } => "The shader leaves the game. You can install it again from Discover.",
             What::Pack { .. } => "The pack leaves the game. You can install it again from Discover.",
         };
@@ -532,18 +541,40 @@ impl Launcher {
     /// Builds the native mods in the instance's `horizon-native-mods/` after the player agrees:
     /// they run with full access to the computer, so nothing builds unasked.
     fn ask_build(&mut self) {
+        if self.mods.build.is_some() {
+            return;
+        }
         self.ask = Some(Ask::new(
             "Build your native mods?",
             "",
-            "Native mods run with full access to your computer. Build only mods whose source you have read. The build takes a while the first time, and Mors starts from the new build afterwards.",
+            "Native mods run with full access to your computer. Build only mods whose source you have read. The first build downloads Mors' mod tools (about 430 MB) and takes a few minutes. You can play meanwhile: the new build starts with the game's next launch.",
             "Build",
             move |this, cx| {
                 let Some(cli) = this.mods_cli() else { return };
                 let home = this.home.clone();
-                this.toast(tr("Building…").into_owned());
+                this.mods.build = Some(tr("Starting…").into_owned());
+                let (tx, rx) = async_channel::unbounded::<String>();
                 cx.spawn(async move |this, cx| {
-                    let r = cx.background_executor().spawn(async move { mors_launcher::native::build(&home, &cli, &mut |_| {}) }).await;
+                    while let Ok(line) = rx.recv().await {
+                        let alive = this.update(cx, |this, cx| {
+                            if this.mods.build.is_some() {
+                                this.mods.build = Some(line);
+                                cx.notify();
+                            }
+                        });
+                        if alive.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+                cx.spawn(async move |this, cx| {
+                    let r = cx
+                        .background_executor()
+                        .spawn(async move { mors_launcher::native::build(&home, &cli, &mut |l| { let _ = tx.send_blocking(l); }) })
+                        .await;
                     let _ = this.update(cx, |this, cx| {
+                        this.mods.build = None;
                         match r {
                             Ok(()) => this.toast(tr("Built. It works from the game's next start.").into_owned()),
                             Err(e) => this.toast(trf("The build failed: {error}", &[("error", &e)])),
@@ -910,28 +941,26 @@ impl Launcher {
     fn installed_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.installed_rows();
         let tab = self.mods.tab;
-        let folder = self.instance.as_ref().map(|i| {
-            i.home.join(match tab {
-                Tab::Resource => "resourcepacks",
-                Tab::Shaders => "shaderpacks",
-                _ => "horizon-mods",
-            })
-        });
-        let native_folder = self.mods_cli().map(|c| c.native_home());
+        // Each tab's button opens its own folder; the Mods tab's takes any `.hmod` (a native one waits
+        // for Build, another goes to `horizon-mods/` by itself).
+        let folder = match tab {
+            Tab::Mods => self.mods_cli().map(|c| c.native_home()),
+            Tab::Resource => self.instance.as_ref().map(|i| i.home.join("resourcepacks")),
+            Tab::Shaders => self.instance.as_ref().map(|i| i.home.join("shaderpacks")),
+            _ => self.instance.as_ref().map(|i| i.home.join("horizon-mods")),
+        };
+        let building = self.mods.build.clone();
+        // Build is offered when there is something to make part of the game, or to take out of it.
+        let has_native = self.mods.installed.iter().any(|i| matches!(i.what, What::Native | What::Built));
         let head = div()
             .flex()
             .items_center()
             .gap(px(8.))
             .pb(px(6.))
             .child(div().flex_1())
-            .when(tab == Tab::Mods, |d| {
-                d.child(icon_text_button("lib-native-folder", "folder-open", t("Native mods folder")).on_click(move |_: &ClickEvent, _, cx| {
-                    if let Some(f) = &native_folder {
-                        let _ = std::fs::create_dir_all(f);
-                        cx.open_with_system(f);
-                    }
-                }))
-                .child(icon_text_button("lib-build", "box", t("Build")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .when(tab == Tab::Mods && (building.is_some() || has_native), |d| {
+                let label: SharedString = building.clone().map(|b| SharedString::from(b.chars().take(48).collect::<String>())).unwrap_or_else(|| t("Build"));
+                d.child(icon_text_button("lib-build", "box", label).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.ask_build();
                     cx.notify();
                 })))
@@ -1054,6 +1083,7 @@ impl Launcher {
             path: Some(version_dir),
             project: None,
             icon: None,
+            built: false,
         };
         row_box("mors-row", false)
             .cursor_pointer()
@@ -1145,12 +1175,12 @@ impl Launcher {
             (What::Mod, None) => tr("Horizon's registry").into_owned(),
             (What::Hmod, _) => tr("Horizon's registry · a Horizon mod").into_owned(),
             (What::Built, _) => tr("Built into this Mors build · a native mod").into_owned(),
-            (What::Native, _) => tr("Your native mod · built with Build").into_owned(),
+            (What::Native, _) => tr("Your native mod").into_owned(),
             (What::Pack { .. }, _) => item.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         };
         let note = if item.note.is_empty() || item.note.starts_with('"') || item.what == What::Mod { source } else { item.note.clone() };
         let built = matches!(item.what, What::Built | What::Native);
-        let waiting = item.what == What::Native && !item.on;
+        let waiting = built && item.on && !item.built;
         row_box(gpui::ElementId::Name(format!("row-{key}").into()), open)
             .when(!built, |d| d.cursor_pointer())
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1190,18 +1220,16 @@ impl Launcher {
                     )
                     .child(text(12., DIM).whitespace_nowrap().overflow_hidden().text_ellipsis().child(note)),
             )
-            .child(status(if waiting { (t("Needs a build"), FAINT) } else if built { (t("In the build"), GOOD) } else if item.on { (t("On"), GOOD) } else { (t("Off"), FAINT) }))
-            .when(!built, |d| {
-                d.child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(switch(format!("sw-{key}"), item.on).on_click(
-                    cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        let (it, on) = (sw_item.clone(), !sw_item.on);
-                        this.mods_do(cx, move |cli| mods::switch(cli, &it, on));
-                    }),
-                )))
-                .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(more))
-            })
-            .when(built, |d| d.child(div().w(px(30.))))
+            .child(status(if waiting { (t("Needs a build"), FAINT) } else if item.on { (t("On"), GOOD) } else { (t("Off"), FAINT) }))
+            .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(switch(format!("sw-{key}"), item.on).on_click(
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    let (it, on) = (sw_item.clone(), !sw_item.on);
+                    this.mods_do(cx, move |cli| mods::switch(cli, &it, on));
+                }),
+            )))
+            // A mod only the build holds (its file is gone) has no menu: the next Build takes it out.
+            .child(if item.what == What::Built { div().w(px(30.)).into_any_element() } else { div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(more).into_any_element() })
     }
 
     fn item_menu(&mut self, item: Item, cx: &mut Context<Self>) -> impl IntoElement {

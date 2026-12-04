@@ -108,7 +108,7 @@ impl Cli {
             return Err("The build Mors plays has no source of Mors to build beside your mods.".into());
         }
         let stage = self.launcher.join("mors-native-stage");
-        for why in crate::native::stage(&self.native_home(), &mors, &stage, revision)? {
+        for why in crate::native::stage(&self.native_home(), &mors, &stage, revision, &crate::mods::disabled_ids(&self.instance_home()))? {
             log(format!("Left out: {why}"));
         }
         let stage_arg = stage.to_string_lossy().into_owned();
