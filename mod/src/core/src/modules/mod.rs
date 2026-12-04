@@ -9,6 +9,7 @@ pub mod anti_hunger;
 pub mod sleep_walker;
 pub mod arrows;
 pub mod combine_mobs;
+pub mod item_chams;
 pub mod sword_block;
 pub mod totem_effect;
 pub mod fog;
@@ -392,6 +393,7 @@ pub fn all() -> Vec<Info> {
         combine_mobs::info(),
         totem_effect::info(),
         sword_block::info(),
+        item_chams::info(),
         damage::info(),
         offhand_interact::info(),
         auto_crafter::info(),

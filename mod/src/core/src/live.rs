@@ -39,6 +39,17 @@ pub fn blocking() -> Option<i64> {
     Some(BLOCKING.load(Ordering::Relaxed)).filter(|&id| id >= 0)
 }
 
+/// The local player's entity id (-1: none), for hooks that see every entity.
+static ME: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+
+pub fn set_me(id: Option<i64>) {
+    ME.store(id.unwrap_or(-1), Ordering::Relaxed);
+}
+
+pub fn me() -> Option<i64> {
+    Some(ME.load(Ordering::Relaxed)).filter(|&id| id >= 0)
+}
+
 static IGNORE_BORDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Collisions' Ignore border, read by the player's motion.

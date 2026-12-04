@@ -266,6 +266,31 @@ impl mod_api::Hooks for Mod {
             _ => mod_api::Flow::Continue,
         }
     }
+    // Item Chams: what players hold or wear, in a colour.
+    fn render_worn_equipment(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderWornEquipmentEvent<'_>) {
+        use mod_api::EquipmentRenderSlot as S;
+        use mors_core::modules::item_chams as ic;
+        let id = i64::from(event.entity.id);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+        let Some(Some((held, worn, rgb))) = mors_core::runtime::try_with(|rt| {
+            let r = &rt.registry;
+            (r.is_on(ic::ID) && !r.panicked() && ic::wants(r, id, mors_core::live::me())).then(|| {
+                let (held, worn) = ic::targets(r);
+                (held, worn, ic::colour(r, now))
+            })
+        }) else {
+            return;
+        };
+        if held {
+            event.equipment.tint(S::MainHand, rgb);
+            event.equipment.tint(S::OffHand, rgb);
+        }
+        if worn {
+            for slot in [S::Head, S::Chest, S::Legs, S::Feet, S::Elytra] {
+                event.equipment.tint(slot, rgb);
+            }
+        }
+    }
     // Sword Block: the local player's sword is carried as a block (third person).
     fn get_arm_pose(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::GetArmPoseEvent<'_>) -> Option<mod_api::ArmPose> {
         use mors_core::modules::sword_block as sb;

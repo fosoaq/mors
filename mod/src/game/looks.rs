@@ -51,6 +51,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     let hurt = HURT.with_borrow_mut(std::mem::take);
     let now = now_ms();
     sword_block(game);
+    ::mors::core::live::set_me(game.player.as_ref().map(|p| p.entity_id as i64));
     if runtime::with(|rt| rt.registry.panicked()) {
         runtime::with(|rt| rt.modules.jump_circles.clear());
         return;
