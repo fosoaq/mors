@@ -1054,3 +1054,14 @@ argument = 4
 helper = "src/mixins/crystal_tint.rs"
 bindings = [{ name = "color", ty = "u32", value = "$value" }]
 
+# Skin Changer: the skin a player is drawn in (the local one and the others' pass here).
+[[native.mixin]]
+id = "skin_changer"
+kind = "RETURN"
+target = "horizon_client::game::remote::skins::Game<'_>::drawn_skin_body"
+helper = "src/mixins/skin_changer.rs"
+bindings = [
+  { name = "drawn", ty = "(String, bool)", value = "$value" },
+  { name = "uuid", ty = "u128", value = "uuid" },
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+]
