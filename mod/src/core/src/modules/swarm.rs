@@ -101,7 +101,7 @@ pub fn parse(line: &str) -> Result<Action, String> {
 /// the first difference).
 pub fn welcome(first: &str, key: &str) -> bool {
     let Some(given) = first.trim_end().strip_prefix("HELLO ") else { return false };
-    if key.is_empty() || given.len() != key.len() {
+    if key.len() < 8 || given.len() != key.len() {
         return false;
     }
     given.bytes().zip(key.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
@@ -130,10 +130,10 @@ mod tests {
 
     #[test]
     fn a_worker_needs_the_key() {
-        assert!(welcome("HELLO secret\n", "secret"));
-        assert!(!welcome("HELLO secreT", "secret"));
+        assert!(welcome("HELLO secretkey\n", "secretkey"));
+        assert!(!welcome("HELLO secretkeY", "secretkey"));
         assert!(!welcome("HELLO ", ""));
-        assert!(!welcome("HI secret", "secret"));
-        assert!(!welcome("HELLO secret2", "secret"));
+        assert!(!welcome("HI secretkey", "secretkey"));
+        assert!(!welcome("HELLO secretkey2", "secretkey"));
     }
 }

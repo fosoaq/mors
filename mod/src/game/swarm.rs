@@ -37,11 +37,31 @@ fn net() -> std::sync::MutexGuard<'static, Option<Net>> {
     NET.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// One short line, at most 3 seconds in total (a slow trickle of bytes does not hold the thread).
 fn read_line(r: &mut BufReader<TcpStream>) -> Option<String> {
-    let mut line = String::new();
-    match r.by_ref().take(1024).read_line(&mut line) {
-        Ok(0) | Err(_) => None,
-        Ok(_) => Some(line.trim_end().to_owned()),
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    while line.len() < 256 && std::time::Instant::now() < deadline {
+        match r.read(&mut byte) {
+            Ok(0) => return None,
+            Ok(_) if byte[0] == b'\n' => return Some(String::from_utf8_lossy(&line).trim_end().to_owned()),
+            Ok(_) => line.push(byte[0]),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// Sockets the host serves at once, handshakes included.
+static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const MAX_OPEN: usize = 32;
+
+struct OpenGuard;
+impl Drop for OpenGuard {
+    fn drop(&mut self) {
+        OPEN.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -63,10 +83,15 @@ fn start(config: &Config) -> Net {
             while !stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, addr)) => {
+                        if OPEN.fetch_add(1, Ordering::Relaxed) >= MAX_OPEN {
+                            OPEN.fetch_sub(1, Ordering::Relaxed);
+                            continue;
+                        }
                         let (key, workers, stop) = (c.key.clone(), workers.clone(), stop.clone());
                         let _ = std::thread::Builder::new().name("mors-swarm-worker".into()).spawn(move || {
                             let _ = stream.set_nonblocking(false);
-                            let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
+                            let _guard = OpenGuard;
                             let Ok(clone) = stream.try_clone() else { return };
                             let mut reader = BufReader::new(stream);
                             let ok = read_line(&mut reader).is_some_and(|l| sw::welcome(&l, &key));
@@ -109,7 +134,7 @@ fn start(config: &Config) -> Net {
                 let addr = (c.ip.as_str(), c.port).to_socket_addrs().ok().and_then(|mut a| a.next());
                 let stream = addr.and_then(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).ok());
                 if let Some(stream) = stream {
-                    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
                     let mut out = stream.try_clone().ok();
                     let mut reader = BufReader::new(stream);
                     let hello = out.as_mut().is_some_and(|o| o.write_all(format!("HELLO {}\n", c.key).as_bytes()).is_ok());
@@ -255,8 +280,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
             drop(guard);
             stop_net();
             if let Some(c) = &want {
-                if c.key.is_empty() {
-                    notify(NoticeKind::Warn, "Swarm: set a shared key first");
+                if c.key.len() < 8 {
+                    notify(NoticeKind::Warn, "Swarm: set a shared key of 8 or more characters first");
                     runtime::with(|rt| {
                         if let Some(i) = rt.registry.index(sw::ID) {
                             rt.registry.set_on(i, false);
