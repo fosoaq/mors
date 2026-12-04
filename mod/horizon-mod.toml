@@ -1116,3 +1116,10 @@ id = "chat_game"
 file = "crates/horizon-client/src/game.rs"
 name = "mors_chat_game"
 source = "src/game/chat_game.rs"
+
+# ---- The title's Profiles sheet.
+[[native.module]]
+id = "sheets"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_sheets"
+source = "src/game/sheets.rs"

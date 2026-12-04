@@ -561,6 +561,8 @@ pub struct States {
     pub title: crate::title::State,
     /// A title screen button pressed, run on the next tick.
     pub title_asked: Option<crate::title::Choice>,
+    /// The Profiles or Accounts sheet over the title, while one is open.
+    pub sheet: Option<crate::sheet::Sheet>,
     pub auto_totem: auto_totem::Keeper,
     pub auto_respawn: auto_respawn::Timer,
     pub auto_eat: auto_eat::Eater,

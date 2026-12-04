@@ -65,10 +65,20 @@ pub(in crate::game) fn title_overlay(game: &Game<'_>) -> bool {
     game.title.is_some() && game.mod_screen().is_none() && runtime::try_with(|rt| rt.modules.title.overlay.is_some()) == Some(true)
 }
 
+/// Whether the Profiles or Accounts sheet is open over the title.
+pub(in crate::game) fn sheet_open(game: &Game<'_>) -> bool {
+    title_overlay(game) && runtime::try_with(|rt| rt.modules.sheet.is_some()) == Some(true)
+}
+
 /// The title's menu closed: its places saved.
+pub(in crate::game) fn close_overlay(game: &Game<'_>) {
+    close_title_overlay(game);
+}
+
 fn close_title_overlay(game: &Game<'_>) {
     let text = runtime::with(|rt| {
         rt.modules.title.overlay = None;
+        rt.modules.sheet = None;
         rt.modules.gui.editing = false;
         std::mem::take(&mut rt.modules.gui.moved).then(|| rt.modules.gui.save())
     });
@@ -398,6 +408,15 @@ pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mo
 pub(in crate::game) fn menu(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2]) {
     let size = [batch.width, batch.height];
     SIZE.set(size);
+    if runtime::with(|rt| rt.modules.sheet.is_some()) {
+        let measure = |s: &str| game.native_text_width(batch, s);
+        let draws = runtime::with(|rt| {
+            let accent = rt.registry.color(hud::ID, "accent").rotate_right(8) | 0xFF00_0000;
+            rt.modules.sheet.as_mut().map(|s| s.frame(size, mouse, accent, &measure)).unwrap_or_default()
+        });
+        draw_all(game, batch, draws);
+        return;
+    }
     let editing = runtime::with(|rt| rt.modules.gui.editing);
     let draws = if editing {
         let drawn = components(game, batch);
@@ -451,6 +470,16 @@ pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>
         crate::game::mors_title::pressed(game, screen, button, canceled);
         return;
     }
+    if sheet_open(game) {
+        *canceled = true;
+        if button == 0 {
+            let act = runtime::with(|rt| rt.modules.sheet.as_mut().map(|s| s.press(screen.mouse)));
+            if let Some(act) = act {
+                crate::game::mors_sheets::act(game, act);
+            }
+        }
+        return;
+    }
     crate::game::remote::mors_inventory::middle_click(game, button);
     if button == 0 {
         runtime::with(|rt| rt.modules.item_scroller.press());
@@ -470,11 +499,19 @@ pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>
 }
 
 pub(in crate::game) fn released(game: &Game<'_>, canceled: &mut bool) {
+    if sheet_open(game) {
+        *canceled = true;
+        return;
+    }
     runtime::with(|rt| rt.modules.item_scroller.release());
     act(game, canceled, |rt| if rt.modules.gui.editing { rt.modules.hud_editor.release() } else { rt.modules.gui.release() });
 }
 
 pub(in crate::game) fn dragged(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, modifiers: u32, canceled: &mut bool) {
+    if sheet_open(game) {
+        *canceled = true;
+        return;
+    }
     crate::game::remote::mors_inventory::scroller_drag(game, screen.mouse, modifiers);
     let screen_size = size(game);
     act(game, canceled, |rt| {
@@ -489,6 +526,11 @@ pub(in crate::game) fn dragged(game: &Game<'_>, screen: &mod_api::ScreenView<'_>
 }
 
 pub(in crate::game) fn scrolled(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, scroll: [f64; 2], canceled: &mut bool) {
+    if sheet_open(game) {
+        *canceled = true;
+        runtime::with(|rt| rt.modules.sheet.as_mut().map(|s| s.scroll(scroll[1] as f32)));
+        return;
+    }
     act(game, canceled, |rt| {
         if rt.modules.gui.editing {
             return Outcome::default();
@@ -500,6 +542,16 @@ pub(in crate::game) fn scrolled(game: &Game<'_>, screen: &mod_api::ScreenView<'_
 pub(in crate::game) fn key(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, key: &str, repeat: bool, canceled: &mut bool) {
     if crate::game::mors_title::is_title(screen.id) && !title_overlay(game) {
         crate::game::mors_title::key(key, canceled);
+        return;
+    }
+    if sheet_open(game) {
+        *canceled = true;
+        if !repeat || key == "key.keyboard.backspace" {
+            let act = runtime::with(|rt| rt.modules.sheet.as_mut().map(|s| s.key(key)));
+            if let Some(act) = act {
+                crate::game::mors_sheets::act(game, act);
+            }
+        }
         return;
     }
     // Held Backspace repeats; other keys act once.
@@ -527,6 +579,11 @@ pub(in crate::game) fn key(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, ke
 }
 
 pub(in crate::game) fn typed(game: &Game<'_>, c: char, canceled: &mut bool) {
+    if sheet_open(game) {
+        *canceled = true;
+        runtime::with(|rt| rt.modules.sheet.as_mut().map(|s| s.char(c)));
+        return;
+    }
     act(game, canceled, |rt| if rt.modules.gui.editing { Outcome { used: true, close: false } } else { rt.modules.gui.char(c) });
 }
 
