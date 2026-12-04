@@ -82,6 +82,12 @@ file = "crates/horizon-client/src/game.rs"
 name = "mors_render"
 source = "src/game/render.rs"
 
+[[native.module]]
+id = "looks"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_looks"
+source = "src/game/looks.rs"
+
 [[native.mixin]]
 id = "totem_used"
 kind = "RETURN"

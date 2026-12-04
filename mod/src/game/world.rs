@@ -442,6 +442,7 @@ fn trajectory(game: &Game<'_>, camera: [f64; 3]) -> Option<(Vec<[f64; 3]>, bool)
 
 /// A packet: Notifier's totem pops and deaths of other players.
 pub(in crate::game) fn packet(game: &Game<'_>, packet: &horizon_protocol::packets::play::Clientbound) {
+    crate::game::mors_looks::packet(packet);
     use horizon_protocol::packets::play::Clientbound as C;
     // New Chunks: a flowing liquid's update marks its chunk.
     let flowing = |state: u32| {
@@ -932,6 +933,8 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
             new_chunks::draw(r, &rt.modules.new_chunks, &dim, [p.position.x, p.position.y, p.position.z], &mut scene);
         }
     });
+    crate::game::mors_looks::scene(&es, view.camera, &mut scene);
+    sprites(game, &scene.sprites, draw);
     let mut lines = Vec::new();
     let mut quads = Vec::new();
     for d in &scene.shapes {
@@ -968,6 +971,39 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         owner_labels(game, partial, &mut scene);
     }
     LABELS.with_borrow_mut(|l| *l = (scene.labels, Some(view)));
+}
+
+/// The sprites, each look through its own pipeline (registered in lib.rs). One the game could
+/// not build (an old GPU refusing a shader) draws nothing, and says so once.
+fn sprites(game: &Game<'_>, sprites: &[::mors::core::scene::Sprite], draw: &mut WorldGeometry) {
+    use ::mors::core::scene::Look;
+    if sprites.is_empty() {
+        return;
+    }
+    for look in Look::ALL {
+        let quads: Vec<mod_api::PipelineQuad> = sprites
+            .iter()
+            .filter(|s| s.look == look)
+            .map(|s| {
+                let r = s.reach;
+                mod_api::PipelineQuad::new(s.corners, [[-r, -r], [-r, r], [r, r], [r, -r]], s.color)
+            })
+            .collect();
+        if quads.is_empty() {
+            continue;
+        }
+        let Ok(id) = mod_api::Identifier::parse(look.id()) else { continue };
+        let slot = game.pack.render.render_pipeline(&id).and_then(|h| game.pack.render.mod_pipelines.slot(h));
+        match slot {
+            Ok(slot) => submit(&quads, &mut |part| draw.pipeline_quads(slot, part).is_ok()),
+            Err(e) => {
+                thread_local!(static SAID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+                if !SAID.replace(true) {
+                    eprintln!("Mors: the pipeline {} is not there: {e:?}", look.id());
+                }
+            }
+        }
+    }
 }
 
 /// A batch over the view's room is refused whole: halves are tried before giving up.

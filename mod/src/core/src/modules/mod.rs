@@ -7,6 +7,10 @@ pub mod anti_afk;
 pub mod anti_bot;
 pub mod anti_hunger;
 pub mod sleep_walker;
+pub mod jump_circles;
+pub mod target_esp;
+pub mod hit_particles;
+pub mod hit_sound;
 pub mod anti_levitation;
 pub mod anti_reduced_debug_info;
 pub mod anti_vanish;
@@ -372,6 +376,10 @@ pub fn all() -> Vec<Info> {
         no_fall::info(),
         anti_hunger::info(),
         sleep_walker::info(),
+        jump_circles::info(),
+        target_esp::info(),
+        hit_particles::info(),
+        hit_sound::info(),
         damage::info(),
         offhand_interact::info(),
         auto_crafter::info(),
@@ -681,6 +689,9 @@ pub struct States {
     pub was_grounded: bool,
     pub clutch: extinguish::Step,
     pub damage_particles: damage_particles::State,
+    pub jump_circles: jump_circles::State,
+    pub target_esp: target_esp::State,
+    pub hit_sound: hit_sound::State,
     pub break_indicators: break_indicators::State,
     /// Ticks counted by the server modules' game side.
     pub server_ticks: u64,

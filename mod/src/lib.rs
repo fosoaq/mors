@@ -176,9 +176,25 @@ impl mod_api::Hooks for Mod {
     // Sound Blocker: the named sounds never play.
     fn play_sound(&self, _context: &dyn mod_api::LoopContext, event: &mut mod_api::PlaySoundEvent<'_>) {
         use mors_core::modules::sound_blocker as sb;
-        let muted = mors_core::runtime::try_with(|rt| rt.registry.is_on(sb::ID) && !rt.registry.panicked() && sb::muted(rt.registry.list(sb::ID, "sounds"), &event.original.identifier));
+        use mors_core::modules::hit_sound as hs;
+        let muted = mors_core::runtime::try_with(|rt| {
+            let r = &rt.registry;
+            !r.panicked()
+                && ((r.is_on(sb::ID) && sb::muted(r.list(sb::ID, "sounds"), &event.original.identifier))
+                    || (r.is_on(hs::ID) && r.bool(hs::ID, "mute") && hs::vanilla_hit(&event.original.identifier)))
+        });
         if muted == Some(true) {
             *event.sound = None;
+        }
+    }
+    // Mors' own shaders (assets/mors/shaders/pipeline/): Jump Circles' ring, Target ESP's light.
+    // Optional: a GPU that refuses one only loses that look, never the game.
+    fn register_render_pipelines(&self, _context: &mod_api::RegistrationContext, event: &mut mod_api::RegisterRenderPipelinesEvent<'_>) {
+        use mors_core::scene::Look;
+        for look in Look::ALL {
+            let Ok(id) = mod_api::Identifier::parse(look.id()) else { continue };
+            let blend = if look == Look::Ring { mod_api::PipelineBlend::Translucent } else { mod_api::PipelineBlend::Additive };
+            event.pipelines.push(mod_api::RenderPipeline::new(id.clone(), id, blend, mod_api::WorldDepth::Tested).optional());
         }
     }
     // No FOV: the speed and item widening held at one value.

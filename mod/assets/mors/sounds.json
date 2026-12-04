@@ -3,5 +3,35 @@
     "sounds": [
       "mors:gui/morse"
     ]
+  },
+  "hit.click": {
+    "sounds": [
+      "mors:hit/click"
+    ]
+  },
+  "hit.tap": {
+    "sounds": [
+      "mors:hit/tap"
+    ]
+  },
+  "hit.pop": {
+    "sounds": [
+      "mors:hit/pop"
+    ]
+  },
+  "hit.glass": {
+    "sounds": [
+      "mors:hit/glass"
+    ]
+  },
+  "hit.wood": {
+    "sounds": [
+      "mors:hit/wood"
+    ]
+  },
+  "hit.morse": {
+    "sounds": [
+      "mors:hit/morse"
+    ]
   }
 }

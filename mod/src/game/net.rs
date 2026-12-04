@@ -295,6 +295,9 @@ pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool
         });
         return ControlFlow::Break(true);
     }
+    if let S::Attack(a) = packet {
+        crate::game::mors_looks::attacked(a.id);
+    }
     ControlFlow::Continue(())
 }
 

@@ -90,6 +90,7 @@ fn modules_tick(game: &mut Game<'_>) {
     crate::game::remote::mors_fish::tick(game);
     crate::game::mors_afk::tick(game);
     crate::game::mors_world::tick(game);
+    crate::game::mors_looks::tick(game);
     packet_log_flush(game);
     crate::game::mors_gui::tick(game);
     crate::game::remote::mors_watch::tick(game);
