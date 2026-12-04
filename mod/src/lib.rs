@@ -266,6 +266,15 @@ impl mod_api::Hooks for Mod {
             _ => mod_api::Flow::Continue,
         }
     }
+    // Sword Block: the local player's sword is carried as a block (third person).
+    fn get_arm_pose(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::GetArmPoseEvent<'_>) -> Option<mod_api::ArmPose> {
+        use mors_core::modules::sword_block as sb;
+        let me = mors_core::live::blocking()?;
+        if event.entity_id as i64 != me || event.hand != mod_api::Hand::Main {
+            return None;
+        }
+        mors_core::runtime::try_with(|rt| sb::wants(&rt.registry, false)).unwrap_or(false).then_some(mod_api::ArmPose::Block)
+    }
     fn render_hand(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderHandEvent<'_, '_>) -> mod_api::Flow {
         use mors_core::modules::{hand_view, no_render};
         let main = matches!(event.render.hand, mod_api::Hand::Main);
@@ -274,6 +283,15 @@ impl mod_api::Hooks for Mod {
         };
         if hidden {
             return mod_api::Flow::Cancel;
+        }
+        // Sword Block, first person: the sword tilted across the body.
+        if main && mors_core::live::blocking().is_some() && mors_core::runtime::try_with(|rt| mors_core::modules::sword_block::wants(&rt.registry, true)) == Some(true) {
+            use mors_core::modules::sword_block as sb;
+            let r = &mut *event.render;
+            for i in 0..3 {
+                r.translation[i] += sb::HAND_TRANSLATION[i];
+                r.rotation[i] += sb::HAND_ROTATION[i];
+            }
         }
         // Hand View: the hand's pose, on top of what other mods set.
         if let Some(p) = pose {

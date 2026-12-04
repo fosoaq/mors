@@ -28,6 +28,17 @@ pub enum Ghost {
 /// X-Ray's states shown only where they touch a non-solid block, while that option is on.
 static EXPOSED: RwLock<Option<Arc<[bool]>>> = RwLock::new(None);
 
+/// The entity id of the player whose sword Sword Block carries as a block (-1: none).
+static BLOCKING: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+
+pub fn set_blocking(id: Option<i64>) {
+    BLOCKING.store(id.unwrap_or(-1), Ordering::Relaxed);
+}
+
+pub fn blocking() -> Option<i64> {
+    Some(BLOCKING.load(Ordering::Relaxed)).filter(|&id| id >= 0)
+}
+
 static IGNORE_BORDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Collisions' Ignore border, read by the player's motion.

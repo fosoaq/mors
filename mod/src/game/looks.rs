@@ -50,6 +50,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     let hits = HITS.with_borrow_mut(std::mem::take);
     let hurt = HURT.with_borrow_mut(std::mem::take);
     let now = now_ms();
+    sword_block(game);
     if runtime::with(|rt| rt.registry.panicked()) {
         runtime::with(|rt| rt.modules.jump_circles.clear());
         return;
@@ -61,6 +62,17 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         sparks(game, id);
     }
     sounds(game, &hits, &hurt, now);
+}
+
+/// Sword Block: who carries a sword as a block this tick (only the local player).
+fn sword_block(game: &Game<'_>) {
+    use ::mors::core::modules::sword_block as sb;
+    let held = game.held().map(|s| s.item.to_string());
+    let (on, always) = runtime::with(|rt| (sb::wants(&rt.registry, true) || sb::wants(&rt.registry, false), rt.registry.bool(sb::ID, "always")));
+    let me = game.player.as_ref().map(|p| p.entity_id as i64);
+    let using = always || game.agent_mouse_holds[1] || game.input_holds("key.use");
+    let blocking = on && using && game.playing() && held.as_deref().is_some_and(sb::applies);
+    ::mors::core::live::set_blocking(if blocking { me } else { None });
 }
 
 fn jumps(game: &Game<'_>, now: u64) {
