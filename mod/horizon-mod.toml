@@ -1095,3 +1095,10 @@ id = "miner"
 file = "crates/horizon-client/src/game.rs"
 name = "mors_miner"
 source = "src/game/miner.rs"
+
+# ---- Swarm: a host and workers, each its own game window.
+[[native.module]]
+id = "swarm"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_swarm"
+source = "src/game/swarm.rs"

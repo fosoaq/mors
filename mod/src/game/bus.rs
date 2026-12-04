@@ -69,6 +69,8 @@ fn modules_tick(game: &mut Game<'_>) {
     crate::game::remote::mors_tune::tick(game);
     // Also after Panic: it tells Baritone to stop.
     crate::game::mors_miner::tick(game);
+    // Also after Panic: the connections close.
+    crate::game::mors_swarm::tick(game);
     // Also after Panic: it takes the activity down.
     crate::game::remote::mors_misc::discord(game);
     if runtime::with(|rt| rt.registry.panicked()) {
@@ -217,6 +219,9 @@ pub(in crate::game) fn chat(game: &mut Game<'_>, message: &str) -> ControlFlow<(
             } else if verb.as_deref() == Some("admin") {
                 let rest: Vec<&str> = words.collect();
                 crate::game::remote::mors_misc::admin_command(game, &rest)
+            } else if verb.as_deref() == Some("swarm") {
+                let rest = words.collect::<Vec<&str>>().join(" ");
+                crate::game::mors_swarm::command(game, &rest)
             } else if verb.as_deref() == Some("hud") && words.next().is_none() {
                 crate::game::mors_gui::ask_editor();
                 Vec::new()

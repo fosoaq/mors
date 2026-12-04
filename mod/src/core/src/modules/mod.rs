@@ -76,6 +76,7 @@ pub mod freecam;
 pub mod fullbright;
 pub mod ghost_hand;
 pub mod infinity_miner;
+pub mod swarm;
 pub mod hand_view;
 pub mod high_jump;
 pub mod hitboxes;
@@ -306,6 +307,7 @@ pub fn all() -> Vec<Info> {
         ghost_block::info(),
         ghost_hand::info(),
         infinity_miner::info(),
+        swarm::info(),
         auto_web::info(),
         self_web::info(),
         no_miss_cooldown::info(),
