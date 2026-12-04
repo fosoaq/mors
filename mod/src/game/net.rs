@@ -530,6 +530,15 @@ pub(in crate::game) fn incoming(game: &mut Game<'_>, packet: &C) -> bool {
             return true;
         }
     }
+    if let C::SystemChat(p) = packet
+        && !p.overlay
+        && {
+            let said = super::remote_text(&p.content);
+            crate::game::mors_claims::incoming(&said.plain(), said.translation_key())
+        }
+    {
+        return true;
+    }
     if let Some(what) = exploit(game, packet) {
         runtime::with(|rt| {
             use ::mors::core::modules::anti_exploit as ae;

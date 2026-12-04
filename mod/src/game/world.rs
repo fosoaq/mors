@@ -934,6 +934,9 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         TUNNELS.with_borrow(|(_, t)| ::mors::core::modules::tunnel_esp::draw(r, t, &mut scene));
         block_outline::draw(r, aimed, &mut scene);
         if let Some(p) = game.player.as_ref() {
+            ::mors::core::modules::claim_esp::draw(r, &rt.modules.claim_esp, &dim, [p.position.x, p.position.y, p.position.z], &mut scene);
+        }
+        if let Some(p) = game.player.as_ref() {
             new_chunks::draw(r, &rt.modules.new_chunks, &dim, [p.position.x, p.position.y, p.position.z], &mut scene);
         }
     });

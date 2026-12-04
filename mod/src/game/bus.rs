@@ -71,6 +71,7 @@ fn modules_tick(game: &mut Game<'_>) {
     crate::game::mors_miner::tick(game);
     // Also after Panic: the connections close.
     crate::game::mors_swarm::tick(game);
+    crate::game::mors_claims::tick(game);
     // Also after Panic: it takes the activity down.
     crate::game::remote::mors_misc::discord(game);
     if runtime::with(|rt| rt.registry.panicked()) {
