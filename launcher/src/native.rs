@@ -338,12 +338,38 @@ pub fn remember_build(home: &Home, stock: &str, own: &str) {
 }
 
 /// The player's own build of the installed Mors build `stock`, when there is one on the disk. A
-/// newer Mors has another stock build: the old own build is not used for it.
+/// newer Mors has another stock build: the old own build is not used for it. With no note yet
+/// (builds made before Play kept to them), the newest build of this Mors version that holds mods
+/// besides Mors is the player's.
 pub fn own_build(home: &Home, stock: &str) -> Option<String> {
-    let text = fs::read_to_string(own_build_file(home)).ok()?;
-    let mut lines = text.lines();
-    let (was, own) = (lines.next()?, lines.next()?);
-    (was == stock && home.versions().join(own).is_dir()).then(|| own.to_owned())
+    if let Ok(text) = fs::read_to_string(own_build_file(home)) {
+        let mut lines = text.lines();
+        if let (Some(was), Some(own)) = (lines.next(), lines.next()) {
+            if was == stock && home.versions().join(own).is_dir() {
+                return Some(own.to_owned());
+            }
+        }
+    }
+    let client = home.load().client?;
+    let prefix = stock.rsplit_once('-').map_or(stock, |(p, _)| p);
+    let found = fs::read_dir(home.versions())
+        .ok()?
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name != stock && name.starts_with(prefix) && name.starts_with("native-")
+        })
+        .filter(|e| {
+            let Ok(text) = fs::read_to_string(e.path().join("native-mods.json")) else { return false };
+            let Ok(v) = serde_json::from_str::<Value>(&text) else { return false };
+            let mods = v.get("mods").and_then(Value::as_array).cloned().unwrap_or_default();
+            let mors_here = mods.iter().any(|m| m.get("id").and_then(Value::as_str) == Some("mors") && m.get("version").and_then(Value::as_str) == Some(client.version.as_str()));
+            mors_here && mods.len() > 1
+        })
+        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())?;
+    let own = found.file_name().to_string_lossy().into_owned();
+    remember_build(home, stock, &own);
+    Some(own)
 }
 
 /// Unpacks the mod tools archive `file` into place for `revision`.
@@ -487,6 +513,32 @@ mod tests {
         z.start_file("src/lib.rs", o).unwrap();
         z.write_all(b"// x").unwrap();
         z.finish().unwrap();
+    }
+
+    #[test]
+    fn an_older_own_build_is_found_for_the_installed_mors() {
+        let dir = std::env::temp_dir().join(format!("mors-own-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let home = Home::at(&dir);
+        let versions = home.versions();
+        let made = |name: &str, mors: &str, mods: &[&str]| {
+            fs::create_dir_all(versions.join(name)).unwrap();
+            let list: Vec<String> = std::iter::once("mors").chain(mods.iter().copied()).map(|m| format!("{{\"id\":\"{m}\",\"version\":\"{}\"}}", if m == "mors" { mors } else { "1" })).collect();
+            fs::write(versions.join(name).join("native-mods.json"), format!("{{\"mods\":[{}]}}", list.join(","))).unwrap();
+        };
+        made("native-963cb7f-aaaaaaaaaaaa", "0.15.0", &[]);
+        made("native-963cb7f-bbbbbbbbbbbb", "0.14.0", &["x"]);
+        made("native-963cb7f-cccccccccccc", "0.15.0", &["x"]);
+        fs::write(
+            dir.join("state.json"),
+            r#"{"client":{"release":"mors-v0.15.0","version":"0.15.0","horizon":"f155","base":"b","build":"native-963cb7f-aaaaaaaaaaaa","sha256":""},"kept":[]}"#,
+        )
+        .unwrap();
+        // The stock build is never its own; an older Mors' build is not used.
+        assert_eq!(own_build(&home, "native-963cb7f-aaaaaaaaaaaa").as_deref(), Some("native-963cb7f-cccccccccccc"));
+        // And it is remembered for the next time.
+        assert_eq!(fs::read_to_string(own_build_file(&home)).unwrap(), "native-963cb7f-aaaaaaaaaaaa\nnative-963cb7f-cccccccccccc\n");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

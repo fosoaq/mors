@@ -263,6 +263,8 @@ pub struct Ask {
     pub note: String,
     pub yes: String,
     pub act: std::rc::Rc<dyn Fn(&mut Launcher, &mut Context<Launcher>)>,
+    /// An ordinary yes (the accent), not the warning colour a deletion has.
+    pub calm: bool,
 }
 
 impl Ask {
@@ -273,12 +275,25 @@ impl Ask {
             note: tr(note).into_owned(),
             yes: tr(yes).into_owned(),
             act: std::rc::Rc::new(act),
+            calm: false,
         }
     }
 }
 
 impl Launcher {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Closing the window while mods build would stop the build half way: ask first.
+        let me = cx.entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            if !build::BUILDING.load(std::sync::atomic::Ordering::SeqCst) || build::CLOSE_OK.load(std::sync::atomic::Ordering::SeqCst) {
+                return true;
+            }
+            me.update(cx, |this, cx| {
+                this.ask_close_during_build();
+                cx.notify();
+            });
+            false
+        });
         let home = Home::locate();
         let used_before = ["settings.json", "state.json"].iter().any(|f| home.root.join(f).is_file());
         let mut settings = Settings::load(&home);
@@ -1152,10 +1167,10 @@ impl Launcher {
                             })))
                             .child(
                                 button("ask-yes", a.yes.clone())
-                                    .bg(rgb(BAD))
-                                    .text_color(rgb(0x1a0605))
+                                    .bg(rgb(if a.calm { ACCENT } else { BAD }))
+                                    .text_color(rgb(if a.calm { ON_ACCENT } else { 0x1a0605 }))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .hover(|s| s.bg(rgb(0xff958c)))
+                                    .hover(|s| s.opacity(0.88))
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.answer_yes(cx))),
                             ),
                     ),

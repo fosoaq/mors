@@ -749,5 +749,8 @@
   "Play without them": "Играть без них",
   "{mods} waits for a build.": "{mods} ждёт сборки.",
   "{n} mods wait for a build: {mods}.": "Модов ждут сборки: {n} ({mods}).",
-  "Failed to build": "Не собралось"
+  "Failed to build": "Не собралось",
+  "Close while building?": "Закрыть во время сборки?",
+  "The build is still running. If you close the launcher now, it stops and your mods are not built. Your game stays as it was.": "Сборка ещё идёт. Если закрыть лаунчер сейчас, она остановится, и моды не соберутся. Игра останется как была.",
+  "Close anyway": "Всё равно закрыть"
 }

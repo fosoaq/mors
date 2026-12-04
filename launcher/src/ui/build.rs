@@ -29,6 +29,10 @@ pub struct NativeBuild {
 
 const KEPT_LOGS: usize = 10;
 
+/// Whether a build runs, and whether the player agreed to close the window anyway.
+pub static BUILDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static CLOSE_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl NativeBuild {
     /// Which step of how many: the bar's place.
     fn place(&self) -> (usize, usize) {
@@ -85,6 +89,21 @@ impl Launcher {
         self.nb.running || !self.nb.lines.is_empty() || self.nb.result.is_some()
     }
 
+    /// The window is being closed while a build runs: the build would stop half way. Nothing is
+    /// broken by it (the game keeps its last build), but the work is lost.
+    pub fn ask_close_during_build(&mut self) {
+        self.ask = Some(Ask {
+            title: tr("Close while building?").into_owned(),
+            note: tr("The build is still running. If you close the launcher now, it stops and your mods are not built. Your game stays as it was.").into_owned(),
+            yes: tr("Close anyway").into_owned(),
+            act: std::rc::Rc::new(|_, cx| {
+                CLOSE_OK.store(true, std::sync::atomic::Ordering::SeqCst);
+                cx.quit();
+            }),
+            calm: false,
+        });
+    }
+
     /// Opens the build's log, on Play (the only place it lives).
     pub fn show_build_log(&mut self, cx: &mut Context<Self>) {
         self.set_page(Page::Play);
@@ -133,6 +152,7 @@ impl Launcher {
             note,
             yes: if then_play { tr("Build and play").into_owned() } else { tr("Build").into_owned() },
             act: std::rc::Rc::new(move |this, cx| this.start_build(then_play, cx)),
+            calm: true,
         });
     }
 
@@ -148,6 +168,7 @@ impl Launcher {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let file = logs.join(format!("build-{stamp}.log"));
         prune_logs(&logs);
+        BUILDING.store(true, std::sync::atomic::Ordering::SeqCst);
         self.nb = NativeBuild {
             running: true,
             with_tools: !native::sdk_present(&home, &horizon),
@@ -202,6 +223,7 @@ impl Launcher {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.nb.running = false;
+                BUILDING.store(false, std::sync::atomic::Ordering::SeqCst);
                 if let Err(e) = &result {
                     this.nb.lines.push(format!("The build failed: {e}"));
                 }
