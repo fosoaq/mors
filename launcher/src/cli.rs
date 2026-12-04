@@ -86,6 +86,61 @@ impl Cli {
         self.game.join("instances").join(INSTANCE)
     }
 
+    pub fn launcher_dir(&self) -> PathBuf {
+        self.launcher.clone()
+    }
+
+    /// Where a native `.hmod` goes to be built: the instance's `horizon-native-mods/`, the folder
+    /// Horizon's `native-build` reads (it builds the ones turned on in `horizon-mods.txt`).
+    pub fn native_home(&self) -> PathBuf {
+        self.instance_home().join("horizon-native-mods")
+    }
+
+    /// Builds the native `.hmod` files of `native_home()` into the game beside Mors: Mors' source
+    /// (from the build the instance plays) and the mods unpacked go into one folder, which
+    /// Horizon's `native-build` builds as the instance's next version. The player has agreed to
+    /// run native code before this is called.
+    pub fn build_native(&self, log: &mut dyn FnMut(String)) -> Result<(), String> {
+        let versions = self.launcher.join("versions");
+        let playing = crate::native::playing(&self.launcher, INSTANCE).ok_or("Mors' instance plays no version yet.")?;
+        let mors = versions.join(&playing).join("horizon-native-mods").join("mors");
+        if !mors.join("horizon-mod.toml").is_file() {
+            return Err("The build Mors plays has no source of Mors to build beside your mods.".into());
+        }
+        let stage = self.launcher.join("mors-native-stage");
+        for why in crate::native::stage(&self.native_home(), &mors, &stage)? {
+            log(format!("Left out: {why}"));
+        }
+        let stage_arg = stage.to_string_lossy().into_owned();
+        let mut command = self.command(&["native-build", &stage_arg, "--instance", INSTANCE, "--trust-native-code"]);
+        let mut child = command.spawn().map_err(|e| format!("Horizon's launcher program did not start: {e}"))?;
+        let (tx, rx) = mpsc::channel();
+        let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+        let tx2 = tx.clone();
+        let a = std::thread::spawn(move || {
+            for l in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = tx.send(l);
+            }
+        });
+        let b = std::thread::spawn(move || {
+            for l in BufReader::new(err).lines().map_while(Result::ok) {
+                let _ = tx2.send(l);
+            }
+        });
+        let mut last = String::new();
+        for l in rx {
+            last = l.clone();
+            log(l);
+        }
+        let _ = (a.join(), b.join());
+        let result = match child.wait() {
+            Ok(s) if s.success() => Ok(()),
+            _ => Err(if last.is_empty() { "The build failed.".into() } else { last }),
+        };
+        let _ = std::fs::remove_dir_all(&stage);
+        result
+    }
+
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(&self.program);
         crate::quiet(&mut command)

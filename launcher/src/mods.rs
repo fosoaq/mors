@@ -19,6 +19,9 @@ pub enum What {
     /// A native mod compiled into Mors' game build beside Mors (`native-mods.json` of the build):
     /// it comes and goes with the build, so it has no switch of its own.
     Built,
+    /// A native `.hmod` the player put in `horizon-native-mods/`: built by the launcher's Build.
+    /// `on` says whether the current build holds it.
+    Native,
 }
 
 #[derive(Clone, Debug)]
@@ -176,6 +179,7 @@ pub fn switch(cli: &Cli, item: &Item, on: bool) -> Result<(), String> {
         What::Pack { shader } => cli.run_quiet(&["packs", if on { "on" } else { "off" }, &item.id, "--kind", kind_arg(shader), "--instance", INSTANCE]).map(drop),
         What::Hmod => set_line(&cli.instance_home(), &item.id, Some(on)),
         What::Built => Err("It is part of the game's build: it can't be switched alone.".into()),
+        What::Native => Err("A native mod is turned on in horizon-mods.txt and built with Build.".into()),
     }
 }
 
@@ -184,6 +188,7 @@ pub fn remove(cli: &Cli, item: &Item) -> Result<(), String> {
         What::Mod => cli.run_quiet(&["mods", "remove", &item.id, "--instance", INSTANCE]).map(drop),
         What::Pack { shader } => cli.run_quiet(&["packs", "remove", &item.id, "--kind", kind_arg(shader), "--instance", INSTANCE]).map(drop),
         What::Built => Err("It is part of the game's build: it can't be removed alone.".into()),
+        What::Native => Err("Delete its file from the native mods folder, then build again.".into()),
         What::Hmod => {
             let home = cli.instance_home();
             // Only a file the notes may name: in horizon-mods/, a plain `.hmod`.
@@ -295,6 +300,37 @@ pub fn built_in(versions: &Path, build: &str) -> Vec<Item> {
             icon: None,
         })
         .collect()
+}
+
+/// The `.hmod` files in `native_home` (`horizon-native-mods/`): a native one is in the game when
+/// the build Mors plays holds its id; one added since waits for a Build.
+pub fn native_files(native_home: &Path, versions: &Path, playing: &str) -> Vec<Item> {
+    let built = crate::native::built_ids(versions, playing);
+    let mut out: Vec<Item> = fs::read_dir(native_home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !plain_hmod(&name) {
+                return None;
+            }
+            let p = crate::native::read(&e.path()).ok().filter(|p| p.native && p.id != "mors")?;
+            Some(Item {
+                what: What::Native,
+                title: if p.name.is_empty() { p.id.clone() } else { p.name },
+                on: built.contains(&p.id),
+                id: name,
+                version: p.version,
+                note: String::new(),
+                path: Some(e.path()),
+                project: None,
+                icon: None,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
 }
 
 /// A built-in mod's name: the known ones by name, else its id.

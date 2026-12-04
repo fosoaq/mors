@@ -694,5 +694,14 @@
   "In the build": "В сборке",
   "Built into this Mors build · a native mod": "Встроен в эту сборку Mors · native-мод",
   "It is part of the game's build: it can't be switched alone.": "Он часть сборки игры: отдельно его не выключить.",
-  "It is part of the game's build: it can't be removed alone.": "Он часть сборки игры: отдельно его не удалить."
+  "It is part of the game's build: it can't be removed alone.": "Он часть сборки игры: отдельно его не удалить.",
+  "Native mods folder": "Папка нативных модов",
+  "Build": "Собрать",
+  "Build your native mods?": "Собрать нативные моды?",
+  "Native mods run with full access to your computer. Build only mods whose source you have read. The build takes a while the first time, and Mors starts from the new build afterwards.": "Нативные моды работают с полным доступом к компьютеру. Собирайте только те моды, исходники которых вы прочитали. Первая сборка идёт долго, потом Mors запускается уже из нового билда.",
+  "Building…": "Идёт сборка…",
+  "Built. It works from the game's next start.": "Собрано. Заработает со следующего запуска игры.",
+  "The build failed: {error}": "Сборка не удалась: {error}",
+  "Your native mod · built with Build": "Ваш нативный мод · собирается кнопкой «Собрать»",
+  "Needs a build": "Нужна сборка"
 }

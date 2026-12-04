@@ -39,6 +39,7 @@ toml = { version = "0.8", default-features = false, features = ["parse"] }
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 sha2 = "0.10"
 tar = { version = "0.4", default-features = false }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 minisign-verify = "0.2"
 # Signing, for mors-release only.

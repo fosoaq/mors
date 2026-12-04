@@ -21,6 +21,7 @@ pub mod i18n;
 pub mod keychain;
 pub mod manifest;
 pub mod mods;
+pub mod native;
 pub mod profiles;
 pub mod registry;
 pub mod selfupdate;
