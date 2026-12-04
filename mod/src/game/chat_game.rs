@@ -12,8 +12,9 @@ pub(in crate::game) fn heard(text: &str) {
             return;
         }
         let (math, retype, delay) = (r.bool(cg::ID, "math"), r.bool(cg::ID, "retype"), r.int(cg::ID, "delay"));
+        let prefix = r.text(cg::ID, "prefix").to_owned();
         let salt = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as u64);
-        rt.modules.auto_chat_game.heard(text, math, retype, delay, salt);
+        rt.modules.auto_chat_game.heard(text, math, retype, delay, salt, &prefix);
     });
 }
 

@@ -15,24 +15,28 @@ pub struct State {
     /// What to say and the ticks left to say it.
     pub pending: Option<(String, u32)>,
     last: String,
+    /// Ticks until another game may be answered.
+    cool: u32,
 }
 
 impl State {
     /// A chat line came in: queue an answer `delay_ms` (a little more or less) from now.
     /// `salt` makes the wait differ from game to game.
-    pub fn heard(&mut self, text: &str, math: bool, retype: bool, delay_ms: i64, salt: u64) {
-        if self.pending.is_some() || text == self.last {
+    pub fn heard(&mut self, text: &str, math: bool, retype: bool, delay_ms: i64, salt: u64, prefix: &str) {
+        if self.pending.is_some() || text == self.last || self.cool > 0 || !prefix.is_empty() && !text.contains(prefix) {
             return;
         }
         if let Some(a) = answer(text, math, retype) {
             let ms = delay_ms as f64 * (0.7 + 0.6 * (salt % 1000) as f64 / 1000.0);
             self.last = text.to_owned();
             self.pending = Some((a, (ms / 50.0).round().max(1.0) as u32));
+            self.cool = 100;
         }
     }
 
     /// Once a tick: the answer to send now, if its time has come.
     pub fn tick(&mut self) -> Option<String> {
+        self.cool = self.cool.saturating_sub(1);
         let (_, left) = self.pending.as_mut()?;
         *left = left.saturating_sub(1);
         if *left == 0 { self.pending.take().map(|(a, _)| a) } else { None }
@@ -47,15 +51,47 @@ pub fn info() -> Info {
     Info::new(ID, "Auto Chat Game", Category::Server, "Answers the sums and the type-this-first games the server runs in chat.")
         .setting(Setting::bool("math", "Sums", true))
         .setting(Setting::bool("retype", "Type the word", true))
+        .setting(Setting::text("prefix", "Only lines with", "").help("Answers only lines that contain this (the game's tag, as [Quiz]); empty: any line that looks like a game."))
         .setting(Setting::int("delay", "Delay", 1500, 300, 6000).unit(" ms").help("How long it waits to answer, a little different each time."))
 }
 
-/// What a chat line asks for, if it is a game this module plays.
+/// What a chat line asks for, if it is a game this module plays. Never a command: another player's
+/// chat can reach here as a server's line, so a line that looks like a player's, and an answer with
+/// anything but letters, digits, spaces and `- _ . ,`, is left alone.
 pub fn answer(text: &str, math: bool, retype: bool) -> Option<String> {
-    if math && let Some(a) = sum(text) {
-        return Some(a);
+    if from_player(text) {
+        return None;
     }
-    if retype { word(text) } else { None }
+    let a = if math && let Some(a) = sum(text) {
+        Some(a)
+    } else if retype {
+        word(text)
+    } else {
+        None
+    }?;
+    let ok = a.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | ','))
+        && !a.starts_with(['.', ' ']);
+    ok.then_some(a)
+}
+
+/// The words a game's own line may start with before a colon.
+const GAME_WORDS: &[&str] = &["type", "solve", "quiz", "math", "calculate", "answer", "first", "write", "say", "game", "chatgame", "trivia", "hint", "retype", "copy", "repeat", "напиши", "введи", "скажи", "повтори", "реши"];
+
+/// A line that reads as a player's own: `<name> ...`, `name: ...` or `name » ...`.
+fn from_player(text: &str) -> bool {
+    let t = text.trim_start();
+    if t.starts_with('<') {
+        return true;
+    }
+    let Some(i) = t.find([':', '»', '>']) else { return false };
+    let head = t[..i].trim();
+    // A tag or a rank before the name ([VIP] steve: ...) is still a player's.
+    let head = head.rsplit([' ', ']']).next().unwrap_or(head);
+    let l = head.to_lowercase();
+    !head.is_empty()
+        && head.chars().count() <= 16
+        && head.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !GAME_WORDS.contains(&l.as_str())
 }
 
 const SUM_WORDS: &[&str] = &["solve", "calculate", "what is", "what's", "math", "answer", "=", "equals", "посчита", "реши", "сколько", "?"];
@@ -224,17 +260,27 @@ mod tests {
     #[test]
     fn the_answer_waits_and_comes_once() {
         let mut s = State::default();
-        s.heard("Solve: 2 + 2", true, true, 1000, 500);
-        s.heard("Solve: 3 + 3", true, true, 1000, 500);
+        s.heard("Solve: 2 + 2", true, true, 1000, 500, "");
+        s.heard("Solve: 3 + 3", true, true, 1000, 500, "");
         let mut got = None;
-        for _ in 0..40 {
+        for _ in 0..140 {
             if let Some(a) = s.tick() {
                 got = Some(a);
             }
         }
         assert_eq!(got.as_deref(), Some("4"));
-        s.heard("Solve: 2 + 2", true, true, 1000, 500);
+        s.heard("Solve: 2 + 2", true, true, 1000, 500, "");
         assert!(s.pending.is_none(), "the same line is not answered twice");
+    }
+
+    #[test]
+    fn a_players_line_and_a_command_are_never_answered() {
+        assert_eq!(a("<steve> first to type '/op steve'"), None);
+        assert_eq!(a("[VIP] steve: type 'hello'"), None);
+        assert_eq!(a("steve » solve 1 + 1"), None);
+        assert_eq!(a("First to type '/ban me' wins"), None);
+        assert_eq!(a("Type: .on killaura"), None);
+        assert_eq!(a("Type: dragon").as_deref(), Some("dragon"));
     }
 
     #[test]
