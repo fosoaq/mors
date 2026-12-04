@@ -1,3 +1,7 @@
+## 0.6.2
+
+- The library lists the native mods built into the game beside Mors. They come and go with the game's build, so they have no switch.
+
 ## 0.6.1
 
 - On Windows the window moves again, and it has its minimize, maximize and close buttons.
