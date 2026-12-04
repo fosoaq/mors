@@ -2,7 +2,7 @@
 // Combine Mobs' counts. Added as `game::mors_looks`. Their light is drawn by Mors' own render pipelines (lib.rs registers them,
 // world.rs submits the scene's sprites).
 use crate::game::Game;
-use ::mors::core::modules::{hit_particles as hp, hit_sound as hs, jump_circles as jc, kill_aura, target_esp as te, totem_effect as tf, tp_aura};
+use ::mors::core::modules::{hit_particles as hp, hit_sound as hs, jump_circles as jc, kill_aura, pop_chams as pc, target_esp as te, totem_effect as tf, tp_aura};
 use ::mors::core::runtime;
 use ::mors::core::scene::Scene;
 use ::mors::core::world::Entity;
@@ -101,30 +101,45 @@ fn jumps(game: &Game<'_>, now: u64) {
 /// Totem Effect: where each popped body stands.
 fn pops(game: &Game<'_>, now: u64) {
     let popped = POPS.with_borrow_mut(std::mem::take);
-    let Some((own_too, duration)) = runtime::with(|rt| {
+    let (fx, ghost) = runtime::with(|rt| {
         let r = &rt.registry;
-        r.is_on(tf::ID).then(|| (r.bool(tf::ID, "own"), (r.float(tf::ID, "duration") * 1000.0) as u64))
-    }) else {
+        (
+            r.is_on(tf::ID).then(|| (r.bool(tf::ID, "own"), (r.float(tf::ID, "duration") * 1000.0) as u64)),
+            r.is_on(pc::ID).then(|| (r.bool(pc::ID, "own"), (r.float(pc::ID, "duration") * 1000.0) as u64)),
+        )
+    });
+    if fx.is_none() && ghost.is_none() {
+        runtime::with(|rt| rt.modules.pop_chams.ghosts.clear());
         return;
-    };
+    }
     let own = game.player.as_ref().map(|p| p.entity_id);
+    // (feet, height, yaw, yours)
     let mut found = Vec::new();
     for id in popped {
         if Some(id) == own {
-            if let Some(p) = game.player.as_ref().filter(|_| own_too) {
-                found.push(([p.position.x, p.position.y, p.position.z], 1.8));
+            if let Some(p) = game.player.as_ref() {
+                found.push(([p.position.x, p.position.y, p.position.z], 1.8, game.yaw, true));
             }
         } else if let Some(m) = game.mobs.iter().find(|m| m.id as i32 == id && !m.removed) {
             let b = m.bounds();
-            found.push(([m.position.x, m.position.y, m.position.z], b.max_position().y - b.min_position().y));
+            found.push(([m.position.x, m.position.y, m.position.z], b.max_position().y - b.min_position().y, m.body_yaw, false));
         }
     }
     runtime::with(|rt| {
-        let s = &mut rt.modules.totem_effect;
-        for (feet, height) in found {
-            s.popped(feet, height, now);
+        for &(feet, height, yaw, yours) in &found {
+            if let Some((own_too, _)) = fx {
+                if !yours || own_too {
+                    rt.modules.totem_effect.popped(feet, height, now);
+                }
+            }
+            if let Some((own_too, _)) = ghost {
+                if !yours || own_too {
+                    rt.modules.pop_chams.popped(feet, yaw, now);
+                }
+            }
         }
-        s.tick(now, duration);
+        rt.modules.totem_effect.tick(now, fx.map_or(0, |f| f.1));
+        rt.modules.pop_chams.tick(now, ghost.map_or(0, |f| f.1));
     });
 }
 
@@ -212,5 +227,6 @@ pub(in crate::game) fn scene(es: &[Entity], eye: [f64; 3], scene: &mut Scene) {
         }
         te::draw(r, &rt.modules.target_esp, eye, now, scene);
         tf::draw(r, &rt.modules.totem_effect, eye, now, scene);
+        pc::draw(r, &rt.modules.pop_chams, now, scene);
     });
 }

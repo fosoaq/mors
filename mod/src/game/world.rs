@@ -955,6 +955,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
                     quads.push(WorldQuad::new(corners, *color, depth));
                 }
             }
+            Shape::Quad { corners, color } => quads.push(WorldQuad::new(*corners, *color, depth)),
             Shape::Beam { base, height, color } => {
                 let alpha = (color >> 24) & 0xFF;
                 let core = (color & 0x00FF_FFFF) | (alpha.max(1) << 24);

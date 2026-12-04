@@ -9,6 +9,8 @@ pub enum Shape {
     Line { from: [f64; 3], to: [f64; 3], color: Argb, width: f32 },
     Outline { min: [f64; 3], max: [f64; 3], color: Argb, width: f32 },
     Fill { min: [f64; 3], max: [f64; 3], color: Argb },
+    /// One quad, any way turned.
+    Quad { corners: [[f64; 3]; 4], color: Argb },
     /// A beam up from `base`, `height` blocks.
     Beam { base: [f64; 3], height: f64, color: Argb },
 }

@@ -10,6 +10,7 @@ pub mod sleep_walker;
 pub mod arrows;
 pub mod combine_mobs;
 pub mod item_chams;
+pub mod pop_chams;
 pub mod sword_block;
 pub mod wings;
 pub mod totem_effect;
@@ -395,6 +396,7 @@ pub fn all() -> Vec<Info> {
         totem_effect::info(),
         sword_block::info(),
         item_chams::info(),
+        pop_chams::info(),
         wings::info(),
         damage::info(),
         offhand_interact::info(),
@@ -644,6 +646,7 @@ pub struct States {
     pub true_sight: true_sight::State,
     pub combine_mobs: combine_mobs::State,
     pub totem_effect: totem_effect::State,
+    pub pop_chams: pop_chams::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
     /// Auto Anvil: ticks to the next anvil.
