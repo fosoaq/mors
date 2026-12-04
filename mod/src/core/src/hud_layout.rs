@@ -275,7 +275,7 @@ pub fn content(kind: Kind, facts: &Facts, accent: u32, right: bool, measure: &dy
             ([widest, (names.len().max(1) as f32) * LINE], out)
         }
         Kind::Notices => {
-            let widest = facts.notices.iter().map(|(t, ..)| measure(t)).fold(60.0f32, f32::max) + 10.0;
+            let widest = facts.notices.iter().map(|(t, ..)| measure(t)).fold(60.0f32, f32::max) + 13.0;
             let mut out = Vec::new();
             for (row, (text, kind, a)) in facts.notices.iter().enumerate() {
                 let color = match kind {
@@ -285,9 +285,16 @@ pub fn content(kind: Kind, facts: &Facts, accent: u32, right: bool, measure: &dy
                     NoticeKind::Bad => BAD,
                 };
                 let y = row as f32 * (LINE + 2.0);
+                let mid = y + (LINE + 1.0) / 2.0;
                 out.push(Draw::Rect { r: [0.0, y, widest, LINE + 1.0], radius: 2.0, color: alpha(0xAA00_0000, *a) });
-                out.push(Draw::Rect { r: [0.0, y, 1.0, LINE + 1.0], radius: 0.0, color: alpha(accent, *a) });
-                out.push(Draw::Label { at: [5.0, y + 1.5], text: text.clone(), color: alpha(color, *a), scale: 1.0, shadow: true });
+                // A Morse sign instead of a bar: a dash for what is quiet (a module off), a dot for the
+                // rest, amber for what turned on.
+                out.push(match kind {
+                    NoticeKind::Info => Draw::Rect { r: [3.0, mid - 0.5, 4.0, 1.0], radius: 0.0, color: alpha(GRAY, *a) },
+                    NoticeKind::Good => Draw::Rect { r: [4.0, mid - 1.0, 2.0, 2.0], radius: 0.0, color: alpha(accent, *a) },
+                    _ => Draw::Rect { r: [4.0, mid - 1.0, 2.0, 2.0], radius: 0.0, color: alpha(color, *a) },
+                });
+                out.push(Draw::Label { at: [10.0, y + 1.5], text: text.clone(), color: alpha(color, *a), scale: 1.0, shadow: true });
             }
             ([widest, (facts.notices.len().max(1) as f32) * (LINE + 2.0)], out)
         }
