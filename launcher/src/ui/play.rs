@@ -955,7 +955,7 @@ impl Launcher {
     fn version_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let installed = self.installed.clone();
         let kept = self.kept.clone();
-        let busy = self.busy || self.playing;
+        let playing = self.playing;
         menu(260.)
             .when_some(installed, |d, v| {
                 d.child(
@@ -969,14 +969,22 @@ impl Launcher {
             .children(kept.into_iter().map(|v| {
                 let v2 = v.clone();
                 menu_item(format!("ver-{v}"))
-                    .when(busy, |d| d.opacity(0.4))
-                    .child(two_lines(format!("Mors {v}"), Some(t("Installed: switch to it"))))
+                    .when(self.busy && !playing, |d| d.opacity(0.4))
+                    .child(two_lines(
+                        format!("Mors {v}"),
+                        Some(if playing { t("Start it as a second game") } else { t("Installed: switch to it") }),
+                    ))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.menu = Menu::None;
-                        if this.busy || this.playing {
+                        if this.busy && !this.playing {
                             return;
                         }
                         let v = v2.clone();
+                        if this.playing {
+                            let extra = this.game_window_args(cx);
+                            this.quiet(cx, move |h, tx| mors_launcher::flow::play_second(h, tx, &v, &extra));
+                            return;
+                        }
                         this.version_job = Some((v.clone(), "Switching…"));
                         this.start(cx, move |h, tx| mors_launcher::flow::activate(h, tx, &v));
                     }))

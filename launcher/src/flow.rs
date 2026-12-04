@@ -34,6 +34,8 @@ pub enum Event {
     Instance(cli::Instance),
     /// The running game's process group, to stop it.
     Pid(Option<u32>),
+    /// A second game, started beside the first: its process group and whether it runs.
+    Second(u32, bool),
     /// The sign-in program while it waits for the browser, so it can be cancelled.
     SignInPid(Option<u32>),
     /// Mors' releases, newest first.
@@ -290,25 +292,65 @@ fn nothing_runs(home: &Home) -> Result<(), String> {
 
 /// Makes an installed version the one Play starts (no download).
 pub fn activate(home: &Home, tx: &Tx, version: &str) {
-    let result = (|| {
-        let mut state = home.reconcile();
-        let Some(i) = state.kept.iter().position(|k| k.version == version) else {
-            say(tx, Event::Installed(state.client.map(|c| c.version)));
-            return Err(trf("Mors {version}'s files are gone from the disk. Install it again.", &[("version", version)]));
-        };
-        let next = state.kept.remove(i);
-        if let Some(cur) = state.client.replace(next) {
-            state.kept.insert(0, cur);
+    let result = swap(home, tx, version);
+    say(tx, Event::Done(result));
+}
+
+/// Makes the kept `version` the installed one, the installed one kept.
+fn swap(home: &Home, tx: &Tx, version: &str) -> Result<(), String> {
+    let mut state = home.reconcile();
+    let Some(i) = state.kept.iter().position(|k| k.version == version) else {
+        say(tx, Event::Installed(state.client.map(|c| c.version)));
+        return Err(trf("Mors {version}'s files are gone from the disk. Install it again.", &[("version", version)]));
+    };
+    let next = state.kept.remove(i);
+    if let Some(cur) = state.client.replace(next) {
+        state.kept.insert(0, cur);
+    }
+    home.save(&state).map_err(|e| e.to_string())?;
+    say(tx, Event::Installed(Some(version.to_owned())));
+    // Whether the newest is the one installed: no news without GitHub, the switch is done.
+    if let Some(token) = keychain::get(home) {
+        if let Err(e) = newest(home, &token, tx) {
+            say(tx, Event::Log(e));
         }
-        home.save(&state).map_err(|e| e.to_string())?;
-        say(tx, Event::Installed(Some(version.to_owned())));
-        // Whether the newest is the one installed: no news without GitHub, the switch is done.
-        if let Some(token) = keychain::get(home) {
-            if let Err(e) = newest(home, &token, tx) {
-                say(tx, Event::Log(e));
+    }
+    Ok(())
+}
+
+/// A second game while the first runs: selects the kept `version`, then starts it beside the
+/// first. Reports through [`Event::Second`]; its words go nowhere, the first game owns the log.
+pub fn play_second(home: &Home, tx: &Tx, version: &str, extra: &[String]) {
+    let result = (|| {
+        swap(home, tx, version)?;
+        let cli = ready(home, tx)?;
+        let (lines, rx) = std::sync::mpsc::channel();
+        let ping = crate::settings::Settings::load(home).ping;
+        let started = std::time::SystemTime::now();
+        let mut child = cli.play(lines, ping, extra)?;
+        let pid = child.id();
+        say(tx, Event::Second(pid, true));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        for line in rx {
+            match line {
+                cli::Line::Out(s) => out.push(s),
+                cli::Line::Err(s) => err.push(s),
+            }
+            for kept in [&mut out, &mut err] {
+                if kept.len() > 40 {
+                    kept.remove(0);
+                }
             }
         }
-        Ok(())
+        let status = child.wait().map_err(|e| e.to_string())?;
+        say(tx, Event::Second(pid, false));
+        if status.success() {
+            return Ok(());
+        }
+        let why = cli::last_words(&err.join("\n"), &out.join("\n"));
+        let wrote = crate::game::wrote_log_since(&cli.instance_home(), started);
+        let what = if wrote { "The game ended with an error: {why}" } else { "The game did not start: {why}" };
+        Err(trf(what, &[("why", &why)]))
     })();
     say(tx, Event::Done(result));
 }

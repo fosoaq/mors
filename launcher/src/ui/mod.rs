@@ -140,6 +140,8 @@ pub struct Launcher {
     pub playing: bool,
     pub starting: bool,
     pub pid: Option<u32>,
+    /// Games started beside the first (their process groups).
+    pub seconds: Vec<u32>,
     pub stopping: bool,
     pub since: Option<Instant>,
     pub status: String,
@@ -321,6 +323,7 @@ impl Launcher {
             playing: false,
             starting: false,
             pid: None,
+            seconds: Vec::new(),
             stopping: false,
             since: None,
             status: String::new(),
@@ -956,6 +959,12 @@ impl Launcher {
                 self.kept = self.home.load().kept.into_iter().map(|k| k.version).collect();
             }
             Event::Pid(pid) => self.pid = pid,
+            Event::Second(pid, on) => {
+                self.seconds.retain(|p| *p != pid);
+                if on {
+                    self.seconds.push(pid);
+                }
+            }
             Event::Playing(p) => {
                 self.played |= p;
                 self.playing = p;

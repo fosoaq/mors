@@ -1001,21 +1001,19 @@ impl Launcher {
         let build = state.client.as_ref().map(|c| c.build.clone()).unwrap_or_default();
         let base = state.client.as_ref().map(|c| c.horizon.chars().take(7).collect::<String>()).unwrap_or_default();
         let version_dir = self.home.versions().join(&build);
-        let status = div()
-            .id("mors-status")
+        let more = div()
+            .id("mors-more")
+            .size(px(30.))
+            .rounded(px(8.))
             .flex()
             .items_center()
-            .gap(px(6.))
-            .h(px(28.))
-            .px(px(9.))
-            .rounded(px(8.))
+            .justify_center()
             .cursor_pointer()
             .when(open, |d| d.bg(rgb(S2())))
             .hover(|s| s.bg(rgb(S2())))
-            .child(div().size(px(6.)).rounded_full().bg(rgb(if on { GOOD } else { FAINT })))
-            .child(text(12., if on { GOOD } else { DIM }).font_weight(FontWeight::MEDIUM).child(if on { t("Built") } else { t("Off") }))
-            .child(icon("chevron-down", 11., FAINT))
+            .child(icon("more", 16., DIM))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
                 this.mods.mors_menu = !this.mods.mors_menu;
                 cx.notify();
             }));
@@ -1115,7 +1113,7 @@ impl Launcher {
                     )
                     .child(text(12., DIM).child(if on { t("The client itself") } else { t("Off: the game starts as plain Horizon") })),
             )
-            .child(div().relative().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(status).children(menu_))
+            .child(status(if on { (t("On"), GOOD) } else { (t("Off"), FAINT) }))
             .child(
                 div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(switch("mors-switch", on).on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
@@ -1126,7 +1124,7 @@ impl Launcher {
                     },
                 ))),
             )
-            .child(div().w(px(30.)))
+            .child(div().relative().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(more).children(menu_))
     }
 
     fn item_row(&mut self, item: Item, cx: &mut Context<Self>) -> impl IntoElement {

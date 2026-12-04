@@ -708,5 +708,6 @@
   "This Mors release comes without mod tools for this system yet.": "В этом релизе Mors пока нет инструментов для сборки модов на этой системе.",
   "Its file leaves the native mods folder. The mod stays in the game until you press Build.": "Его файл уходит из папки нативных модов. В игре мод останется, пока вы не нажмёте «Собрать».",
   "Native mods run with full access to your computer. Build only mods whose source you have read. The first build downloads Mors' mod tools (about 430 MB) and takes a few minutes. You can play meanwhile: the new build starts with the game's next launch.": "Нативные моды работают с полным доступом к компьютеру. Собирайте только те моды, исходники которых вы прочитали. Первая сборка скачивает инструменты Mors (около 430 МБ) и идёт несколько минут. Играть можно и во время сборки: новый билд запустится со следующим запуском игры.",
-  "Your native mod": "Ваш нативный мод"
+  "Your native mod": "Ваш нативный мод",
+  "Start it as a second game": "Запустить второй игрой"
 }
