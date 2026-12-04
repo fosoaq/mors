@@ -7,10 +7,15 @@ pub mod anti_afk;
 pub mod anti_bot;
 pub mod anti_hunger;
 pub mod sleep_walker;
+pub mod arrows;
+pub mod combine_mobs;
+pub mod totem_effect;
+pub mod fog;
 pub mod jump_circles;
 pub mod target_esp;
 pub mod hit_particles;
 pub mod hit_sound;
+pub mod skybox;
 pub mod anti_levitation;
 pub mod anti_reduced_debug_info;
 pub mod anti_vanish;
@@ -380,6 +385,11 @@ pub fn all() -> Vec<Info> {
         target_esp::info(),
         hit_particles::info(),
         hit_sound::info(),
+        skybox::info(),
+        arrows::info(),
+        fog::info(),
+        combine_mobs::info(),
+        totem_effect::info(),
         damage::info(),
         offhand_interact::info(),
         auto_crafter::info(),
@@ -626,6 +636,8 @@ pub struct States {
     pub shapes: shapes::State,
     pub hitboxes: hitboxes::State,
     pub true_sight: true_sight::State,
+    pub combine_mobs: combine_mobs::State,
+    pub totem_effect: totem_effect::State,
     /// Skin Derp / Hand Derp sent their own client information (the real one goes back after).
     pub derping: bool,
     /// Auto Anvil: ticks to the next anvil.

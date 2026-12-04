@@ -1,8 +1,8 @@
-// Looks, the game side: Jump Circles, Target ESP, Hit Particles, Hit Sound. Added as
-// `game::mors_looks`. Their light is drawn by Mors' own render pipelines (lib.rs registers them,
+// Looks, the game side: Jump Circles, Target ESP, Hit Particles, Hit Sound, Totem Effect,
+// Combine Mobs' counts. Added as `game::mors_looks`. Their light is drawn by Mors' own render pipelines (lib.rs registers them,
 // world.rs submits the scene's sprites).
 use crate::game::Game;
-use ::mors::core::modules::{hit_particles as hp, hit_sound as hs, jump_circles as jc, kill_aura, target_esp as te, tp_aura};
+use ::mors::core::modules::{hit_particles as hp, hit_sound as hs, jump_circles as jc, kill_aura, target_esp as te, totem_effect as tf, tp_aura};
 use ::mors::core::runtime;
 use ::mors::core::scene::Scene;
 use ::mors::core::world::Entity;
@@ -13,6 +13,8 @@ thread_local! {
     static HITS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     /// Entities the server said were hurt since the last tick.
     static HURT: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    /// Entities whose totem popped since the last tick.
+    static POPS: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
 }
 
 fn now_ms() -> u64 {
@@ -32,6 +34,10 @@ pub(in crate::game) fn packet(packet: &horizon_protocol::packets::play::Clientbo
     let id = match packet {
         C::DamageEvent(d) => d.id,
         C::HurtAnimation(h) => h.id,
+        C::EntityEvent(e) if e.event == 35 => {
+            POPS.with_borrow_mut(|p| p.push(e.id));
+            return;
+        }
         _ => return,
     };
     if id >= 0 {
@@ -49,6 +55,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         return;
     }
     jumps(game, now);
+    pops(game, now);
     for &id in &hits {
         runtime::with(|rt| rt.modules.target_esp.attacked(id, now));
         sparks(game, id);
@@ -76,6 +83,36 @@ fn jumps(game: &Game<'_>, now: u64) {
         }
     }
     runtime::with(|rt| rt.modules.jump_circles.tick(&seen, now, duration));
+}
+
+/// Totem Effect: where each popped body stands.
+fn pops(game: &Game<'_>, now: u64) {
+    let popped = POPS.with_borrow_mut(std::mem::take);
+    let Some((own_too, duration)) = runtime::with(|rt| {
+        let r = &rt.registry;
+        r.is_on(tf::ID).then(|| (r.bool(tf::ID, "own"), (r.float(tf::ID, "duration") * 1000.0) as u64))
+    }) else {
+        return;
+    };
+    let own = game.player.as_ref().map(|p| p.entity_id);
+    let mut found = Vec::new();
+    for id in popped {
+        if Some(id) == own {
+            if let Some(p) = game.player.as_ref().filter(|_| own_too) {
+                found.push(([p.position.x, p.position.y, p.position.z], 1.8));
+            }
+        } else if let Some(m) = game.mobs.iter().find(|m| m.id as i32 == id && !m.removed) {
+            let b = m.bounds();
+            found.push(([m.position.x, m.position.y, m.position.z], b.max_position().y - b.min_position().y));
+        }
+    }
+    runtime::with(|rt| {
+        let s = &mut rt.modules.totem_effect;
+        for (feet, height) in found {
+            s.popped(feet, height, now);
+        }
+        s.tick(now, duration);
+    });
 }
 
 /// Hit Particles: a burst of the game's sparks on what was hit.
@@ -151,6 +188,16 @@ pub(in crate::game) fn scene(es: &[Entity], eye: [f64; 3], scene: &mut Scene) {
             return;
         }
         jc::draw(r, &rt.modules.jump_circles, now, scene);
+        // Combine Mobs' counts over the piles.
+        if r.is_on(::mors::core::modules::combine_mobs::ID) && r.bool(::mors::core::modules::combine_mobs::ID, "count") {
+            for &(id, n) in &rt.modules.combine_mobs.shown {
+                if let Some(e) = es.iter().find(|e| e.id == id) {
+                    let at = [(e.min[0] + e.max[0]) / 2.0, e.max[1] + 0.35, (e.min[2] + e.max[2]) / 2.0];
+                    scene.labels.push(::mors::core::scene::Label { at, lines: vec![(format!("×{n}"), 0xffff9a4d)], background: true, scale: 1.0 });
+                }
+            }
+        }
         te::draw(r, &rt.modules.target_esp, eye, now, scene);
+        tf::draw(r, &rt.modules.totem_effect, eye, now, scene);
     });
 }

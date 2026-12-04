@@ -179,6 +179,18 @@ pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Ve
                 }
             }
             Draw::Picture { name, quad, uv, tint } => picture(&game.gui.atlas, batch, name, quad, uv, tint),
+            Draw::Triangle { points, colors } => {
+                let abgr = colors.map(|c| {
+                    let [a, red, green, blue] = c.to_be_bytes();
+                    horizon_client::hud::rgba(red, green, blue, a)
+                });
+                // `fill_triangle` writes a, b, c, a, c, c in one colour; each corner gets its own.
+                let start = batch.vertices.len();
+                batch.fill_triangle(&game.gui.atlas, points, abgr[0]);
+                for (v, c) in batch.vertices[start..].iter_mut().zip([abgr[0], abgr[1], abgr[2], abgr[0], abgr[2], abgr[2]]) {
+                    v.color = c;
+                }
+            }
             Draw::Clip(r) => clip = Some((batch.vertices.len(), r)),
             Draw::Unclip => {
                 if let Some((start, [x, y, w, h])) = clip.take() {
@@ -335,6 +347,38 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch) {
     for (_, _, draws) in components(game, batch) {
         draw_all(game, batch, draws);
     }
+    let arrows = arrows(game, [batch.width / 2.0, batch.height / 2.0]);
+    draw_all(game, batch, arrows);
+}
+
+/// Arrows' arrows: the other players around, in first person only (behind the player the
+/// crosshair isn't the middle of what they see).
+fn arrows(game: &Game<'_>, centre: [f32; 2]) -> Vec<Draw> {
+    use ::mors::core::modules::arrows::{self, Other};
+    if !runtime::with(|rt| rt.registry.is_on(arrows::ID)) || game.camera_type != horizon_client::camera::CameraType::FirstPerson {
+        return Vec::new();
+    }
+    let Some(p) = game.player.as_ref() else { return Vec::new() };
+    let me = p.entity_id as u32;
+    let (sin, cos) = (game.yaw.to_radians().sin() as f64, game.yaw.to_radians().cos() as f64);
+    let others: Vec<Other> = game
+        .mobs
+        .iter()
+        .filter(|m| !m.removed && m.alive() && m.id != me && &*m.kind.id == "minecraft:player")
+        .filter(|m| !crate::game::mors_world::is_bot(game, m.id))
+        .map(|m| {
+            let (dx, dz) = (m.position.x - p.position.x, m.position.z - p.position.z);
+            // As the radar: ahead is (-sin, cos) in the world, right is (-cos, -sin).
+            Other { right: -dx * cos - dz * sin, ahead: -dx * sin + dz * cos, friend: friend(game, m.id) }
+        })
+        .collect();
+    runtime::with(|rt| arrows::draw(&rt.registry, &others, centre))
+}
+
+fn friend(game: &Game<'_>, id: u32) -> bool {
+    let name = game.remote_player_name(id).map(str::to_owned);
+    let uuid = game.remote_player_uuid(id).map(|u| format!("{u:032x}"));
+    name.is_some_and(|n| runtime::with(|rt| rt.registry.is_friend(&n, uuid.as_deref())))
 }
 
 /// The screen has drawn itself: the menu or the HUD editor over it.

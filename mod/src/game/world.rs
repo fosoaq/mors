@@ -859,6 +859,10 @@ pub(in crate::game) fn outline(entity_id: u32, outline: &mut Option<u32>) {
 
 /// One stage of a world view: at `AfterLevel`, the modules' scene.
 pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, draw: &mut WorldGeometry) {
+    if stage == mod_api::RenderLevelStage::AfterSky {
+        sky(game, draw);
+        return;
+    }
     if stage != mod_api::RenderLevelStage::AfterLevel {
         return;
     }
@@ -973,6 +977,18 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
     LABELS.with_borrow_mut(|l| *l = (scene.labels, Some(view)));
 }
 
+/// Skybox: its box round the eye, before the terrain.
+fn sky(game: &Game<'_>, draw: &mut WorldGeometry) {
+    let Some(view) = view(game) else { return };
+    let dim = game.dim.id().to_owned();
+    let Some((look, color, uv)) = runtime::with(|rt| ::mors::core::modules::skybox::sky(&rt.registry, &dim)) else { return };
+    let Ok(id) = mod_api::Identifier::parse(look.id()) else { return };
+    let Ok(slot) = game.pack.render.render_pipeline(&id).and_then(|h| game.pack.render.mod_pipelines.slot(h)) else { return };
+    let quads: Vec<mod_api::PipelineQuad> =
+        ::mors::core::modules::skybox::faces(view.camera).into_iter().map(|corners| mod_api::PipelineQuad::new(corners, [uv; 4], color)).collect();
+    let _ = draw.pipeline_quads(slot, &quads);
+}
+
 /// The sprites, each look through its own pipeline (registered in lib.rs). One the game could
 /// not build (an old GPU refusing a shader) draws nothing, and says so once.
 fn sprites(game: &Game<'_>, sprites: &[::mors::core::scene::Sprite], draw: &mut WorldGeometry) {
@@ -1043,7 +1059,61 @@ pub(in crate::game) fn labels(game: &Game<'_>, batch: &mut HudBatch) {
 
 /// Whether a mob is invisible, True Sight's showing aside.
 pub(in crate::game) fn really_invisible(m: &horizon_client::mobs::Mob) -> bool {
-    m.invisible || m.has_effect("minecraft:invisibility") || runtime::try_with(|rt| rt.modules.true_sight.is_hidden(m.id)) == Some(true)
+    let combined = runtime::try_with(|rt| rt.modules.combine_mobs.hidden.contains(&m.id)) == Some(true);
+    (m.invisible && !combined) || m.has_effect("minecraft:invisibility") || runtime::try_with(|rt| rt.modules.true_sight.is_hidden(m.id)) == Some(true)
+}
+
+/// Combine Mobs, each frame after True Sight: a pile's others hidden, those no longer in one given
+/// back their own visibility (the server's, which True Sight may clear again next frame).
+pub(in crate::game) fn combine_mobs_frame(game: &mut Game<'_>) {
+    use ::mors::core::modules::combine_mobs as cm;
+    let Some((on, stands, before)) = runtime::try_with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(cm::ID) && !r.panicked(), r.bool(cm::ID, "stands"), rt.modules.combine_mobs.hidden.clone())
+    }) else {
+        return;
+    };
+    if !on && before.is_empty() {
+        return;
+    }
+    let (shown, hidden) = if on {
+        let mobs: Vec<cm::Mob<'_>> = game
+            .mobs
+            .iter()
+            .filter(|m| !m.removed && m.alive())
+            .map(|m| cm::Mob {
+                id: m.id,
+                kind: &m.kind.id,
+                baby: m.extra.age < 0,
+                block: [m.position.x.floor() as i32, m.position.y.floor() as i32, m.position.z.floor() as i32],
+            })
+            .collect();
+        cm::group(&mobs, stands)
+    } else {
+        Default::default()
+    };
+    let mut hide = Vec::new();
+    let mut back = Vec::new();
+    for (i, m) in game.mobs.iter().enumerate() {
+        if hidden.contains(&m.id) {
+            if !m.invisible {
+                hide.push(i);
+            }
+        } else if before.contains(&m.id) {
+            back.push((i, m.id));
+        }
+    }
+    for i in hide {
+        game.mobs.update(i, |m| m.invisible = true);
+    }
+    for (i, id) in back {
+        let server = runtime::try_with(|rt| rt.modules.true_sight.is_hidden(id)) == Some(true);
+        game.mobs.update(i, |m| m.invisible = server);
+    }
+    runtime::try_with(|rt| {
+        rt.modules.combine_mobs.hidden = hidden;
+        rt.modules.combine_mobs.shown = shown;
+    });
 }
 
 /// True Sight, each frame before the draw: the invisible flag cleared on the mobs it shows, and

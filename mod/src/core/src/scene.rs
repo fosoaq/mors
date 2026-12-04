@@ -39,10 +39,18 @@ pub enum Look {
     Glow,
     /// A soft light with a white-hot core, added to the picture.
     Spark,
+    /// Skybox's aurora and plasma: the whole sky, before the terrain.
+    SkyAurora,
+    SkyPlasma,
 }
 
 impl Look {
-    pub const ALL: [Look; 3] = [Look::Ring, Look::Glow, Look::Spark];
+    pub const ALL: [Look; 5] = [Look::Ring, Look::Glow, Look::Spark, Look::SkyAurora, Look::SkyPlasma];
+
+    /// Added to the picture (lights), or laid over it by its alpha.
+    pub fn additive(self) -> bool {
+        matches!(self, Look::Glow | Look::Spark)
+    }
 
     /// The pipeline's id (and its shader's), in Mors' namespace.
     pub fn id(self) -> &'static str {
@@ -50,6 +58,8 @@ impl Look {
             Look::Ring => "mors:ring",
             Look::Glow => "mors:glow",
             Look::Spark => "mors:spark",
+            Look::SkyAurora => "mors:sky_aurora",
+            Look::SkyPlasma => "mors:sky_plasma",
         }
     }
 }

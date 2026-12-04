@@ -119,6 +119,20 @@ impl mod_api::Hooks for Mod {
         }
     }
     fn render_fog(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderFogEvent<'_>) {
+        let f = &mut event.fog;
+        let fog = mors_core::runtime::try_with(|rt| {
+            let r = &rt.registry;
+            let zooming = r.is_on(mors_core::modules::zoom::ID);
+            mors_core::modules::fog::apply(r, zooming, f.color, f.render_distance_start, f.render_distance_end)
+        });
+        if let Some(Some((color, start, end))) = fog {
+            (f.color, f.render_distance_start, f.render_distance_end) = (color, start, end);
+            // The open air's fog (0..1024 here) is what the terrain shows: it takes the same
+            // shape; water's, lava's and blindness's, nearer than that, stay.
+            if f.environmental_end > end {
+                (f.environmental_start, f.environmental_end) = (start, end);
+            }
+        }
         if hides("fog") {
             let far = 1.0e6;
             event.fog.environmental_start = far;
@@ -193,7 +207,7 @@ impl mod_api::Hooks for Mod {
         use mors_core::scene::Look;
         for look in Look::ALL {
             let Ok(id) = mod_api::Identifier::parse(look.id()) else { continue };
-            let blend = if look == Look::Ring { mod_api::PipelineBlend::Translucent } else { mod_api::PipelineBlend::Additive };
+            let blend = if look.additive() { mod_api::PipelineBlend::Additive } else { mod_api::PipelineBlend::Translucent };
             event.pipelines.push(mod_api::RenderPipeline::new(id.clone(), id, blend, mod_api::WorldDepth::Tested).optional());
         }
     }

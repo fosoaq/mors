@@ -33,6 +33,8 @@ pub enum Draw {
     /// Part of a picture (a mod texture, `mors:gui/...`) mapped onto a quad: corners clockwise
     /// from the top left, each with its picture coordinates (0..1); `tint` is ARGB.
     Picture { name: &'static str, quad: [[f32; 2]; 4], uv: [[f32; 2]; 4], tint: Argb },
+    /// A filled triangle, each corner its own ARGB colour (blended between them).
+    Triangle { points: [[f32; 2]; 3], colors: [Argb; 3] },
 }
 
 impl Draw {
@@ -47,6 +49,7 @@ impl Draw {
             Draw::Label { at, text, color, scale, shadow } => Draw::Label { at: add(at), text, color, scale, shadow },
             Draw::Item { at, slot } => Draw::Item { at: add(at), slot },
             Draw::Picture { name, quad, uv, tint } => Draw::Picture { name, quad: quad.map(add), uv, tint },
+            Draw::Triangle { points, colors } => Draw::Triangle { points: points.map(add), colors },
         }
     }
 }
