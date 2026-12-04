@@ -534,6 +534,7 @@ pub(in crate::game) fn incoming(game: &mut Game<'_>, packet: &C) -> bool {
         && !p.overlay
         && {
             let said = super::remote_text(&p.content);
+            crate::game::mors_chat_game::heard(&said.plain());
             crate::game::mors_claims::incoming(&said.plain(), said.translation_key())
         }
     {

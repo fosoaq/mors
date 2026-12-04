@@ -1109,3 +1109,10 @@ id = "claims"
 file = "crates/horizon-client/src/game.rs"
 name = "mors_claims"
 source = "src/game/claims.rs"
+
+# ---- Auto Chat Game: answers the server's chat games.
+[[native.module]]
+id = "chat_game"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_chat_game"
+source = "src/game/chat_game.rs"
