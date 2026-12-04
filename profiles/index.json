@@ -1,0 +1,19 @@
+{
+  "profiles": [
+    {
+      "name": "build",
+      "sha256": "7820d2d7ad03c758f375e4987751d5e39d4efd33ccb8285e5927c9b211a5242c",
+      "size": 365
+    },
+    {
+      "name": "default",
+      "sha256": "4384309d8c6b3227e1fb11c6357fb750fd2e3fe1b69d1ddf223f181c1f030e94",
+      "size": 318
+    },
+    {
+      "name": "pvp",
+      "sha256": "f63ce049dbd39b8867b8b99b1a5a67fd376404a8c3b4bccb3a82a76a44ff68a3",
+      "size": 395
+    }
+  ]
+}
