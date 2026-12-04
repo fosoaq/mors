@@ -11,6 +11,7 @@ pub mod arrows;
 pub mod combine_mobs;
 pub mod item_chams;
 pub mod pop_chams;
+pub mod crystal_view;
 pub mod sword_block;
 pub mod wings;
 pub mod totem_effect;
@@ -396,6 +397,7 @@ pub fn all() -> Vec<Info> {
         totem_effect::info(),
         sword_block::info(),
         item_chams::info(),
+        crystal_view::info(),
         pop_chams::info(),
         wings::info(),
         damage::info(),

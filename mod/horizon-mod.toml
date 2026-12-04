@@ -1008,3 +1008,49 @@ bindings = [
   { name = "pose", ty = "mod_api::Pose", value = "pose" },
   { name = "size", ty = "&mut [f32; 3]", value = "&mut *size" },
 ]
+
+# Crystal View: an end crystal's scale, its age (spin and bob), its base and its colour, in `end_crystal_geometry`.
+[[native.mixin]]
+id = "crystal_size"
+kind = "MODIFY_ARG"
+target = "horizon_client::game::end::Game<'_>::end_crystal_geometry"
+selector = "glam::Vec3::splat"
+require = 1
+ordinal = 0
+argument = 0
+helper = "src/mixins/crystal_size.rs"
+bindings = [{ name = "scale", ty = "f32", value = "$value" }]
+
+[[native.mixin]]
+id = "crystal_age"
+kind = "MODIFY_ARG"
+target = "horizon_client::game::end::Game<'_>::end_crystal_geometry"
+selector = "horizon_client::end_crystal::poses"
+require = 1
+ordinal = 0
+argument = 1
+helper = "src/mixins/crystal_age.rs"
+bindings = [{ name = "age", ty = "f32", value = "$value" }]
+
+[[native.mixin]]
+id = "crystal_base"
+kind = "MODIFY_ARG"
+target = "horizon_client::game::end::Game<'_>::end_crystal_geometry"
+selector = "horizon_client::end_crystal::poses"
+require = 1
+ordinal = 0
+argument = 2
+helper = "src/mixins/crystal_base.rs"
+bindings = [{ name = "shown", ty = "bool", value = "$value" }]
+
+[[native.mixin]]
+id = "crystal_tint"
+kind = "MODIFY_ARG"
+target = "horizon_client::game::end::Game<'_>::end_crystal_geometry"
+selector = "horizon_client::mobs::render::draw"
+require = 1
+ordinal = 0
+argument = 4
+helper = "src/mixins/crystal_tint.rs"
+bindings = [{ name = "color", ty = "u32", value = "$value" }]
+
