@@ -703,5 +703,8 @@
   "Built. It works from the game's next start.": "Собрано. Заработает со следующего запуска игры.",
   "The build failed: {error}": "Сборка не удалась: {error}",
   "Your native mod · built with Build": "Ваш нативный мод · собирается кнопкой «Собрать»",
-  "Needs a build": "Нужна сборка"
+  "Needs a build": "Нужна сборка",
+  "A native mod is compiled into the game. Install puts it in the native mods folder; Build on the Mods page then makes it part of the game.": "Нативный мод встраивается в саму игру. «Установить» кладёт его в папку нативных модов, а «Собрать» на странице «Моды» делает его частью игры.",
+  "{name} is in the native mods folder. Press Build on the Mods page to add it to the game.": "{name} лежит в папке нативных модов. Нажмите «Собрать» на странице «Моды», чтобы добавить его в игру.",
+  "This Mors release comes without mod tools for this system yet.": "В этом релизе Mors пока нет инструментов для сборки модов на этой системе."
 }

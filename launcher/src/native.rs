@@ -308,7 +308,7 @@ pub fn get_sdk(home: &Home, tx: &crate::flow::Tx) -> Result<(), String> {
     }
     let token = crate::keychain::get(home).ok_or("No GitHub token.")?;
     let (release, manifest) = crate::flow::chosen(home, &token, tx, Some(&client.release))?;
-    let sdk = manifest.sdk.ok_or("This Mors release comes without mod tools. Update Mors.")?;
+    let sdk = manifest.sdk.ok_or("This Mors release comes without mod tools for this system yet.")?;
     if sdk.revision != client.horizon {
         return Err("The mod tools of this release are for another game build.".into());
     }

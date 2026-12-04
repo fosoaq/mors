@@ -446,7 +446,7 @@ impl Launcher {
         let mut found: Vec<&registry::Entry> = registry::search(all, kinds, q);
         let before = found.len();
         if !self.mods.show_blocked {
-            found.retain(|e| e.installable() && !e.native());
+            found.retain(|e| e.installable() && (!e.native() || !e.download.is_empty()));
         }
         self.mods.blocked_hidden = before - found.len();
         match self.mods.sort {
@@ -580,7 +580,7 @@ impl Launcher {
         if no_world {
             return Some(t("Make a world in the game first: a data pack goes into a world."));
         }
-        if entry.is_some_and(|e| e.native()) {
+        if entry.is_some_and(|e| e.native() && e.download.is_empty()) {
             return Some(t(NATIVE_BLOCKED));
         }
         if entry.is_some_and(|e| !e.installable()) {
@@ -614,6 +614,7 @@ impl Launcher {
         let entry = horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == hit.id).cloned())).flatten();
         let id = hit.id.clone();
         let name = hit.title.clone();
+        let native_added = entry.as_ref().is_some_and(|e| e.native());
         self.mods.failed.remove(&id);
         self.mods.jobs.insert(id.clone(), Job { step: "Starting…", done: 0, total: 0 });
         let token = mors_launcher::keychain::get(&self.home);
@@ -651,6 +652,11 @@ impl Launcher {
                             let r = match (e.kind.as_str(), &world) {
                                 (_, Some(w)) => cli.run_quiet(&["worlds", "datapack-add", w, &file.to_string_lossy(), "--instance", INSTANCE]).map(drop),
                                 ("mod", _) => mods::add_hmod(&cli, &file, &e.id, &title, &version, e.icon_url()),
+                                // A native mod waits in its folder for Build.
+                                ("native-mod", _) => std::fs::create_dir_all(cli.native_home())
+                                    .and_then(|()| std::fs::copy(&file, cli.native_home().join(file.file_name().unwrap_or_default())))
+                                    .map(drop)
+                                    .map_err(|e| e.to_string()),
                                 _ => mods::add_pack(&cli, &file),
                             };
                             let _ = std::fs::remove_file(&file);
@@ -674,7 +680,11 @@ impl Launcher {
                 match r {
                     Ok(()) => {
                         this.mods.done.insert(id.clone());
-                        this.toast(trf("{name} is installed and on. It works from the game's next start.", &[("name", &name)]));
+                        this.toast(if native_added {
+                            trf("{name} is in the native mods folder. Press Build on the Mods page to add it to the game.", &[("name", &name)])
+                        } else {
+                            trf("{name} is installed and on. It works from the game's next start.", &[("name", &name)])
+                        });
                     }
                     Err(e) => {
                         this.toast(trf("{name} didn't install: {error}", &[("name", &name), ("error", &tr(&e))]));
@@ -1653,6 +1663,7 @@ impl Launcher {
         let support = self.mods.support.get(&h.slug).cloned();
         let entry = horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == h.id).cloned())).flatten();
         let native = entry.as_ref().is_some_and(|e| e.native());
+        let native_fetchable = entry.as_ref().is_some_and(|e| !e.download.is_empty());
         let control = self.install_control(&h, horizon, installed, no_world, false, cx);
         row_box(gpui::ElementId::Name(format!("hit-{}", h.id).into()), false)
             .items_start()
@@ -1673,7 +1684,7 @@ impl Launcher {
                             .gap(px(8.))
                             .child(text(14., INK).font_weight(FontWeight::SEMIBOLD).child(h.title.clone()))
                             .when(!h.author.is_empty(), |d| d.child(text(12., FAINT).child(trf("by {author}", &[("author", &h.author)]))))
-                            .when(native, |d| d.child(tip(div().id(gpui::ElementId::Name(format!("nat-{}", h.id).into())).child(pill("Native")), t(NATIVE_BLOCKED))))
+                            .when(native, |d| d.child(tip(div().id(gpui::ElementId::Name(format!("nat-{}", h.id).into())).child(pill("Native")), t(if native_fetchable { NATIVE_BUILD } else { NATIVE_BLOCKED }))))
                             .when_some(support, |d, s| d.child(text(12., if s == "Works" { GOOD } else { WARN }).child(t(&s)))),
                     )
                     .child(text(12.5, DIM).line_clamp(2).child(h.summary.clone()))
@@ -2224,6 +2235,7 @@ impl Launcher {
 }
 
 /// Why a native mod from the registry can't be installed with Mors.
+const NATIVE_BUILD: &str = "A native mod is compiled into the game. Install puts it in the native mods folder; Build on the Mods page then makes it part of the game.";
 const NATIVE_BLOCKED: &str = "A native mod is compiled into the game itself. Mors comes as a ready game built on its own Horizon, so it can't take native mods yet.";
 
 
