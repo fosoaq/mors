@@ -1,3 +1,12 @@
+## 0.6.4
+
+- Play keeps the game you built with your mods: before, every Play went back to the game without them.
+- Build has one panel on Play and Library: the steps with a bar, the log (copy it, open it whole, show its folder) and what happened to each mod. A mod that does not build is left out and the rest still builds.
+- With mods waiting for a build, the Play button builds first ("Build and play").
+- Drop mods, resource packs and shaders on the Library window to add them. The lists update by themselves when files come or go.
+- On a Mac, the game shows as Mors with the Mors icon, and updating the launcher keeps its place in the Dock.
+- The wheel over the log no longer moves the page behind it. Closing the window during a build asks first.
+
 ## 0.6.3
 
 - Mods you made or downloaded yourself work now: put a native mod (.hmod) in the mods folder and press Build. The launcher builds it into the game beside Mors. The first build downloads Mors' mod tools (about 430 MB).
