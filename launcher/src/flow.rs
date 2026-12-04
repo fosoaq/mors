@@ -327,8 +327,8 @@ pub fn play_second(home: &Home, tx: &Tx, version: &str, extra: &[String]) {
         let (lines, rx) = std::sync::mpsc::channel();
         let ping = crate::settings::Settings::load(home).ping;
         let started = std::time::SystemTime::now();
-        let mut child = cli.play(lines, ping, extra)?;
         brand_when_written(home, &cli);
+        let mut child = cli.play(lines, ping, extra)?;
         let pid = child.id();
         say(tx, Event::Second(pid, true));
         let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -467,9 +467,10 @@ fn brand_when_written(home: &Home, cli: &Cli) {
     let app = home.versions().join(build).join("Horizon.app");
     let _ = cli;
     std::thread::spawn(move || {
-        for _ in 0..200 {
+        // Often and from before the program starts: the game reads its name as it starts.
+        for _ in 0..4000 {
             crate::brand::game_app(&app);
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
     });
 }
@@ -483,8 +484,8 @@ pub fn play(home: &Home, tx: &Tx, extra: &[String]) {
         let (lines, rx) = std::sync::mpsc::channel();
         let ping = crate::settings::Settings::load(home).ping;
         let started = std::time::SystemTime::now();
-        let mut child = cli.play(lines, ping, extra)?;
         brand_when_written(home, &cli);
+        let mut child = cli.play(lines, ping, extra)?;
         say(tx, Event::Pid(Some(child.id())));
         say(tx, Event::Playing(true));
         // The program's last words: why, if it fails.

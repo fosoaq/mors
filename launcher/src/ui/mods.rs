@@ -206,7 +206,7 @@ fn mors_tile(size: f32) -> impl IntoElement {
 }
 
 impl Launcher {
-    fn mods_cli(&self) -> Option<Cli> {
+    pub(super) fn mods_cli(&self) -> Option<Cli> {
         let c = self.home.load().cli.filter(|c| c.present())?;
         Some(Cli::new(c.program, &self.home))
     }
@@ -545,54 +545,6 @@ impl Launcher {
 
     /// Builds the native mods in the instance's `horizon-native-mods/` after the player agrees:
     /// they run with full access to the computer, so nothing builds unasked.
-    fn ask_build(&mut self) {
-        if self.mods.build.is_some() {
-            return;
-        }
-        self.ask = Some(Ask::new(
-            "Build your native mods?",
-            "",
-            "Native mods run with full access to your computer. Build only mods whose source you have read. The first build downloads Mors' mod tools (about 430 MB) and takes a few minutes. You can play meanwhile: the new build starts with the game's next launch.",
-            "Build",
-            move |this, cx| {
-                let Some(cli) = this.mods_cli() else { return };
-                let home = this.home.clone();
-                this.mods.build = Some(tr("Starting…").into_owned());
-                let (tx, rx) = async_channel::unbounded::<String>();
-                cx.spawn(async move |this, cx| {
-                    while let Ok(line) = rx.recv().await {
-                        let alive = this.update(cx, |this, cx| {
-                            if this.mods.build.is_some() {
-                                this.mods.build = Some(line);
-                                cx.notify();
-                            }
-                        });
-                        if alive.is_err() {
-                            break;
-                        }
-                    }
-                })
-                .detach();
-                cx.spawn(async move |this, cx| {
-                    let r = cx
-                        .background_executor()
-                        .spawn(async move { mors_launcher::native::build(&home, &cli, &mut |l| { let _ = tx.send_blocking(l); }) })
-                        .await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.mods.build = None;
-                        match r {
-                            Ok(()) => this.toast(tr("Built. It works from the game's next start.").into_owned()),
-                            Err(e) => this.toast(trf("The build failed: {error}", &[("error", &e)])),
-                        }
-                        this.mods_reload(cx);
-                        cx.notify();
-                    });
-                })
-                .detach();
-            },
-        ));
-    }
-
     /// Runs a change in the background, then lists again.
     fn mods_do(&mut self, cx: &mut Context<Self>, job: impl FnOnce(&Cli) -> Result<(), String> + Send + 'static) {
         let Some(cli) = self.mods_cli() else { return };
@@ -905,7 +857,7 @@ impl Launcher {
 
     /// While the window lives: looks at the Library's folders twice a second and lists them
     /// again when something came or went (a file dropped in by hand, a pack from another tool).
-    fn watch_folders(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn watch_folders(&mut self, cx: &mut Context<Self>) {
         if self.mods.watching {
             return;
         }
@@ -913,8 +865,8 @@ impl Launcher {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
             let Ok(Some((cli, instance, seen))) = this.update(cx, |this, _| {
-                let page = matches!(this.page, super::Page::Library | super::Page::Discover);
-                (this.mods.loaded && page && this.mods.build.is_none()).then(|| this.mods_cli().map(|c| (c, this.instance.as_ref().map(|i| i.home.clone()), this.mods.seen))).flatten()
+                let page = matches!(this.page, super::Page::Library | super::Page::Discover | super::Page::Play);
+                (this.mods.loaded && page && !this.nb.running).then(|| this.mods_cli().map(|c| (c, this.instance.as_ref().map(|i| i.home.clone()), this.mods.seen))).flatten()
             }) else {
                 if this.update(cx, |_, _| ()).is_err() {
                     break;
@@ -1091,7 +1043,7 @@ impl Launcher {
             Tab::Shaders => self.instance.as_ref().map(|i| i.home.join("shaderpacks")),
             _ => self.instance.as_ref().map(|i| i.home.join("horizon-mods")),
         };
-        let building = self.mods.build.clone();
+        let building = self.nb.running;
         // Build is offered when there is something to make part of the game, or to take out of it.
         let has_native = self.mods.installed.iter().any(|i| matches!(i.what, What::Native | What::Built));
         let head = div()
@@ -1100,10 +1052,10 @@ impl Launcher {
             .gap(px(8.))
             .pb(px(6.))
             .child(div().flex_1())
-            .when(tab == Tab::Mods && (building.is_some() || has_native), |d| {
-                let label: SharedString = building.clone().map(|b| SharedString::from(b.chars().take(48).collect::<String>())).unwrap_or_else(|| t("Build"));
-                d.child(icon_text_button("lib-build", "box", label).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.ask_build();
+            .when(tab == Tab::Mods && (building || has_native), |d| {
+                let label: SharedString = if building { t("Building…") } else { t("Build") };
+                d.child(icon_text_button("lib-build", "box", label).when(building, |b| b.opacity(0.5)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.ask_build(false);
                     cx.notify();
                 })))
             })
@@ -1119,6 +1071,9 @@ impl Launcher {
             );
         let mut list = div().flex().flex_col().gap(px(2.));
         if tab == Tab::Mods {
+            if let Some(banner) = self.build_banner(cx) {
+                list = list.child(banner);
+            }
             list = list.child(self.mors_row(cx));
         }
         let empty = rows.is_empty();
@@ -1318,8 +1273,9 @@ impl Launcher {
             (What::Native, _) => tr("Your native mod").into_owned(),
             (What::Pack { .. }, _) => item.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         };
-        let note = if item.note.is_empty() || item.note.starts_with('"') || item.what == What::Mod { source } else { item.note.clone() };
+        let note = if let Some(why) = self.nb.failed(&item.id) { why.chars().take(120).collect::<String>() } else if item.note.is_empty() || item.note.starts_with('"') || item.what == What::Mod { source } else { item.note.clone() };
         let built = matches!(item.what, What::Built | What::Native);
+        let failed = self.nb.failed(&item.id).map(str::to_owned);
         let waiting = built && item.on && !item.built;
         row_box(gpui::ElementId::Name(format!("row-{key}").into()), open)
             .when(!built, |d| d.cursor_pointer())
@@ -1360,7 +1316,7 @@ impl Launcher {
                     )
                     .child(text(12., DIM).whitespace_nowrap().overflow_hidden().text_ellipsis().child(note)),
             )
-            .child(status(if waiting { (t("Needs a build"), FAINT) } else if item.on { (t("On"), GOOD) } else { (t("Off"), FAINT) }))
+            .child(status(if failed.is_some() { (t("Failed to build"), BAD) } else if waiting { (t("Needs a build"), FAINT) } else if item.on { (t("On"), GOOD) } else { (t("Off"), FAINT) }))
             .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(switch(format!("sw-{key}"), item.on).on_click(
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();

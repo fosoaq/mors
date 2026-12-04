@@ -67,16 +67,30 @@ impl Launcher {
             }
             return;
         }
-        if self.busy {
+        if self.busy || self.nb.running {
             return;
         }
         if self.installed.is_none() {
             self.start(cx, flow::install);
         } else if self.offers_update() {
             self.ask_update(cx);
+        } else if self.account.is_some() && !self.pending_native().is_empty() {
+            // Mods that are on but not built: the button builds, then plays.
+            self.ask_build(true);
+            cx.notify();
         } else {
             self.play_anyway(cx);
         }
+    }
+
+    /// The player chose to play without the mods that wait for a build.
+    pub fn play_without_build(&mut self, cx: &mut Context<Self>) {
+        self.play_anyway(cx);
+    }
+
+    /// A build that was asked to play after itself ended well.
+    pub fn press_play_after_build(&mut self, cx: &mut Context<Self>) {
+        self.play_anyway(cx);
     }
 
     /// Plays the selected version, a newer one out or not; signs in first when no account can.
@@ -131,6 +145,9 @@ impl Launcher {
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.press_primary(cx)))
                 .into_any_element();
         }
+        if self.nb.running {
+            return quiet_big("primary").text_size(px(13.5)).child(t("Building…")).into_any_element();
+        }
         if self.starting && self.busy && self.progress.is_none() && self.status.contains("Starting") {
             return quiet_big("primary").child(morse()).into_any_element();
         }
@@ -144,6 +161,8 @@ impl Launcher {
             t("Update")
         } else if self.account.is_none() {
             t("Sign in with Microsoft")
+        } else if !self.pending_native().is_empty() {
+            t("Build and play")
         } else {
             t("Play")
         };
@@ -173,6 +192,14 @@ impl Launcher {
         }
         if let Some(e) = &self.error {
             return text(12.5, BAD).max_w(px(620.)).child(e.clone()).into_any_element();
+        }
+        if let Some(status) = self.build_status(300., cx) {
+            return status;
+        }
+        if self.account.is_some() && !self.offers_update() {
+            if let Some(line) = self.pending_line(cx) {
+                return line;
+            }
         }
         self.update_line(cx)
     }
@@ -269,6 +296,11 @@ impl Launcher {
     }
 
     pub fn play_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The mods that wait for a build change the button: know them without the Library opened.
+        self.watch_folders(cx);
+        if !self.mods.loaded {
+            self.mods_reload(cx);
+        }
         let version_pick = div()
             .id("version-pick")
             .h(px(46.))
@@ -328,10 +360,17 @@ impl Launcher {
                     }
                     cx.notify();
                 },
-            )));
+            )))
+            .when(self.has_build_log(), |d| {
+                d.child(icon_tab("tab-build", "box", t("Build"), self.play_tab == PlayTab::Build).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.play_tab = PlayTab::Build;
+                    cx.notify();
+                })))
+            });
         let header_right = match self.play_tab {
             PlayTab::Shots => self.shots_folder(cx).into_any_element(),
             PlayTab::Log => self.log_filters(window, cx).into_any_element(),
+            PlayTab::Build => self.build_log_tools(cx),
         };
         let name = match &self.installed {
             Some(v) => format!("Mors {v}"),
@@ -379,6 +418,10 @@ impl Launcher {
             PlayTab::Log => {
                 let left = (page_h - hero_h - LOG_ABOVE).max(LOG_MIN);
                 div().h(px(left)).flex().flex_col().child(self.log_view(window, cx)).into_any_element()
+            }
+            PlayTab::Build => {
+                let left = (page_h - hero_h - LOG_ABOVE).max(LOG_MIN);
+                div().h(px(left)).flex().flex_col().child(self.build_log_view(cx)).into_any_element()
             }
         };
         if let Some(at) = self.page_pin.take() {

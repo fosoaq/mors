@@ -191,25 +191,141 @@ pub fn sdk_tag(home: &Home, revision: &str) -> Option<String> {
     tag.starts_with("developer-").then(|| tag.to_owned())
 }
 
-/// Builds the native mods of the instance beside Mors, fetching the mod tools first when they are
-/// not on the computer. `log` gets the build's lines.
-pub fn build(home: &Home, cli: &crate::cli::Cli, log: &mut dyn FnMut(String)) -> Result<(), String> {
-    let client = home.load().client.ok_or("Mors is not installed.")?;
-    let (tx, _rx) = async_channel::unbounded();
-    if !sdk_present(home, &client.horizon) {
-        log("Downloading the mod tools…".into());
+/// Where a build is: what the player is told about and what the bar shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// The mod tools are downloading (bytes follow).
+    Tools,
+    /// The downloaded mod tools are being put in place.
+    Unpacking,
+    /// The base and the source are made ready.
+    Preparing,
+    /// Compiling Mors and this many of the player's mods.
+    Compiling(usize),
+}
+
+/// What a build tells while it runs.
+#[derive(Clone, Debug)]
+pub enum Update {
+    Step(Step),
+    /// A download: bytes done, in all.
+    Bytes(u64, u64),
+    /// One line of the build's own words.
+    Line(String),
+}
+
+/// How a build ended: the mods that are part of the game now, and those it left out with why.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Report {
+    pub built: Vec<String>,
+    pub failed: Vec<(String, String)>,
+}
+
+/// The ids of the player's native mods a build would make part of the game: in the folder, not
+/// turned off.
+pub fn wanted(cli: &crate::cli::Cli) -> Vec<String> {
+    let off = crate::mods::disabled_ids(&cli.instance_home());
+    let mut ids: Vec<String> = folder_ids(&cli.native_home()).into_iter().filter(|i| i != "mors" && !off.contains(i)).collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// The mod a failed build names: `could not compile \`mod-<id>\``, or a refusal that names it.
+pub fn culprit(lines: &[String], ids: &[String]) -> Option<String> {
+    let same = |a: &str, b: &str| a.replace('_', "-").eq_ignore_ascii_case(&b.replace('_', "-"));
+    for l in lines {
+        if let Some(rest) = l.split("could not compile `mod-").nth(1) {
+            let name = rest.split('`').next().unwrap_or_default();
+            if let Some(id) = ids.iter().find(|i| same(i, name)) {
+                return Some(id.clone());
+            }
+        }
+        if let Some(rest) = l.split("Native mod ").nth(1) {
+            let name = rest.split_whitespace().next().unwrap_or_default();
+            if let Some(id) = ids.iter().find(|i| same(i, name)) {
+                return Some(id.clone());
+            }
+        }
     }
-    get_sdk(home, &tx)?;
+    None
+}
+
+/// The compiler's own first words of a failed build: its `error` lines, not the noise around.
+pub fn compile_words(lines: &[String]) -> String {
+    let said: Vec<&str> = lines.iter().map(|l| l.trim()).filter(|l| l.starts_with("error") && !l.contains("could not compile") && !l.contains("whole of it in") && !l.contains("libraries failed")).take(2).collect();
+    if said.is_empty() {
+        "It did not compile; the build log has the compiler's words.".into()
+    } else {
+        said.join(" ")
+    }
+}
+
+/// Builds the native mods of the instance beside Mors, fetching the mod tools first when they are
+/// not on the computer. `report` hears every step.
+pub fn build(home: &Home, cli: &crate::cli::Cli, report: &mut dyn FnMut(Update)) -> Result<Report, String> {
+    let client = home.load().client.ok_or("Mors is not installed.")?;
+    let ids = wanted(cli);
+    if !sdk_present(home, &client.horizon) {
+        report(Update::Step(Step::Tools));
+        let (tx, rx) = async_channel::unbounded();
+        let mut unpacking = false;
+        let got = std::thread::scope(|s| {
+            let job = s.spawn(move || get_sdk(home, &tx));
+            while let Ok(event) = rx.recv_blocking() {
+                match event {
+                    crate::flow::Event::Progress(_, done, total) => {
+                        report(Update::Bytes(done, total));
+                        if total > 0 && done >= total && !unpacking {
+                            unpacking = true;
+                            report(Update::Step(Step::Unpacking));
+                        }
+                    }
+                    crate::flow::Event::Log(l) | crate::flow::Event::Status(l) => report(Update::Line(l)),
+                    _ => {}
+                }
+            }
+            job.join().unwrap_or_else(|_| Err("The download stopped unexpectedly.".into()))
+        });
+        got?;
+    }
+    report(Update::Step(Step::Preparing));
     let tag = sdk_tag(home, &client.horizon).ok_or("The mod tools do not name their base.")?;
     let root = sdk_root(home, &client.horizon);
     prepare_developer(&home.versions(), &client.base, &tag, &root.join("developer"))?;
     install_source(home, &client.horizon, &root.join("developer/developer-source.tar"))?;
-    cli.build_native(&tag, &client.horizon, &root.join("sdk"), log)?;
-    // Play must keep to this build: it is Mors' build with the player's mods in it.
-    if let Some(own) = playing(&home.launcher(), crate::cli::INSTANCE).filter(|p| *p != client.build) {
-        remember_build(home, &client.build, &own);
+    // One mod that does not compile stops the whole build: the mod is named in the output, so it
+    // is taken out and the rest built again, as many times as there are such mods.
+    let mut skip: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut failed: Vec<(String, String)> = Vec::new();
+    loop {
+        report(Update::Step(Step::Compiling(ids.len() - skip.len())));
+        let mut lines: Vec<String> = Vec::new();
+        let result = cli.build_native(&tag, &client.horizon, &root.join("sdk"), &skip, &mut |l| {
+            lines.push(l.clone());
+            report(Update::Line(l));
+        });
+        match result {
+            Ok(()) => break,
+            Err(e) => {
+                let culprit = culprit(&lines, &ids).filter(|c| !skip.contains(c));
+                let Some(culprit) = culprit.filter(|_| failed.len() < 8) else { return Err(e) };
+                report(Update::Line(format!("Building again without {culprit}, which does not build.")));
+                failed.push((culprit.clone(), compile_words(&lines)));
+                skip.insert(culprit);
+            }
+        }
     }
-    Ok(())
+    // Play must keep to this build: it is Mors' build with the player's mods in it.
+    let own = playing(&home.launcher(), crate::cli::INSTANCE).filter(|p| *p != client.build);
+    if let Some(own) = &own {
+        remember_build(home, &client.build, own);
+    }
+    let held = built_ids(&home.versions(), own.as_deref().unwrap_or(&client.build));
+    let (built, missing): (Vec<String>, Vec<String>) = ids.into_iter().filter(|i| !skip.contains(i)).partition(|i| held.contains(i));
+    // What the build left out without a failure of its own (a mod it refused): the log's words.
+    failed.extend(missing.into_iter().map(|id| (id, "The build left it out; the build log says why.".to_owned())));
+    Ok(Report { built, failed })
 }
 
 fn own_build_file(home: &Home) -> PathBuf {
@@ -374,6 +490,17 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_build_names_the_mod_that_did_not_compile() {
+        let ids = vec!["brokenmod".to_owned(), "skins_3d".to_owned()];
+        let lines: Vec<String> = ["error: Compiling registry mod libraries failed (exit status: 101).", "error: this file contains an unclosed delimiter", "error: could not compile `mod-skins-3d` (lib) due to 1 previous error"].map(String::from).to_vec();
+        assert_eq!(culprit(&lines, &ids).as_deref(), Some("skins_3d"));
+        let dup = vec!["error: Native mod brokenmod uses reserved or duplicate library file libmod_x.dylib.".to_owned()];
+        assert_eq!(culprit(&dup, &ids).as_deref(), Some("brokenmod"));
+        assert_eq!(culprit(&["error: disk full".to_owned()], &ids), None);
+        assert_eq!(compile_words(&lines), "error: this file contains an unclosed delimiter");
+    }
+
+    #[test]
     fn a_developer_base_is_made_from_the_installed_one() {
         let dir = std::env::temp_dir().join(format!("mors-dev-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -436,7 +563,7 @@ mod tests {
         let root = sdk_root(&home, &client.horizon);
         prepare_developer(&home.versions(), &client.base, &tag, &root.join("developer")).unwrap();
         install_source(&home, &client.horizon, &root.join("developer/developer-source.tar")).unwrap();
-        cli.build_native(&tag, &client.horizon, &root.join("sdk"), &mut |l| println!("{l}")).unwrap();
+        cli.build_native(&tag, &client.horizon, &root.join("sdk"), &Default::default(), &mut |l| println!("{l}")).unwrap();
     }
 
     /// Needs the network and a release holding the mod tools: `MORS_TEST_HOME=dir` whose state.json

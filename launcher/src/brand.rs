@@ -55,8 +55,8 @@ pub fn game_app(app: &Path) {
     if let Some(icon) = icon_path {
         let _ = std::fs::write(icon, ICON);
     }
-    // The signature covers the app's files: sign it again, as it was (ad hoc).
-    let _ = std::process::Command::new("codesign").args(["--force", "--sign", "-"]).arg(app).output();
+    // Only resources changed: the programs inside are hard links to the version's own, so
+    // nothing is signed again.
     let _ = std::process::Command::new("touch").arg(app).status();
 }
 

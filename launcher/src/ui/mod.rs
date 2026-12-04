@@ -3,6 +3,7 @@
 //! (`flow`) and report `Event`s; quiet checks (counts, new releases) run on timers while the window
 //! is open, so a new Mors shows without a restart.
 
+mod build;
 mod field;
 mod launcher_update;
 mod mods;
@@ -101,6 +102,7 @@ pub enum Menu {
 pub enum PlayTab {
     Shots,
     Log,
+    Build,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -212,6 +214,8 @@ pub struct Launcher {
     pub log_search: Field,
     pub log_follow: bool,
     pub log_scroll: gpui::ScrollHandle,
+    /// The native mods' build: its progress, log and result.
+    pub nb: build::NativeBuild,
     /// The Play page's own scroll, and where it stood when the wheel turned over the log: the
     /// page's own handler runs after the log's and would move too, so the place is put back.
     pub page_scroll: gpui::ScrollHandle,
@@ -379,6 +383,7 @@ impl Launcher {
             log_search: Field::new(cx, "Search the log", false),
             log_follow: true,
             log_scroll: Default::default(),
+            nb: Default::default(),
             page_scroll: Default::default(),
             page_pin: None,
             page_rest: Default::default(),

@@ -100,7 +100,7 @@ impl Cli {
     /// (from the build the instance plays) and the mods unpacked go into one folder, which
     /// Horizon's `native-build` builds as the instance's next version. The player has agreed to
     /// run native code before this is called.
-    pub fn build_native(&self, base: &str, revision: &str, sdk: &std::path::Path, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    pub fn build_native(&self, base: &str, revision: &str, sdk: &std::path::Path, skip: &std::collections::HashSet<String>, log: &mut dyn FnMut(String)) -> Result<(), String> {
         let versions = self.launcher.join("versions");
         let playing = crate::native::playing(&self.launcher, INSTANCE).ok_or("Mors' instance plays no version yet.")?;
         let mors = versions.join(&playing).join("horizon-native-mods").join("mors");
@@ -108,7 +108,7 @@ impl Cli {
             return Err("The build Mors plays has no source of Mors to build beside your mods.".into());
         }
         let stage = self.launcher.join("mors-native-stage");
-        for why in crate::native::stage(&self.native_home(), &mors, &stage, revision, &crate::mods::disabled_ids(&self.instance_home()))? {
+        for why in crate::native::stage(&self.native_home(), &mors, &stage, revision, &crate::mods::disabled_ids(&self.instance_home()).into_iter().chain(skip.iter().cloned()).collect())? {
             log(format!("Left out: {why}"));
         }
         let stage_arg = stage.to_string_lossy().into_owned();
@@ -129,14 +129,20 @@ impl Cli {
             }
         });
         let mut last = String::new();
+        let mut first_error = String::new();
         for l in rx {
-            last = l.clone();
+            if !l.trim().is_empty() {
+                last = l.clone();
+                if first_error.is_empty() && l.starts_with("error") {
+                    first_error = l.clone();
+                }
+            }
             log(l);
         }
         let _ = (a.join(), b.join());
         let result = match child.wait() {
             Ok(s) if s.success() => Ok(()),
-            _ => Err(if last.is_empty() { "The build failed.".into() } else { last }),
+            _ => Err(if !first_error.is_empty() { first_error } else if last.is_empty() { "The build failed.".into() } else { last }),
         };
         let _ = std::fs::remove_dir_all(&stage);
         result
