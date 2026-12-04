@@ -75,6 +75,7 @@ pub mod free_look;
 pub mod freecam;
 pub mod fullbright;
 pub mod ghost_hand;
+pub mod infinity_miner;
 pub mod hand_view;
 pub mod high_jump;
 pub mod hitboxes;
@@ -304,6 +305,7 @@ pub fn all() -> Vec<Info> {
         inventory_tracker::info(),
         ghost_block::info(),
         ghost_hand::info(),
+        infinity_miner::info(),
         auto_web::info(),
         self_web::info(),
         no_miss_cooldown::info(),
@@ -672,6 +674,7 @@ pub struct States {
     /// Entity Control: mounts given a saddle on this client only.
     pub spoofed_saddles: Vec<u32>,
     pub ghost_block: ghost_block::State,
+    pub infinity_miner: infinity_miner::State,
     pub anticheat: anticheat_detect::State,
     pub fake_coords: fake_coords::State,
     /// Block Bounce: last tick on the ground over a bouncy block.

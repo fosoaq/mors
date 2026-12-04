@@ -1088,3 +1088,10 @@ bindings = [
   { name = "depth", ty = "f32", value = "depth" },
   { name = "bob_offset", ty = "f32", value = "bob_offset" },
 ]
+
+# ---- Infinity Miner: tells the Baritone mod what to mine.
+[[native.module]]
+id = "miner"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_miner"
+source = "src/game/miner.rs"
