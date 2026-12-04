@@ -396,4 +396,18 @@ mod tests {
         install_source(&home, &client.horizon, &root.join("developer/developer-source.tar")).unwrap();
         cli.build_native(&tag, &client.horizon, &root.join("sdk"), &mut |l| println!("{l}")).unwrap();
     }
+
+    /// Needs the network and a release holding the mod tools: `MORS_TEST_HOME=dir` whose state.json
+    /// names that release; `MORS_GITHUB_TOKEN` is read as the launcher does.
+    #[test]
+    #[ignore]
+    fn sdk_download() {
+        let home = Home::at(std::env::var("MORS_TEST_HOME").expect("MORS_TEST_HOME"));
+        let client = home.load().client.expect("an installed Mors");
+        let (tx, _rx) = async_channel::unbounded();
+        get_sdk(&home, &tx).unwrap();
+        assert!(sdk_present(&home, &client.horizon));
+        assert!(sdk_tag(&home, &client.horizon).is_some());
+        assert!(home.launcher().join("native/tools").is_dir());
+    }
 }

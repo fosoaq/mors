@@ -167,10 +167,10 @@ pub(crate) fn chosen(
             say(tx, Event::Status("Looking for the newest Mors…".into()));
             github::latest(token)?
         }
-        Some(tag) => github::releases(token)?
-            .into_iter()
-            .find(|r| r.tag_name == tag)
-            .ok_or_else(|| format!("There is no release {tag}."))?,
+        Some(tag) => match github::releases(token)?.into_iter().find(|r| r.tag_name == tag) {
+            Some(release) => release,
+            None => github::release_by_tag(token, tag)?,
+        },
     };
     let name = manifest::name(manifest::platform());
     let (file, signed) = (release.asset(&name)?, release.asset(&format!("{name}.minisig"))?);

@@ -140,6 +140,17 @@ pub fn releases(token: &str) -> Result<Vec<Release>, String> {
     Ok(list)
 }
 
+/// The release tagged `tag`, a prerelease too (`releases` lists only the finished ones).
+pub fn release_by_tag(token: &str, tag: &str) -> Result<Release, String> {
+    if tag.is_empty() || !tag.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)) {
+        return Err(format!("There is no release {tag}."));
+    }
+    let agent = agent();
+    let response = call(api(&agent, token, &format!("https://api.github.com/repos/{REPO}/releases/tags/{tag}"), "application/vnd.github+json"))
+        .map_err(|_| format!("There is no release {tag}."))?;
+    response.into_json().map_err(|e| format!("GitHub's release did not read: {e}"))
+}
+
 /// `0.13.1` → (0, 13, 1), for ordering versions as numbers.
 pub fn version_key(v: &str) -> Vec<u64> {
     v.split('.').map(|p| p.parse().unwrap_or(0)).collect()
