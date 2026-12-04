@@ -54,14 +54,26 @@ fn read_line(r: &mut BufReader<TcpStream>) -> Option<String> {
     None
 }
 
-/// Sockets the host serves at once, handshakes included.
+/// Workers the host serves at once, and the handshakes under way (counted apart, so strangers cannot use up the workers' places).
 static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static PENDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const MAX_OPEN: usize = 32;
+const MAX_PENDING: usize = 8;
 
-struct OpenGuard;
-impl Drop for OpenGuard {
+/// A place taken in one of the counters; given back when dropped, also if the thread never starts.
+struct Slot(&'static std::sync::atomic::AtomicUsize);
+impl Slot {
+    fn take(counter: &'static std::sync::atomic::AtomicUsize, max: usize) -> Option<Slot> {
+        if counter.fetch_add(1, Ordering::Relaxed) >= max {
+            counter.fetch_sub(1, Ordering::Relaxed);
+            return None;
+        }
+        Some(Slot(counter))
+    }
+}
+impl Drop for Slot {
     fn drop(&mut self) {
-        OPEN.fetch_sub(1, Ordering::Relaxed);
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -83,20 +95,19 @@ fn start(config: &Config) -> Net {
             while !stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, addr)) => {
-                        if OPEN.fetch_add(1, Ordering::Relaxed) >= MAX_OPEN {
-                            OPEN.fetch_sub(1, Ordering::Relaxed);
-                            continue;
-                        }
+                        let Some(pending) = Slot::take(&PENDING, MAX_PENDING) else { continue };
                         let (key, workers, stop) = (c.key.clone(), workers.clone(), stop.clone());
                         let _ = std::thread::Builder::new().name("mors-swarm-worker".into()).spawn(move || {
                             let _ = stream.set_nonblocking(false);
                             let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
-                            let _guard = OpenGuard;
+                            let pending = pending;
                             let Ok(clone) = stream.try_clone() else { return };
                             let mut reader = BufReader::new(stream);
                             let ok = read_line(&mut reader).is_some_and(|l| sw::welcome(&l, &key));
                             let mut out = clone;
-                            if !ok || out.write_all(b"OK\n").is_err() {
+                            drop(pending);
+                            let Some(_place) = (if ok { Slot::take(&OPEN, MAX_OPEN) } else { None }) else { return };
+                            if out.write_all(b"OK\n").is_err() {
                                 return;
                             }
                             let _ = out.set_write_timeout(Some(Duration::from_secs(2)));
