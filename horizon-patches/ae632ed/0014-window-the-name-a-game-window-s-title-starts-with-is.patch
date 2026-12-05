@@ -1,0 +1,43 @@
+From 9ed1cea9d50cd5e41db49a026419277a52f31efe Mon Sep 17 00:00:00 2001
+From: fosoaq <68387943+fosoaq@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 01:13:59 +0200
+Subject: [PATCH 14/16] window: the name a game window's title starts with is
+ replaceable
+
+---
+ .../horizon-client/src/game/runtime/split/windows.rs  | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/crates/horizon-client/src/game/runtime/split/windows.rs b/crates/horizon-client/src/game/runtime/split/windows.rs
+index c3195aebd3..022ed2b578 100644
+--- a/crates/horizon-client/src/game/runtime/split/windows.rs
++++ b/crates/horizon-client/src/game/runtime/split/windows.rs
+@@ -465,9 +465,9 @@ impl<'a> Split<'a> {
+             n => format!(" - Window {n}"),
+         };
+         if self.players() > 1 && !who.is_empty() {
+-            format!("Horizon{name} · {}", who.join(", "))
++            format!("{}{name} · {}", window_brand(), who.join(", "))
+         } else {
+-            format!("Horizon{name}")
++            format!("{}{name}", window_brand())
+         }
+     }
+ 
+@@ -689,6 +689,13 @@ pub(super) fn paced_surface(window1_shown: bool, surfaces: usize) -> usize {
+     if window1_shown || surfaces < 2 { 0 } else { 1 }
+ }
+ 
++/// The name a game window's title starts with ("Horizon", then the window's number and who plays
++/// in it). Replaceable so a native mod can put its own name there.
++#[horizon_mod_api_macros::replaceable]
++pub fn window_brand() -> String {
++    "Horizon".to_owned()
++}
++
+ #[cfg(test)]
+ mod paced_tests {
+     use super::paced_surface;
+-- 
+2.54.0 (Apple Git-157)
+

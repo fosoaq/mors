@@ -1,0 +1,82 @@
+From 4569688029268d01ba3dfa0a42e061f2718750da Mon Sep 17 00:00:00 2001
+From: fosoaq <68387943+fosoaq@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 01:14:43 +0200
+Subject: [PATCH 15/16] net, text fields: a refused custom payload and a text
+ field's shown value are replaceable
+
+---
+ crates/horizon-client-render/src/screen_draw.rs | 15 ++++++++++++---
+ crates/horizon-client/src/net.rs                | 13 ++++++++++++-
+ 2 files changed, 24 insertions(+), 4 deletions(-)
+
+diff --git a/crates/horizon-client-render/src/screen_draw.rs b/crates/horizon-client-render/src/screen_draw.rs
+index 797e80c81a..1c91d483b9 100644
+--- a/crates/horizon-client-render/src/screen_draw.rs
++++ b/crates/horizon-client-render/src/screen_draw.rs
+@@ -637,6 +637,13 @@ pub struct TextField {
+     /// `getMessage`: what the narrator calls the box.
+     pub message: String,
+ }
++/// The text a text field shows for its `value` (the value itself stays what is sent). It must have
++/// as many characters as `value`, as the cursor and the selection are counted in them. Replaceable
++/// so a native mod can hide a password typed after `/login`.
++#[horizon_mod_api_macros::replaceable]
++pub fn shown_value(value: &str) -> String {
++    value.to_owned()
++}
+ fn chars(s: &str) -> usize {
+     s.chars().count()
+ }
+@@ -913,7 +920,7 @@ impl TextField {
+         ];
+         crate::widgets::target_as(rect, crate::widgets::Kind::Field);
+         crate::widgets::narratable(|| {
+-            crate::widgets::Narratable::edit_box(self.message.clone(), self.value.clone(), rect)
++            crate::widgets::Narratable::edit_box(self.message.clone(), shown_value(&self.value), rect)
+                 .focused(self.focused)
+         });
+         if self.bordered {
+@@ -925,8 +932,10 @@ impl TextField {
+             sprite(out, s, self.x, self.y, self.width, self.height);
+         }
+         let color = self.text_color;
+-        let len = chars(&self.value);
+-        let rest = sub(&self.value, self.display, len);
++        // What the box shows: its value, or (a native mod's answer) stars of the same length.
++        let shown_value = shown_value(&self.value);
++        let len = chars(&shown_value);
++        let rest = sub(&shown_value, self.display, len);
+         let shown_len = m.plain(&rest, self.inner_width(), false);
+         let displayed = sub(&rest, 0, shown_len);
+         let rel_cursor = self.cursor as isize - self.display as isize;
+diff --git a/crates/horizon-client/src/net.rs b/crates/horizon-client/src/net.rs
+index c5affcb0de..a4aca0e9e1 100644
+--- a/crates/horizon-client/src/net.rs
++++ b/crates/horizon-client/src/net.rs
+@@ -1405,7 +1405,9 @@ fn receive_play(
+             ) {
+                 Ok(p) => p,
+                 Err(err) => {
+-                    if id == horizon_protocol::ids::play::clientbound::CUSTOM_PAYLOAD {
++                    if id == horizon_protocol::ids::play::clientbound::CUSTOM_PAYLOAD
++                        && !survive_refused_payload(&err.to_string())
++                    {
+                         return Err(Reason::plain(format!("custom play payload refused: {err}")));
+                     }
+                     let name = horizon_protocol::ids::name(
+@@ -5157,3 +5159,12 @@ mod tests {
+         std::fs::remove_dir_all(root).unwrap();
+     }
+ }
++
++/// Whether to carry on when a custom play payload does not decode (`reason` says why): `false`, the
++/// default, ends the connection as vanilla does; a native mod answering `true` drops the packet
++/// and keeps playing, as for any other undecodable packet.
++#[horizon_mod_api_macros::replaceable]
++pub fn survive_refused_payload(reason: &str) -> bool {
++    let _ = reason;
++    false
++}
+-- 
+2.54.0 (Apple Git-157)
+

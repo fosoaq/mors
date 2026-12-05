@@ -1,0 +1,116 @@
+From 1c7d0b294f63a02f1444d7b1d475e9ae18e273e4 Mon Sep 17 00:00:00 2001
+From: fosoaq <68387943+fosoaq@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 01:36:51 +0200
+Subject: [PATCH 16/16] auth: a mod can switch the signed-in account or play
+ offline under a name, and read the launcher's accounts
+
+---
+ crates/horizon-client-render/src/auth.rs      | 35 ++++++++++++++++---
+ .../src/game/runtime/launch_options.rs        |  6 +++-
+ .../src/game/runtime/split/launcher.rs        |  2 +-
+ .../src/game/runtime/split/mod.rs             |  2 +-
+ 4 files changed, 37 insertions(+), 8 deletions(-)
+
+diff --git a/crates/horizon-client-render/src/auth.rs b/crates/horizon-client-render/src/auth.rs
+index d4f81540a7..96c551c1c3 100644
+--- a/crates/horizon-client-render/src/auth.rs
++++ b/crates/horizon-client-render/src/auth.rs
+@@ -5,7 +5,7 @@
+ //! process's memory: it is never logged, printed or written anywhere.
+ use std::{
+     path::Path,
+-    sync::{Arc, Mutex, OnceLock},
++    sync::{Arc, Mutex},
+     time::{Duration, SystemTime},
+ };
+ 
+@@ -123,14 +123,39 @@ impl AuthSession {
+     }
+ }
+ 
+-static CURRENT: OnceLock<Arc<AuthSession>> = OnceLock::new();
++static CURRENT: std::sync::RwLock<Option<Arc<AuthSession>>> = std::sync::RwLock::new(None);
++/// The name offline play uses once an account was left (see [`go_offline`]).
++static OFFLINE_NAME: Mutex<Option<String>> = Mutex::new(None);
+ 
+-/// The account this game was started with (set once at start).
++/// The account this game was started with.
+ pub fn set_current(session: AuthSession) {
+-    let _ = CURRENT.set(Arc::new(session));
++    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(session));
+ }
+ pub fn current() -> Option<Arc<AuthSession>> {
+-    CURRENT.get().cloned()
++    CURRENT.read().unwrap_or_else(|e| e.into_inner()).clone()
++}
++
++/// Play as another signed-in account from now on (a mod's account switcher): the next join
++/// uses it, and its chat keys are fetched.
++pub fn switch_to(session: AuthSession) {
++    *OFFLINE_NAME.lock().unwrap_or_else(|e| e.into_inner()) = None;
++    set_current(session);
++    prepare_chat_keys(true);
++}
++
++/// Leave the signed-in account and play under `name` (an offline-mode server takes any name;
++/// an online-mode one refuses it). The next join uses it.
++pub fn go_offline(name: &str) {
++    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = None;
++    *OFFLINE_NAME.lock().unwrap_or_else(|e| e.into_inner()) = Some(name.to_owned());
++}
++
++/// The name [`go_offline`] set, while no account is signed in.
++pub fn offline_name() -> Option<String> {
++    if current().is_some() {
++        return None;
++    }
++    OFFLINE_NAME.lock().unwrap_or_else(|e| e.into_inner()).clone()
+ }
+ 
+ /// Why joining a server through the session service failed, like the
+diff --git a/crates/horizon-client/src/game/runtime/launch_options.rs b/crates/horizon-client/src/game/runtime/launch_options.rs
+index fafff787e4..98b10c8e7c 100644
+--- a/crates/horizon-client/src/game/runtime/launch_options.rs
++++ b/crates/horizon-client/src/game/runtime/launch_options.rs
+@@ -93,7 +93,11 @@ impl Options {
+     /// The name to join servers with: the one given, else the offline name kept
+     /// next to options.txt (created on first use).
+     pub(super) fn player_name(&self) -> String {
+-        let name = self.player_name.clone().unwrap_or_else(|| {
++        // An account a mod switched to (`auth::switch_to`, `auth::go_offline`) names the player.
++        let switched = horizon_client::auth::current()
++            .map(|s| s.name.clone())
++            .or_else(horizon_client::auth::offline_name);
++        let name = switched.or_else(|| self.player_name.clone()).unwrap_or_else(|| {
+             std::env::current_dir().map_or_else(
+                 |_| horizon_client::offline_name::generate(0),
+                 |_| {
+diff --git a/crates/horizon-client/src/game/runtime/split/launcher.rs b/crates/horizon-client/src/game/runtime/split/launcher.rs
+index 5efac9d1b7..1d83fbf30a 100644
+--- a/crates/horizon-client/src/game/runtime/split/launcher.rs
++++ b/crates/horizon-client/src/game/runtime/split/launcher.rs
+@@ -5,7 +5,7 @@ use std::sync::Arc;
+ /// The launcher's other signed-in accounts (`HORIZON_ACCOUNT_SESSIONS`: name, uuid and a session
+ /// file each), for splitscreen players to sign in with: read at start beside `--session-file`
+ /// (`read_now`), as the files go when read and are refused once a couple of minutes old.
+-pub(super) fn accounts() -> Vec<Arc<AuthSession>> {
++pub(in crate::game) fn accounts() -> Vec<Arc<AuthSession>> {
+     READ.get_or_init(read).0.clone()
+ }
+ 
+diff --git a/crates/horizon-client/src/game/runtime/split/mod.rs b/crates/horizon-client/src/game/runtime/split/mod.rs
+index dd0f3b6316..e66b56d0d3 100644
+--- a/crates/horizon-client/src/game/runtime/split/mod.rs
++++ b/crates/horizon-client/src/game/runtime/split/mod.rs
+@@ -51,7 +51,7 @@ use winit::{
+ 
+ mod frames;
+ mod hud;
+-pub(super) mod launcher;
++pub(in crate::game) mod launcher;
+ mod pads;
+ mod players;
+ mod setup;
+-- 
+2.54.0 (Apple Git-157)
+
