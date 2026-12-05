@@ -8,7 +8,7 @@
 //!       downloaded) naming it, signed again. Mors' own files are untouched. Any platform's:
 //!       PATH is Mors.app for a macOS manifest, else a folder holding the program CI built.
 //!       For macOS it also builds the installer (as `dmg` does), and so does `package`.
-//!   mors-release sign --manifest FILE --out DIR
+//!   mors-release sign --manifest FILE --platform P --version V --out DIR
 //!       A manifest built unsigned (`package --no-sign yes`) signed with the release key (the
 //!       release workflow does this, with the MORS_SIGN_KEY and MORS_SIGN_PASSWORD secrets).
 //!   mors-release dmg --launcher-app Mors.app --out DIR
@@ -494,6 +494,11 @@ fn sign_manifest(flags: &HashMap<String, String>) -> Result<(), String> {
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let m: Manifest = serde_json::from_slice(&fs::read(&given).map_err(|e| format!("{}: {e}", given.display()))?)
         .map_err(|e| format!("the manifest does not read: {e}"))?;
+    // Only the manifest asked for: its platform and version must be the ones named.
+    let (platform, version) = (need(flags, "platform")?, need(flags, "version")?);
+    if m.platform != platform || m.version != version {
+        return Err(format!("the manifest is Mors {} for {}, not {version} for {platform}: not signed", m.version, m.platform));
+    }
     let (path, signature) = write_signed(&m, &out, false)?;
     println!("{}  {}", path.display(), signature.map_or(String::new(), |s| s.display().to_string()));
     Ok(())

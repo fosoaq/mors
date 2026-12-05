@@ -42,9 +42,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ inputs.tag }}
       LAUNCHER_FROM: ${{ inputs.launcher_from }}
-      MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY }}
-      MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
     steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: echo "::error::run this workflow from main"; exit 1
+
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -86,7 +88,11 @@ jobs:
           for id in "${ids[@]}"; do gh run watch "$id" --interval 60 --exit-status > /dev/null || { echo "::error::run $id failed"; fail=1; }; done
           [ "$fail" = 0 ]
 
-      - name: The launchers and installers kept from the last release, the manifests
+      - name: The launchers and installers kept from the last release, the manifests, signed
+        # The signing key is read by this step only.
+        env:
+          MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY }}
+          MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
         run: |
           mkdir -p dl old
           gh release download "$TAG" -D dl -p 'manifest-*.json' -p 'Mors-Linux-x64.tar.gz' -p 'Mors-Windows-x64.zip' --clobber || true
@@ -105,7 +111,8 @@ jobs:
           # The macOS manifest, uploaded unsigned.
           mkdir -p dl-mac out-mac
           gh release download "$TAG" -D dl-mac -p manifest-macos-arm64.json --clobber
-          launcher/target/release/mors-release sign --manifest dl-mac/manifest-macos-arm64.json --out out-mac
+          launcher/target/release/mors-release sign --manifest dl-mac/manifest-macos-arm64.json --platform macos-arm64 \
+            --version "${TAG#mors-v}" --out out-mac
 
       - name: Upload, check, publish
         run: |
