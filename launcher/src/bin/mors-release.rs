@@ -8,6 +8,9 @@
 //!       downloaded) naming it, signed again. Mors' own files are untouched. Any platform's:
 //!       PATH is Mors.app for a macOS manifest, else a folder holding the program CI built.
 //!       For macOS it also builds the installer (as `dmg` does), and so does `package`.
+//!   mors-release sign --manifest FILE --out DIR
+//!       A manifest built unsigned (`package --no-sign yes`) signed with the release key (the
+//!       release workflow does this, with the MORS_SIGN_KEY and MORS_SIGN_PASSWORD secrets).
 //!   mors-release dmg --launcher-app Mors.app --out DIR
 //!       Only the installer, Mors-macOS-arm64.dmg, with dmgbuild (`MORS_DMGBUILD`, else PATH;
 //!       pinned in packaging/macos/requirements.txt).
@@ -46,6 +49,7 @@ fn main() {
         Some("package") => package(&flags(&args[1..])),
         Some("add-launcher") => add_launcher(&flags(&args[1..])),
         Some("dmg") => dmg(&flags(&args[1..])),
+        Some("sign") => sign_manifest(&flags(&args[1..])),
         Some("sdk-pack") => sdk_pack(&flags(&args[1..])),
         Some("add-sdk") => add_sdk(&flags(&args[1..])),
         Some("verify") => verify(Path::new(args.get(1).map(String::as_str).unwrap_or("."))),
@@ -480,6 +484,18 @@ fn verify(dir: &Path) -> Result<(), String> {
     if seen == 0 {
         return Err(format!("no manifest in {}", dir.display()));
     }
+    Ok(())
+}
+
+/// `sign`: the signature of a manifest made unsigned, so the key stays where the release job is.
+fn sign_manifest(flags: &HashMap<String, String>) -> Result<(), String> {
+    let given = PathBuf::from(need(flags, "manifest")?);
+    let out = PathBuf::from(need(flags, "out")?);
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let m: Manifest = serde_json::from_slice(&fs::read(&given).map_err(|e| format!("{}: {e}", given.display()))?)
+        .map_err(|e| format!("the manifest does not read: {e}"))?;
+    let (path, signature) = write_signed(&m, &out, false)?;
+    println!("{}  {}", path.display(), signature.map_or(String::new(), |s| s.display().to_string()));
     Ok(())
 }
 
