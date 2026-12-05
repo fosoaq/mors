@@ -73,6 +73,7 @@ fn modules_tick(game: &mut Game<'_>) {
     crate::game::mors_swarm::tick(game);
     crate::game::mors_claims::tick(game);
     crate::game::mors_chat_game::tick(game);
+    crate::game::mors_spear::tick(game);
     // Also after Panic: it takes the activity down.
     crate::game::remote::mors_misc::discord(game);
     if runtime::with(|rt| rt.registry.panicked()) {

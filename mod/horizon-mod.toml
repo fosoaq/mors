@@ -1123,3 +1123,10 @@ id = "sheets"
 file = "crates/horizon-client/src/game.rs"
 name = "mors_sheets"
 source = "src/game/sheets.rs"
+
+# ---- Spear Kill: a charged spear's lunge.
+[[native.module]]
+id = "spear"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_spear"
+source = "src/game/spear.rs"

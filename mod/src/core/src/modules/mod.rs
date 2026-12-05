@@ -100,6 +100,7 @@ pub mod nametags;
 pub mod no_interpolation;
 pub mod auto_chat_game;
 pub mod claim_esp;
+pub mod spear_kill;
 pub mod new_chunks;
 pub mod no_fall;
 pub mod notebot;
@@ -486,6 +487,7 @@ pub fn all() -> Vec<Info> {
         new_chunks::info(),
         claim_esp::info(),
         auto_chat_game::info(),
+        spear_kill::info(),
         void_esp::info(),
         tunnel_esp::info(),
         block_outline::info(),
@@ -623,6 +625,7 @@ pub struct States {
     pub new_chunks: new_chunks::Found,
     pub claim_esp: claim_esp::State,
     pub auto_chat_game: auto_chat_game::State,
+    pub spear_kill: spear_kill::State,
     /// The lines of the last sign the player wrote (Auto Sign's Last).
     pub last_sign: Option<[String; 4]>,
     /// Ticks since Auto Armor, Auto Replenish and Offhand last clicked.
