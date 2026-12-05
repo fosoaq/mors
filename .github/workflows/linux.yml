@@ -261,7 +261,11 @@ jobs:
           MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
         run: |
           mkdir -p "$W/given" "$W/dist"
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$W/given" -p manifest-linux-x64.json
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$W/given" -p manifest-linux-x64.json -p manifest-linux-x64.json.minisig
+          # Only a manifest the release key signed, for this tag and platform, is signed again.
+          "$W/target-launcher/release/mors-release" verify "$W/given"
+          m="$W/given"/manifest-linux-x64.json
+          [ "$(jq -r .version "$m")" = "${TAG#mors-v}" ] && [ "$(jq -r .platform "$m")" = linux-x64 ] || { echo "::error::the manifest is not linux-x64 ${TAG#mors-v}"; exit 1; }
           "$W/target-launcher/release/mors-release" add-sdk --manifest "$W/given/manifest-linux-x64.json" \
             --sdk "$W/sdk" --developer "$HORIZON_LAUNCHER_HOME/versions/$BASE" \
             --mixins "${{ steps.mixins.outputs.dir }}" --out "$W/dist"

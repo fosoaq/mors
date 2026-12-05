@@ -256,7 +256,11 @@ jobs:
           MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
         run: |
           mkdir -p /d/w/given /d/w/dist
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D D:/w/given -p manifest-windows-x64.json
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D D:/w/given -p manifest-windows-x64.json -p manifest-windows-x64.json.minisig
+          # Only a manifest the release key signed, for this tag and platform, is signed again.
+          /d/w/target-launcher/release/mors-release.exe verify D:/w/given
+          m=D:/w/given/manifest-windows-x64.json
+          [ "$(jq -r .version "$m")" = "${TAG#mors-v}" ] && [ "$(jq -r .platform "$m")" = windows-x64 ] || { echo "::error::the manifest is not windows-x64 ${TAG#mors-v}"; exit 1; }
           /d/w/target-launcher/release/mors-release.exe add-sdk --manifest D:/w/given/manifest-windows-x64.json \
             --sdk D:/w/sdk --developer "D:/w/hl/versions/$BASE" \
             --mixins "$(cygpath -m "${{ steps.mixins.outputs.dir }}")" --out D:/w/dist
