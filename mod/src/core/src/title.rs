@@ -94,7 +94,7 @@ const CORNER: [(Choice, &str, &str, bool); 6] = [
     (Choice::Modules, "mors:gui/title/icon_modules", "Modules", true),
     (Choice::Hud, "mors:gui/title/icon_hud", "HUD editor", true),
     (Choice::Profiles, "mors:gui/title/icon_profiles", "Profiles", true),
-    (Choice::Accounts, "mors:gui/title/icon_accounts", "Accounts: soon", false),
+    (Choice::Accounts, "mors:gui/title/icon_accounts", "Accounts", true),
     (Choice::Mods, "mors:gui/title/icon_mods", "Mods", true),
     (Choice::Menu, "mors:gui/title/icon_menu", "Original menu", true),
 ];
@@ -594,10 +594,9 @@ mod tests {
         assert!(s.sound_due, "the opening sound is asked for the first time");
         // After the intro.
         s.frame([640.0, 360.0], [0.0, 0.0], 0xFF9A_A8FF, 3_000, &facts(), &measure);
-        for c in [Choice::Singleplayer, Choice::Multiplayer, Choice::Options, Choice::Quit, Choice::Modules, Choice::Hud, Choice::Profiles, Choice::Mods, Choice::Menu] {
+        for c in [Choice::Singleplayer, Choice::Multiplayer, Choice::Options, Choice::Quit, Choice::Modules, Choice::Hud, Choice::Profiles, Choice::Accounts, Choice::Mods, Choice::Menu] {
             assert_eq!(s.press(centre(&s, c)), Some(c), "{c:?}");
         }
-        assert_eq!(s.press(centre(&s, Choice::Accounts)), None, "not there yet");
         assert_eq!(s.press([1.0, 1.0]), None);
     }
 

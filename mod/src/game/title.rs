@@ -219,8 +219,10 @@ pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>
             crate::game::mors_sheets::open(game, ::mors::core::sheet::Kind::Profiles);
             return;
         }
-        // Not there yet.
-        Choice::Accounts => return,
+        Choice::Accounts => {
+            crate::game::mors_sheets::open(game, ::mors::core::sheet::Kind::Accounts);
+            return;
+        }
         _ => {}
     }
     let editing = choice == Choice::Hud;

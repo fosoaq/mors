@@ -101,6 +101,7 @@ pub mod no_interpolation;
 pub mod auto_chat_game;
 pub mod claim_esp;
 pub mod spear_kill;
+pub mod text_field_protect;
 pub mod new_chunks;
 pub mod no_fall;
 pub mod notebot;
@@ -488,6 +489,7 @@ pub fn all() -> Vec<Info> {
         claim_esp::info(),
         auto_chat_game::info(),
         spear_kill::info(),
+        text_field_protect::info(),
         void_esp::info(),
         tunnel_esp::info(),
         block_outline::info(),
@@ -734,6 +736,10 @@ pub struct States {
     /// Auto Wind Charge: on the ground last tick.
     pub was_grounded: bool,
     pub clutch: extinguish::Step,
+    /// Where Clutch poured: the cell its water is in, to be picked up from.
+    pub clutch_at: Option<[i32; 3]>,
+    /// Clutch's sideways push this tick, a world direction as long as the share of the air's acceleration wanted.
+    pub clutch_move: Option<[f64; 2]>,
     pub damage_particles: damage_particles::State,
     pub jump_circles: jump_circles::State,
     pub target_esp: target_esp::State,

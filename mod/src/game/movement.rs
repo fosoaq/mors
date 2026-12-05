@@ -75,6 +75,16 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
     crate::game::mors_afk::keys(&mut keys);
     // Kill Aura's critical hits: the jump, and the sprint held off as it falls (last of all).
     crate::game::remote::mors_combat::leap(&mut keys);
+    // Clutch's push, a held key's worth: the movement is one the server's physics expects.
+    if let Some([dx, dz]) = runtime::with(|rt| rt.modules.clutch_move) {
+        let (sin, cos) = f64::from(game.yaw).to_radians().sin_cos();
+        // Digital, the way the server's own replay of the input has it: a key's worth or none.
+        let (left, forward) = (dx * cos + dz * sin, -dx * sin + dz * cos);
+        keys.analog = None;
+        (keys.left, keys.right, keys.forward, keys.backward) = (left > 0.3, left < -0.3, forward > 0.3, forward < -0.3);
+        keys.sprint = false;
+        keys.jump = false;
+    }
     keys
 }
 

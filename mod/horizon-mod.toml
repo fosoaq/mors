@@ -13,7 +13,7 @@ capabilities = ["registries"]
 # commit (fosoaq/mors-horizon, branch mors-hooks/ae632ed).
 [native]
 game = "26.3"
-horizon = "07e0b8c7b92dd2d00fa97f548661af008b0df160"
+horizon = "1c7d0b294f63a02f1444d7b1d475e9ae18e273e4"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
 # ---- The event bus: one row per game hook; the core dispatches inside the crate.
@@ -1130,3 +1130,33 @@ id = "spear"
 file = "crates/horizon-client/src/game.rs"
 name = "mors_spear"
 source = "src/game/spear.rs"
+
+# ---- The game window's title says Mors (the fork's replaceable `window_brand`).
+[[native.mixin]]
+id = "window_brand"
+kind = "RETURN"
+target = "horizon_client::game::split::windows::window_brand"
+helper = "src/mixins/window_brand.rs"
+bindings = [{ name = "brand", ty = "String", value = "$value" }]
+
+# ---- Text Field Protect (the fork's replaceable `screen_draw::shown_value`).
+[[native.mixin]]
+id = "shown_value"
+kind = "RETURN"
+target = "horizon_client_render::screen_draw::shown_value"
+helper = "src/mixins/shown_value.rs"
+bindings = [
+  { name = "shown", ty = "String", value = "$value" },
+  { name = "value", ty = "&str", value = "value" },
+]
+
+# ---- Anti Exploit's bad plugin messages (the fork's replaceable `net::survive_refused_payload`).
+[[native.mixin]]
+id = "survive_payload"
+kind = "RETURN"
+target = "horizon_client_lib::net::survive_refused_payload"
+helper = "src/mixins/survive_payload.rs"
+bindings = [
+  { name = "survive", ty = "bool", value = "$value" },
+  { name = "reason", ty = "&str", value = "reason" },
+]
