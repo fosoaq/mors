@@ -22,6 +22,10 @@ on:
         description: "Sign the manifest (needs the MORS_SIGN_KEY and MORS_SIGN_PASSWORD secrets)"
         type: boolean
         default: false
+      sdk_only:
+        description: "Only add the mod tools (SDK) to the already published release `tag`, signed again"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -241,7 +245,28 @@ jobs:
           asset: ${{ steps.mixins.outputs.asset }}
         run: gh release upload deps -R "$GITHUB_REPOSITORY" "D:/w/$asset" && rm "/d/w/$asset"
 
+      # For a release published without the mod tools: the SDK, the developer provenance and the
+      # mixins tool put into its manifest (launcher and all kept), signed again.
+      - name: The mod tools added to the published release
+        if: inputs.sdk_only && inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY }}
+          MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
+        run: |
+          mkdir -p /d/w/given /d/w/dist
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D D:/w/given -p manifest-windows-x64.json
+          /d/w/target-launcher/release/mors-release.exe add-sdk --manifest D:/w/given/manifest-windows-x64.json \
+            --sdk D:/w/sdk --developer "D:/w/hl/versions/$BASE" \
+            --mixins "$(cygpath -m "${{ steps.mixins.outputs.dir }}")" --out D:/w/dist
+          ls -la /d/w/dist
+          # The archive first, the manifest and its signature last.
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber /d/w/dist/mors-sdk-*.tar.gz
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber D:/w/dist/manifest-windows-x64.json D:/w/dist/manifest-windows-x64.json.minisig
+
       - name: Mors built on the developer base
+        if: ${{ !inputs.sdk_only }}
         env:
           HORIZON_LAUNCHER_DEVELOPER_SDK: D:/w/sdk
         run: |
@@ -259,6 +284,7 @@ jobs:
           echo "VERSIONS=$versions" >> "$GITHUB_ENV"
 
       - name: The package
+        if: ${{ !inputs.sdk_only }}
         env:
           MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY }}
           MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
@@ -269,18 +295,19 @@ jobs:
           /d/w/target-launcher/release/mors-release.exe package --versions "$(cygpath -m "$VERSIONS")" --build "$BUILD" \
             --base-name "nightly-2026-11-24-${{ steps.pin.outputs.ushort }}" \
             --cli-app D:/w/deps/horizon-launcher --cli-version "$LAUNCHER" \
-            --version "${{ steps.pin.outputs.version }}" --out D:/w/dist $sign
+            --version "${{ steps.pin.outputs.version }}" --out D:/w/dist $sign \
+            --sdk D:/w/sdk --developer "$(cygpath -m "$VERSIONS/$BASE")" --mixins "$(cygpath -m "${{ steps.mixins.outputs.dir }}")"
           ls -la /d/w/dist
 
       - name: Attach to the release
-        if: inputs.tag != ''
+        if: ${{ !inputs.sdk_only && inputs.tag != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber /d/w/dist/*
 
       - name: Keep a trial build for a day
-        if: inputs.tag == ''
+        if: ${{ !inputs.sdk_only && inputs.tag == '' }}
         uses: actions/upload-artifact@v4
         with:
           name: mors-windows-x64

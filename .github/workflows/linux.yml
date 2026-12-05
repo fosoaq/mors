@@ -22,6 +22,10 @@ on:
         description: "Sign the manifest (needs the MORS_SIGN_KEY and MORS_SIGN_PASSWORD secrets)"
         type: boolean
         default: false
+      sdk_only:
+        description: "Only add the mod tools (SDK) to the already published release `tag`, signed again"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -246,7 +250,28 @@ jobs:
           asset: ${{ steps.mixins.outputs.asset }}
         run: gh release upload deps -R "$GITHUB_REPOSITORY" "$W/$asset" && rm "$W/$asset"
 
+      # For a release published without the mod tools: the SDK, the developer provenance and the
+      # mixins tool put into its manifest (launcher and all kept), signed again.
+      - name: The mod tools added to the published release
+        if: inputs.sdk_only && inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY }}
+          MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
+        run: |
+          mkdir -p "$W/given" "$W/dist"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$W/given" -p manifest-linux-x64.json
+          "$W/target-launcher/release/mors-release" add-sdk --manifest "$W/given/manifest-linux-x64.json" \
+            --sdk "$W/sdk" --developer "$HORIZON_LAUNCHER_HOME/versions/$BASE" \
+            --mixins "${{ steps.mixins.outputs.dir }}" --out "$W/dist"
+          ls -la "$W/dist"
+          # The archive first, the manifest and its signature last.
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$W"/dist/mors-sdk-*.tar.gz
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$W"/dist/manifest-linux-x64.json "$W"/dist/manifest-linux-x64.json.minisig
+
       - name: Mors built on the developer base
+        if: ${{ !inputs.sdk_only }}
         env:
           HORIZON_LAUNCHER_DEVELOPER_SDK: /mnt/work/sdk
         run: |
@@ -264,6 +289,7 @@ jobs:
           echo "VERSIONS=$versions" >> "$GITHUB_ENV"
 
       - name: The package
+        if: ${{ !inputs.sdk_only }}
         env:
           MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY }}
           MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
@@ -274,18 +300,19 @@ jobs:
           "$W/target-launcher/release/mors-release" package --versions "$VERSIONS" --build "$BUILD" \
             --base-name "nightly-2026-11-24-${{ steps.pin.outputs.ushort }}" \
             --cli-app "$W/deps/horizon-launcher" --cli-version "$LAUNCHER" \
-            --version "${{ steps.pin.outputs.version }}" --out "$W/dist" $sign
+            --version "${{ steps.pin.outputs.version }}" --out "$W/dist" $sign \
+            --sdk "$W/sdk" --developer "$VERSIONS/$BASE" --mixins "${{ steps.mixins.outputs.dir }}"
           ls -la "$W/dist"
 
       - name: Attach to the release
-        if: inputs.tag != ''
+        if: ${{ !inputs.sdk_only && inputs.tag != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$W"/dist/*
 
       - name: Keep a trial build for a day
-        if: inputs.tag == ''
+        if: ${{ !inputs.sdk_only && inputs.tag == '' }}
         uses: actions/upload-artifact@v4
         with:
           name: mors-linux-x64
