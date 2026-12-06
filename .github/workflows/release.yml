@@ -21,6 +21,18 @@ on:
       tag:
         description: "The release (mors-vX.Y.Z): created as a prerelease, with the unsigned macOS set uploaded"
         required: true
+      build_game:
+        description: "Build Linux and Windows (linux.yml, windows.yml). false: their manifests already on the release are kept"
+        type: boolean
+        default: true
+      launcher_from:
+        description: "Used when build_launcher is false: the release whose launcher programs and installers are kept; empty = the latest"
+        required: false
+        default: ""
+      build_launcher:
+        description: "Build the launcher for Linux and Windows (launcher.yml). false: the launcher of launcher_from is kept"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -39,6 +51,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ inputs.tag }}
+      BUILD_GAME: ${{ inputs.build_game }}
+      BUILD_LAUNCHER: ${{ inputs.build_launcher }}
+      LAUNCHER_FROM: ${{ inputs.launcher_from }}
     steps:
       - name: Only from main
         if: github.ref != 'refs/heads/main'
@@ -65,10 +80,14 @@ jobs:
       - name: Linux and Windows, and the launcher for both, built by their workflows
         run: |
           start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          for w in linux windows launcher; do gh workflow run "$w.yml" --ref "${GITHUB_REF_NAME}" -f "tag=$TAG"; done
+          ws=()
+          [ "$BUILD_GAME" = true ] && ws+=(linux windows)
+          [ "$BUILD_LAUNCHER" = true ] && ws+=(launcher)
+          [ "${#ws[@]}" -gt 0 ] || { echo "nothing to build"; exit 0; }
+          for w in "${ws[@]}"; do gh workflow run "$w.yml" --ref "${GITHUB_REF_NAME}" -f "tag=$TAG"; done
           # The runs the three dispatches made.
           ids=()
-          for w in linux windows launcher; do
+          for w in "${ws[@]}"; do
             for i in $(seq 30); do
               id=$(gh run list --workflow "$w.yml" --event workflow_dispatch --json databaseId,createdAt \
                     -q "[.[]|select(.createdAt >= \"$start\")]|sort_by(.createdAt)|.[0].databaseId // empty")
@@ -89,7 +108,19 @@ jobs:
         run: |
           rel=launcher/target/release/mors-release
           mkdir -p dl mods
-          gh release download "$TAG" -D dl -p 'manifest-*.json' -p 'mors-launcher-*-linux-x64.tar.gz' -p 'mors-launcher-*-windows-x64.zip' --clobber
+          # The launcher: built for this release, else the one of $LAUNCHER_FROM (a folder-made archive).
+          gh release download "$TAG" -D dl -p 'manifest-*.json' --clobber
+          mkdir -p old
+          if [ "$BUILD_LAUNCHER" = true ]; then
+            gh release download "$TAG" -D old -p 'mors-launcher-*-linux-x64.tar.gz' -p 'mors-launcher-*-windows-x64.zip' --clobber
+          else
+            from="$LAUNCHER_FROM"
+            [ -n "$from" ] || from=$(gh release list --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName')
+            [ -n "$from" ] || { echo "::error::no release to take the launcher from"; exit 1; }
+            echo "launcher from $from"
+            gh release download "$from" -D old -p 'mors-launcher-*-linux-x64.tar.gz' -p 'mors-launcher-*-windows-x64.tar.gz' \
+              -p 'Mors-Linux-x64.tar.gz' -p 'Mors-Windows-x64.zip' --clobber
+          fi
           # The mods the macOS set brought: id-version.hmod, off when the id is in bundled-mods-off.txt.
           gh release download "$TAG" -D mods -p '*.hmod' --clobber
           list=""
@@ -102,14 +133,20 @@ jobs:
           for p in linux-x64 windows-x64; do
             [ -f "dl/manifest-$p.json" ] || { echo "::error::no manifest for $p on $TAG"; exit 1; }
             rm -rf "app-$p" && mkdir -p "app-$p/mors-launcher"
-            if [ "$p" = linux-x64 ]; then
-              a=$(ls dl/mors-launcher-*-"$p".tar.gz | sort -V | tail -1)
-              tar -xzf "$a" -C "app-$p/mors-launcher"
-              v=$(basename "$a" | sed -e 's/^mors-launcher-//' -e "s/-$p.tar.gz\$//")
+            if [ "$BUILD_LAUNCHER" = true ]; then
+              if [ "$p" = linux-x64 ]; then
+                a=$(ls old/mors-launcher-*-"$p".tar.gz | sort -V | tail -1)
+                tar -xzf "$a" -C "app-$p/mors-launcher"
+                v=$(basename "$a" | sed -e 's/^mors-launcher-//' -e "s/-$p.tar.gz\$//")
+              else
+                a=$(ls old/mors-launcher-*-"$p".zip | sort -V | tail -1)
+                unzip -q -j "$a" -d "app-$p/mors-launcher"
+                v=$(basename "$a" | sed -e 's/^mors-launcher-//' -e "s/-$p.zip\$//")
+              fi
             else
-              a=$(ls dl/mors-launcher-*-"$p".zip | sort -V | tail -1)
-              unzip -q -j "$a" -d "app-$p/mors-launcher"
-              v=$(basename "$a" | sed -e 's/^mors-launcher-//' -e "s/-$p.zip\$//")
+              a=$(ls old/mors-launcher-*-"$p".tar.gz | sort -V | tail -1)
+              v=$(basename "$a" | sed -e 's/^mors-launcher-//' -e "s/-$p.tar.gz\$//")
+              rm -rf "app-$p" && mkdir -p "app-$p" && tar -xzf "$a" -C "app-$p"
             fi
             ls "app-$p/mors-launcher"
             $rel add-launcher --manifest "dl/manifest-$p.json" --launcher-app "app-$p/mors-launcher" \
@@ -118,8 +155,12 @@ jobs:
           done
           # The download-link copies: the launcher's own first-install files, no version in the name.
           mkdir -p out-copies
-          cp "$(ls dl/mors-launcher-*-linux-x64.tar.gz | sort -V | tail -1)" out-copies/Mors-Linux-x64.tar.gz
-          cp "$(ls dl/mors-launcher-*-windows-x64.zip | sort -V | tail -1)" out-copies/Mors-Windows-x64.zip
+          if [ "$BUILD_LAUNCHER" = true ]; then
+            cp "$(ls old/mors-launcher-*-linux-x64.tar.gz | sort -V | tail -1)" out-copies/Mors-Linux-x64.tar.gz
+            cp "$(ls old/mors-launcher-*-windows-x64.zip | sort -V | tail -1)" out-copies/Mors-Windows-x64.zip
+          else
+            cp old/Mors-Linux-x64.tar.gz old/Mors-Windows-x64.zip out-copies/
+          fi
           # The macOS manifest: signed here.
           mkdir -p dl-mac out-mac
           gh release download "$TAG" -D dl-mac -p manifest-macos-arm64.json --clobber
