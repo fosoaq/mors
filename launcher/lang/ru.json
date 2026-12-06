@@ -513,6 +513,8 @@
   "Reading Horizon's registry… {done} of {all}": "Читаем реестр Horizon… {done} из {all}",
   "Signed: checked before it installs": "Подписана: проверяется перед установкой",
   "Source code": "Исходный код",
+  "Report a problem": "Сообщить о проблеме",
+  "Issues": "Проблемы",
   "Trust and install": "Доверяю, установить",
   "Try other words, or the other catalogue.": "Попробуйте другие слова или другой каталог.",
   "Wait: the launcher is busy with another step.": "Подождите: лаунчер занят другим делом.",

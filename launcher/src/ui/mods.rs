@@ -1316,12 +1316,25 @@ impl Launcher {
                     if https(&p.issues) {
                         links.push(("Issues", p.issues.clone()));
                     }
+                    // A long description (some run to a paragraph) keeps its first sentence on top and the whole below.
+                    let first = p.description.split_inclusive(['.', ';']).next().unwrap_or("").trim().to_owned();
+                    let (summary, long) = if p.description.chars().count() > 140 && !first.is_empty() && first.chars().count() <= 140 {
+                        (first, p.description.clone())
+                    } else if p.description.chars().count() > 140 {
+                        (p.description.chars().take(137).collect::<String>().trim_end().to_owned() + "…", p.description.clone())
+                    } else {
+                        (p.description.clone(), String::new())
+                    };
+                    let mut body = long;
+                    if !p.credits.is_empty() {
+                        body.push_str(&format!("\n\n## Credits\n{}", p.credits));
+                    }
                     d.project = Some(content::Project {
                         id: p.id.clone(),
                         slug: p.id.clone(),
                         title: p.name.clone(),
-                        summary: p.description.clone(),
-                        body: if p.credits.is_empty() { String::new() } else { format!("## Credits\n{}", p.credits) },
+                        summary,
+                        body: body.trim().to_owned(),
                         license: p.license.clone(),
                         links,
                         page: if https(&p.homepage) { p.homepage.clone() } else { String::new() },
@@ -1943,6 +1956,17 @@ impl Launcher {
                 );
             }
         }
+        // A native mod's links sit beside its buttons, not in the text.
+        let native_page = d.installed.as_ref().is_some_and(|i| i.what == What::Native);
+        if native_page {
+            for (name, url) in p.iter().flat_map(|p| p.links.clone()) {
+                let u = url.clone();
+                actions = actions.child(
+                    icon_text_button(format!("d-link-{name}"), "external-link", if name == "Issues" { t("Report a problem") } else { t(name) })
+                        .on_click(move |_: &ClickEvent, _, cx| cx.open_url(&u)),
+                );
+            }
+        }
         let mut facts = div().flex().flex_wrap().gap_x(px(32.)).gap_y(px(10.));
         if let Some(p) = &p {
             if p.downloads > 0 || p.follows > 0 {
@@ -1996,7 +2020,7 @@ impl Launcher {
                         .children(p.versions.iter().map(|v| pill(format!("Minecraft {v}")))),
                 );
             }
-            if !p.links.is_empty() {
+            if !p.links.is_empty() && !native_page {
                 body = body.child(div().flex().flex_wrap().gap(px(4.)).children(p.links.iter().map(|(name, url)| {
                     let u = url.clone();
                     link(format!("lnk-{name}"), t(name)).child(icon("arrow-up-right", 13., DIM)).on_click(move |_: &ClickEvent, _, cx| cx.open_url(&u))
