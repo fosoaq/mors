@@ -117,9 +117,24 @@ pub fn stage(hmods: &Path, mors_src: &Path, out: &Path, revision: &str, off: &st
         .filter(|p| p.extension().is_some_and(|e| e == "hmod"))
         .collect();
     files.sort();
+    // Two files of one mod (an old version left beside a new one): the newest is built, not
+    // whichever file's name sorts first ("emi-0.0.1" before "emi-0.1.0").
+    let mut newest: std::collections::HashMap<String, (String, PathBuf)> = std::collections::HashMap::new();
+    for file in &files {
+        if let Some(p) = read(file).ok().filter(|p| p.native) {
+            let keep = newest.get(&p.id).is_some_and(|(v, _)| newer(v, &p.version) != std::cmp::Ordering::Less);
+            if !keep {
+                newest.insert(p.id.clone(), (p.version.clone(), file.clone()));
+            }
+        }
+    }
     for file in files {
         let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         match read(&file) {
+            Ok(p) if p.native && newest.get(&p.id).is_some_and(|(_, f)| *f != file) => {
+                let other = newest[&p.id].1.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                left.push(format!("{name}: an older version of {}; {other} is built instead", p.id));
+            }
             Err(why) => left.push(format!("{name}: {why}")),
             Ok(p) if p.id == "mors" => left.push(format!("{name}: Mors comes with the game, not from this folder")),
             Ok(p) if !p.native => left.push(format!("{name}: not a native mod; put it in horizon-mods/")),
@@ -145,6 +160,27 @@ pub fn playing(launcher: &Path, instance: &str) -> Option<String> {
     let v: Value = serde_json::from_slice(&fs::read(launcher.join("instances.json")).ok()?).ok()?;
     let name = v.get("instances")?.get(instance)?.get("version")?.as_str()?.to_owned();
     (!name.is_empty() && !name.contains(['/', '\\']) && !name.starts_with('.')).then_some(name)
+}
+
+/// Compares two mod versions by their numbers ("0.10.0" after "0.9.2"); text that is not a number
+/// compares as text.
+pub fn newer(a: &str, b: &str) -> std::cmp::Ordering {
+    let parts = |v: &str| -> Vec<(u64, String)> {
+        v.split(|c: char| !c.is_ascii_alphanumeric()).filter(|x| !x.is_empty()).map(|x| (x.parse().unwrap_or(u64::MAX), x.to_owned())).collect()
+    };
+    parts(a).cmp(&parts(b))
+}
+
+/// The mods the build `version` holds (its `native-mods.json`), each with the version built.
+pub fn built_versions(versions: &Path, version: &str) -> std::collections::HashMap<String, String> {
+    let Ok(text) = fs::read_to_string(versions.join(version).join("native-mods.json")) else { return Default::default() };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else { return Default::default() };
+    v.get("mods")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| Some((m.get("id")?.as_str()?.to_owned(), m.get("version").and_then(Value::as_str).unwrap_or_default().to_owned())))
+        .collect()
 }
 
 /// The ids of the mods the build `version` holds (its `native-mods.json`).
@@ -597,6 +633,24 @@ mod tests {
         let left = stage(&mods, &src, &out, "963cb7f", &off).unwrap();
         assert!(!out.join("skins_3d").exists());
         assert!(left.iter().any(|l| l.contains("turned off")), "{left:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn of_two_versions_of_a_mod_the_newest_is_built() {
+        assert_eq!(newer("0.10.0", "0.9.2"), std::cmp::Ordering::Greater);
+        assert_eq!(newer("0.0.1", "0.1.0"), std::cmp::Ordering::Less);
+        let dir = std::env::temp_dir().join(format!("mors-two-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (mods, src, out) = (dir.join("mods"), dir.join("src"), dir.join("out"));
+        fs::create_dir_all(&mods).unwrap();
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("horizon-mod.toml"), "id = \"mors\"").unwrap();
+        hmod(&mods.join("emi-0.0.1.hmod"), "id = \"emi\"\nversion = \"0.0.1\"\n[native]\n");
+        hmod(&mods.join("emi-0.1.0.hmod"), "id = \"emi\"\nversion = \"0.1.0\"\n[native]\n");
+        let left = stage(&mods, &src, &out, "963cb7f", &Default::default()).unwrap();
+        assert!(fs::read_to_string(out.join("emi/horizon-mod.toml")).unwrap().contains("0.1.0"));
+        assert!(left.len() == 1 && left[0].starts_with("emi-0.0.1.hmod: an older version"), "{left:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 

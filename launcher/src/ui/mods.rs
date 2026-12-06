@@ -641,7 +641,7 @@ impl Launcher {
                                 (_, Some(w)) => cli.run_quiet(&["worlds", "datapack-add", w, &file.to_string_lossy(), "--instance", INSTANCE]).map(drop),
                                 ("mod", _) => mods::add_hmod(&cli, &file, &e.id, &title, &version, e.icon_url()),
                                 // A native mod waits in its folder for Build.
-                                ("native-mod", _) => registry::verify_native(&e).and_then(|()| mods::add_native(&cli, &file)),
+                                ("native-mod", _) => registry::verify_native(&e).and_then(|()| mods::add_native(&cli, &file).map(drop)),
                                 _ => mods::add_pack(&cli, &file),
                             };
                             let _ = std::fs::remove_file(&file);
@@ -902,6 +902,7 @@ impl Launcher {
                 .spawn(async move {
                     let mut said: Vec<String> = Vec::new();
                     let mut native = false;
+                    let mut replaced: Vec<String> = Vec::new();
                     for file in paths {
                         let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         let ext = file.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -909,7 +910,11 @@ impl Launcher {
                             Tab::Mods if ext == "hmod" => match mors_launcher::native::read(&file) {
                                 Ok(p) if p.native => {
                                     native = true;
-                                    mods::add_native(&cli, &file)
+                                    mods::add_native(&cli, &file).map(|gone| {
+                                        if !gone.is_empty() {
+                                            replaced.push(format!("{} replaces {}.", name, gone.join(", ")));
+                                        }
+                                    })
                                 }
                                 Ok(p) => mods::add_hmod(&cli, &file, &p.id, &if p.name.is_empty() { p.id.clone() } else { p.name.clone() }, &p.version, None),
                                 Err(e) => Err(e),
@@ -923,6 +928,7 @@ impl Launcher {
                         }
                     }
                     if said.is_empty() && native {
+                        said.append(&mut replaced);
                         said.push("Added. A native mod waits for Build: press it to make it part of the game.".into());
                     }
                     said
@@ -1225,7 +1231,10 @@ impl Launcher {
     }
 
     fn item_row(&mut self, item: Item, cx: &mut Context<Self>) -> impl IntoElement {
-        let key = format!("{:?}:{}", item.what, item.id);
+        // Two files of one mod (two versions of a native mod) share the id: the file tells their
+        // rows, switches and menus apart, or both menus open at once and neither takes a click.
+        let file = item.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let key = format!("{:?}:{}:{file}", item.what, item.id);
         let open = self.mods.menu.as_deref() == Some(key.as_str());
         let (sw_item, menu_item_, click_item) = (item.clone(), item.clone(), item.clone());
         let key2 = key.clone();

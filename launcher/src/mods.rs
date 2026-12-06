@@ -197,7 +197,10 @@ pub fn remove(cli: &Cli, item: &Item) -> Result<(), String> {
             match item.path.as_ref().filter(|p| p.parent() == Some(home.as_path()) && p.file_name().is_some_and(|n| plain_hmod(&n.to_string_lossy()))) {
                 Some(p) => {
                     fs::remove_file(p).map_err(|e| e.to_string())?;
-                    // Its switch goes with it.
+                    // Its switch goes with it, unless another file of the mod (another version) stays.
+                    if crate::native::folder_ids(&home).contains(&item.id) {
+                        return Ok(());
+                    }
                     set_line(&cli.instance_home(), &item.id, None)
                 }
                 None => Err("This file is not in the native mods folder.".into()),
@@ -331,7 +334,8 @@ pub fn disabled_ids(home: &Path) -> std::collections::HashSet<String> {
 /// (`off`: the ones turned off) and whether the build Mors plays holds it (one added since waits for
 /// a Build).
 pub fn native_files(native_home: &Path, versions: &Path, playing: &str, off: &std::collections::HashSet<String>) -> Vec<Item> {
-    let built = crate::native::built_ids(versions, playing);
+    // Built means this version is: a new file of a mod the build holds at another version waits for a Build.
+    let built = crate::native::built_versions(versions, playing);
     let mut out: Vec<Item> = fs::read_dir(native_home)
         .into_iter()
         .flatten()
@@ -346,7 +350,7 @@ pub fn native_files(native_home: &Path, versions: &Path, playing: &str, off: &st
                 what: What::Native,
                 title: if p.name.is_empty() { p.id.clone() } else { p.name },
                 on: !off.contains(&p.id),
-                built: built.contains(&p.id),
+                built: built.get(&p.id).is_some_and(|v| *v == p.version),
                 id: p.id,
                 version: p.version,
                 note: String::new(),
@@ -380,21 +384,40 @@ pub fn adopt_content(cli: &Cli) {
     }
 }
 
-/// Puts a native `.hmod` in the native mods folder, where Build picks it up. A file of that name
-/// already there is never replaced unless it is the same file: the player may have put it there.
-pub fn add_native(cli: &Cli, file: &Path) -> Result<(), String> {
+/// Puts a native `.hmod` in the native mods folder, where Build picks it up. Another file of the
+/// same mod (an older or other version) goes: the new one takes its place, its switch stays.
+/// A file of that name already there is replaced only when it is the same mod: the player may
+/// have put it there. Returns the files it replaced.
+pub fn add_native(cli: &Cli, file: &Path) -> Result<Vec<String>, String> {
     let name = file.file_name().ok_or("no file name")?.to_string_lossy().into_owned();
     if !plain_hmod(&name) {
         return Err("Its file's name is not one the launcher takes.".into());
     }
+    let id = crate::native::read(file)?.id;
     let home = cli.native_home();
     fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     let to = home.join(&name);
     if to.exists() {
         let same = fs::read(&to).ok().zip(fs::read(file).ok()).is_some_and(|(a, b)| a == b);
-        return if same { Ok(()) } else { Err("A different file of this name is already in the native mods folder. Delete it first.".into()) };
+        let same_mod = crate::native::read(&to).is_ok_and(|p| p.id == id);
+        if !same && !same_mod {
+            return Err("A different file of this name is already in the native mods folder. Delete it first.".into());
+        }
     }
-    fs::copy(file, &to).map(drop).map_err(|e| e.to_string())
+    if fs::canonicalize(file).ok() != fs::canonicalize(&to).ok() {
+        // Through a temporary name, so a copy cut short leaves no broken mod behind.
+        let part = home.join(format!(".{name}.part"));
+        fs::copy(file, &part).map_err(|e| e.to_string())?;
+        fs::rename(&part, &to).map_err(|e| e.to_string())?;
+    }
+    let mut replaced = Vec::new();
+    for e in fs::read_dir(&home).into_iter().flatten().flatten() {
+        let other = e.file_name().to_string_lossy().into_owned();
+        if other != name && plain_hmod(&other) && crate::native::read(&e.path()).is_ok_and(|p| p.native && p.id == id) && fs::remove_file(e.path()).is_ok() {
+            replaced.push(other);
+        }
+    }
+    Ok(replaced)
 }
 
 /// A built-in mod's name: the known ones by name, else its id.
@@ -437,6 +460,12 @@ pub fn add_hmod(cli: &Cli, file: &Path, id: &str, title: &str, version: &str, ic
     fs::create_dir_all(home.join("horizon-mods")).map_err(|e| e.to_string())?;
     fs::copy(file, home.join("horizon-mods").join(&name)).map_err(|e| e.to_string())?;
     let mut n = notes(&home);
+    // Another file of the same mod (an older version) goes: the new one takes its place.
+    let old: Vec<String> = n.iter().filter(|(f, note)| note.id == id && **f != name && plain_hmod(f)).map(|(f, _)| f.clone()).collect();
+    for f in old {
+        let _ = fs::remove_file(home.join("horizon-mods").join(&f));
+        n.remove(&f);
+    }
     n.insert(name, HmodNote { id: id.into(), title: title.into(), version: version.into(), icon });
     save_notes(&home, &n)?;
     set_line(&home, id, Some(true))
@@ -475,6 +504,37 @@ mod tests {
         assert!(!plain_hmod("../x.hmod"));
         assert!(!plain_hmod("a/b.hmod"));
         assert!(!plain_hmod("x.zip"));
+    }
+
+    fn hmod(path: &Path, toml: &str) {
+        use std::io::Write;
+        let mut z = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        z.start_file("horizon-mod.toml", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(toml.as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+
+    #[test]
+    fn a_new_version_dropped_in_replaces_the_old_one() {
+        let dir = std::env::temp_dir().join(format!("mors-replace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cli = Cli::new("horizon".into(), &crate::home::Home::at(&dir));
+        let (native, from) = (cli.native_home(), dir.join("downloads"));
+        fs::create_dir_all(&native).unwrap();
+        fs::create_dir_all(&from).unwrap();
+        hmod(&native.join("emi-0.0.1.hmod"), "id = \"emi\"\nversion = \"0.0.1\"\n[native]\n");
+        hmod(&native.join("baritone.hmod"), "id = \"baritone\"\n[native]\n");
+        set_line(&cli.instance_home(), "emi", Some(false)).unwrap();
+        hmod(&from.join("emi-0.1.0.hmod"), "id = \"emi\"\nversion = \"0.1.0\"\n[native]\n");
+        assert_eq!(add_native(&cli, &from.join("emi-0.1.0.hmod")).unwrap(), vec!["emi-0.0.1.hmod".to_owned()]);
+        assert!(native.join("emi-0.1.0.hmod").is_file() && !native.join("emi-0.0.1.hmod").exists());
+        assert!(native.join("baritone.hmod").is_file());
+        // Its switch stays as the player set it.
+        assert!(disabled_ids(&cli.instance_home()).contains("emi"));
+        // The same name holding another mod is not overwritten.
+        hmod(&from.join("baritone.hmod"), "id = \"other\"\n[native]\n");
+        assert!(add_native(&cli, &from.join("baritone.hmod")).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
