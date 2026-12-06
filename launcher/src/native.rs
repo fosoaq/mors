@@ -301,6 +301,15 @@ pub fn compile_words(lines: &[String]) -> String {
 /// not on the computer. `report` hears every step.
 pub fn build(home: &Home, cli: &crate::cli::Cli, report: &mut dyn FnMut(Update)) -> Result<Report, String> {
     let client = home.load().client.ok_or("Mors is not installed.")?;
+    // The mods the release brings, once, before the folder is read.
+    {
+        let (tx, _rx) = async_channel::unbounded();
+        match crate::bundled::get(home, cli, &tx) {
+            Ok(ids) if !ids.is_empty() => report(Update::Line(format!("Added with this release: {}.", ids.join(", ")))),
+            Ok(_) => {}
+            Err(e) => report(Update::Line(format!("The mods that come with this release could not be added: {e}"))),
+        }
+    }
     let ids = wanted(cli);
     if !sdk_present(home, &client.horizon) {
         report(Update::Step(Step::Tools));

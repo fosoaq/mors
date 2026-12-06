@@ -8,6 +8,7 @@
 
 pub mod archive;
 pub mod brand;
+pub mod bundled;
 pub mod cli;
 #[cfg(windows)]
 pub mod console;

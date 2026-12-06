@@ -41,6 +41,19 @@ pub struct Manifest {
     /// The mod tools: what building native mods beside Mors needs (older releases have none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sdk: Option<SdkRef>,
+    /// Native mods that come with this release (older releases have none): put in the player's native mods folder once, for the next Build.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mods: Vec<BundledMod>,
+}
+
+/// A native mod the release brings: its `.hmod` and whether it starts turned on.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct BundledMod {
+    pub id: String,
+    pub version: String,
+    /// Turned on when the player first gets it.
+    pub on: bool,
+    pub archive: FileRef,
 }
 
 /// The fork's prebuilt mod SDK and the developer provenance of the base, as one archive holding
@@ -138,6 +151,7 @@ mod tests {
             cli: Cli { version: "0.2.107".into(), archive: file, program: "Horizon.app/x".into() },
             launcher: None,
             sdk: None,
+            mods: Vec::new(),
         })
         .unwrap()
     }

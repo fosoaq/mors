@@ -472,6 +472,11 @@ pub fn add_hmod(cli: &Cli, file: &Path, id: &str, title: &str, version: &str, ic
 }
 
 /// Sets (or with None removes) a mod's line in `horizon-mods.txt`.
+/// Turns a native mod on or off for the instance.
+pub fn set_switch(cli: &Cli, id: &str, on: bool) -> Result<(), String> {
+    set_line(&cli.instance_home(), id, Some(on))
+}
+
 fn set_line(home: &Path, id: &str, on: Option<bool>) -> Result<(), String> {
     if !plain_id(id) {
         return Err("This mod's id is not one the launcher writes.".into());

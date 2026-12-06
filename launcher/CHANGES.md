@@ -1,3 +1,11 @@
+## 0.7.0
+
+- Mors can bring native mods with it. Baritone and EMI are in the release and come with the first Build; Horizonmatica comes turned off, turn it on in Library if you want it. A mod you removed is not added again, and a newer version of one you have replaces the old file and keeps its switch.
+
+## 0.6.5
+
+- A new file of a native mod (an update of EMI or Baritone, say) replaces its older versions and keeps its switch. Library shows a mod as built only when this version is the one in the build.
+
 ## 0.6.4
 
 - Play keeps the game you built with your mods: before, every Play went back to the game without them.

@@ -52,6 +52,7 @@ fn main() {
         Some("sign") => sign_manifest(&flags(&args[1..])),
         Some("sdk-pack") => sdk_pack(&flags(&args[1..])),
         Some("add-sdk") => add_sdk(&flags(&args[1..])),
+        Some("add-mods") => add_mods(&flags(&args[1..])),
         Some("verify") => verify(Path::new(args.get(1).map(String::as_str).unwrap_or("."))),
         Some("sign-profiles") => sign_profiles(Path::new(args.get(1).map(String::as_str).unwrap_or("profiles"))),
         _ => Err("usage: mors-release keygen [--force] | sign-profiles DIR | verify DIR | add-launcher … | dmg --launcher-app Mors.app --out DIR | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
@@ -269,6 +270,7 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
         cli: Cli { version: cli_version.to_owned(), archive: file_ref(&cli_archive)?, program },
         launcher,
         sdk,
+        mods: bundled_mods(flags, &out)?,
     };
     let (manifest_path, signature_path) = write_signed(&manifest, &out, flags.get("no-sign").is_some())?;
     for path in [&package, &cli_archive, &manifest_path].into_iter().chain(signature_path.as_ref()) {
@@ -290,6 +292,46 @@ fn sdk_pack(flags: &HashMap<String, String>) -> Result<(), String> {
         .ok_or("developer.json names no revision")?;
     let sdk = pack_sdk(Path::new(need(flags, "sdk")?), &developer, Path::new(need(flags, "mixins")?), &horizon, &out, manifest::platform())?;
     println!("{}  {}  {}", sdk.tag, sdk.revision, sdk.archive.file);
+    Ok(())
+}
+
+/// `--mods FILE[:off],FILE[:off]...`: the native mods the release brings. Each `.hmod` is read for its id and version, copied into `out`
+/// and listed in the manifest; `:off` is a mod that starts turned off.
+fn bundled_mods(flags: &HashMap<String, String>, out: &Path) -> Result<Vec<manifest::BundledMod>, String> {
+    let Some(list) = flags.get("mods") else { return Ok(Vec::new()) };
+    let mut mods = Vec::new();
+    for item in list.split(',').filter(|i| !i.is_empty()) {
+        let (path, on) = match item.strip_suffix(":off") {
+            Some(p) => (p, false),
+            None => (item, true),
+        };
+        let path = Path::new(path);
+        let p = mors_launcher::native::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !p.native {
+            return Err(format!("{} is not a native mod", path.display()));
+        }
+        let name = path.file_name().ok_or("no file name")?;
+        let to = out.join(name);
+        if fs::canonicalize(path).ok() != fs::canonicalize(&to).ok() {
+            fs::copy(path, &to).map_err(|e| e.to_string())?;
+        }
+        mods.push(manifest::BundledMod { id: p.id, version: p.version, on, archive: file_ref(&to)? });
+    }
+    Ok(mods)
+}
+
+/// `add-mods --manifest FILE --mods FILE[:off],... --out DIR`: puts the bundled mods into a release's manifest and signs it again.
+fn add_mods(flags: &HashMap<String, String>) -> Result<(), String> {
+    let given = PathBuf::from(need(flags, "manifest")?);
+    let out = PathBuf::from(need(flags, "out")?);
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let mut m: Manifest = serde_json::from_slice(&fs::read(&given).map_err(|e| format!("{}: {e}", given.display()))?)
+        .map_err(|e| format!("the manifest does not read: {e}"))?;
+    m.mods = bundled_mods(flags, &out)?;
+    let (manifest_path, signature_path) = write_signed(&m, &out, flags.get("no-sign").is_some())?;
+    for path in m.mods.iter().map(|b| out.join(&b.archive.file)).chain([manifest_path]).chain(signature_path) {
+        println!("{}  {}", fs::metadata(&path).map(|m| m.len()).unwrap_or(0), path.display());
+    }
     Ok(())
 }
 
