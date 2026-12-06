@@ -1303,7 +1303,31 @@ impl Launcher {
                     ..Default::default()
                 };
                 let local = it.project.is_none();
+                // A native mod's page is made from its own file: author, licence, links, credits.
+                let own = (it.what == What::Native).then(|| it.path.as_ref().and_then(|p| mors_launcher::native::read(p).ok())).flatten();
+                let mut hit = hit;
+                if let Some(p) = &own {
+                    hit.author = p.authors.join(", ");
+                }
                 this.open_detail(hit, Some(it), local, cx);
+                if let (Some(p), Some(d)) = (own, this.mods.detail.as_mut()) {
+                    let https = |u: &str| u.starts_with("https://");
+                    let mut links = Vec::new();
+                    if https(&p.issues) {
+                        links.push(("Issues", p.issues.clone()));
+                    }
+                    d.project = Some(content::Project {
+                        id: p.id.clone(),
+                        slug: p.id.clone(),
+                        title: p.name.clone(),
+                        summary: p.description.clone(),
+                        body: if p.credits.is_empty() { String::new() } else { format!("## Credits\n{}", p.credits) },
+                        license: p.license.clone(),
+                        links,
+                        page: if https(&p.homepage) { p.homepage.clone() } else { String::new() },
+                        ..Default::default()
+                    });
+                }
             }))
             .child(tile)
             .child(
@@ -1921,7 +1945,12 @@ impl Launcher {
         }
         let mut facts = div().flex().flex_wrap().gap_x(px(32.)).gap_y(px(10.));
         if let Some(p) = &p {
-            facts = facts.child(fact(t("Downloads"), stats::thousands(p.downloads))).child(fact(t("Followers"), stats::thousands(p.follows)));
+            if p.downloads > 0 || p.follows > 0 {
+                facts = facts.child(fact(t("Downloads"), stats::thousands(p.downloads))).child(fact(t("Followers"), stats::thousands(p.follows)));
+            }
+            if let Some(it) = d.installed.as_ref().filter(|i| i.what == What::Native && !i.version.is_empty()) {
+                facts = facts.child(fact(t("Version"), it.version.clone()));
+            }
             if let Some(w) = iso_time(&p.updated) {
                 facts = facts.child(fact(t("Updated"), super::play::ago(w)));
             }
@@ -1974,7 +2003,7 @@ impl Launcher {
                 })));
             }
         }
-        if d.horizon && d.installed.as_ref().is_some_and(|i| i.id == "mors") {
+        if d.horizon && d.installed.as_ref().is_some_and(|i| i.id == "mors" || i.what == What::Native) {
             body = body.child(text(13., DIM).line_height(px(20.)).child(t(NATIVE_HINT)));
         }
         let height = (f32::from(window.viewport_size().height) - 90.).min(640.);

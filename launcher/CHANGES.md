@@ -1,6 +1,6 @@
 ## 0.7.2
 
-- Native mods in Library show their own picture and description (Baritone, EMI, Horizonmatica), read from the mod file. Pressing one opens its page, as for other mods.
+- Native mods in Library show their own picture and description (Baritone, EMI, Horizonmatica), read from the mod file. Pressing one opens its page, as for other mods, with the author, licence, links and credits from the mod file.
 
 ## 0.7.1
 

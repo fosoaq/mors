@@ -26,6 +26,11 @@ pub struct Package {
     /// Its one-line description and `icon.png`, as the author gave them.
     pub description: String,
     pub icon: Option<Vec<u8>>,
+    pub authors: Vec<String>,
+    pub license: String,
+    pub homepage: String,
+    pub issues: String,
+    pub credits: String,
 }
 
 /// An id the build may use as a folder name.
@@ -54,7 +59,9 @@ pub fn read(file: &Path) -> Result<Package, String> {
         Ok(f) => f.take(256 << 10).read_to_end(&mut icon).ok().map(|_| icon).filter(|b| b.starts_with(&[0x89, b'P', b'N', b'G'])),
         Err(_) => None,
     };
-    Ok(Package { name: get("name"), version: get("version"), native: v.contains_key("native"), id, description: get("description"), icon })
+    Ok(Package { name: get("name"), version: get("version"), native: v.contains_key("native"), id, description: get("description"), icon,
+        authors: v.get("authors").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default(),
+        license: get("license"), homepage: get("homepage"), issues: get("issues"), credits: get("credits") })
 }
 
 /// Unpacks `file` into `out`, refusing any path that leaves it.
