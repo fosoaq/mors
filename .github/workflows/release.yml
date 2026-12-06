@@ -170,9 +170,16 @@ jobs:
       - name: Upload, check, publish
         run: |
           # Files first, the manifests last (a manifest never names a file that is not there).
+          # (The .hmod files are on the release already, and one name goes up once: two files of the
+          # same name in one upload make GitHub answer 404.)
           shopt -s nullglob
-          files=(out-*/*.tar.gz out-*/*.zip out-*/*.hmod out-*/*.sha256)
-          [ "${#files[@]}" -eq 0 ] || gh release upload "$TAG" --clobber "${files[@]}"
+          declare -A seen; files=()
+          for f in out-*/*.tar.gz out-*/*.zip out-*/*.sha256; do
+            [ -z "${seen[$(basename "$f")]:-}" ] || continue
+            seen[$(basename "$f")]=1; files+=("$f")
+          done
+          printf 'uploading %s\n' "${files[@]}"
+          for f in "${files[@]}"; do gh release upload "$TAG" --clobber "$f"; done
           gh release upload "$TAG" --clobber out-*/manifest-*.json out-*/manifest-*.json.minisig
           rm -rf chk && mkdir chk
           gh release download "$TAG" -D chk -p 'manifest-*'
