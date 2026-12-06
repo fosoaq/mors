@@ -1287,9 +1287,10 @@ impl Launcher {
         let failed = self.nb.failed(&item.id).map(str::to_owned);
         let waiting = built && item.on && !item.built;
         row_box(gpui::ElementId::Name(format!("row-{key}").into()), open)
-            .when(!built, |d| d.cursor_pointer())
+            .when(item.what != What::Built, |d| d.cursor_pointer())
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if matches!(click_item.what, What::Built | What::Native) {
+                // A mod only the build holds (its file is gone) has no page; a native mod's file has.
+                if click_item.what == What::Built {
                     return;
                 }
                 let it = click_item.clone();
@@ -1298,7 +1299,7 @@ impl Launcher {
                     slug: it.id.clone(),
                     title: it.title.clone(),
                     summary: it.note.clone(),
-                    icon: it.project.as_ref().and_then(|p| this.mods.project_icons.get(p).cloned()),
+                    icon: it.icon.clone().or_else(|| it.project.as_ref().and_then(|p| this.mods.project_icons.get(p).cloned())),
                     ..Default::default()
                 };
                 let local = it.project.is_none();
