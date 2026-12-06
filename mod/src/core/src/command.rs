@@ -34,6 +34,18 @@ pub fn typed(line: &str) -> Typed<'_> {
     }
 }
 
+/// `/b come` while Freecam flies: Baritone's `come` heads for the camera, which a separate mod cannot see, so the line is sent as
+/// `/b goto x y z` with the camera's block instead. `None` for any other line, or when the camera is not flying.
+pub fn come_to_camera(line: &str, camera: Option<[f64; 3]>) -> Option<String> {
+    let [x, y, z] = camera?;
+    let mut words = line.trim().strip_prefix('/')?.split_whitespace();
+    let (name, sub) = (words.next()?, words.next()?);
+    if !(name.eq_ignore_ascii_case("b") || name.eq_ignore_ascii_case("baritone")) || !sub.eq_ignore_ascii_case("come") || words.next().is_some() {
+        return None;
+    }
+    Some(format!("/b goto {} {} {}", x.floor() as i64, y.floor() as i64, z.floor() as i64))
+}
+
 const HELP: &[(&str, &str)] = &[
     (".t <module>", "turn a module on or off"),
     (".set <module> <setting> <value>", "change a setting"),
@@ -328,5 +340,17 @@ mod tests {
         run(&mut r, &mut s, "t ka");
         run(&mut r, &mut s, "panic");
         assert!(r.panicked() && !r.is_on("kill_aura"));
+    }
+
+    #[test]
+    fn come_goes_to_the_flying_camera() {
+        let cam = Some([10.7, 64.0, -3.2]);
+        assert_eq!(come_to_camera("/b come", cam).as_deref(), Some("/b goto 10 64 -4"));
+        assert_eq!(come_to_camera("  /Baritone COME ", cam).as_deref(), Some("/b goto 10 64 -4"));
+        assert_eq!(come_to_camera("/b come", None), None);
+        assert_eq!(come_to_camera("/b come now", cam), None);
+        assert_eq!(come_to_camera("/b goto 1 2 3", cam), None);
+        assert_eq!(come_to_camera("b come", cam), None);
+        assert_eq!(come_to_camera("/home come", cam), None);
     }
 }

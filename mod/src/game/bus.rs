@@ -198,6 +198,15 @@ pub(in crate::game) fn chat(game: &mut Game<'_>, message: &str) -> ControlFlow<(
             if message.starts_with('/') {
                 runtime::with(|rt| rt.modules.flag_check.ticks = 0);
             }
+            // Baritone's `come` heads for the camera, which that mod cannot see: while Freecam flies it goes there as a `goto`.
+            let camera = runtime::with(|rt| rt.modules.freecam.cam.as_ref().map(|c| c.position));
+            if let Some(line) = ::mors::core::command::come_to_camera(message, camera) {
+                game.ui.chat.add_recent(message.trim());
+                runtime::with(|rt| rt.set_passthrough(true));
+                game.handle_chat_input(&line);
+                runtime::with(|rt| rt.set_passthrough(false));
+                return ControlFlow::Break(());
+            }
             better_chat(game, message)
         }
         Typed::Command(line) => {
