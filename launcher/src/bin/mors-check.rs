@@ -1,7 +1,7 @@
 //! The launcher's steps without its window: look, install, and everything Play does before it
 //! starts the game. For checking a release on a machine someone is using.
 //!
-//!   MORS_LAUNCHER_HOME=DIR MORS_GITHUB_TOKEN=… mors-check [look|check|install|download-update|apply-update|ready|signin]...
+//!   MORS_LAUNCHER_HOME=DIR MORS_GITHUB_TOKEN=… mors-check [look|check|install|download-update|apply-update|ready|build|signin]...
 
 use mors_launcher::{
     flow::{self, Event},
@@ -20,6 +20,7 @@ fn main() {
             "download-update" => flow::download_update,
             "apply-update" => flow::apply_update,
             "ready" => flow::get_ready,
+            "build" => flow::build_mods,
             "signin" => flow::sign_in,
             other => {
                 eprintln!("unknown step {other}");

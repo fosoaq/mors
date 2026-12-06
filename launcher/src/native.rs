@@ -338,6 +338,8 @@ pub fn build(home: &Home, cli: &crate::cli::Cli, report: &mut dyn FnMut(Update))
     let tag = sdk_tag(home, &client.horizon).ok_or("The mod tools do not name their base.")?;
     let root = sdk_root(home, &client.horizon);
     prepare_developer(&home.versions(), &client.base, &tag, &root.join("developer"))?;
+    // The developer base needs Minecraft's files of its own, as every version does (quick when they are there already).
+    cli.prepare(&tag, &mut |l| report(Update::Line(l)))?;
     install_source(home, &client.horizon, &root.join("developer/developer-source.tar"))?;
     // One mod that does not compile stops the whole build: the mod is named in the output, so it
     // is taken out and the rest built again, as many times as there are such mods.

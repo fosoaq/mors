@@ -1,3 +1,7 @@
+## 0.7.1
+
+- Build prepares the game's files for the mod build itself, so a first Build on a computer that has not built before works. Before, it stopped saying the base was not prepared.
+
 ## 0.7.0
 
 - Mors can bring native mods with it. Baritone and EMI are in the release and come with the first Build; Horizonmatica comes turned off, turn it on in Library if you want it. A mod you removed is not added again, and a newer version of one you have replaces the old file and keeps its switch.

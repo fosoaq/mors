@@ -456,6 +456,21 @@ pub fn get_ready(home: &Home, tx: &Tx) {
     say(tx, Event::Done(result));
 }
 
+/// What the Build button does, for `mors-check`: adds the mods the release brings, then builds the native mods beside Mors.
+pub fn build_mods(home: &Home, tx: &Tx) {
+    let result = (|| {
+        let cli = cli(home).ok_or_else(|| "Horizon's program is not installed.".to_string())?;
+        let report = crate::native::build(home, &cli, &mut |u| {
+            if let crate::native::Update::Line(l) = u {
+                say(tx, Event::Log(l));
+            }
+        })?;
+        say(tx, Event::Log(format!("built: {:?}, failed: {:?}", report.built, report.failed)));
+        Ok(())
+    })();
+    say(tx, Event::Done(result));
+}
+
 /// Horizon puts its own name and icon on the game app each time it plays, just before it starts
 /// the game: so Mors' are put back at once after, for a few seconds, on a thread of its own.
 fn brand_when_written(home: &Home, cli: &Cli) {
