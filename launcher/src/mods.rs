@@ -346,6 +346,13 @@ pub fn native_files(native_home: &Path, versions: &Path, playing: &str, off: &st
                 return None;
             }
             let p = crate::native::read(&e.path()).ok().filter(|p| p.native && p.id != "mors")?;
+            // The mod's own picture, kept beside the folder (never inside it: the game reads that one).
+            let icon = p.icon.as_ref().and_then(|bytes| {
+                let dir = native_home.parent()?.join(".mors-icons");
+                fs::create_dir_all(&dir).ok()?;
+                let file = dir.join(format!("{}-{}.png", p.id, p.version));
+                (fs::read(&file).ok().as_deref() == Some(bytes.as_slice()) || fs::write(&file, bytes).is_ok()).then(|| format!("file:{}", file.display()))
+            });
             Some(Item {
                 what: What::Native,
                 title: if p.name.is_empty() { p.id.clone() } else { p.name },
@@ -353,10 +360,10 @@ pub fn native_files(native_home: &Path, versions: &Path, playing: &str, off: &st
                 built: built.get(&p.id).is_some_and(|v| *v == p.version),
                 id: p.id,
                 version: p.version,
-                note: String::new(),
+                note: p.description,
                 path: Some(e.path()),
                 project: None,
-                icon: None,
+                icon,
             })
         })
         .collect();

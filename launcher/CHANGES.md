@@ -1,3 +1,7 @@
+## 0.7.2
+
+- Native mods in Library show their own picture and description (Baritone, EMI, Horizonmatica), read from the mod file.
+
 ## 0.7.1
 
 - Build prepares the game's files for the mod build itself, so a first Build on a computer that has not built before works. Before, it stopped saying the base was not prepared.

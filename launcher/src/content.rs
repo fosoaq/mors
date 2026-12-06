@@ -278,6 +278,11 @@ pub fn icons_of(ids: &[String]) -> Vec<(String, String)> {
 
 /// A picture from the web (Modrinth's CDN), kept in `cache` by its address' hash.
 pub fn picture(cache: &Path, url: &str) -> Option<Vec<u8>> {
+    // A file the launcher itself wrote (a native mod's icon).
+    if let Some(path) = url.strip_prefix("file:") {
+        let meta = fs::metadata(path).ok()?;
+        return (meta.len() <= 256 << 10).then(|| fs::read(path).ok()).flatten();
+    }
     if !url.starts_with("https://") {
         return None;
     }

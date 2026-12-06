@@ -23,6 +23,9 @@ pub struct Package {
     /// It carries Rust source (`[native]`): else it is a content or WebAssembly mod, which goes
     /// in `horizon-mods/` and needs no build.
     pub native: bool,
+    /// Its one-line description and `icon.png`, as the author gave them.
+    pub description: String,
+    pub icon: Option<Vec<u8>>,
 }
 
 /// An id the build may use as a folder name.
@@ -46,7 +49,12 @@ pub fn read(file: &Path) -> Result<Package, String> {
     if !plain(&id) {
         return Err("its id is not one the launcher builds".into());
     }
-    Ok(Package { name: get("name"), version: get("version"), native: v.contains_key("native"), id })
+    let mut icon = Vec::new();
+    let icon = match zip.by_name("icon.png") {
+        Ok(f) => f.take(256 << 10).read_to_end(&mut icon).ok().map(|_| icon).filter(|b| b.starts_with(&[0x89, b'P', b'N', b'G'])),
+        Err(_) => None,
+    };
+    Ok(Package { name: get("name"), version: get("version"), native: v.contains_key("native"), id, description: get("description"), icon })
 }
 
 /// Unpacks `file` into `out`, refusing any path that leaves it.
