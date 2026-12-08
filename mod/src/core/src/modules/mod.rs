@@ -148,6 +148,7 @@ pub mod air_place;
 pub mod auto_breed;
 pub mod auto_shearer;
 pub mod auto_nametag;
+pub mod villager_roller;
 pub mod auto_mount;
 pub mod auto_web;
 pub mod auto_wind_charge;
@@ -462,6 +463,7 @@ pub fn all() -> Vec<Info> {
         auto_farm::info(),
         auto_smelter::info(),
         auto_brewer::info(),
+        villager_roller::info(),
         instant_rebreak::info(),
         abort_breaking::info(),
         auto_sign::info(),
@@ -684,6 +686,7 @@ pub struct States {
     pub bed_aura: bed_aura::Step,
     pub anti_bed: anti_bed::State,
     pub auto_brewer: auto_brewer::Step,
+    pub villager_roller: villager_roller::State,
     /// Auto Shoot: ticks to the next throw.
     pub shoot_wait: u32,
     /// Entity Control: mounts given a saddle on this client only.

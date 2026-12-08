@@ -325,6 +325,12 @@ name = "mors_build"
 source = "src/game/build.rs"
 
 [[native.module]]
+id = "villager"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_villager"
+source = "src/game/villager.rs"
+
+[[native.module]]
 id = "animals"
 file = "crates/horizon-client/src/game/network/remote/mod.rs"
 name = "mors_animals"
