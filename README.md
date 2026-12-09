@@ -132,10 +132,10 @@ The `mors` project must allow its CI job token to read the private `baritone-mor
 configured for that access.
 
 For a release, build the macOS package with `mors-release package` and upload its unsigned files first:
-`ci/upload-macos.sh VERSION PACKAGE_DIR`. Then push the matching `mors-vVERSION` tag; GitLab builds the other
+`bash ci/upload-macos.sh VERSION PACKAGE_DIR`. Then push the matching `mors-vVERSION` tag; GitLab builds the other
 platforms, signs all manifests, verifies the release, and publishes the launcher feed. To publish an optional mod,
 run `mors-release publish-mod` to update/sign `mods/index.json`, upload its `.hmod` with
-`ci/publish-mod-package.sh ID FILE.hmod`, then run `ci/sync-index.sh` so the launcher can see the new signed feed.
+`bash ci/publish-mod-package.sh ID FILE.hmod`, then run `bash ci/sync-index.sh` so the launcher can see the new signed feed.
 
 ### Commits
 

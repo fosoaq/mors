@@ -26,12 +26,15 @@ variables:
   image: ubuntu:24.04
   before_script:
     - apt-get update
-    - apt-get install -y --no-install-recommends build-essential clang cmake curl git libasound2-dev libfontconfig1-dev libudev-dev libvulkan-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libxkbcommon-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev pkg-config python3 xz-utils
+    - apt-get install -y --no-install-recommends build-essential ca-certificates clang cmake curl git libasound2-dev libfontconfig1-dev libudev-dev libvulkan-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libxkbcommon-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev pkg-config python3 xz-utils
 
 build-linux-game:
   extends: .linux_job
   stage: build
   timeout: 5h
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^mors-v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - when: never
   script:
     - bash ci/build-game.sh linux-x64
   artifacts:
@@ -45,6 +48,9 @@ build-windows-game:
   tags:
     - saas-windows-medium-amd64
   timeout: 5h
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^mors-v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - when: never
   script:
     - '& "C:\Program Files\Git\bin\bash.exe" ci/build-game.sh windows-x64'
   artifacts:
