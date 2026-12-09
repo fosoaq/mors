@@ -1,1 +1,7 @@
 horizon-patches/** -text
+
+# These files are signed or hashed byte-for-byte; Windows checkouts must not rewrite LF as CRLF.
+*.minisig -text
+mods/index.json -text
+profiles/index.json -text
+profiles/*.txt -text
