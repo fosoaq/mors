@@ -52,7 +52,11 @@ build-windows-game:
     - if: '$CI_COMMIT_TAG =~ /^mors-v[0-9]+\.[0-9]+\.[0-9]+$/'
     - when: never
   script:
-    - '& "C:\Program Files\Git\bin\bash.exe" ci/build-game.sh windows-x64'
+    - |
+      $bash = 'C:\Program Files\Git\bin\bash.exe'
+      if (-not (Test-Path $bash)) { choco install git -y --no-progress }
+      if (-not (Test-Path $bash)) { throw 'Git Bash was not installed' }
+      & $bash ci/build-game.sh windows-x64
   artifacts:
     when: always
     expire_in: 1 day
@@ -75,7 +79,11 @@ build-windows-launcher:
   tags:
     - saas-windows-medium-amd64
   script:
-    - '& "C:\Program Files\Git\bin\bash.exe" ci/build-launcher.sh windows-x64'
+    - |
+      $bash = 'C:\Program Files\Git\bin\bash.exe'
+      if (-not (Test-Path $bash)) { choco install git -y --no-progress }
+      if (-not (Test-Path $bash)) { throw 'Git Bash was not installed' }
+      & $bash ci/build-launcher.sh windows-x64
   artifacts:
     when: always
     expire_in: 1 day
