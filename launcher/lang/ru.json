@@ -768,5 +768,11 @@
   "Building Mors and Baritone": "Собираем Mors и Baritone",
   "Building Mors, Baritone and {n} of your mods": "Собираем Mors, Baritone и ваших модов: {n}",
   "Built. The game has Mors and Baritone.": "Собрано. В игре Mors и Baritone.",
-  "Updated {mods}. Press Build and play to add the update to the game.": "Обновлено: {mods}. Нажмите «Собрать и играть», чтобы добавить обновление в игру."
+  "Updated {mods}. Press Build and play to add the update to the game.": "Обновлено: {mods}. Нажмите «Собрать и играть», чтобы добавить обновление в игру.",
+  "Mors moved to GitLab: new releases come only from there. Enter a GitLab token that can read fosoaq/mors.": "Mors переехал на GitLab: новые выпуски выходят только там. Введите токен GitLab с правом чтения fosoaq/mors.",
+  "While Mors is in a private repository, it needs a token that can read fosoaq/mors: GitLab's (glpat-… or gldt-…) or GitHub's.": "Пока Mors в закрытом репозитории, нужен токен с правом чтения fosoaq/mors: GitLab (glpat-… или gldt-…) или GitHub.",
+  "Not now, keep the GitHub token": "Не сейчас, оставить токен GitHub",
+  "Access token": "Токен доступа",
+  "GitLab's or GitHub's, needed while Mors' repository is private": "GitLab или GitHub, нужен, пока репозиторий Mors закрыт",
+  "Make one on GitLab": "Сделать на GitLab"
 }

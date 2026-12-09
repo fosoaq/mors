@@ -1,14 +1,17 @@
-//! The GitHub token: in the macOS keychain; elsewhere a file only the user can read.
+//! The player's token (GitHub's or GitLab's): in the macOS keychain; elsewhere a file only the user can read.
 
 use crate::home::Home;
 
 const SERVICE: &str = "mors-launcher";
 const ACCOUNT: &str = "github-token";
 
-/// The token: `MORS_GITHUB_TOKEN` when set (checks without a window), else the stored one.
+/// The token: `MORS_GITLAB_TOKEN` or `MORS_GITHUB_TOKEN` when set (checks without a window), else
+/// the stored one.
 pub fn get(home: &Home) -> Option<String> {
-    if let Some(token) = std::env::var("MORS_GITHUB_TOKEN").ok().filter(|t| !t.trim().is_empty()) {
-        return Some(token.trim().to_owned());
+    for var in ["MORS_GITLAB_TOKEN", "MORS_GITHUB_TOKEN"] {
+        if let Some(token) = std::env::var(var).ok().filter(|t| !t.trim().is_empty()) {
+            return Some(token.trim().to_owned());
+        }
     }
     imp::get(home).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty())
 }

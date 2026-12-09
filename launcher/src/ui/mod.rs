@@ -37,7 +37,8 @@ use std::{
 };
 use theme::*;
 
-pub const TOKEN_LINK: &str = "https://github.com/settings/personal-access-tokens/new";
+/// A GitLab personal access token with the one scope the launcher needs, named for it.
+pub const TOKEN_LINK: &str = "https://gitlab.com/-/user_settings/personal_access_tokens?name=Mors%20launcher&scopes=read_api";
 pub const REPO_LINK: &str = "https://github.com/fosoaq/mors";
 pub const STATS_LINK: &str = "https://playhorizon.dev/stats";
 
@@ -117,8 +118,10 @@ pub struct Launcher {
     pub settings: Settings,
     pub window: AnyWindowHandle,
     pub focus: FocusHandle,
-    /// No GitHub token yet: the window asks for one first.
+    /// No token yet, or only a GitHub one since Mors moved to GitLab: the window asks first.
     pub needs_token: bool,
+    /// The kept token is GitHub's: the token screen says Mors moved and lets it wait.
+    pub token_moved: bool,
     pub token: Field,
 
     pub page: Page,
@@ -319,7 +322,9 @@ impl Launcher {
             Ok("en") => mors_launcher::settings::Language::En,
             _ => settings.language,
         });
-        let needs_token = keychain::get(&home).is_none();
+        let kept_token = keychain::get(&home);
+        let token_moved = kept_token.as_deref().is_some_and(|t| !mors_launcher::gitlab::is_token(t));
+        let needs_token = kept_token.is_none() || token_moved;
         let focus = cx.focus_handle();
         let mut this = Launcher {
             home,
@@ -327,7 +332,8 @@ impl Launcher {
             window: window.window_handle(),
             focus: focus.clone(),
             needs_token,
-            token: Field::new(cx, "github_pat_…", true),
+            token_moved,
+            token: Field::new(cx, "glpat-… / gldt-…", true),
             page: Page::Play,
             menu: Menu::None,
             settings_open: false,
@@ -1025,6 +1031,7 @@ impl Launcher {
                 self.reread_installed();
                 if result.is_ok() && self.needs_token {
                     self.needs_token = false;
+                    self.token_moved = false;
                     self.token.text.clear();
                 }
                 self.finish(result);
@@ -1605,10 +1612,11 @@ impl Launcher {
                                 cx.notify();
                             }))
                             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                                if let Key::Enter | Key::Changed = this.token.key(ev, cx) {
+                                let key = this.token.key(ev, cx);
+                                if let Key::Enter | Key::Changed = key {
                                     cx.stop_propagation();
                                 }
-                                if this.token.text.trim().len() >= 40 && ev.keystroke.key != "backspace" {
+                                if matches!(key, Key::Enter) || (whole_token(&this.token.text) && ev.keystroke.key != "backspace") {
                                     this.save_token(cx);
                                 }
                                 cx.notify();
@@ -1620,11 +1628,28 @@ impl Launcher {
                     .mt(px(14.))
                     .max_w(px(360.))
                     .text_center()
-                    .child(t("While Mors is in a private repository, it needs a GitHub token that can read fosoaq/mors.")),
+                    .child(if self.token_moved {
+                        t("Mors moved to GitLab: new releases come only from there. Enter a GitLab token that can read fosoaq/mors.")
+                    } else {
+                        t("While Mors is in a private repository, it needs a token that can read fosoaq/mors: GitLab's (glpat-… or gldt-…) or GitHub's.")
+                    }),
             )
             .child(link("make-token", t("How to make one")).text_color(rgb(ACCENT)).on_click(
                 |_: &ClickEvent, _, cx: &mut App| cx.open_url(TOKEN_LINK),
             ))
+            .when(self.token_moved && !self.busy, |d| {
+                d.child(link("token-later", t("Not now, keep the GitHub token")).mt(px(6.)).on_click(cx.listener(
+                    |this, _: &ClickEvent, window, cx| {
+                        this.needs_token = false;
+                        this.token_moved = false;
+                        this.error = None;
+                        window.focus(&this.focus, cx);
+                        this.first_look(cx);
+                        this.registry_load(cx);
+                        cx.notify();
+                    },
+                )))
+            })
             .when(self.busy, |d| d.child(text(12.5, DIM).mt(px(8.)).child(t("Checking…"))))
             .when_some(self.error.clone(), |d, e| d.child(text(12.5, BAD).mt(px(8.)).max_w(px(420.)).text_center().child(e)))
     }
@@ -1860,3 +1885,9 @@ impl Render for Launcher {
     }
 }
 
+/// Whether `text` looks like a whole token, so pasting one saves it without Enter.
+fn whole_token(text: &str) -> bool {
+    let t = text.trim();
+    let at_least = |prefix: &str, len: usize| t.starts_with(prefix) && t.len() >= len;
+    at_least("glpat-", 26) || at_least("gldt-", 25) || at_least("github_pat_", 80) || at_least("ghp_", 40)
+}

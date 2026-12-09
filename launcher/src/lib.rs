@@ -19,6 +19,7 @@ pub mod first_party;
 pub mod flow;
 pub mod game;
 pub mod github;
+pub mod gitlab;
 pub mod home;
 pub mod i18n;
 pub mod keychain;

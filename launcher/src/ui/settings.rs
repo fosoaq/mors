@@ -151,7 +151,7 @@ impl Row {
                 "While you play, the game sends Horizon an anonymous ping once a minute, so launchers can show how many play. It holds a random number made at start, the Horizon version and your OS; never your account, servers or anything you do.",
             ),
             Row::Collection => ("Horizon's data collection", "Off until you allow a kind; nothing leaves without it"),
-            Row::Token => ("GitHub token", "Needed while Mors' repository is private"),
+            Row::Token => ("Access token", "GitLab's or GitHub's, needed while Mors' repository is private"),
             Row::About => ("Versions", "The launcher, Horizon's program, fonts and their licences"),
             Row::GameWindow => ("Game window", "How the game opens; F11 in the game still switches full screen"),
             Row::GameSize => ("Window size", "In points; the default is wide, 21:9, three quarters of the screen"),
@@ -700,7 +700,7 @@ impl Launcher {
                         window.focus(&this.token.focus, cx);
                         cx.notify();
                     })))
-                    .child(link("s-token-new", t("Make one on GitHub")).on_click(|_: &ClickEvent, _, cx| cx.open_url(TOKEN_LINK)))
+                    .child(link("s-token-new", t("Make one on GitLab")).on_click(|_: &ClickEvent, _, cx| cx.open_url(TOKEN_LINK)))
                     .into_any_element()
             }
             Row::About => self.about_rows(cx),

@@ -210,7 +210,7 @@ pub(crate) fn chosen(
 pub fn save_token(home: &Home, token: &str, tx: &Tx) {
     let result = github::check(token.trim()).and_then(|()| keychain::set(home, token));
     if result.is_ok() {
-        say(tx, Event::Log("GitHub accepted the token; it is kept in the keychain.".into()));
+        say(tx, Event::Log("The token reads Mors' releases; it is kept in the keychain.".into()));
     }
     say(tx, Event::Done(result));
 }

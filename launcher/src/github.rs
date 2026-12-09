@@ -1,5 +1,8 @@
-//! Releases of the private repository, read with the player's token.
+//! Releases of the private repository, read with the player's token: from GitHub, or from GitLab
+//! when the token is GitLab's (`glpat-…`, `gldt-…`; see [`crate::gitlab`]). A token only ever goes to
+//! its own host.
 
+use crate::gitlab;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -14,10 +17,13 @@ const UA: &str = "mors-launcher";
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Asset {
+    #[serde(default)]
     pub id: u64,
     pub name: String,
     pub size: u64,
     /// The API address of the asset (needs the token; answers with a redirect to the file).
+    /// GitLab's list carries none: [`gitlab::all_releases`] fills it in.
+    #[serde(default)]
     pub url: String,
 }
 
@@ -83,9 +89,10 @@ fn api_opt(agent: &ureq::Agent, token: Option<&str>, url: &str, accept: &str) ->
         .set("Accept", accept)
         .set("X-GitHub-Api-Version", "2022-11-28")
         .set("User-Agent", UA);
-    match token.filter(|t| !t.trim().is_empty()) {
-        Some(t) => req.set("Authorization", &format!("Bearer {}", t.trim())),
-        None => req,
+    // A GitHub token goes to GitHub only: a GitLab one is never sent here.
+    match token.filter(|t| !t.trim().is_empty() && !gitlab::is_token(t)) {
+        Some(t) if url.starts_with("https://api.github.com/") => req.set("Authorization", &format!("Bearer {}", t.trim())),
+        _ => req,
     }
 }
 
@@ -113,11 +120,17 @@ fn call(request: ureq::Request) -> Result<ureq::Response, String> {
 
 /// Whether the token reads the repository.
 pub fn check(token: &str) -> Result<(), String> {
+    if gitlab::is_token(token) {
+        return gitlab::check(token);
+    }
     let agent = agent();
     call(api(&agent, token, &format!("https://api.github.com/repos/{REPO}"), "application/vnd.github+json")).map(drop)
 }
 
 pub fn latest(token: &str) -> Result<Release, String> {
+    if gitlab::is_token(token) {
+        return releases(token)?.into_iter().next().ok_or_else(|| "There is no Mors release on GitLab yet.".to_owned());
+    }
     let agent = agent();
     let response = call(api(
         &agent,
@@ -132,16 +145,18 @@ pub fn latest(token: &str) -> Result<Release, String> {
 
 /// Mors' releases, newest first (drafts, prereleases and other tags such as `deps` left out).
 pub fn releases(token: &str) -> Result<Vec<Release>, String> {
-    let agent = agent();
-    let response = call(api(
-        &agent,
-        token,
-        &format!("https://api.github.com/repos/{REPO}/releases?per_page=50"),
-        "application/vnd.github+json",
-    ))?;
-    let all: Vec<Release> = response
-        .into_json()
-        .map_err(|e| format!("GitHub's release list did not read: {e}"))?;
+    let all: Vec<Release> = if gitlab::is_token(token) {
+        gitlab::all_releases(token)?
+    } else {
+        let agent = agent();
+        let response = call(api(
+            &agent,
+            token,
+            &format!("https://api.github.com/repos/{REPO}/releases?per_page=50"),
+            "application/vnd.github+json",
+        ))?;
+        response.into_json().map_err(|e| format!("GitHub's release list did not read: {e}"))?
+    };
     let mut list: Vec<Release> = all.into_iter().filter(|r| !r.draft && !r.prerelease && r.version().is_some()).collect();
     list.sort_by_key(|r| std::cmp::Reverse(version_key(r.version().unwrap_or(""))));
     Ok(list)
@@ -164,6 +179,16 @@ pub fn plain_repo(repo: &str) -> bool {
 pub fn release_by_tag_in(token: Option<&str>, repo: &str, tag: &str) -> Result<Release, String> {
     if !plain_repo(repo) || tag.is_empty() || !tag.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)) {
         return Err(format!("There is no release {tag}."));
+    }
+    if let Some(t) = token.filter(|t| gitlab::is_token(t)) {
+        if repo == REPO {
+            return gitlab::all_releases(t)?
+                .into_iter()
+                .find(|r| r.tag_name == tag)
+                .ok_or_else(|| format!("There is no release {tag} on GitLab."));
+        }
+        // Another repository: GitHub's public one, asked without the GitLab token.
+        return release_by_tag_in(None, repo, tag);
     }
     let agent = agent();
     let url = format!("https://api.github.com/repos/{repo}/releases/tags/{tag}");
@@ -198,7 +223,11 @@ pub fn raw_opt(token: Option<&str>, path: &str) -> Result<Vec<u8>, String> {
         response.into_reader().take(1 << 20).read_to_end(&mut bytes).map_err(|e| format!("{path}: {e}"))?;
         Ok(bytes)
     };
-    if let Some(t) = token.filter(|t| !t.trim().is_empty()) {
+    if let Some(t) = token.filter(|t| gitlab::is_token(t)) {
+        if let Ok(bytes) = gitlab::raw(t, path) {
+            return Ok(bytes);
+        }
+    } else if let Some(t) = token.filter(|t| !t.trim().is_empty()) {
         if let Ok(resp) = call(api(&agent, t, &format!("https://api.github.com/repos/{REPO}/contents/{path}?ref=main"), "application/vnd.github.raw")) {
             return read_body(resp);
         }
@@ -212,6 +241,10 @@ pub fn raw_opt(token: Option<&str>, path: &str) -> Result<Vec<u8>, String> {
 }
 
 fn open_opt(token: Option<&str>, asset: &Asset) -> Result<ureq::Response, String> {
+    if gitlab::owns(&asset.url) {
+        let t = token.filter(|t| gitlab::is_token(t)).ok_or("A file on GitLab needs a GitLab token.")?;
+        return gitlab::open(t, &asset.url);
+    }
     let agent = agent();
     let first = match call(api_opt(&agent, token, &asset.url, "application/octet-stream")) {
         Ok(r) => r,

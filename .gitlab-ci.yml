@@ -1,0 +1,94 @@
+workflow:
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^mors-v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+    - when: never
+
+stages:
+  - build
+  - publish
+
+variables:
+  GIT_SUBMODULE_STRATEGY: recursive
+  GIT_SUBMODULE_DEPTH: "1"
+  RUST: "1.99.1"
+  LAUNCHER: "0.2.108"
+  LAUNCHER_SHA256_LINUX: "a97f787bfbce69bf56f37a69bf449e0d9a7ef74dfbcb907865a913b22691a365"
+  LAUNCHER_SHA256_WINDOWS: "945118c82e025526c62a82b10933dd85795e497e61c32eef53cabc87b66f4a16"
+  EXPORTERS_SHA256: "6f9a4cc4104204d74121c8a727ec75890af081c5339b6fdcb41b7f3680498c35"
+  WASM_SHA256: "3c647d91c7c943ffb65a31ec406392de328daa7a6d2779e44e71c3561068b7dc"
+  MIXINS_REV: "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+  MIXINS_DATE: "2026-11-09T16:06:37Z"
+  MIXINS_SHA256: "05f5b7131b17cc1af986939b0f60da7589eb261405c12109001027f3e7447bf5"
+  GIT_DEPTH: "0"
+
+.linux_job:
+  image: ubuntu:24.04
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends build-essential clang cmake curl git libasound2-dev libfontconfig1-dev libudev-dev libvulkan-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libxkbcommon-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev pkg-config python3 xz-utils
+
+build-linux-game:
+  extends: .linux_job
+  stage: build
+  timeout: 5h
+  script:
+    - bash ci/build-game.sh linux-x64
+  artifacts:
+    when: always
+    expire_in: 1 day
+    paths:
+      - out/
+
+build-windows-game:
+  stage: build
+  tags:
+    - saas-windows-medium-amd64
+  timeout: 5h
+  script:
+    - '& "C:\Program Files\Git\bin\bash.exe" ci/build-game.sh windows-x64'
+  artifacts:
+    when: always
+    expire_in: 1 day
+    paths:
+      - out/
+
+build-linux-launcher:
+  extends: .linux_job
+  stage: build
+  script:
+    - bash ci/build-launcher.sh linux-x64
+  artifacts:
+    when: always
+    expire_in: 1 day
+    paths:
+      - out/
+
+build-windows-launcher:
+  stage: build
+  tags:
+    - saas-windows-medium-amd64
+  script:
+    - '& "C:\Program Files\Git\bin\bash.exe" ci/build-launcher.sh windows-x64'
+  artifacts:
+    when: always
+    expire_in: 1 day
+    paths:
+      - out/
+
+publish:
+  extends: .linux_job
+  stage: publish
+  needs:
+    - job: build-linux-game
+      artifacts: true
+    - job: build-windows-game
+      artifacts: true
+    - job: build-linux-launcher
+      artifacts: true
+    - job: build-windows-launcher
+      artifacts: true
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^mors-v[0-9]+\.[0-9]+\.[0-9]+$/'
+  script:
+    - bash ci/publish.sh

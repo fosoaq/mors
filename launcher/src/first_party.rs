@@ -7,7 +7,7 @@
 //! request, and automatically download newer signed `.hmod` releases in the background ONLY for
 //! players who currently have them installed.
 
-use crate::{cli::Cli, github, home::Home, manifest, mods, native};
+use crate::{cli::Cli, github, gitlab, home::Home, manifest, mods, native};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -34,7 +34,7 @@ pub struct Entry {
     pub id: String,
     pub name: String,
     pub version: String,
-    /// GitHub repository hosting this mod's releases (`fosoaq/emi-horizon`).
+    /// Origin repository for this mod (`fosoaq/emi-horizon`, kept for provenance and GitHub fallback).
     pub repo: String,
     /// Release tag on `repo` holding `file` (`v0.4.0`).
     pub tag: String,
@@ -259,8 +259,9 @@ pub fn migrate_once(home: &Home, cli: &Cli) {
     let _ = fs::write(marker, "1\n");
 }
 
-/// Downloads `entry`'s `.hmod` from its repository release (or transitional `fosoaq/mors` fallback
-/// while private), verifies its byte size and SHA-256 against the signed index, and returns its path.
+/// Downloads `entry`'s `.hmod` from GitLab's Mors package registry when using a GitLab token,
+/// otherwise from its GitHub repository release. Verifies the size and SHA-256 against the signed
+/// index before returning the file.
 pub fn download(
     home: &Home,
     entry: &Entry,
@@ -275,30 +276,40 @@ pub fn download(
     let dest = dir.join(&entry.file);
     let _ = fs::remove_file(&dest);
 
-    // 1. Direct public release URL (fast, zero API rate limit once the mod repository is public).
-    let public_url = format!("https://github.com/{}/releases/download/{}/{}", entry.repo, entry.tag, entry.file);
-    let got = github::download_public(&public_url, &entry.file, entry.size, &dest, progress)
-        .or_else(|_| {
-            // 2. GitHub Releases API on the mod's own repository (works while private when the token has access).
-            let rel = github::release_by_tag_in(token, &entry.repo, &entry.tag)?;
-            let asset = rel.asset(&entry.file)?;
-            if asset.size != entry.size {
-                return Err(format!("{} on {} is not the size the signed index names.", entry.file, entry.repo));
-            }
-            github::download_opt(token, asset, &dest, progress)
-        })
-        .or_else(|first_err| {
-            // 3. Transitional fallback release on `fosoaq/mors` while the repositories are still private.
-            let Some(fallback_tag) = entry.fallback_release.as_deref() else {
-                return Err(first_err);
-            };
-            let rel = github::release_by_tag_in(token, github::REPO, fallback_tag)?;
-            let asset = rel.asset(&entry.file)?;
-            if asset.size != entry.size {
-                return Err(format!("{} on {fallback_tag} is not the size the signed index names.", entry.file));
-            }
-            github::download_opt(token, asset, &dest, progress)
-        })?;
+    let got = if token.is_some_and(gitlab::is_token) {
+        let asset = github::Asset {
+            id: 0,
+            name: entry.file.clone(),
+            size: entry.size,
+            url: gitlab::package_url(&format!("mod-{}", entry.id), &entry.version, &entry.file),
+        };
+        github::download_opt(token, &asset, &dest, progress)?
+    } else {
+        // Public GitHub download first (no API rate limit), then the release API for private repos.
+        let public_url = format!("https://github.com/{}/releases/download/{}/{}", entry.repo, entry.tag, entry.file);
+        github::download_public(&public_url, &entry.file, entry.size, &dest, progress)
+            .or_else(|_| {
+                // GitHub Releases API on the mod's own repository (works while private when the token has access).
+                let rel = github::release_by_tag_in(token, &entry.repo, &entry.tag)?;
+                let asset = rel.asset(&entry.file)?;
+                if asset.size != entry.size {
+                    return Err(format!("{} on {} is not the size the signed index names.", entry.file, entry.repo));
+                }
+                github::download_opt(token, asset, &dest, progress)
+            })
+            .or_else(|first_err| {
+                // Transitional fallback release on `fosoaq/mors` for older entries.
+                let Some(fallback_tag) = entry.fallback_release.as_deref() else {
+                    return Err(first_err);
+                };
+                let rel = github::release_by_tag_in(token, github::REPO, fallback_tag)?;
+                let asset = rel.asset(&entry.file)?;
+                if asset.size != entry.size {
+                    return Err(format!("{} on {fallback_tag} is not the size the signed index names.", entry.file));
+                }
+                github::download_opt(token, asset, &dest, progress)
+            })?
+    };
 
     let actual_size = fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
     if actual_size != entry.size || !got.eq_ignore_ascii_case(&entry.sha256) {

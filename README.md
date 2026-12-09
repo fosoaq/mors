@@ -122,6 +122,21 @@ export MORS_DMGBUILD="$PWD/dmg-venv/bin/dmgbuild"
 
 The window's background is drawn by `launcher/packaging/macos/background.py` (needs Pillow).
 
+### GitLab releases
+
+The private mirror at `gitlab.com/fosoaq/mors` builds Linux and Windows in `.gitlab-ci.yml`. Build inputs and
+release files live in its Generic Package Registry; the launcher reads them with either a GitLab personal token
+(`read_api`) or a project deploy token (`read_package_registry`). Set the protected CI/CD variables
+`MORS_SIGN_KEY_B64` (base64 of `~/.config/mors/minisign.key`) and `MORS_SIGN_PASSWORD`, and protect `mors-v*` tags.
+The `mors` project must allow its CI job token to read the private `baritone-mors` submodule; the allowlist is now
+configured for that access.
+
+For a release, build the macOS package with `mors-release package` and upload its unsigned files first:
+`ci/upload-macos.sh VERSION PACKAGE_DIR`. Then push the matching `mors-vVERSION` tag; GitLab builds the other
+platforms, signs all manifests, verifies the release, and publishes the launcher feed. To publish an optional mod,
+run `mors-release publish-mod` to update/sign `mods/index.json`, upload its `.hmod` with
+`ci/publish-mod-package.sh ID FILE.hmod`, then run `ci/sync-index.sh` so the launcher can see the new signed feed.
+
 ### Commits
 
 English, lowercase conventional prefixes with the area as scope: `feat(aura): ...`, `fix(esp): ...`, `perf:`,

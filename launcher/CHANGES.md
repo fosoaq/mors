@@ -4,6 +4,7 @@
 - Optional first-party mods (EMI, Horizonmatica) are no longer installed for everyone by default: they appear pinned at the top of Discover → Mods, and update in the background from Mors' signed mod feed for players who have them installed.
 - After a Mors or mod update, Play switches straight to "Build and play" when enabled native mods wait for a build, and Build always compiles against the newly installed Mors version.
 - On Windows, building native mods no longer flashes console windows for each crate compiled.
+- Mors moved to GitLab. The launcher takes a GitLab token (a personal one, `glpat-…`, or a shared deploy token, `gldt-…`) as well as a GitHub one, and asks once for a GitLab token when only a GitHub one is kept, since new releases come only from GitLab.
 
 ## 0.7.2
 
