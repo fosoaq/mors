@@ -77,13 +77,20 @@ fn agent() -> ureq::Agent {
         .clone()
 }
 
-fn api(agent: &ureq::Agent, token: &str, url: &str, accept: &str) -> ureq::Request {
-    agent
+fn api_opt(agent: &ureq::Agent, token: Option<&str>, url: &str, accept: &str) -> ureq::Request {
+    let req = agent
         .get(url)
-        .set("Authorization", &format!("Bearer {token}"))
         .set("Accept", accept)
         .set("X-GitHub-Api-Version", "2022-11-28")
-        .set("User-Agent", UA)
+        .set("User-Agent", UA);
+    match token.filter(|t| !t.trim().is_empty()) {
+        Some(t) => req.set("Authorization", &format!("Bearer {}", t.trim())),
+        None => req,
+    }
+}
+
+fn api(agent: &ureq::Agent, token: &str, url: &str, accept: &str) -> ureq::Request {
+    api_opt(agent, Some(token), url, accept)
 }
 
 fn refusal(code: u16) -> String {
@@ -142,12 +149,30 @@ pub fn releases(token: &str) -> Result<Vec<Release>, String> {
 
 /// The release tagged `tag`, a prerelease too (`releases` lists only the finished ones).
 pub fn release_by_tag(token: &str, tag: &str) -> Result<Release, String> {
-    if tag.is_empty() || !tag.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)) {
+    release_by_tag_in(Some(token), REPO, tag)
+}
+
+/// Validates `owner/repo`.
+pub fn plain_repo(repo: &str) -> bool {
+    let Some((owner, name)) = repo.split_once('/') else { return false };
+    let ok = |s: &str| !s.is_empty() && !s.contains('/') && !s.contains("..") && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    ok(owner) && ok(name)
+}
+
+/// The release tagged `tag` in `repo` (`owner/name`), trying `token` first when given and
+/// retrying without it if a fine-grained token cannot read a public repository.
+pub fn release_by_tag_in(token: Option<&str>, repo: &str, tag: &str) -> Result<Release, String> {
+    if !plain_repo(repo) || tag.is_empty() || !tag.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)) {
         return Err(format!("There is no release {tag}."));
     }
     let agent = agent();
-    let response = call(api(&agent, token, &format!("https://api.github.com/repos/{REPO}/releases/tags/{tag}"), "application/vnd.github+json"))
-        .map_err(|_| format!("There is no release {tag}."))?;
+    let url = format!("https://api.github.com/repos/{repo}/releases/tags/{tag}");
+    let response = match call(api_opt(&agent, token, &url, "application/vnd.github+json")) {
+        Ok(r) => r,
+        Err(_) if token.is_some() => call(api_opt(&agent, None, &url, "application/vnd.github+json"))
+            .map_err(|_| format!("There is no release {tag} in {repo}."))?,
+        Err(_) => return Err(format!("There is no release {tag} in {repo}.")),
+    };
     response.into_json().map_err(|e| format!("GitHub's release did not read: {e}"))
 }
 
@@ -156,23 +181,47 @@ pub fn version_key(v: &str) -> Vec<u64> {
     v.split('.').map(|p| p.parse().unwrap_or(0)).collect()
 }
 
-/// A file of the repository's main branch (`profiles/index.json`), at most 1 MB.
+/// A file of the repository's main branch (`profiles/index.json`, `mods/index.json`), at most 1 MB.
 pub fn raw(token: &str, path: &str) -> Result<Vec<u8>, String> {
-    let agent = agent();
-    let response = call(api(
-        &agent,
-        token,
-        &format!("https://api.github.com/repos/{REPO}/contents/{path}?ref=main"),
-        "application/vnd.github.raw",
-    ))?;
-    let mut bytes = Vec::new();
-    response.into_reader().take(1 << 20).read_to_end(&mut bytes).map_err(|e| format!("{path}: {e}"))?;
-    Ok(bytes)
+    raw_opt(Some(token), path)
 }
 
-fn open(token: &str, asset: &Asset) -> Result<ureq::Response, String> {
+/// Like [`raw`], falling back to `raw.githubusercontent.com` when no token is present or the token
+/// cannot read a public repository.
+pub fn raw_opt(token: Option<&str>, path: &str) -> Result<Vec<u8>, String> {
+    if path.is_empty() || path.starts_with('/') || path.contains("..") {
+        return Err(format!("Bad repository path {path:?}."));
+    }
     let agent = agent();
-    let first = call(api(&agent, token, &asset.url, "application/octet-stream"))?;
+    let read_body = |response: ureq::Response| -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        response.into_reader().take(1 << 20).read_to_end(&mut bytes).map_err(|e| format!("{path}: {e}"))?;
+        Ok(bytes)
+    };
+    if let Some(t) = token.filter(|t| !t.trim().is_empty()) {
+        if let Ok(resp) = call(api(&agent, t, &format!("https://api.github.com/repos/{REPO}/contents/{path}?ref=main"), "application/vnd.github.raw")) {
+            return read_body(resp);
+        }
+    }
+    let public_url = format!("https://raw.githubusercontent.com/{REPO}/main/{path}");
+    match agent.get(&public_url).set("User-Agent", UA).call() {
+        Ok(resp) => read_body(resp),
+        Err(ureq::Error::Status(code, _)) => Err(refusal(code)),
+        Err(e) => Err(format!("No connection to GitHub: {e}")),
+    }
+}
+
+fn open_opt(token: Option<&str>, asset: &Asset) -> Result<ureq::Response, String> {
+    let agent = agent();
+    let first = match call(api_opt(&agent, token, &asset.url, "application/octet-stream")) {
+        Ok(r) => r,
+        Err(_) if token.is_some() => call(api_opt(&agent, None, &asset.url, "application/octet-stream"))?,
+        Err(e) => return Err(e),
+    };
+    follow_redirect(&agent, first)
+}
+
+fn follow_redirect(agent: &ureq::Agent, first: ureq::Response) -> Result<ureq::Response, String> {
     if !(300..400).contains(&first.status()) {
         return Ok(first);
     }
@@ -185,6 +234,10 @@ fn open(token: &str, asset: &Asset) -> Result<ureq::Response, String> {
         Err(ureq::Error::Status(code, _)) => Err(format!("The download answered {code}.")),
         Err(e) => Err(format!("The download broke off: {e}")),
     }
+}
+
+fn open(token: &str, asset: &Asset) -> Result<ureq::Response, String> {
+    open_opt(Some(token), asset)
 }
 
 /// A small asset, whole, in memory.
@@ -205,26 +258,59 @@ pub fn download(
     dest: &Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<String, String> {
+    download_opt(Some(token), asset, dest, progress)
+}
+
+pub fn download_opt(
+    token: Option<&str>,
+    asset: &Asset,
+    dest: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<String, String> {
+    stream_to_file(open_opt(token, asset)?, &asset.name, asset.size, dest, progress)
+}
+
+/// Downloads a public GitHub release URL (following one redirect without sending any token) to `dest`.
+pub fn download_public(
+    url: &str,
+    name: &str,
+    expected_size: u64,
+    dest: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<String, String> {
+    let agent = agent();
+    let first = call(agent.get(url).set("User-Agent", UA))?;
+    let response = follow_redirect(&agent, first)?;
+    stream_to_file(response, name, expected_size, dest, progress)
+}
+
+fn stream_to_file(
+    response: ureq::Response,
+    name: &str,
+    total_size: u64,
+    dest: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<String, String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let partial = dest.with_extension("partial");
     let mut out = fs::File::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
-    let mut reader = open(token, asset)?.into_reader();
+    let mut reader = response.into_reader();
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
     let mut done = 0u64;
     loop {
         let n = reader
             .read(&mut buf)
-            .map_err(|e| format!("The download of {} broke off: {e}", asset.name))?;
+            .map_err(|e| format!("The download of {name} broke off: {e}"))?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
         out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         done += n as u64;
-        progress(done, asset.size);
+        progress(done, total_size);
     }
     out.sync_all().map_err(|e| e.to_string())?;
     drop(out);

@@ -111,6 +111,9 @@ impl gpui::AssetSource for Assets {
 }
 
 fn main() {
+    if let Some(code) = mors_launcher::rustc_wrapper() {
+        std::process::exit(code);
+    }
     // Before anything starts: what the game gets its console from.
     #[cfg(windows)]
     mors_launcher::console::attach();

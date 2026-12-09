@@ -4,17 +4,18 @@
 //! Horizon's signed `horizon-launcher` does everything that touches the account and the game:
 //! Microsoft sign-in (only its signed build carries Horizon's client ID), preparing Minecraft's
 //! files, instances and Play. Mors brings the game build (a base named as a Nightly plus the
-//! native build with Mors in it) and puts it in the CLI's own data folder inside Mors' home.
+//! native build with Mors and Baritone in it) and puts it in the CLI's own data folder inside
+//! Mors' home.
 
 pub mod archive;
 pub mod brand;
-pub mod bundled;
 pub mod cli;
 #[cfg(windows)]
 pub mod console;
 pub mod content;
 pub mod cosmetics;
 pub mod disk;
+pub mod first_party;
 pub mod flow;
 pub mod game;
 pub mod github;
@@ -31,6 +32,10 @@ pub mod settings;
 pub mod stats;
 pub mod update;
 
+/// Environment flag set on Windows `native-build` so `mors-launcher.exe` acts as a hidden
+/// `CREATE_NO_WINDOW` inner `RUSTC_WRAPPER` for Horizon's `SUBSYSTEM:WINDOWS` `registry_rustc`.
+pub const RUSTC_WRAPPER_ENV: &str = "MORS_RUSTC_WRAPPER";
+
 /// `command` with no console window of its own on Windows, where every console program would else
 /// open one. Windows ignores this for a windowed program, as Horizon's is: see `console`.
 pub fn quiet(command: &mut std::process::Command) -> &mut std::process::Command {
@@ -40,4 +45,38 @@ pub fn quiet(command: &mut std::process::Command) -> &mut std::process::Command 
         std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
     }
     command
+}
+
+/// Dispatches `mors-launcher <rustc> <args…>` when [`RUSTC_WRAPPER_ENV`] is set, before any console
+/// attachment or UI starts. Runs `<rustc>` with [`quiet`] (`CREATE_NO_WINDOW`) so Horizon's
+/// `SUBSYSTEM:WINDOWS` `registry_rustc` adapter never flashes console windows on Windows.
+pub fn rustc_wrapper() -> Option<i32> {
+    let _ = std::env::var_os(RUSTC_WRAPPER_ENV)?;
+    let mut args = std::env::args_os().skip(1);
+    let Some(compiler) = args.next() else {
+        eprintln!("mors rustc wrapper: missing compiler");
+        return Some(1);
+    };
+    let status = quiet(&mut std::process::Command::new(compiler))
+        .args(args)
+        .env_remove(RUSTC_WRAPPER_ENV)
+        .status();
+    Some(match status {
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("mors rustc wrapper: {e}");
+            1
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rustc_wrapper_ignores_normal_runs() {
+        std::env::remove_var(RUSTC_WRAPPER_ENV);
+        assert_eq!(rustc_wrapper(), None);
+    }
 }

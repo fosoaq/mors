@@ -9,6 +9,9 @@ use mors_launcher::{
 };
 
 fn main() {
+    if let Some(code) = mors_launcher::rustc_wrapper() {
+        std::process::exit(code);
+    }
     let home = Home::locate();
     let steps: Vec<String> = std::env::args().skip(1).collect();
     let steps = if steps.is_empty() { vec!["look".into(), "check".into(), "install".into(), "ready".into()] } else { steps };

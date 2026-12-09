@@ -16,6 +16,9 @@ pub enum What {
     /// A Horizon mod (`.hmod`) the launcher put in `horizon-mods/` from Horizon's registry:
     /// switched by its line in `horizon-mods.txt`, as the game reads it.
     Hmod,
+    /// A core native mod compiled into every Mors build beside Mors (`baritone`): non-removable
+    /// ("Built for this game"), switched on or off via `horizon-mods.txt` without rebuilding.
+    Core,
     /// A native mod compiled into Mors' game build beside Mors (`native-mods.json` of the build):
     /// it comes and goes with the build, so it has no switch of its own.
     Built,
@@ -182,7 +185,7 @@ pub fn switch(cli: &Cli, item: &Item, on: bool) -> Result<(), String> {
         What::Mod => cli.run_quiet(&["mods", if on { "enable" } else { "disable" }, &item.id, "--instance", INSTANCE]).map(drop),
         What::Pack { shader } => cli.run_quiet(&["packs", if on { "on" } else { "off" }, &item.id, "--kind", kind_arg(shader), "--instance", INSTANCE]).map(drop),
         What::Hmod => set_line(&cli.instance_home(), &item.id, Some(on)),
-        What::Native | What::Built => set_line(&cli.instance_home(), &item.id, Some(on)),
+        What::Native | What::Built | What::Core => set_line(&cli.instance_home(), &item.id, Some(on)),
     }
 }
 
@@ -190,7 +193,7 @@ pub fn remove(cli: &Cli, item: &Item) -> Result<(), String> {
     match item.what {
         What::Mod => cli.run_quiet(&["mods", "remove", &item.id, "--instance", INSTANCE]).map(drop),
         What::Pack { shader } => cli.run_quiet(&["packs", "remove", &item.id, "--kind", kind_arg(shader), "--instance", INSTANCE]).map(drop),
-        What::Built => Err("It is part of the game's build: it can't be removed alone.".into()),
+        What::Built | What::Core => Err("It is part of the game's build: it can't be removed alone.".into()),
         What::Native => {
             // Only a plain `.hmod` straight in the native mods folder.
             let home = cli.native_home();
@@ -290,34 +293,54 @@ fn save_notes(home: &Path, notes: &BTreeMap<String, HmodNote>) -> Result<(), Str
     fs::write(home.join(NOTES), serde_json::to_vec_pretty(notes).unwrap_or_default()).map_err(|e| e.to_string())
 }
 
-/// The `.hmod` files the launcher put in, with their switches from `horizon-mods.txt`.
+const BARITONE_ICON: &[u8] = include_bytes!("../../mods/icons/baritone.png");
+
 /// The native mods compiled into the build `build` (in `versions`), Mors itself left out: its
-/// own row is above the list.
+/// own row is above the list. Core built-in mods (`baritone`) come first as [`What::Core`].
 pub fn built_in(versions: &Path, build: &str, off: &std::collections::HashSet<String>) -> Vec<Item> {
     if build.is_empty() || build.contains(['/', '\\']) || build.starts_with('.') {
         return Vec::new();
     }
-    let Ok(text) = fs::read_to_string(versions.join(build).join("native-mods.json")) else { return Vec::new() };
+    let build_dir = versions.join(build);
+    let Ok(text) = fs::read_to_string(build_dir.join("native-mods.json")) else { return Vec::new() };
     let Ok(v) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
-    v.get("mods")
+    let mut list: Vec<Item> = v
+        .get("mods")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .map(|m| (s(m, "id"), s(m, "version")))
         .filter(|(id, _)| !id.is_empty() && id != "mors")
-        .map(|(id, version)| Item {
-            what: What::Built,
-            title: built_title(&id),
-            on: !off.contains(&id),
-            id,
-            version,
-            note: String::new(),
-            path: None,
-            project: None,
-            icon: None,
-            built: true,
+        .map(|(id, version)| {
+            let core = crate::native::is_core(&id);
+            let icon = (id == "baritone").then(|| {
+                let dir = versions.parent().unwrap_or(versions).join(".mors-icons");
+                fs::create_dir_all(&dir).ok()?;
+                let file = dir.join("baritone.png");
+                (fs::read(&file).ok().as_deref() == Some(BARITONE_ICON) || fs::write(&file, BARITONE_ICON).is_ok())
+                    .then(|| format!("file:{}", file.display()))
+            }).flatten();
+            let note = if id == "baritone" {
+                "Pathfinder for Horizon: walks, mines, follows, explores, builds, farms and flies an elytra (/b help).".into()
+            } else {
+                String::new()
+            };
+            Item {
+                what: if core { What::Core } else { What::Built },
+                title: built_title(&id),
+                on: !off.contains(&id),
+                id,
+                version,
+                note,
+                path: core.then(|| build_dir.clone()),
+                project: None,
+                icon,
+                built: true,
+            }
         })
-        .collect()
+        .collect();
+    list.sort_by_key(|i| (i.what != What::Core, i.title.to_lowercase()));
+    list
 }
 
 /// The ids of the native mods the player turned off (`mod.<id>:false` in `horizon-mods.txt`): the
@@ -345,7 +368,7 @@ pub fn native_files(native_home: &Path, versions: &Path, playing: &str, off: &st
             if !plain_hmod(&name) {
                 return None;
             }
-            let p = crate::native::read(&e.path()).ok().filter(|p| p.native && p.id != "mors")?;
+            let p = crate::native::read(&e.path()).ok().filter(|p| p.native && !crate::native::is_core(&p.id))?;
             // The mod's own picture, kept beside the folder (never inside it: the game reads that one).
             let icon = p.icon.as_ref().and_then(|bytes| {
                 let dir = native_home.parent()?.join(".mors-icons");
@@ -401,6 +424,9 @@ pub fn add_native(cli: &Cli, file: &Path) -> Result<Vec<String>, String> {
         return Err("Its file's name is not one the launcher takes.".into());
     }
     let id = crate::native::read(file)?.id;
+    if crate::native::is_core(&id) {
+        return Err(format!("{} comes built into Mors already.", built_title(&id)));
+    }
     let home = cli.native_home();
     fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     let to = home.join(&name);
@@ -430,6 +456,7 @@ pub fn add_native(cli: &Cli, file: &Path) -> Result<Vec<String>, String> {
 /// A built-in mod's name: the known ones by name, else its id.
 fn built_title(id: &str) -> String {
     match id {
+        "baritone" => "Baritone".into(),
         _ => id.into(),
     }
 }
@@ -484,6 +511,10 @@ pub fn set_switch(cli: &Cli, id: &str, on: bool) -> Result<(), String> {
     set_line(&cli.instance_home(), id, Some(on))
 }
 
+pub fn clear_switch(home: &Path, id: &str) -> Result<(), String> {
+    set_line(home, id, None)
+}
+
 fn set_line(home: &Path, id: &str, on: Option<bool>) -> Result<(), String> {
     if !plain_id(id) {
         return Err("This mod's id is not one the launcher writes.".into());
@@ -535,16 +566,19 @@ mod tests {
         fs::create_dir_all(&native).unwrap();
         fs::create_dir_all(&from).unwrap();
         hmod(&native.join("emi-0.0.1.hmod"), "id = \"emi\"\nversion = \"0.0.1\"\n[native]\n");
-        hmod(&native.join("baritone.hmod"), "id = \"baritone\"\n[native]\n");
+        hmod(&native.join("other.hmod"), "id = \"other_mod\"\n[native]\n");
         set_line(&cli.instance_home(), "emi", Some(false)).unwrap();
         hmod(&from.join("emi-0.1.0.hmod"), "id = \"emi\"\nversion = \"0.1.0\"\n[native]\n");
         assert_eq!(add_native(&cli, &from.join("emi-0.1.0.hmod")).unwrap(), vec!["emi-0.0.1.hmod".to_owned()]);
         assert!(native.join("emi-0.1.0.hmod").is_file() && !native.join("emi-0.0.1.hmod").exists());
-        assert!(native.join("baritone.hmod").is_file());
+        assert!(native.join("other.hmod").is_file());
         // Its switch stays as the player set it.
         assert!(disabled_ids(&cli.instance_home()).contains("emi"));
         // The same name holding another mod is not overwritten.
-        hmod(&from.join("baritone.hmod"), "id = \"other\"\n[native]\n");
+        hmod(&from.join("other.hmod"), "id = \"another\"\n[native]\n");
+        assert!(add_native(&cli, &from.join("other.hmod")).is_err());
+        // Core built-in mods cannot be added as loose `.hmod` files.
+        hmod(&from.join("baritone.hmod"), "id = \"baritone\"\n[native]\n");
         assert!(add_native(&cli, &from.join("baritone.hmod")).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -568,6 +602,29 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.join("horizon-mods.txt")).unwrap(), "mod.other:true\nmod.x:true\n");
         set_line(&dir, "x", None).unwrap();
         assert_eq!(fs::read_to_string(dir.join("horizon-mods.txt")).unwrap(), "mod.other:true\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn baritone_in_build_is_classified_as_core_with_live_switch() {
+        let dir = std::env::temp_dir().join(format!("mors-core-built-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let versions = dir.join("versions");
+        fs::create_dir_all(versions.join("b1")).unwrap();
+        fs::write(
+            versions.join("b1/native-mods.json"),
+            r#"{"mods":[{"id":"mors","version":"0.17.5"},{"id":"baritone","version":"0.3.3"},{"id":"orphan","version":"1.0.0"}]}"#,
+        )
+        .unwrap();
+        let off: std::collections::HashSet<String> = ["baritone".to_owned()].into();
+        let list = built_in(&versions, "b1", &off);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].id, "baritone");
+        assert_eq!(list[0].what, What::Core);
+        assert!(!list[0].on);
+        assert!(list[0].icon.is_some());
+        assert_eq!(list[1].id, "orphan");
+        assert_eq!(list[1].what, What::Built);
         let _ = fs::remove_dir_all(&dir);
     }
 }

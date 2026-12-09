@@ -104,6 +104,18 @@ jobs:
           mkdir -p horizon-launcher
           7z x -y -ohorizon-launcher "horizon-launcher-$LAUNCHER-windows-x64.zip" > /dev/null
           horizon-launcher/horizon-launcher.exe --version
+          # Baritone is compiled into every Mors build (`mods/baritone` submodule -> fosoaq/baritone-mors;
+          # while private, falls back to `baritone-<commit12>.tar.gz` in `deps`).
+          bsha=$(git -C "$GITHUB_WORKSPACE" ls-tree HEAD mods/baritone | awk '{print $3}')
+          [ -n "$bsha" ] || { echo "::error::mods/baritone submodule missing"; exit 1; }
+          git -C "$GITHUB_WORKSPACE" submodule update --init --depth 1 mods/baritone || true
+          if [ ! -f "$GITHUB_WORKSPACE/mods/baritone/mod/horizon-mod.toml" ]; then
+            gh release download deps -R "$GITHUB_REPOSITORY" -p "baritone-${bsha:0:12}.tar.gz" -D /d/w/deps
+            mkdir -p "$GITHUB_WORKSPACE/mods/baritone/mod"
+            tar -xzf "/d/w/deps/baritone-${bsha:0:12}.tar.gz" -C "$GITHUB_WORKSPACE/mods/baritone/mod"
+            find "$GITHUB_WORKSPACE/mods/baritone/mod" -name '._*' -delete
+          fi
+          [ -f "$GITHUB_WORKSPACE/mods/baritone/mod/horizon-mod.toml" ] || { echo "::error::no Baritone source"; exit 1; }
           if gh release view deps -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "${{ steps.pin.outputs.base_asset }}"; then
             echo "cached=true" >> "$GITHUB_OUTPUT"; echo "The base at this pin is kept: no game build."
           else
@@ -269,20 +281,23 @@ jobs:
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber /d/w/dist/mors-sdk-*.tar.gz
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber D:/w/dist/manifest-windows-x64.json D:/w/dist/manifest-windows-x64.json.minisig
 
-      - name: Mors built on the developer base
+      - name: Mors and Baritone built on the developer base
         if: ${{ !inputs.sdk_only }}
         env:
           HORIZON_LAUNCHER_DEVELOPER_SDK: D:/w/sdk
         run: |
           L=/d/w/deps/horizon-launcher/horizon-launcher.exe
-          mkdir -p /d/w/stage/mors
+          mkdir -p /d/w/stage/mors /d/w/stage/baritone
           (cd mod && cp -R horizon-mod.toml Cargo.toml src assets README.md LICENSE NOTICE.md /d/w/stage/mors/)
+          (cd mods/baritone/mod && cp -R horizon-mod.toml Cargo.toml src icon.png README.md CREDITS.md LICENSE LICENSE-GPL-3.0 /d/w/stage/baritone/)
+          sed -i 's/^horizon = ".*"/horizon = "${{ steps.pin.outputs.horizon }}"/' /d/w/stage/baritone/horizon-mod.toml
           "$L" native-build D:/w/stage --version "$BASE" --trust-native-code 2>&1 | tee /d/w/build.log || {
             echo "== native build failed; its log:"; tail -120 /d/w/hl/native/build.log || true; exit 1; }
           build=$(grep -o 'native-[0-9a-f]\{7\}-[0-9a-f]*' /d/w/build.log | tail -1)
           [ -n "$build" ] || { echo "::error::native-build named no build"; exit 1; }
           versions=/d/w/hl/versions
           [ -f "$versions/$build/native-mods.json" ] || { echo "::error::no $build/native-mods.json under $versions"; exit 1; }
+          jq -e '.mods[] | select(.id=="baritone")' "$versions/$build/native-mods.json" > /dev/null || { echo "::error::baritone missing from $build"; exit 1; }
           echo "build=$build versions=$versions"
           echo "BUILD=$build" >> "$GITHUB_ENV"
           echo "VERSIONS=$versions" >> "$GITHUB_ENV"

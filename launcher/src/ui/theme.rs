@@ -384,6 +384,20 @@ pub fn pill(label: impl Into<SharedString>) -> Div {
         .child(label.into())
 }
 
+/// An amber pill for Mors' own first-party mods.
+pub fn accent_pill(label: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(ACCENT))
+        .bg(dim_rgba(ACCENT, 0x22))
+        .rounded(px(6.))
+        .px(px(7.))
+        .py(px(1.))
+        .child(label.into())
+}
+
 /// The words a control shows on hover.
 pub struct Tip(pub SharedString);
 

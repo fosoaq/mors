@@ -754,5 +754,19 @@
   "Failed to build": "Не собралось",
   "Close while building?": "Закрыть во время сборки?",
   "The build is still running. If you close the launcher now, it stops and your mods are not built. Your game stays as it was.": "Сборка ещё идёт. Если закрыть лаунчер сейчас, она остановится, и моды не соберутся. Игра останется как была.",
-  "Close anyway": "Всё равно закрыть"
+  "Close anyway": "Всё равно закрыть",
+  "Optimized for Mors": "Оптимизировано для Mors",
+  "Mors native mod · optimized for Mors": "Нативный мод Mors · оптимизировано для Mors",
+  "Pathfinder for Horizon: walks, mines, follows, explores, builds, farms and flies an elytra (/b help).": "Поиск пути для Horizon: ходит, копает, следует, исследует, строит, фармит и летает на элитрах (/b help).",
+  "Off: takes effect live or at the next start": "Выключен: вступает в силу сразу или со следующего запуска",
+  "Comes compiled into Mors on every platform, so switching it on or off needs no rebuild.": "Поставляется встроенным в Mors на всех платформах, поэтому включение и выключение не требует пересборки.",
+  "Switch {name} off": "Выключить {name}",
+  "Switch {name} on": "Включить {name}",
+  "Takes effect live or at the next start": "Вступает в силу сразу или со следующего запуска",
+  "Baritone for Horizon: a pathfinder that walks, mines, follows, explores, builds, farms and flies an elytra.": "Baritone для Horizon: поиск пути, который ходит, копает, следует, исследует, строит, фармит и летает на элитрах.",
+  "Baritone comes built directly into Mors on every platform. Switching it on or off takes effect without rebuilding the game.\n\n## Commands\n- /b goto <x> <y> <z> or <block>: walk and dig to coordinates or a block\n- /b mine <block...>: locate and mine blocks\n- /b follow players | entities: follow targets\n- /b explore [x z]: explore unvisited chunks\n- /b elytra: automated Nether and Overworld elytra flight\n- /b help and /b stop\n\n## Credits\nA Rust port of Baritone (cabaletta/baritone, LGPL-3.0), forked from awake-devel/baritone-rs.": "Baritone встроен прямо в Mors на каждой платформе. Включение и выключение работает без пересборки игры.\n\n## Команды\n- /b goto <x> <y> <z> или <блок>: идти и копать к координатам или блоку\n- /b mine <блок...>: искать и добывать блоки\n- /b follow players | entities: следовать за целями\n- /b explore [x z]: исследовать новые чанки\n- /b elytra: автоматический полёт на элитрах в Незере и обычном мире\n- /b help и /b stop\n\n## Авторы\nПорт Baritone на Rust (cabaletta/baritone, LGPL-3.0), форк awake-devel/baritone-rs.",
+  "Building Mors and Baritone": "Собираем Mors и Baritone",
+  "Building Mors, Baritone and {n} of your mods": "Собираем Mors, Baritone и ваших модов: {n}",
+  "Built. The game has Mors and Baritone.": "Собрано. В игре Mors и Baritone.",
+  "Updated {mods}. Press Build and play to add the update to the game.": "Обновлено: {mods}. Нажмите «Собрать и играть», чтобы добавить обновление в игру."
 }

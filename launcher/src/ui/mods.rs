@@ -140,6 +140,8 @@ pub struct ModsState {
     pub show_blocked: bool,
     /// How many of this tab's registry entries are hidden as not installable.
     pub blocked_hidden: usize,
+    /// Mors' signed first-party optional mods (`EMI`, `Horizonmatica`, …), pinned at the top of Discover → Mods.
+    pub first_party: mors_launcher::first_party::Index,
 }
 
 impl Default for ModsState {
@@ -189,6 +191,7 @@ impl Default for ModsState {
             registry_reading: false,
             show_blocked: false,
             blocked_hidden: 0,
+            first_party: mors_launcher::first_party::embedded(),
         }
     }
 }
@@ -266,25 +269,29 @@ impl Launcher {
     pub fn mods_reload(&mut self, cx: &mut Context<Self>) {
         let Some(cli) = self.mods_cli() else { return };
         self.mods.loaded = true;
-        // Mods compiled into the build Play starts (none while Mors is switched off: the base plays).
-        let state = self.home.load();
-        let build = state.client.filter(|_| self.settings.mors_on).map(|c| c.build).unwrap_or_default();
+        let home_for_reload = self.home.clone();
+        let mors_on = self.settings.mors_on;
         let versions = self.home.versions();
         cx.spawn(async move |this, cx| {
             let list = cx
                 .background_executor()
-                .spawn(async move { mods::adopt_content(&cli); mods::installed(&cli).map(|mut l| {
-                    // The build the instance plays now (a Build makes a new one), else the installed one.
-                    let playing = mors_launcher::native::playing(&cli.launcher_dir(), INSTANCE).unwrap_or_default();
-                    let off = mods::disabled_ids(&cli.instance_home());
-                    let mut built = mods::built_in(&versions, if playing.is_empty() { &build } else { &playing }, &off);
-                    // A mod from the native mods folder has its own row: not one more for the build.
-                    let own = mors_launcher::native::folder_ids(&cli.native_home());
-                    built.retain(|b| !own.contains(&b.id));
-                    built.extend(mods::native_files(&cli.native_home(), &versions, &playing, &off));
-                    built.append(&mut l);
-                    built
-                }) })
+                .spawn(async move {
+                    mors_launcher::first_party::migrate_once(&home_for_reload, &cli);
+                    mods::adopt_content(&cli);
+                    mods::installed(&cli).map(|mut l| {
+                        // Compare against the build Play will actually start for the installed Mors
+                        // version (not `instances.json`, which lags right after a Mors update).
+                        let active = mors_launcher::native::active_build(&home_for_reload, mors_on).unwrap_or_default();
+                        let off = mods::disabled_ids(&cli.instance_home());
+                        let mut built = if mors_on { mods::built_in(&versions, &active, &off) } else { Vec::new() };
+                        // A mod from the native mods folder has its own row (core built-in mods stay).
+                        let own = mors_launcher::native::folder_ids(&cli.native_home());
+                        built.retain(|b| b.what == What::Core || !own.contains(&b.id));
+                        built.extend(mods::native_files(&cli.native_home(), &versions, if mors_on { &active } else { "" }, &off));
+                        built.append(&mut l);
+                        built
+                    })
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match list {
@@ -500,8 +507,64 @@ impl Launcher {
         }
     }
 
+    /// Looks up a signed first-party mod entry by id (`"emi"`, `"mors:emi"`).
+    fn first_party_entry(&self, id_or_slug: &str) -> Option<mors_launcher::first_party::Entry> {
+        let id = id_or_slug.strip_prefix("mors:").unwrap_or(id_or_slug);
+        self.mods.first_party.mods.iter().find(|e| e.id == id).cloned()
+    }
+
+    fn first_party_hit(&self, e: &mors_launcher::first_party::Entry) -> Hit {
+        Hit {
+            id: format!("mors:{}", e.id),
+            slug: e.id.clone(),
+            title: e.name.clone(),
+            summary: e.summary.clone(),
+            author: e.authors.join(", "),
+            icon: mors_launcher::first_party::icon_url(&self.home, e),
+            updated: e.published.clone(),
+            categories: e.categories.clone(),
+            page: e.homepage.clone(),
+            ..Default::default()
+        }
+    }
+
+    fn first_party_project(&self, e: &mors_launcher::first_party::Entry) -> Project {
+        let mut links = Vec::new();
+        if e.issues.starts_with("https://") {
+            links.push(("Issues", e.issues.clone()));
+        }
+        let mut body = e.description.clone();
+        if !e.changelog.is_empty() {
+            body.push_str(&format!("\n\n## What's in {}\n{}", e.version, e.changelog));
+        }
+        if !e.credits.is_empty() {
+            body.push_str(&format!("\n\n## Credits\n{}", e.credits));
+        }
+        Project {
+            id: format!("mors:{}", e.id),
+            slug: e.id.clone(),
+            title: e.name.clone(),
+            summary: e.summary.clone(),
+            body: body.trim().to_owned(),
+            icon: mors_launcher::first_party::icon_url(&self.home, e),
+            updated: e.published.clone(),
+            license: e.license.clone(),
+            categories: e.categories.clone(),
+            versions: vec![content::GAME.to_owned()],
+            links,
+            page: if e.homepage.starts_with("https://") { e.homepage.clone() } else { String::new() },
+            ..Default::default()
+        }
+    }
+
     /// Opens a thing's page and loads it from Modrinth.
     pub fn open_detail(&mut self, hit: Hit, installed: Option<Item>, horizon: bool, cx: &mut Context<Self>) {
+        if let Some(fp) = hit.id.strip_prefix("mors:").and_then(|id| self.first_party_entry(id)) {
+            let project = Some(self.first_party_project(&fp));
+            self.mods.detail = Some(Detail { hit, project, error: None, installed, horizon: true });
+            cx.notify();
+            return;
+        }
         let id = if hit.id.is_empty() { hit.slug.clone() } else { hit.id.clone() };
         self.mods.detail = Some(Detail { hit, project: None, error: None, installed, horizon });
         if horizon || id.is_empty() {
@@ -532,7 +595,7 @@ impl Launcher {
         let name = if item.title.is_empty() { item.id.clone() } else { item.title.clone() };
         let note = match item.what {
             What::Native => "Its file leaves the native mods folder. The mod stays in the game until you press Build.",
-            What::Mod | What::Hmod | What::Built => "It leaves the game, and the worlds lose what only it adds. You can install it again from Discover.",
+            What::Mod | What::Hmod | What::Built | What::Core => "It leaves the game, and the worlds lose what only it adds. You can install it again from Discover.",
             What::Pack { shader: true } => "The shader leaves the game. You can install it again from Discover.",
             What::Pack { .. } => "The pack leaves the game. You can install it again from Discover.",
         };
@@ -564,6 +627,9 @@ impl Launcher {
 
     /// Why a catalogue row can't be installed now, if it can't.
     fn cannot_install(&self, h: &Hit, horizon: bool, no_world: bool) -> Option<SharedString> {
+        if h.id.starts_with("mors:") {
+            return None;
+        }
         let entry = horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == h.id))).flatten();
         if no_world {
             return Some(t("Make a world in the game first: a data pack goes into a world."));
@@ -599,12 +665,18 @@ impl Launcher {
             self.toast(tr("Install Mors first.").into_owned());
             return;
         };
-        let entry = horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == hit.id).cloned())).flatten();
+        let first_party = hit.id.strip_prefix("mors:").and_then(|id| self.first_party_entry(id));
+        let entry = if first_party.is_some() {
+            None
+        } else {
+            horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == hit.id).cloned())).flatten()
+        };
         let id = hit.id.clone();
         let name = hit.title.clone();
-        let native_added = entry.as_ref().is_some_and(|e| e.native());
+        let native_added = first_party.is_some() || entry.as_ref().is_some_and(|e| e.native());
         self.mods.failed.remove(&id);
         self.mods.jobs.insert(id.clone(), Job { step: "Starting…", done: 0, total: 0 });
+        let home_for_dl = self.home.clone();
         let token = mors_launcher::keychain::get(&self.home);
         let dir = self.home.downloads().join("registry");
         let slug = if hit.slug.is_empty() { hit.id.clone() } else { hit.slug.clone() };
@@ -628,6 +700,16 @@ impl Launcher {
             let r = cx
                 .background_executor()
                 .spawn(async move {
+                    if let Some(fp) = first_party {
+                        let _ = tx.send_blocking(("Downloading…", 0, fp.size));
+                        let file = mors_launcher::first_party::download(&home_for_dl, &fp, token.as_deref(), &mut |d, t| {
+                            let _ = tx.try_send(("Downloading…", d, t));
+                        })?;
+                        let _ = tx.send_blocking(("Installing…", 0, 0));
+                        let r = mods::add_native(&cli, &file).map(drop);
+                        let _ = std::fs::remove_file(&file);
+                        return r;
+                    }
                     match entry {
                         Some(e) => {
                             let _ = tx.send_blocking(("Downloading…", 0, 0));
@@ -1029,7 +1111,7 @@ impl Launcher {
             .installed
             .iter()
             .filter(|i| match self.mods.tab {
-                Tab::Mods => matches!(i.what, What::Mod | What::Hmod | What::Built | What::Native),
+                Tab::Mods => matches!(i.what, What::Core | What::Mod | What::Hmod | What::Built | What::Native),
                 Tab::Resource => i.what == What::Pack { shader: false },
                 Tab::Shaders => i.what == What::Pack { shader: true },
                 _ => false,
@@ -1263,7 +1345,7 @@ impl Launcher {
                 .into_any_element();
         }
         let fallback = match item.what {
-            What::Mod | What::Hmod | What::Built | What::Native => "box",
+            What::Core | What::Mod | What::Hmod | What::Built | What::Native => "box",
             What::Pack { shader: false } => "palette",
             What::Pack { shader: true } => "sun",
         };
@@ -1274,15 +1356,28 @@ impl Launcher {
         let registry_icon = from_registry.as_ref().and_then(|e| e.icon_url());
         let icon_url = item.icon.clone().or(registry_icon).or_else(|| item.project.as_ref().and_then(|p| self.mods.project_icons.get(p).cloned()));
         let tile = self.tile(icon_url.as_deref(), 40., fallback, cx);
+        let is_first_party = self.first_party_entry(&item.id).is_some();
         let source = match (&item.what, &item.project) {
             (What::Mod, Some(_)) => tr("Modrinth · ported to Horizon").into_owned(),
             (What::Mod, None) => tr("Horizon's registry").into_owned(),
             (What::Hmod, _) => tr("A Horizon mod").into_owned(),
+            (What::Core, _) => tr("Built for this game").into_owned(),
             (What::Built, _) => tr("Built into this Mors build · a native mod").into_owned(),
+            (What::Native, _) if is_first_party => tr("Mors native mod · optimized for Mors").into_owned(),
             (What::Native, _) => tr("Your native mod").into_owned(),
             (What::Pack { .. }, _) => item.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         };
-        let note = if let Some(why) = self.nb.failed(&item.id) { why.chars().take(120).collect::<String>() } else if item.note.is_empty() || item.note.starts_with('"') || item.what == What::Mod { source } else { item.note.clone() };
+        let note = if let Some(why) = self.nb.failed(&item.id) {
+            why.chars().take(120).collect::<String>()
+        } else if item.what == What::Core && !item.on {
+            tr("Off: takes effect live or at the next start").into_owned()
+        } else if item.what == What::Core && !item.note.is_empty() {
+            tr(&item.note).into_owned()
+        } else if item.note.is_empty() || item.note.starts_with('"') || item.what == What::Mod {
+            source
+        } else {
+            item.note.clone()
+        };
         let built = matches!(item.what, What::Built | What::Native);
         let failed = self.nb.failed(&item.id).map(str::to_owned);
         let waiting = built && item.on && !item.built;
@@ -1293,7 +1388,40 @@ impl Launcher {
                 if click_item.what == What::Built {
                     return;
                 }
+                if click_item.what == What::Core {
+                    let it = click_item.clone();
+                    let hit = Hit {
+                        id: it.id.clone(),
+                        slug: it.id.clone(),
+                        title: it.title.clone(),
+                        summary: tr(&it.note).into_owned(),
+                        author: "fosoaq".into(),
+                        icon: it.icon.clone(),
+                        page: "https://github.com/fosoaq/baritone-mors".into(),
+                        ..Default::default()
+                    };
+                    this.open_detail(hit, Some(it), true, cx);
+                    if let Some(d) = this.mods.detail.as_mut() {
+                        d.project = Some(content::Project {
+                            id: "baritone".into(),
+                            slug: "baritone".into(),
+                            title: "Baritone".into(),
+                            summary: tr("Baritone for Horizon: a pathfinder that walks, mines, follows, explores, builds, farms and flies an elytra.").into_owned(),
+                            body: tr("Baritone comes built directly into Mors on every platform. Switching it on or off takes effect without rebuilding the game.\n\n## Commands\n- /b goto <x> <y> <z> or <block>: walk and dig to coordinates or a block\n- /b mine <block...>: locate and mine blocks\n- /b follow players | entities: follow targets\n- /b explore [x z]: explore unvisited chunks\n- /b elytra: automated Nether and Overworld elytra flight\n- /b help and /b stop\n\n## Credits\nA Rust port of Baritone (cabaletta/baritone, LGPL-3.0), forked from awake-devel/baritone-rs.").into_owned(),
+                            license: "LGPL-3.0-or-later".into(),
+                            links: vec![("Issues", "https://github.com/fosoaq/baritone-mors/issues".into())],
+                            page: "https://github.com/fosoaq/baritone-mors".into(),
+                            ..Default::default()
+                        });
+                    }
+                    return;
+                }
                 let it = click_item.clone();
+                if let Some(fp) = this.first_party_entry(&it.id) {
+                    let hit = this.first_party_hit(&fp);
+                    this.open_detail(hit, Some(it), true, cx);
+                    return;
+                }
                 let hit = Hit {
                     id: it.project.clone().unwrap_or_default(),
                     slug: it.id.clone(),
@@ -1357,6 +1485,14 @@ impl Launcher {
                             .gap(px(8.))
                             .child(text(13.5, INK).font_weight(FontWeight::MEDIUM).child(item.title.clone()))
                             .when(!item.version.is_empty(), |d| d.child(text(12., DIM).child(item.version.clone())))
+                            .when(item.what == What::Core, |d| {
+                                d.child(tip(div().id(gpui::ElementId::Name(format!("core-nat-{key}").into())).child(pill("Native")), t(NATIVE_HINT)))
+                                    .child(pill(t("Built for this game")))
+                            })
+                            .when(item.what == What::Native && is_first_party, |d| {
+                                d.child(accent_pill(t("Mors")))
+                                    .child(pill("Native"))
+                            })
                             .when(item.what == What::Mod, |d| {
                                 d.child(tip(div().id(gpui::ElementId::Name(format!("java-{key}").into())).child(pill(t("Ported"))), t(PORTED_HINT)))
                             }),
@@ -1375,7 +1511,60 @@ impl Launcher {
             .child(if item.what == What::Built { div().w(px(30.)).into_any_element() } else { div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(more).into_any_element() })
     }
 
-    fn item_menu(&mut self, item: Item, cx: &mut Context<Self>) -> impl IntoElement {
+    fn item_menu(&mut self, item: Item, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if item.what == What::Core {
+            let on = item.on;
+            let title = item.title.clone();
+            let sw = item.clone();
+            let dir = item.path.clone();
+            let build_name = dir.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            return menu(300.)
+                .occlude()
+                .child(
+                    div()
+                        .px(px(10.))
+                        .py(px(8.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(text(14., INK).font_weight(FontWeight::MEDIUM).child(if on { t("Built for this game") } else { t("Switched off") }))
+                        .child(text(12., DIM).child(t("Comes compiled into Mors on every platform, so switching it on or off needs no rebuild."))),
+                )
+                .child(
+                    menu_item("core-toggle")
+                        .child(icon(if on { "x" } else { "check" }, 15., DIM))
+                        .child(two_lines(
+                            if on { trf("Switch {name} off", &[("name", &title)]) } else { trf("Switch {name} on", &[("name", &title)]) },
+                            Some(t("Takes effect live or at the next start")),
+                        ))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.mods.menu = None;
+                            let it = sw.clone();
+                            this.mods_do(cx, move |cli| mods::switch(cli, &it, !on));
+                        })),
+                )
+                .when_some(dir, |d, dir| {
+                    d.child(
+                        menu_item("core-folder")
+                            .child(icon("folder-open", 15., DIM))
+                            .child(two_lines(t("Open the build's folder"), Some(build_name.into())))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.mods.menu = None;
+                                cx.open_with_system(&dir);
+                            })),
+                    )
+                })
+                .child(
+                    menu_item("core-source")
+                        .child(icon("external-link", 15., DIM))
+                        .child(two_lines(t("Source code"), None))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.mods.menu = None;
+                            cx.open_url("https://github.com/fosoaq/baritone-mors");
+                        })),
+                )
+                .into_any_element();
+        }
         let folder = item.path.as_ref().and_then(|p| p.parent().map(|p| p.to_path_buf())).or_else(|| {
             self.instance.as_ref().map(|i| i.home.join(if item.what == What::Mod { "horizon-mods" } else { "resourcepacks" }))
         });
@@ -1420,6 +1609,7 @@ impl Launcher {
                         cx.notify();
                     })),
             )
+            .into_any_element()
     }
 
     // ---------- the catalogue ----------
@@ -1693,9 +1883,32 @@ impl Launcher {
                         }),
                 )
         });
-        let hits = self.mods.results.clone();
+        let mut hits = self.mods.results.clone();
         let installed_ids: HashSet<String> = self.mods.installed.iter().map(|i| i.id.clone()).collect();
+        // Mors' own optional mods (EMI, Horizonmatica, …), pinned at the top of Discover → Mods on
+        // both Horizon and Modrinth when on page 1 and matching the search / category filter.
+        let pinned_entries: Vec<mors_launcher::first_party::Entry> = if kind == CKind::Mod && self.mods.page == 0 {
+            let cat = if horizon { None } else { self.mods.category.as_deref() };
+            self.mods
+                .first_party
+                .mods
+                .iter()
+                .filter(|e| e.matches(&self.mods_query.text, cat))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if kind == CKind::Mod {
+            let fp_ids: HashSet<String> = self.mods.first_party.mods.iter().map(|e| e.id.clone()).collect();
+            hits.retain(|h| !fp_ids.contains(&h.id) && !fp_ids.contains(&h.slug));
+        }
         let mut rows = div().flex().flex_col().gap(px(2.));
+        for fp in &pinned_entries {
+            let ph = self.first_party_hit(fp);
+            let inst = installed_ids.contains(&fp.id);
+            rows = rows.child(self.hit_row(ph, inst, horizon, no_world, cx));
+        }
         if self.mods.searching {
             let words = match self.mods.registry_progress {
                 Some((d, a)) => trf("Reading Horizon's registry… {done} of {all}", &[("done", &d.to_string()), ("all", &a.to_string())]),
@@ -1718,7 +1931,7 @@ impl Launcher {
                         }))))
                     }),
             );
-        } else if hits.is_empty() {
+        } else if hits.is_empty() && pinned_entries.is_empty() {
             rows = rows.child(empty_state("search", t("Nothing found"), t("Try other words, or the other catalogue.")));
         }
         // A registry pack is installed when its file is among the packs.
@@ -1828,15 +2041,22 @@ impl Launcher {
         for c in h.categories.iter().take(3) {
             meta = meta.child(pill(category_words(c)));
         }
-        let support = self.mods.support.get(&h.slug).cloned();
-        let entry = horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == h.id).cloned())).flatten();
-        let native = entry.as_ref().is_some_and(|e| e.native());
-        let native_fetchable = entry.as_ref().is_some_and(|e| !e.download.is_empty());
+        let first_party = h.id.strip_prefix("mors:").and_then(|id| self.first_party_entry(id));
+        let support = if first_party.is_some() { None } else { self.mods.support.get(&h.slug).cloned() };
+        let entry = if first_party.is_some() {
+            None
+        } else {
+            horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == h.id).cloned())).flatten()
+        };
+        let native = first_party.is_some() || entry.as_ref().is_some_and(|e| e.native());
+        let native_fetchable = first_party.is_some() || entry.as_ref().is_some_and(|e| !e.download.is_empty());
+        let fp_version = first_party.as_ref().map(|e| e.version.clone());
+        let is_pinned = first_party.is_some();
         let control = self.install_control(&h, horizon, installed, no_world, false, cx);
-        row_box(gpui::ElementId::Name(format!("hit-{}", h.id).into()), false)
+        row_box(gpui::ElementId::Name(format!("hit-{}", h.id).into()), is_pinned)
             .items_start()
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_detail(h1.clone(), None, horizon, cx)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_detail(h1.clone(), None, horizon || is_pinned, cx)))
             .child(tile)
             .child(
                 div()
@@ -1848,10 +2068,16 @@ impl Launcher {
                     .child(
                         div()
                             .flex()
-                            .items_baseline()
+                            .flex_wrap()
+                            .items_center()
                             .gap(px(8.))
                             .child(text(14., INK).font_weight(FontWeight::SEMIBOLD).child(h.title.clone()))
+                            .when_some(fp_version, |d, v| d.child(text(12., DIM).child(v)))
                             .when(!h.author.is_empty(), |d| d.child(text(12., FAINT).child(trf("by {author}", &[("author", &h.author)]))))
+                            .when(is_pinned, |d| {
+                                d.child(accent_pill(t("Mors")))
+                                    .child(pill(t("Optimized for Mors")))
+                            })
                             .when(native, |d| d.child(tip(div().id(gpui::ElementId::Name(format!("nat-{}", h.id).into())).child(pill("Native")), t(if native_fetchable { NATIVE_BUILD } else { NATIVE_BLOCKED }))))
                             .when_some(support, |d, s| d.child(text(12., if s == "Works" { GOOD } else { WARN }).child(t(&s)))),
                     )
@@ -1899,9 +2125,10 @@ impl Launcher {
         let page_url = p.as_ref().map(|p| p.page.clone()).or(Some(d.hit.page.clone()).filter(|u| !u.is_empty()));
         let installed_ids: HashSet<String> = self.mods.installed.iter().map(|i| i.id.clone()).collect();
         let is_installed = d.installed.is_some() || installed_ids.contains(&d.hit.slug) || p.as_ref().is_some_and(|p| installed_ids.contains(&p.slug));
+        let is_fp_detail = d.hit.id.starts_with("mors:") || self.first_party_entry(&d.hit.slug).is_some();
         let hit = d.hit.clone();
         let mut actions = div().flex().items_center().gap(px(8.));
-        if let Some(it) = d.installed.clone().filter(|i| i.id != "mors") {
+        if let Some(it) = d.installed.clone().filter(|i| i.id != "mors" && i.what != What::Core) {
             let (a, b, c) = (it.clone(), it.clone(), it.clone());
             actions = actions
                 .child(
@@ -1925,6 +2152,24 @@ impl Launcher {
                         cx.notify();
                     })),
                 );
+        } else if let Some(it) = d.installed.clone().filter(|i| i.what == What::Core) {
+            let a = it.clone();
+            actions = actions
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(switch("d-core-switch", it.on).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            let (it, on) = (a.clone(), !a.on);
+                            if let Some(d) = this.mods.detail.as_mut().and_then(|d| d.installed.as_mut()) {
+                                d.on = on;
+                            }
+                            this.mods_do(cx, move |cli| mods::switch(cli, &it, on));
+                        })))
+                        .child(text(13., DIM).child(if it.on { t("On") } else { t("Off") })),
+                )
+                .child(pill(t("Built for this game")));
         } else if d.installed.is_some() {
             actions = actions.child(
                 div()
@@ -1956,8 +2201,8 @@ impl Launcher {
                 );
             }
         }
-        // A native mod's links sit beside its buttons, not in the text.
-        let native_page = d.installed.as_ref().is_some_and(|i| i.what == What::Native);
+        // A native or first-party mod's links sit beside its buttons, not in the text.
+        let native_page = is_fp_detail || d.installed.as_ref().is_some_and(|i| matches!(i.what, What::Native | What::Core));
         if native_page {
             for (name, url) in p.iter().flat_map(|p| p.links.clone()) {
                 let u = url.clone();
@@ -1972,8 +2217,10 @@ impl Launcher {
             if p.downloads > 0 || p.follows > 0 {
                 facts = facts.child(fact(t("Downloads"), stats::thousands(p.downloads))).child(fact(t("Followers"), stats::thousands(p.follows)));
             }
-            if let Some(it) = d.installed.as_ref().filter(|i| i.what == What::Native && !i.version.is_empty()) {
+            if let Some(it) = d.installed.as_ref().filter(|i| matches!(i.what, What::Native | What::Core) && !i.version.is_empty()) {
                 facts = facts.child(fact(t("Version"), it.version.clone()));
+            } else if let Some(fp) = self.first_party_entry(&d.hit.slug) {
+                facts = facts.child(fact(t("Version"), fp.version));
             }
             if let Some(w) = iso_time(&p.updated) {
                 facts = facts.child(fact(t("Updated"), super::play::ago(w)));
@@ -2083,7 +2330,18 @@ impl Launcher {
                                             .flex()
                                             .flex_col()
                                             .gap(px(4.))
-                                            .child(text(21., INK).font_weight(FontWeight::SEMIBOLD).child(title))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_wrap()
+                                                    .items_center()
+                                                    .gap(px(8.))
+                                                    .child(text(21., INK).font_weight(FontWeight::SEMIBOLD).child(title))
+                                                    .when(is_fp_detail, |x| {
+                                                        x.child(accent_pill(t("Mors")))
+                                                            .child(pill(t("Optimized for Mors")))
+                                                    }),
+                                            )
                                             .when(!d.hit.author.is_empty(), |x| x.child(text(12.5, FAINT).child(trf("by {author}", &[("author", &d.hit.author)]))))
                                             .child(text(13., DIM).child(summary)),
                                     ),

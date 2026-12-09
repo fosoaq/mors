@@ -60,8 +60,8 @@ fn step_words(step: &Option<Step>) -> SharedString {
         Some(Step::Tools) => t("Downloading the mod tools"),
         Some(Step::Unpacking) => t("Unpacking the mod tools"),
         Some(Step::Preparing) => t("Getting the game ready for your mods"),
-        Some(Step::Compiling(0)) => t("Building Mors"),
-        Some(Step::Compiling(n)) => trf("Building Mors and {n} of your mods", &[("n", &n.to_string())]).into(),
+        Some(Step::Compiling(0)) => t("Building Mors and Baritone"),
+        Some(Step::Compiling(n)) => trf("Building Mors, Baritone and {n} of your mods", &[("n", &n.to_string())]).into(),
     }
 }
 
@@ -312,7 +312,7 @@ impl Launcher {
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .child(row(GOOD, if report.built.is_empty() { tr("Built. The game is Mors alone.").into_owned() } else { trf("Built {mods}. It works from the game's next start.", &[("mods", &names(&report.built))]) }))
+                .child(row(GOOD, if report.built.is_empty() { tr("Built. The game has Mors and Baritone.").into_owned() } else { trf("Built {mods}. It works from the game's next start.", &[("mods", &names(&report.built))]) }))
                 .child(div().w(px(8.)))
                 .child(dismiss(cx))
                 .into_any_element(),

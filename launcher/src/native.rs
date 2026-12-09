@@ -33,6 +33,24 @@ pub struct Package {
     pub credits: String,
 }
 
+/// Core native mods that ship compiled into every Mors game build ("Built for this game").
+/// Both stay in every custom Build too; their On/Off switches take effect without rebuilding.
+pub const CORE_IDS: &[&str] = &["mors", "baritone"];
+
+pub fn is_core(id: &str) -> bool {
+    CORE_IDS.contains(&id)
+}
+
+/// The version folder Play will actually start right now (`client.base` when Mors is switched off,
+/// else `own_build` for `client.build`, else `client.build`).
+pub fn active_build(home: &Home, mors_on: bool) -> Option<String> {
+    let client = home.load().client?;
+    if !mors_on {
+        return Some(client.base);
+    }
+    Some(own_build(home, &client.build).unwrap_or(client.build))
+}
+
 /// An id the build may use as a folder name.
 fn plain(id: &str) -> bool {
     crate::mods::plain_id(id) && !id.starts_with('.')
@@ -118,11 +136,33 @@ fn repin(manifest: &str, revision: &str) -> String {
     out
 }
 
-/// Stage `out`: Mors' source from `mors_src`, then each native `.hmod` of `hmods`. Returns what was
-/// left out and why (a content mod, a second Mors, a file that did not read).
-pub fn stage(hmods: &Path, mors_src: &Path, out: &Path, revision: &str, off: &std::collections::HashSet<String>) -> Result<Vec<String>, String> {
+/// Stage `out`: Mors' core built-in mods (`mors`, `baritone`) from `stock_mods`, then each enabled
+/// native `.hmod` of `hmods`. Returns what was left out and why.
+pub fn stage(hmods: &Path, stock_mods: &Path, out: &Path, revision: &str, off: &std::collections::HashSet<String>) -> Result<Vec<String>, String> {
     let _ = fs::remove_dir_all(out);
-    copy_dir(mors_src, &out.join("mors")).map_err(|e| format!("Mors' source did not copy: {e}"))?;
+    if stock_mods.join("horizon-mod.toml").is_file() {
+        copy_dir(stock_mods, &out.join("mors")).map_err(|e| format!("Mors' source did not copy: {e}"))?;
+    } else {
+        let mut copied_mors = false;
+        for e in fs::read_dir(stock_mods).map_err(|e| format!("Mors' source did not copy: {e}"))?.flatten() {
+            let p = e.path();
+            let id = e.file_name().to_string_lossy().into_owned();
+            if p.is_dir() && is_core(&id) && p.join("horizon-mod.toml").is_file() {
+                let dst = out.join(&id);
+                copy_dir(&p, &dst).map_err(|e| format!("{id}'s source did not copy: {e}"))?;
+                let manifest = dst.join("horizon-mod.toml");
+                if let Ok(text) = fs::read_to_string(&manifest) {
+                    let _ = fs::write(&manifest, repin(&text, revision));
+                }
+                if id == "mors" {
+                    copied_mors = true;
+                }
+            }
+        }
+        if !copied_mors {
+            return Err("The installed Mors build has no source of Mors to build beside your mods.".into());
+        }
+    }
     let mut left = Vec::new();
     let mut files: Vec<PathBuf> = fs::read_dir(hmods)
         .into_iter()
@@ -151,7 +191,7 @@ pub fn stage(hmods: &Path, mors_src: &Path, out: &Path, revision: &str, off: &st
                 left.push(format!("{name}: an older version of {}; {other} is built instead", p.id));
             }
             Err(why) => left.push(format!("{name}: {why}")),
-            Ok(p) if p.id == "mors" => left.push(format!("{name}: Mors comes with the game, not from this folder")),
+            Ok(p) if is_core(&p.id) => left.push(format!("{name}: {} comes with the game, not from this folder", if p.id == "baritone" { "Baritone" } else { "Mors" })),
             Ok(p) if !p.native => left.push(format!("{name}: not a native mod; put it in horizon-mods/")),
             Ok(p) if off.contains(&p.id) => left.push(format!("{name}: turned off")),
             Ok(p) => {
@@ -276,7 +316,7 @@ pub struct Report {
 /// turned off.
 pub fn wanted(cli: &crate::cli::Cli) -> Vec<String> {
     let off = crate::mods::disabled_ids(&cli.instance_home());
-    let mut ids: Vec<String> = folder_ids(&cli.native_home()).into_iter().filter(|i| i != "mors" && !off.contains(i)).collect();
+    let mut ids: Vec<String> = folder_ids(&cli.native_home()).into_iter().filter(|i| !is_core(i) && !off.contains(i)).collect();
     ids.sort();
     ids.dedup();
     ids
@@ -316,14 +356,13 @@ pub fn compile_words(lines: &[String]) -> String {
 /// not on the computer. `report` hears every step.
 pub fn build(home: &Home, cli: &crate::cli::Cli, report: &mut dyn FnMut(Update)) -> Result<Report, String> {
     let client = home.load().client.ok_or("Mors is not installed.")?;
-    // The mods the release brings, once, before the folder is read.
-    {
-        let (tx, _rx) = async_channel::unbounded();
-        match crate::bundled::get(home, cli, &tx) {
-            Ok(ids) if !ids.is_empty() => report(Update::Line(format!("Added with this release: {}.", ids.join(", ")))),
-            Ok(_) => {}
-            Err(e) => report(Update::Line(format!("The mods that come with this release could not be added: {e}"))),
+    // Refresh signed first-party mods so any installed one (e.g. EMI) builds at its latest version.
+    match crate::first_party::sync_installed(home, Some(cli), crate::keychain::get(home).as_deref()) {
+        Ok((_, updated)) if !updated.is_empty() => {
+            report(Update::Line(format!("Updated before building: {}.", updated.join(", "))));
         }
+        Ok(_) => {}
+        Err(e) => report(Update::Line(format!("Could not check Mors' mod updates: {e}"))),
     }
     let ids = wanted(cli);
     if !sdk_present(home, &client.horizon) {
@@ -363,7 +402,7 @@ pub fn build(home: &Home, cli: &crate::cli::Cli, report: &mut dyn FnMut(Update))
     loop {
         report(Update::Step(Step::Compiling(ids.len() - skip.len())));
         let mut lines: Vec<String> = Vec::new();
-        let result = cli.build_native(&tag, &client.horizon, &root.join("sdk"), &skip, &mut |l| {
+        let result = cli.build_native(&client.build, &tag, &client.horizon, &root.join("sdk"), &skip, &mut |l| {
             lines.push(l.clone());
             report(Update::Line(l));
         });
@@ -426,7 +465,8 @@ pub fn own_build(home: &Home, stock: &str) -> Option<String> {
             let Ok(v) = serde_json::from_str::<Value>(&text) else { return false };
             let mods = v.get("mods").and_then(Value::as_array).cloned().unwrap_or_default();
             let mors_here = mods.iter().any(|m| m.get("id").and_then(Value::as_str) == Some("mors") && m.get("version").and_then(Value::as_str) == Some(client.version.as_str()));
-            mors_here && mods.len() > 1
+            let has_extra = mods.iter().any(|m| m.get("id").and_then(Value::as_str).is_some_and(|id| !is_core(id)));
+            mors_here && has_extra
         })
         .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())?;
     let own = found.file_name().to_string_lossy().into_owned();
@@ -588,9 +628,9 @@ mod tests {
             let list: Vec<String> = std::iter::once("mors").chain(mods.iter().copied()).map(|m| format!("{{\"id\":\"{m}\",\"version\":\"{}\"}}", if m == "mors" { mors } else { "1" })).collect();
             fs::write(versions.join(name).join("native-mods.json"), format!("{{\"mods\":[{}]}}", list.join(","))).unwrap();
         };
-        made("native-963cb7f-aaaaaaaaaaaa", "0.15.0", &[]);
-        made("native-963cb7f-bbbbbbbbbbbb", "0.14.0", &["x"]);
-        made("native-963cb7f-cccccccccccc", "0.15.0", &["x"]);
+        made("native-963cb7f-aaaaaaaaaaaa", "0.15.0", &["baritone"]);
+        made("native-963cb7f-bbbbbbbbbbbb", "0.14.0", &["baritone", "x"]);
+        made("native-963cb7f-cccccccccccc", "0.15.0", &["baritone", "x"]);
         fs::write(
             dir.join("state.json"),
             r#"{"client":{"release":"mors-v0.15.0","version":"0.15.0","horizon":"f155","base":"b","build":"native-963cb7f-aaaaaaaaaaaa","sha256":""},"kept":[]}"#,
@@ -663,6 +703,29 @@ mod tests {
     }
 
     #[test]
+    fn stock_core_mods_mors_and_baritone_stage_even_when_baritone_is_switched_off() {
+        let dir = std::env::temp_dir().join(format!("mors-core-stage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (mods, stock, out) = (dir.join("mods"), dir.join("stock"), dir.join("out"));
+        fs::create_dir_all(&mods).unwrap();
+        fs::create_dir_all(stock.join("mors")).unwrap();
+        fs::create_dir_all(stock.join("baritone")).unwrap();
+        fs::write(stock.join("mors/horizon-mod.toml"), "id = \"mors\"\n[native]\nhorizon = \"old\"\n").unwrap();
+        fs::write(stock.join("baritone/horizon-mod.toml"), "id = \"baritone\"\n[native]\nhorizon = \"old\"\n").unwrap();
+        hmod(&mods.join("baritone-0.3.1.hmod"), "id = \"baritone\"\nversion = \"0.3.1\"\n[native]\n");
+        hmod(&mods.join("emi-0.4.0.hmod"), "id = \"emi\"\nversion = \"0.4.0\"\n[native]\n");
+        let off: std::collections::HashSet<String> = ["baritone".to_owned()].into();
+        let left = stage(&mods, &stock, &out, "d68f506", &off).unwrap();
+        assert!(out.join("mors/horizon-mod.toml").is_file());
+        assert!(out.join("baritone/horizon-mod.toml").is_file());
+        assert!(fs::read_to_string(out.join("baritone/horizon-mod.toml")).unwrap().contains("horizon = \"d68f506\""));
+        assert!(out.join("emi/horizon-mod.toml").is_file());
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(left[0].contains("Baritone comes with the game"), "{left:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn of_two_versions_of_a_mod_the_newest_is_built() {
         assert_eq!(newer("0.10.0", "0.9.2"), std::cmp::Ordering::Greater);
         assert_eq!(newer("0.0.1", "0.1.0"), std::cmp::Ordering::Less);
@@ -695,7 +758,7 @@ mod tests {
         let root = sdk_root(&home, &client.horizon);
         prepare_developer(&home.versions(), &client.base, &tag, &root.join("developer")).unwrap();
         install_source(&home, &client.horizon, &root.join("developer/developer-source.tar")).unwrap();
-        cli.build_native(&tag, &client.horizon, &root.join("sdk"), &Default::default(), &mut |l| println!("{l}")).unwrap();
+        cli.build_native(&client.build, &tag, &client.horizon, &root.join("sdk"), &Default::default(), &mut |l| println!("{l}")).unwrap();
     }
 
     /// Needs the network and a release holding the mod tools: `MORS_TEST_HOME=dir` whose state.json

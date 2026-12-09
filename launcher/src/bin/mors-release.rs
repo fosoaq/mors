@@ -55,7 +55,9 @@ fn main() {
         Some("add-mods") => add_mods(&flags(&args[1..])),
         Some("verify") => verify(Path::new(args.get(1).map(String::as_str).unwrap_or("."))),
         Some("sign-profiles") => sign_profiles(Path::new(args.get(1).map(String::as_str).unwrap_or("profiles"))),
-        _ => Err("usage: mors-release keygen [--force] | sign-profiles DIR | verify DIR | add-launcher … | dmg --launcher-app Mors.app --out DIR | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
+        Some("sign-mods") => sign_mods(Path::new(args.get(1).map(String::as_str).unwrap_or("mods"))),
+        Some("publish-mod") => publish_mod(&flags(&args[1..])),
+        _ => Err("usage: mors-release keygen [--force] | sign-profiles [DIR] | sign-mods [DIR] | publish-mod --hmod FILE --repo OWNER/REPO --tag vX.Y.Z [--mods-dir DIR] | verify DIR | add-launcher … | dmg --launcher-app Mors.app --out DIR | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
     };
     if let Err(e) = result {
         eprintln!("error: {e}");
@@ -165,6 +167,152 @@ fn sign_profiles(dir: &Path) -> Result<(), String> {
     fs::write(dir.join("index.json.minisig"), signature.to_string()).map_err(|e| e.to_string())?;
     println!("{} profiles listed and signed in {}", list.len(), dir.display());
     Ok(())
+}
+
+fn load_secret_key() -> Result<minisign::SecretKey, String> {
+    let secret = match std::env::var("MORS_SIGN_KEY") {
+        Ok(key) if !key.trim().is_empty() => key,
+        _ => fs::read_to_string(secret_path()).map_err(|e| format!("{}: {e}", secret_path().display()))?,
+    };
+    minisign::SecretKeyBox::from_string(&secret)
+        .and_then(|b| b.into_secret_key(Some(password()?)))
+        .map_err(|e| e.to_string())
+}
+
+/// `sign-mods [DIR]`: validates `DIR/index.json` (first-party optional mods), formats it, and
+/// writes `DIR/index.json.minisig` checked against `manifest::PUBLIC_KEY`.
+fn sign_mods(dir: &Path) -> Result<(), String> {
+    let index_path = dir.join("index.json");
+    let raw = fs::read(&index_path).map_err(|e| format!("{}: {e}", index_path.display()))?;
+    let mut index: mors_launcher::first_party::Index =
+        serde_json::from_slice(&raw).map_err(|e| format!("index.json: {e}"))?;
+    let repo_root = dir.parent().unwrap_or(dir);
+    for entry in &mut index.mods {
+        if !entry.valid() {
+            return Err(format!("mod entry {:?} is not valid", entry.id));
+        }
+        if !entry.icon.is_empty() {
+            let icon_file = repo_root.join(&entry.icon);
+            if icon_file.is_file() {
+                entry.icon_sha256 = sha256_file(&icon_file)?;
+            }
+        }
+    }
+    let bytes = serde_json::to_vec_pretty(&index).map_err(|e| e.to_string())?;
+    let sk = load_secret_key()?;
+    let signature = minisign::sign(None, &sk, Cursor::new(&bytes), Some("mors mods"), None).map_err(|e| e.to_string())?;
+    mors_launcher::first_party::verify_index(&bytes, &signature.to_string(), manifest::PUBLIC_KEY)?;
+    fs::write(&index_path, &bytes).map_err(|e| e.to_string())?;
+    fs::write(dir.join("index.json.minisig"), signature.to_string()).map_err(|e| e.to_string())?;
+    println!("{} first-party mods verified and signed in {}", index.mods.len(), dir.display());
+    Ok(())
+}
+
+/// Reads `[native] horizon` out of a `.hmod`'s `horizon-mod.toml`.
+fn hmod_horizon_pin(file: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(fs::File::open(file).ok()?).ok()?;
+    let mut text = String::new();
+    zip.by_name("horizon-mod.toml").ok()?.take(1 << 20).read_to_string(&mut text).ok()?;
+    let table: toml::Table = text.parse().ok()?;
+    table.get("native")?.as_table()?.get("horizon")?.as_str().map(str::to_owned)
+}
+
+/// `publish-mod --hmod FILE --repo OWNER/REPO --tag vX.Y.Z [--mods-dir mods] [--summary …] [--changelog …] [--categories a,b] [--published ISO] [--fallback-release TAG]`
+/// Extracts metadata and `icon.png` from `FILE`, updates `<mods-dir>/index.json` and signs `<mods-dir>/index.json.minisig`.
+fn publish_mod(flags: &HashMap<String, String>) -> Result<(), String> {
+    let hmod = PathBuf::from(need(flags, "hmod")?);
+    let repo = need(flags, "repo")?;
+    let tag = need(flags, "tag")?;
+    let mods_dir = PathBuf::from(flags.get("mods-dir").map(String::as_str).unwrap_or("mods"));
+    let pkg = mors_launcher::native::read(&hmod).map_err(|e| format!("{}: {e}", hmod.display()))?;
+    if !pkg.native {
+        return Err(format!("{} is not a native .hmod", hmod.display()));
+    }
+    if mors_launcher::native::is_core(&pkg.id) {
+        return Err(format!("{} is a core built-in mod, not an optional Discover mod", pkg.id));
+    }
+    let file_meta = file_ref(&hmod)?;
+    let icons_dir = mods_dir.join("icons");
+    fs::create_dir_all(&icons_dir).map_err(|e| e.to_string())?;
+    let (icon_rel, icon_sha) = match &pkg.icon {
+        Some(png) => {
+            let icon_path = icons_dir.join(format!("{}.png", pkg.id));
+            fs::write(&icon_path, png).map_err(|e| e.to_string())?;
+            (format!("mods/icons/{}.png", pkg.id), sha256_file(&icon_path)?)
+        }
+        None => (String::new(), String::new()),
+    };
+    let index_path = mods_dir.join("index.json");
+    let mut index: mors_launcher::first_party::Index = fs::read(&index_path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let existing = index.mods.iter().find(|e| e.id == pkg.id).cloned();
+    let summary = flags
+        .get("summary")
+        .cloned()
+        .or_else(|| existing.as_ref().map(|e| e.summary.clone()).filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| pkg.description.clone());
+    let description = flags
+        .get("description")
+        .cloned()
+        .or_else(|| existing.as_ref().map(|e| e.description.clone()).filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| pkg.description.clone());
+    let changelog = flags
+        .get("changelog")
+        .cloned()
+        .or_else(|| existing.as_ref().filter(|e| e.version == pkg.version).map(|e| e.changelog.clone()))
+        .unwrap_or_default();
+    let categories = flags
+        .get("categories")
+        .map(|c| c.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect())
+        .or_else(|| existing.as_ref().map(|e| e.categories.clone()).filter(|c| !c.is_empty()))
+        .unwrap_or_else(|| vec!["utility".into()]);
+    let published = flags
+        .get("published")
+        .cloned()
+        .or_else(|| existing.as_ref().filter(|e| e.version == pkg.version).map(|e| e.published.clone()).filter(|p| !p.is_empty()))
+        .unwrap_or_default();
+    let fallback_release = match flags.get("fallback-release").map(String::as_str) {
+        Some("") | Some("none") => None,
+        Some(t) => Some(t.to_owned()),
+        None => existing.as_ref().filter(|e| e.version == pkg.version).and_then(|e| e.fallback_release.clone()),
+    };
+    let entry = mors_launcher::first_party::Entry {
+        id: pkg.id.clone(),
+        name: if pkg.name.is_empty() { pkg.id.clone() } else { pkg.name },
+        version: pkg.version,
+        repo: repo.to_owned(),
+        tag: tag.to_owned(),
+        file: file_meta.file,
+        size: file_meta.size,
+        sha256: file_meta.sha256,
+        fallback_release,
+        published,
+        summary,
+        description,
+        changelog,
+        authors: pkg.authors,
+        license: pkg.license,
+        credits: pkg.credits,
+        homepage: pkg.homepage,
+        issues: pkg.issues,
+        icon: if icon_rel.is_empty() { existing.as_ref().map(|e| e.icon.clone()).unwrap_or_default() } else { icon_rel },
+        icon_sha256: if icon_sha.is_empty() { existing.as_ref().map(|e| e.icon_sha256.clone()).unwrap_or_default() } else { icon_sha },
+        categories,
+        horizon: hmod_horizon_pin(&hmod).unwrap_or_default(),
+    };
+    if !entry.valid() {
+        return Err(format!("constructed entry for {} failed validation", entry.id));
+    }
+    if let Some(slot) = index.mods.iter_mut().find(|e| e.id == entry.id) {
+        *slot = entry;
+    } else {
+        index.mods.push(entry);
+    }
+    fs::write(&index_path, serde_json::to_vec_pretty(&index).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    sign_mods(&mods_dir)
 }
 
 fn file_ref(path: &Path) -> Result<FileRef, String> {

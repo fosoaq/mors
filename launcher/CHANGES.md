@@ -1,3 +1,10 @@
+## 0.8.0
+
+- Baritone now comes built directly into Mors on every platform ("Built for this game") with its own On/Off switch in Library → Mods that takes effect without rebuilding.
+- Optional first-party mods (EMI, Horizonmatica) are no longer installed for everyone by default: they appear pinned at the top of Discover → Mods, and update in the background from Mors' signed mod feed for players who have them installed.
+- After a Mors or mod update, Play switches straight to "Build and play" when enabled native mods wait for a build, and Build always compiles against the newly installed Mors version.
+- On Windows, building native mods no longer flashes console windows for each crate compiled.
+
 ## 0.7.2
 
 - Native mods in Library show their own picture and description (Baritone, EMI, Horizonmatica), read from the mod file. Pressing one opens its page, as for other mods, with the author, licence, links and credits from the mod file.

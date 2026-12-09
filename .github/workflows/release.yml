@@ -7,10 +7,10 @@
 #   1. raise the version, build, check in the game, commit and push (the patches too);
 #   2. `mors-release package ... --no-sign yes` (an unsigned macOS manifest);
 #   3. `gh release create mors-vX.Y.Z --prerelease --target <full sha> --notes-file notes.md`
-#      and upload what `package` wrote (Mors-macOS-arm64.dmg, the three .tar.gz, the manifest;
-#      no .minisig) and the bundled mods' .hmod files (`package-mod.py`; the ones whose id is in
-#      .github/bundled-mods-off.txt ship switched off). Linux and Windows get the launcher built by
-#      launcher.yml from this commit, the mods, and the download-link copies, all in this workflow.
+#      and upload what `package` wrote (Mors-macOS-arm64.dmg, the .tar.gz archives, the manifest;
+#      no .minisig). Baritone is compiled directly into Mors on all three platforms; optional
+#      first-party mods (EMI, Horizonmatica) publish independently via `mods/index.json`
+#      (`mors-release publish-mod`), never coupled to Mors client releases.
 # Then: Actions -> release -> tag mors-vX.Y.Z. The release is a prerelease until the last step
 # passes, so the launcher never sees a half-made one.
 name: release
@@ -100,14 +100,14 @@ jobs:
           for id in "${ids[@]}"; do gh run watch "$id" --interval 60 --exit-status > /dev/null || { echo "::error::run $id failed"; fail=1; }; done
           [ "$fail" = 0 ]
 
-      - name: The launcher and the bundled mods named in the manifests, signed
+      - name: The launcher named in the manifests, signed
         # The signing key is read by this step only.
         env:
           MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY }}
           MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
         run: |
           rel=launcher/target/release/mors-release
-          mkdir -p dl mods
+          mkdir -p dl
           # The launcher: built for this release, else the one of $LAUNCHER_FROM (a folder-made archive).
           gh release download "$TAG" -D dl -p 'manifest-*.json' --clobber
           mkdir -p old
@@ -121,15 +121,6 @@ jobs:
             gh release download "$from" -D old -p 'mors-launcher-*-linux-x64.tar.gz' -p 'mors-launcher-*-windows-x64.tar.gz' \
               -p 'Mors-Linux-x64.tar.gz' -p 'Mors-Windows-x64.zip' --clobber
           fi
-          # The mods the macOS set brought: id-version.hmod, off when the id is in bundled-mods-off.txt.
-          gh release download "$TAG" -D mods -p '*.hmod' --clobber
-          list=""
-          for f in mods/*.hmod; do
-            [ -f "$f" ] || { echo "::error::no .hmod on $TAG"; exit 1; }
-            id=$(basename "$f" | sed 's/-[0-9][^-]*\.hmod$//')
-            if grep -qx "$id" .github/bundled-mods-off.txt; then list="$list,$f:off"; else list="$list,$f"; fi
-          done
-          list=${list#,}; echo "mods: $list"
           for p in linux-x64 windows-x64; do
             [ -f "dl/manifest-$p.json" ] || { echo "::error::no manifest for $p on $TAG"; exit 1; }
             rm -rf "app-$p" && mkdir -p "app-$p/mors-launcher"
@@ -151,7 +142,6 @@ jobs:
             ls "app-$p/mors-launcher"
             $rel add-launcher --manifest "dl/manifest-$p.json" --launcher-app "app-$p/mors-launcher" \
               --launcher-version "$v" --out "out-$p"
-            $rel add-mods --manifest "out-$p/manifest-$p.json" --mods "$list" --out "out-$p"
           done
           # The download-link copies: the launcher's own first-install files, no version in the name.
           mkdir -p out-copies

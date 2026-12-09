@@ -418,6 +418,7 @@ impl Launcher {
         let thumbs = this.home.root.join("thumbs");
         cx.background_executor().spawn(async move { game::clean_thumbs(&thumbs) }).detach();
         this.kept = this.home.load().kept.into_iter().map(|k| k.version).collect();
+        this.mods.first_party = mors_launcher::first_party::cached(&this.home);
         this.open_from_env();
         if this.mods.find {
             this.mods_search(cx);
@@ -982,9 +983,20 @@ impl Launcher {
             Event::Release { version, installed } => self.newest = Some((version, installed)),
             Event::Releases(list) => self.releases = list,
             Event::Launcher(offer) => self.launcher_offer(offer, cx),
+            Event::FirstPartyMods { index, updated } => {
+                self.mods.first_party = index;
+                if !updated.is_empty() {
+                    self.toast(trf(
+                        "Updated {mods}. Press Build and play to add the update to the game.",
+                        &[("mods", &updated.join(", "))],
+                    ));
+                }
+                self.mods_reload(cx);
+            }
             Event::Installed(v) => {
                 self.installed = v;
                 self.kept = self.home.load().kept.into_iter().map(|k| k.version).collect();
+                self.mods_reload(cx);
             }
             Event::Pid(pid) => self.pid = pid,
             Event::Second(pid, on) => {

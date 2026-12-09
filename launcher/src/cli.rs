@@ -96,24 +96,30 @@ impl Cli {
         self.instance_home().join("horizon-native-mods")
     }
 
-    /// Builds the native `.hmod` files of `native_home()` into the game beside Mors: Mors' source
-    /// (from the build the instance plays) and the mods unpacked go into one folder, which
-    /// Horizon's `native-build` builds as the instance's next version. The player has agreed to
-    /// run native code before this is called.
-    pub fn build_native(&self, base: &str, revision: &str, sdk: &std::path::Path, skip: &std::collections::HashSet<String>, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    /// Builds the native `.hmod` files of `native_home()` into the game beside Mors' core built-in
+    /// mods (`mors` and `baritone`, taken from `stock_build`, the installed Mors version's build):
+    /// unpacked together into one staging folder, which Horizon's `native-build` compiles as the
+    /// instance's next version. The player has agreed to run native code before this is called.
+    pub fn build_native(&self, stock_build: &str, base: &str, revision: &str, sdk: &std::path::Path, skip: &std::collections::HashSet<String>, log: &mut dyn FnMut(String)) -> Result<(), String> {
         let versions = self.launcher.join("versions");
-        let playing = crate::native::playing(&self.launcher, INSTANCE).ok_or("Mors' instance plays no version yet.")?;
-        let mors = versions.join(&playing).join("horizon-native-mods").join("mors");
-        if !mors.join("horizon-mod.toml").is_file() {
-            return Err("The build Mors plays has no source of Mors to build beside your mods.".into());
+        let stock_mods = versions.join(stock_build).join("horizon-native-mods");
+        if !stock_mods.join("mors").join("horizon-mod.toml").is_file() {
+            return Err("The installed Mors build has no source of Mors to build beside your mods.".into());
         }
         let stage = self.launcher.join("mors-native-stage");
-        for why in crate::native::stage(&self.native_home(), &mors, &stage, revision, &crate::mods::disabled_ids(&self.instance_home()).into_iter().chain(skip.iter().cloned()).collect())? {
+        for why in crate::native::stage(&self.native_home(), &stock_mods, &stage, revision, &crate::mods::disabled_ids(&self.instance_home()).into_iter().chain(skip.iter().cloned()).collect())? {
             log(format!("Left out: {why}"));
         }
         let stage_arg = stage.to_string_lossy().into_owned();
         let mut command = self.command(&["native-build", &stage_arg, "--instance", INSTANCE, "--version", base, "--trust-native-code"]);
         command.env("HORIZON_LAUNCHER_DEVELOPER_SDK", sdk);
+        #[cfg(windows)]
+        if let Ok(exe) = std::env::current_exe() {
+            // Horizon's `0.2.108` `registry_rustc` wrapper is `SUBSYSTEM:WINDOWS` and spawns its
+            // inner compiler without `CREATE_NO_WINDOW`. Passing our own `SUBSYSTEM:WINDOWS` exe as
+            // `RUSTC_WRAPPER` lets us run `rustc.exe` under `CREATE_NO_WINDOW` with zero console windows.
+            command.env("RUSTC_WRAPPER", exe).env(crate::RUSTC_WRAPPER_ENV, "1");
+        }
         let mut child = command.spawn().map_err(|e| format!("Horizon's launcher program did not start: {e}"))?;
         let (tx, rx) = mpsc::channel();
         let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());

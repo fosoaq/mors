@@ -43,6 +43,8 @@ pub enum Event {
     /// A newer launcher is downloaded and waits here: its version and where it is.
     /// The newest release names a newer launcher, or none.
     Launcher(Option<Box<crate::selfupdate::Offer>>),
+    /// Mors' signed first-party optional mods index, and any installed ones updated in the background.
+    FirstPartyMods { index: crate::first_party::Index, updated: Vec<String> },
     /// The step is over.
     Done(Result<(), String>),
 }
@@ -63,8 +65,10 @@ fn cli(home: &Home) -> Option<Cli> {
 pub fn look(home: &Home, tx: &Tx) {
     say(tx, Event::Installed(home.reconcile().client.map(|c| c.version)));
     if let Some(cli) = cli(home) {
+        crate::first_party::migrate_once(home, &cli);
         account(&cli, tx);
     }
+    say(tx, Event::FirstPartyMods { index: crate::first_party::cached(home), updated: Vec::new() });
     say(tx, Event::Done(Ok(())));
 }
 
@@ -118,9 +122,16 @@ pub fn account_do(home: &Home, tx: &Tx, what: &str, uuid: &str) {
 /// and while it is open.
 pub fn check(home: &Home, tx: &Tx) {
     let result = keychain::get(home).ok_or_else(|| "No GitHub token.".to_string()).and_then(|token| {
+        let local_cli = cli(home);
         let (release, manifest) = std::thread::scope(|s| {
             let list = s.spawn(|| github::releases(&token).map(|l| say(tx, Event::Releases(l))));
+            let mods_sync = s.spawn(|| {
+                if let Ok((index, updated)) = crate::first_party::sync_installed(home, local_cli.as_ref(), Some(&token)) {
+                    say(tx, Event::FirstPartyMods { index, updated });
+                }
+            });
             let found = newest(home, &token, tx);
+            let _ = mods_sync.join();
             list.join().unwrap_or_else(|_| Err("The release list did not read.".into()))?;
             found
         })?;
@@ -444,9 +455,8 @@ fn ready(home: &Home, tx: &Tx) -> Result<Cli, String> {
     // Mors switched off on the Mods page: the same base, without Mors.
     let mors_on = crate::settings::Settings::load(home).mors_on;
     // With the player's mods built in, their build; else the one that came with Mors.
-    let own = if mors_on { crate::native::own_build(home, &client.build) } else { None };
-    let version = if mors_on { own.as_deref().unwrap_or(&client.build) } else { &client.base };
-    cli.instance(version, log)?;
+    let version = crate::native::active_build(home, mors_on).unwrap_or_else(|| client.build.clone());
+    cli.instance(&version, log)?;
     Ok(cli)
 }
 
