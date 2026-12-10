@@ -15,7 +15,19 @@ PKG="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic"
 if [ -n "${CI_JOB_TOKEN:-}" ]; then
   AUTH="JOB-TOKEN: $CI_JOB_TOKEN"
 elif [ -n "${GITLAB_TOKEN:-}" ]; then
-  AUTH="PRIVATE-TOKEN: $GITLAB_TOKEN"
+  case "$GITLAB_TOKEN" in
+    glpat-*) AUTH="PRIVATE-TOKEN: $GITLAB_TOKEN" ;;
+    gldt-*) AUTH="Deploy-Token: $GITLAB_TOKEN" ;;
+    *) AUTH="Authorization: Bearer $GITLAB_TOKEN" ;;
+  esac
+elif command -v glab > /dev/null 2>&1; then
+  _glab_token=$(glab config get token --host gitlab.com 2>/dev/null || true)
+  [ -n "$_glab_token" ] || { echo "error: neither CI_JOB_TOKEN nor GITLAB_TOKEN is set, and glab has no token" >&2; exit 1; }
+  case "$_glab_token" in
+    glpat-*) AUTH="PRIVATE-TOKEN: $_glab_token" ;;
+    *) AUTH="Authorization: Bearer $_glab_token" ;;
+  esac
+  unset _glab_token
 else
   echo "error: neither CI_JOB_TOKEN nor GITLAB_TOKEN is set" >&2
   exit 1

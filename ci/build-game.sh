@@ -79,13 +79,20 @@ git -C mods/baritone log -1 --format='%H %s'
 say "Rust ($TOOLCHAIN), and mors-release"
 if [ "$P" = windows-x64 ] && ! command -v gcc > /dev/null 2>&1; then
   # A MinGW for the windows-gnu toolchain's C dependencies.
-  for d in /c/msys64/mingw64/bin /c/mingw64/bin /c/ProgramData/mingw64/mingw64/bin; do
+  for d in /c/msys64/mingw64/bin /c/mingw64/bin /c/ProgramData/mingw64/mingw64/bin /c/ProgramData/chocolatey/lib/mingw/tools/install/mingw64/bin; do
     [ -x "$d/gcc.exe" ] && export PATH="$d:$PATH" && break
   done
   if ! command -v gcc > /dev/null 2>&1; then
     choco install mingw -y --no-progress > /dev/null
-    export PATH="/c/ProgramData/mingw64/mingw64/bin:$PATH"
+    for d in /c/ProgramData/mingw64/mingw64/bin /c/ProgramData/chocolatey/lib/mingw/tools/install/mingw64/bin; do
+      [ -x "$d/gcc.exe" ] && export PATH="$d:$PATH" && break
+    done
+    if ! command -v gcc > /dev/null 2>&1; then
+      gcc_bin=$(find /c/ProgramData/mingw64 /c/ProgramData/chocolatey/lib/mingw -maxdepth 5 -name gcc.exe 2>/dev/null | head -1 || true)
+      [ -n "$gcc_bin" ] && export PATH="$(dirname "$gcc_bin"):$PATH"
+    fi
   fi
+  command -v gcc > /dev/null 2>&1 || die "gcc not found after installing mingw"
 fi
 rust_toolchain "$TOOLCHAIN"
 [ "$P" != windows-x64 ] || rustc -vV | grep -q '^host: x86_64-pc-windows-gnu'
@@ -203,7 +210,7 @@ rm -rf "$W/dist" && mkdir -p "$W/dist"
 ls -la "$W/dist"
 
 cp "$W/dist/manifest-$P.json" "$OUT/"
-"$PY" ci/release.py assets "$W"/dist/* > "$OUT/assets-$P.json"
+(cd "$W/dist" && "$PY" "$ROOT/ci/release.py" assets *) > "$OUT/assets-$P.json"
 if [ -n "${CI_COMMIT_TAG:-}" ]; then
   say "Uploaded to mors/$version/"
   # The archives only: the manifest goes up signed, from the publish job.

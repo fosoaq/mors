@@ -27,8 +27,11 @@ def sha256(path: Path) -> str:
 def assets(files):
     out = []
     for f in map(Path, files):
-        if f.is_file():
-            out.append({"name": f.name, "size": f.stat().st_size, "digest": "sha256:" + sha256(f)})
+        if not f.is_file():
+            sys.exit(f"not a file: {f}")
+        out.append({"name": f.name, "size": f.stat().st_size, "digest": "sha256:" + sha256(f)})
+    if not out:
+        sys.exit("no asset files given")
     json.dump(out, sys.stdout, indent=1)
     print()
 
