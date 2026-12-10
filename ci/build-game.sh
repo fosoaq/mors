@@ -90,15 +90,10 @@ if [ "$P" = windows-x64 ]; then
     command -v gcc > /dev/null 2>&1 || die "gcc not found after installing mingw"
   fi
   if ! "$L" --version; then
-    echo "horizon-launcher.exe failed to start directly (likely missing GUI DLLs on Windows Server Core); building local headless stubs"
-    rm -rf "$W/hl-run" && mkdir -p "$W/hl-run/stubs"
+    echo "horizon-launcher.exe failed to start directly (likely missing GUI DLLs on Windows Server Core); stripping missing DLL imports from a CI-only copy"
+    rm -rf "$W/hl-run" && mkdir -p "$W/hl-run"
     cp "$L" "$W/hl-run/horizon-launcher.exe"
-    while IFS= read -r dll; do
-      dll=$(printf '%s' "$dll" | tr -d '\r')
-      [ -n "$dll" ] || continue
-      echo "  stubbing missing DLL: $dll"
-      gcc -shared -static-libgcc -o "$W/hl-run/$dll" "$W/hl-run/stubs/$dll.c"
-    done < <("$PY" ci/release.py pe-stubs "$(native "$W/hl-run/horizon-launcher.exe")" "$(native "$W/hl-run/stubs")")
+    "$PY" ci/release.py pe-strip-missing "$(native "$W/hl-run/horizon-launcher.exe")"
     L="$W/hl-run/horizon-launcher.exe"
     if ! "$L" --version; then
       "$PY" -c 'import subprocess, sys; r = subprocess.run([sys.argv[1], "--version"]); print(f"NTSTATUS/exit: {r.returncode} (0x{r.returncode & 0xFFFFFFFF:08X})")' "$(native "$L")"

@@ -7,7 +7,7 @@
   release.py unzip ZIP DIR
   release.py zip ZIP FILE...                      each file at the archive's top
   release.py launcher-in RELEASES PLATFORM        the newest release's launcher archive for PLATFORM
-  release.py pe-stubs EXE OUT_DIR                 write C stubs for DLLs imported by EXE that are absent from System32
+  release.py pe-strip-missing EXE                 strip missing DLL import descriptors from a CI-only PE copy
 """
 import hashlib
 import json
@@ -106,13 +106,14 @@ def launcher_in(releases_json, platform):
     sys.exit(f"no release on GitLab has a launcher for {platform}")
 
 
-def pe_stubs(exe_path, out_dir):
+def pe_strip_missing(exe_path):
     """For headless Windows Server Core runners: probe every DLL imported by `exe_path` with
-    LoadLibraryW + GetProcAddress and emit C stubs in `out_dir` for any DLL that fails to load
-    (missing directly, missing a transitive dependency, or missing an imported symbol)."""
+    LoadLibraryExW(LOAD_LIBRARY_SEARCH_SYSTEM32) + GetProcAddress and strip any missing DLL's
+    IMAGE_IMPORT_DESCRIPTOR directly from this disposable CI-only PE copy."""
     import ctypes
 
-    data = Path(exe_path).read_bytes()
+    path = Path(exe_path)
+    data = bytearray(path.read_bytes())
     pe_off = struct.unpack_from("<I", data, 0x3C)[0]
     if data[pe_off : pe_off + 4] != b"PE\0\0":
         sys.exit("not a PE binary")
@@ -138,23 +139,27 @@ def pe_stubs(exe_path, out_dir):
     on_windows = os.name == "nt"
     if on_windows:
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        k32.LoadLibraryW.argtypes = [ctypes.c_wchar_p]
-        k32.LoadLibraryW.restype = ctypes.c_void_p
+        k32.LoadLibraryExW.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_uint32]
+        k32.LoadLibraryExW.restype = ctypes.c_void_p
         k32.GetProcAddress.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         k32.GetProcAddress.restype = ctypes.c_void_p
+        LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x00000800
     else:
         sys32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
 
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    off = rva_to_off(imp_rva)
-    emitted = []
+    base_off = rva_to_off(imp_rva)
+    off = base_off
+    kept = []
+    stripped = []
+    total = 0
     while True:
-        ilt, _, _, name_rva, ft = struct.unpack_from("<IIIII", data, off)
+        desc = bytes(data[off : off + 20])
+        ilt, _, _, name_rva, ft = struct.unpack("<IIIII", desc)
         if name_rva == 0:
             break
+        total += 1
         noff = rva_to_off(name_rva)
-        dll = data[noff : data.index(b"\0", noff)].decode("ascii")
+        dll = bytes(data[noff : data.index(b"\0", noff)]).decode("ascii")
         off += 20
         t_rva = ilt or ft
         funcs = []
@@ -166,32 +171,43 @@ def pe_stubs(exe_path, out_dir):
                     break
                 if not (val & (1 << 63)):
                     hoff = rva_to_off(val & 0x7FFFFFFF) + 2
-                    funcs.append(data[hoff : data.index(b"\0", hoff)].decode("ascii"))
+                    funcs.append(bytes(data[hoff : data.index(b"\0", hoff)]).decode("ascii"))
                 toff += 8
-        low = dll.lower()
-        need_stub = False
+        missing = False
         if on_windows:
-            h = k32.LoadLibraryW(dll)
+            h = k32.LoadLibraryExW(dll, None, LOAD_LIBRARY_SEARCH_SYSTEM32)
             if not h:
                 err = ctypes.get_last_error()
-                print(f"probe: {dll} LoadLibraryW failed (WinError {err})", file=sys.stderr)
-                need_stub = not (low.startswith("api-ms-") or low.startswith("ext-ms-"))
+                print(f"probe: {dll} LoadLibraryExW(SYSTEM32) failed (WinError {err})", file=sys.stderr)
+                missing = True
             else:
                 missing_fns = [fn for fn in funcs if not k32.GetProcAddress(h, fn.encode("ascii"))]
                 if missing_fns:
                     print(f"probe: {dll} missing symbols: {missing_fns}", file=sys.stderr)
-                    need_stub = not (low.startswith("api-ms-") or low.startswith("ext-ms-"))
+                    missing = True
         else:
+            low = dll.lower()
             if not (low.startswith("api-ms-") or low.startswith("ext-ms-") or (sys32 / dll).is_file()):
-                need_stub = True
-        if not need_stub:
-            continue
-        lines = ["#include <stdint.h>"]
-        for fn in funcs:
-            lines.append(f"__declspec(dllexport) intptr_t {fn}(void) {{ return 0; }}")
-        (out / f"{dll}.c").write_text("\n".join(lines) + "\n")
-        emitted.append(dll)
-    for dll in emitted:
+                missing = True
+        if missing:
+            stripped.append(dll)
+        else:
+            kept.append(desc)
+
+    if stripped:
+        pos = base_off
+        for desc in kept:
+            data[pos : pos + 20] = desc
+            pos += 20
+        # Zero-fill removed descriptors plus terminator.
+        end = base_off + (total + 1) * 20
+        data[pos:end] = b"\0" * (end - pos)
+        struct.pack_into("<II", data, opt_off + 120, imp_rva, (len(kept) + 1) * 20)
+        # Clear PE checksum and Authenticode security directory on this disposable copy.
+        struct.pack_into("<I", data, opt_off + 64, 0)
+        struct.pack_into("<II", data, opt_off + 112 + 4 * 8, 0, 0)
+        path.write_bytes(data)
+    for dll in stripped:
         print(dll)
 
 
@@ -211,8 +227,8 @@ def main(argv):
         make_zip(args[0], args[1:])
     elif cmd == "launcher-in":
         launcher_in(*args)
-    elif cmd == "pe-stubs":
-        pe_stubs(*args)
+    elif cmd == "pe-strip-missing":
+        pe_strip_missing(*args)
     else:
         sys.exit(__doc__)
 
