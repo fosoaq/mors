@@ -7,9 +7,12 @@
   release.py unzip ZIP DIR
   release.py zip ZIP FILE...                      each file at the archive's top
   release.py launcher-in RELEASES PLATFORM        the newest release's launcher archive for PLATFORM
+  release.py pe-stubs EXE OUT_DIR                 write C stubs for DLLs imported by EXE that are absent from System32
 """
 import hashlib
 import json
+import os
+import struct
 import sys
 import time
 import zipfile
@@ -103,6 +106,71 @@ def launcher_in(releases_json, platform):
     sys.exit(f"no release on GitLab has a launcher for {platform}")
 
 
+def pe_stubs(exe_path, out_dir):
+    """For headless Windows Server Core runners: emit tiny C source files in `out_dir` for every
+    non-virtual DLL imported by `exe_path` that is missing from System32."""
+    data = Path(exe_path).read_bytes()
+    pe_off = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe_off : pe_off + 4] != b"PE\0\0":
+        sys.exit("not a PE binary")
+    num_sec = struct.unpack_from("<H", data, pe_off + 6)[0]
+    opt_size = struct.unpack_from("<H", data, pe_off + 20)[0]
+    opt_off = pe_off + 24
+    if struct.unpack_from("<H", data, opt_off)[0] != 0x20B:
+        sys.exit("not a PE32+ binary")
+    imp_rva, _ = struct.unpack_from("<II", data, opt_off + 120)
+    sec_off = opt_off + opt_size
+    sections = []
+    for i in range(num_sec):
+        s = sec_off + i * 40
+        vsize, vaddr, rsize, rptr = struct.unpack_from("<IIII", data, s + 8)
+        sections.append((vaddr, max(vsize, rsize), rptr))
+
+    def rva_to_off(rva):
+        for vaddr, size, rptr in sections:
+            if vaddr <= rva < vaddr + size:
+                return rptr + (rva - vaddr)
+        raise ValueError(f"bad rva {hex(rva)}")
+
+    sys32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    off = rva_to_off(imp_rva)
+    emitted = []
+    while True:
+        ilt, _, _, name_rva, ft = struct.unpack_from("<IIIII", data, off)
+        if name_rva == 0:
+            break
+        noff = rva_to_off(name_rva)
+        dll = data[noff : data.index(b"\0", noff)].decode("ascii")
+        off += 20
+        low = dll.lower()
+        if low.startswith("api-ms-") or low.startswith("ext-ms-") or (sys32 / dll).is_file():
+            continue
+        t_rva = ilt or ft
+        funcs = []
+        if t_rva:
+            toff = rva_to_off(t_rva)
+            while True:
+                val = struct.unpack_from("<Q", data, toff)[0]
+                if val == 0:
+                    break
+                if not (val & (1 << 63)):
+                    hoff = rva_to_off(val & 0x7FFFFFFF) + 2
+                    funcs.append(data[hoff : data.index(b"\0", hoff)].decode("ascii"))
+                toff += 8
+        lines = [
+            "#include <stdint.h>",
+            "int DllMain(void *h, unsigned r, void *v) { (void)h; (void)r; (void)v; return 1; }",
+        ]
+        for fn in funcs:
+            lines.append(f"__declspec(dllexport) intptr_t {fn}(void) {{ return 0; }}")
+        (out / f"{dll}.c").write_text("\n".join(lines) + "\n")
+        emitted.append(dll)
+    for dll in emitted:
+        print(dll)
+
+
 def main(argv):
     cmd, args = argv[1], argv[2:]
     if cmd == "assets":
@@ -119,6 +187,8 @@ def main(argv):
         make_zip(args[0], args[1:])
     elif cmd == "launcher-in":
         launcher_in(*args)
+    elif cmd == "pe-stubs":
+        pe_stubs(*args)
     else:
         sys.exit(__doc__)
 

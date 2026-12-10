@@ -70,30 +70,47 @@ case "$HL_ARCHIVE" in
 esac
 L="$W/deps/horizon-launcher/horizon-launcher$EXE"
 chmod +x "$L" 2> /dev/null || true
-"$L" --version
+if [ "$P" = windows-x64 ]; then
+  # Ensure MinGW gcc is on PATH early (needed both for the windows-gnu toolchain and for any
+  # headless Server Core GUI DLL stubs if horizon-launcher.exe cannot load System32 GUI DLLs).
+  if ! command -v gcc > /dev/null 2>&1; then
+    for d in /c/msys64/mingw64/bin /c/mingw64/bin /c/ProgramData/mingw64/mingw64/bin /c/ProgramData/chocolatey/lib/mingw/tools/install/mingw64/bin; do
+      [ -x "$d/gcc.exe" ] && export PATH="$d:$PATH" && break
+    done
+    if ! command -v gcc > /dev/null 2>&1; then
+      choco install mingw -y --no-progress > /dev/null
+      for d in /c/ProgramData/mingw64/mingw64/bin /c/ProgramData/chocolatey/lib/mingw/tools/install/mingw64/bin; do
+        [ -x "$d/gcc.exe" ] && export PATH="$d:$PATH" && break
+      done
+      if ! command -v gcc > /dev/null 2>&1; then
+        gcc_bin=$(find /c/ProgramData/mingw64 /c/ProgramData/chocolatey/lib/mingw -maxdepth 5 -name gcc.exe 2>/dev/null | head -1 || true)
+        [ -n "$gcc_bin" ] && export PATH="$(dirname "$gcc_bin"):$PATH"
+      fi
+    fi
+    command -v gcc > /dev/null 2>&1 || die "gcc not found after installing mingw"
+  fi
+  if ! "$L" --version; then
+    echo "horizon-launcher.exe failed to start directly (likely missing GUI DLLs on Windows Server Core); building local headless stubs"
+    rm -rf "$W/hl-run" && mkdir -p "$W/hl-run/stubs"
+    cp "$L" "$W/hl-run/horizon-launcher.exe"
+    while IFS= read -r dll; do
+      dll=$(printf '%s' "$dll" | tr -d '\r')
+      [ -n "$dll" ] || continue
+      echo "  stubbing missing DLL: $dll"
+      gcc -shared -nostdlib -Wl,-e,DllMain -o "$W/hl-run/$dll" "$W/hl-run/stubs/$dll.c"
+    done < <("$PY" ci/release.py pe-stubs "$(native "$W/hl-run/horizon-launcher.exe")" "$(native "$W/hl-run/stubs")")
+    L="$W/hl-run/horizon-launcher.exe"
+    "$L" --version || die "horizon-launcher.exe still failed to start (exit $?)"
+  fi
+else
+  "$L" --version
+fi
 
 say "Baritone's source (the mods/baritone submodule)"
 [ -f mods/baritone/mod/horizon-mod.toml ] || die "mods/baritone is not checked out (GIT_SUBMODULE_STRATEGY, and fosoaq/mors in baritone-mors' job token allowlist)"
 git -C mods/baritone log -1 --format='%H %s'
 
 say "Rust ($TOOLCHAIN), and mors-release"
-if [ "$P" = windows-x64 ] && ! command -v gcc > /dev/null 2>&1; then
-  # A MinGW for the windows-gnu toolchain's C dependencies.
-  for d in /c/msys64/mingw64/bin /c/mingw64/bin /c/ProgramData/mingw64/mingw64/bin /c/ProgramData/chocolatey/lib/mingw/tools/install/mingw64/bin; do
-    [ -x "$d/gcc.exe" ] && export PATH="$d:$PATH" && break
-  done
-  if ! command -v gcc > /dev/null 2>&1; then
-    choco install mingw -y --no-progress > /dev/null
-    for d in /c/ProgramData/mingw64/mingw64/bin /c/ProgramData/chocolatey/lib/mingw/tools/install/mingw64/bin; do
-      [ -x "$d/gcc.exe" ] && export PATH="$d:$PATH" && break
-    done
-    if ! command -v gcc > /dev/null 2>&1; then
-      gcc_bin=$(find /c/ProgramData/mingw64 /c/ProgramData/chocolatey/lib/mingw -maxdepth 5 -name gcc.exe 2>/dev/null | head -1 || true)
-      [ -n "$gcc_bin" ] && export PATH="$(dirname "$gcc_bin"):$PATH"
-    fi
-  fi
-  command -v gcc > /dev/null 2>&1 || die "gcc not found after installing mingw"
-fi
 rust_toolchain "$TOOLCHAIN"
 [ "$P" != windows-x64 ] || rustc -vV | grep -q '^host: x86_64-pc-windows-gnu'
 (cd launcher && CARGO_TARGET_DIR="$(native "$W/target-launcher")" cargo build --release --locked --no-default-features --bin mors-release)
