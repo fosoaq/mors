@@ -323,7 +323,8 @@ impl Launcher {
             _ => settings.language,
         });
         let kept_token = keychain::get(&home);
-        let token_moved = kept_token.as_deref().is_some_and(|t| !mors_launcher::gitlab::is_token(t));
+        let token_moved = !settings.gitlab_prompted
+            && kept_token.as_deref().is_some_and(|t| !mors_launcher::gitlab::is_token(t));
         let needs_token = kept_token.is_none() || token_moved;
         let focus = cx.focus_handle();
         let mut this = Launcher {
@@ -708,7 +709,7 @@ impl Launcher {
                                     this.checked = Some(Instant::now());
                                 }
                                 if let Err(e) = result {
-                                    if !e.contains("No GitHub token") {
+                                    if !e.contains("No access token") {
                                         this.toast(e);
                                     }
                                 }
@@ -1642,10 +1643,23 @@ impl Launcher {
                     |this, _: &ClickEvent, window, cx| {
                         this.needs_token = false;
                         this.token_moved = false;
+                        this.settings.gitlab_prompted = true;
+                        this.save_settings();
                         this.error = None;
                         window.focus(&this.focus, cx);
                         this.first_look(cx);
                         this.registry_load(cx);
+                        cx.notify();
+                    },
+                )))
+            })
+            .when(!self.token_moved && !self.busy && keychain::get(&self.home).is_some(), |d| {
+                d.child(link("token-cancel", t("Cancel")).mt(px(6.)).on_click(cx.listener(
+                    |this, _: &ClickEvent, window, cx| {
+                        this.needs_token = false;
+                        this.token.text.clear();
+                        this.error = None;
+                        window.focus(&this.focus, cx);
                         cx.notify();
                     },
                 )))
@@ -1668,6 +1682,7 @@ impl Launcher {
             let Ok(ready) = this.update(cx, |this, cx| {
                 if !this.busy && !this.needs_token {
                     this.first_look(cx);
+                    this.registry_load(cx);
                     return true;
                 }
                 !this.busy && this.error.is_some()

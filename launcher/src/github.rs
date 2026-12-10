@@ -223,9 +223,11 @@ pub fn raw_opt(token: Option<&str>, path: &str) -> Result<Vec<u8>, String> {
         response.into_reader().take(1 << 20).read_to_end(&mut bytes).map_err(|e| format!("{path}: {e}"))?;
         Ok(bytes)
     };
+    let mut gitlab_err = None;
     if let Some(t) = token.filter(|t| gitlab::is_token(t)) {
-        if let Ok(bytes) = gitlab::raw(t, path) {
-            return Ok(bytes);
+        match gitlab::raw(t, path) {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) => gitlab_err = Some(e),
         }
     } else if let Some(t) = token.filter(|t| !t.trim().is_empty()) {
         if let Ok(resp) = call(api(&agent, t, &format!("https://api.github.com/repos/{REPO}/contents/{path}?ref=main"), "application/vnd.github.raw")) {
@@ -235,6 +237,7 @@ pub fn raw_opt(token: Option<&str>, path: &str) -> Result<Vec<u8>, String> {
     let public_url = format!("https://raw.githubusercontent.com/{REPO}/main/{path}");
     match agent.get(&public_url).set("User-Agent", UA).call() {
         Ok(resp) => read_body(resp),
+        Err(_) if gitlab_err.is_some() => Err(gitlab_err.unwrap()),
         Err(ureq::Error::Status(code, _)) => Err(refusal(code)),
         Err(e) => Err(format!("No connection to GitHub: {e}")),
     }

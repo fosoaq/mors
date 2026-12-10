@@ -659,7 +659,12 @@ fn verify(dir: &Path) -> Result<(), String> {
         }
         println!("{platform}: signed, Mors {} ({}), Horizon's program {}, launcher {}", m.version, m.build, m.cli.version,
             m.launcher.as_ref().map_or("not named", |l| l.version.as_str()));
-        let files = [Some(&m.package), Some(&m.cli.archive), m.launcher.as_ref().map(|l| &l.archive)];
+        let files = [
+            Some(&m.package),
+            Some(&m.cli.archive),
+            m.launcher.as_ref().map(|l| &l.archive),
+            m.sdk.as_ref().map(|s| &s.archive),
+        ];
         for file in files.into_iter().flatten() {
             let Some(assets) = &assets else { continue };
             let asset = assets["assets"].as_array().into_iter().flatten().find(|a| a["name"] == file.file.as_str())

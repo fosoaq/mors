@@ -517,7 +517,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_read_only_folder_is_not_replaceable() {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        use std::os::unix::fs::PermissionsExt;
         let dir = scratch("ro");
         let current = dir.join("Mors.app");
         app(&current, "old");
@@ -527,11 +527,14 @@ mod tests {
         // The helper correctly reports actual write access, so this permission-only test does not
         // apply to that privileged environment.
         #[cfg(target_os = "linux")]
-        if fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0) {
-            eprintln!("skipping chmod-only write denial: this process runs as root");
-            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
-            fs::remove_dir_all(dir).unwrap();
-            return;
+        {
+            use std::os::unix::fs::MetadataExt;
+            if fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0) {
+                eprintln!("skipping chmod-only write denial: this process runs as root");
+                fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+                fs::remove_dir_all(dir).unwrap();
+                return;
+            }
         }
         assert!(!can_replace(&current));
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();

@@ -27,7 +27,7 @@ pub fn is_token(token: &str) -> bool {
 
 /// Whether `url` is one of this project's, so a GitLab token may go with it.
 pub fn owns(url: &str) -> bool {
-    url.starts_with(API)
+    url.starts_with(API) && url.as_bytes().get(API.len()) == Some(&b'/')
 }
 
 /// The header GitLab reads `token` from: deploy tokens have their own.
@@ -168,6 +168,7 @@ mod tests {
     fn urls_stay_on_the_project() {
         assert!(owns(&package_url("mors", "0.1.0", "a.tar.gz")));
         assert!(!owns("https://gitlab.com/api/v4/projects/other%2Fmors/packages/generic/mors/1/a"));
+        assert!(!owns("https://gitlab.com/api/v4/projects/fosoaq%2Fmors-evil/packages/generic/mors/1/a"));
         assert!(open("glpat-x", "https://example.com/a").is_err());
     }
 

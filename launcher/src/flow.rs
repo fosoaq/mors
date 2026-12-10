@@ -121,7 +121,7 @@ pub fn account_do(home: &Home, tx: &Tx, what: &str, uuid: &str) {
 /// The newest release and the whole list, asked of GitHub at once: the window's check on start
 /// and while it is open.
 pub fn check(home: &Home, tx: &Tx) {
-    let result = keychain::get(home).ok_or_else(|| "No GitHub token.".to_string()).and_then(|token| {
+    let result = keychain::get(home).ok_or_else(|| "No access token.".to_string()).and_then(|token| {
         let local_cli = cli(home);
         let (release, manifest) = std::thread::scope(|s| {
             let list = s.spawn(|| github::releases(&token).map(|l| say(tx, Event::Releases(l))));
@@ -149,7 +149,7 @@ pub fn check(home: &Home, tx: &Tx) {
 
 /// Downloads the launcher `offer` names, beside whatever else runs.
 pub fn download_launcher(home: &Home, tx: &Tx, offer: &crate::selfupdate::Offer, asked: bool) {
-    let result = keychain::get(home).ok_or_else(|| "No GitHub token.".to_string()).and_then(|token| {
+    let result = keychain::get(home).ok_or_else(|| "No access token.".to_string()).and_then(|token| {
         let mut told = 0;
         crate::selfupdate::stage(home, &token, offer, asked, &mut |done, total| {
             // Every quarter of a megabyte is often enough for a bar.
@@ -230,7 +230,7 @@ pub fn install_tag(home: &Home, tx: &Tx, tag: &str) {
 pub(crate) fn download(token: &str, release: &github::Release, file: &manifest::FileRef, dest: &Path, tx: &Tx) -> Result<(), String> {
     let asset = release.asset(&file.file)?;
     if asset.size != file.size {
-        return Err(format!("{} on GitHub is not the size the manifest names.", file.file));
+        return Err(format!("{} is not the size the manifest names.", file.file));
     }
     let label = file.file.clone();
     let mut last = 0u64;

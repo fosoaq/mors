@@ -56,7 +56,7 @@ fn already<'a>(home: &Home, state: &'a State, sha256: &str) -> Option<&'a Client
 /// Downloads and unpacks the release tagged `tag` (None: the newest) into `area`. Writes nothing
 /// outside the area and its downloads.
 pub fn stage(home: &Home, tx: &Tx, tag: Option<&str>, area: &Area) -> Result<Staged, String> {
-    let token = keychain::get(home).ok_or("No GitHub token.")?;
+    let token = keychain::get(home).ok_or("No access token.")?;
     let (release, manifest) = flow::chosen(home, &token, tx, tag)?;
     // Downloaded before (the game ran, or the launcher quit): no second time.
     if let Some(waiting) = staged(area).filter(|s| s.manifest == manifest) {
@@ -130,7 +130,7 @@ fn place_program(home: &Home, state: &mut State, manifest: &Manifest, area: &Are
 
 /// Horizon's launcher program alone, from the newest release: it signs in, with no Mors installed.
 pub fn program(home: &Home, tx: &Tx) -> Result<(), String> {
-    let token = keychain::get(home).ok_or("No GitHub token.")?;
+    let token = keychain::get(home).ok_or("No access token.")?;
     let (release, manifest) = flow::chosen(home, &token, tx, None)?;
     // Its own folder: an install's area may hold a download that waits.
     let area = Area { dir: home.root.join(".mors-program"), downloads: home.downloads().join("program") };

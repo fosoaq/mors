@@ -773,6 +773,13 @@
   "While Mors is in a private repository, it needs a token that can read fosoaq/mors: GitLab's (glpat-… or gldt-…) or GitHub's.": "Пока Mors в закрытом репозитории, нужен токен с правом чтения fosoaq/mors: GitLab (glpat-… или gldt-…) или GitHub.",
   "Not now, keep the GitHub token": "Не сейчас, оставить токен GitHub",
   "Access token": "Токен доступа",
+  "Access": "Доступ",
   "GitLab's or GitHub's, needed while Mors' repository is private": "GitLab или GitHub, нужен, пока репозиторий Mors закрыт",
-  "Make one on GitLab": "Сделать на GitLab"
+  "Make one on GitLab": "Сделать на GitLab",
+  "GitLab refused the token: it is wrong or has expired. Enter a new one.": "GitLab не принял токен: он неверный или истёк. Введите новый.",
+  "GitLab refused the request: the token can't read fosoaq/mors' packages (a personal token needs read_api, a deploy token read_package_registry).": "GitLab отклонил запрос: у токена нет доступа к пакетам fosoaq/mors (личному токену нужен read_api, deploy-токену — read_package_registry).",
+  "Nothing of fosoaq/mors is visible with this token: it can't read the project, or nothing is published there yet.": "С этим токеном в fosoaq/mors ничего не видно: нет доступа к проекту или там ещё ничего не опубликовано.",
+  "GitLab asks to wait: too many requests. Try again in a minute.": "GitLab просит подождать: слишком много запросов. Попробуйте через минуту.",
+  "There is no Mors release on GitLab yet.": "На GitLab ещё нет релизов Mors.",
+  "No connection to GitLab.": "Нет связи с GitLab."
 }

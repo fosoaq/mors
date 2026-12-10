@@ -22,7 +22,7 @@ pub const SECTIONS: [(&str, &str); 10] = [
     ("Network", "globe"),
     ("Storage", "hard-drive"),
     ("Data & privacy", "shield"),
-    ("GitHub access", "keyboard"),
+    ("Access", "keyboard"),
     ("About", "info"),
 ];
 pub const ACCOUNTS: usize = 2;
