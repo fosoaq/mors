@@ -107,8 +107,11 @@ def launcher_in(releases_json, platform):
 
 
 def pe_stubs(exe_path, out_dir):
-    """For headless Windows Server Core runners: emit tiny C source files in `out_dir` for every
-    non-virtual DLL imported by `exe_path` that is missing from System32."""
+    """For headless Windows Server Core runners: probe every DLL imported by `exe_path` with
+    LoadLibraryW + GetProcAddress and emit C stubs in `out_dir` for any DLL that fails to load
+    (missing directly, missing a transitive dependency, or missing an imported symbol)."""
+    import ctypes
+
     data = Path(exe_path).read_bytes()
     pe_off = struct.unpack_from("<I", data, 0x3C)[0]
     if data[pe_off : pe_off + 4] != b"PE\0\0":
@@ -132,7 +135,16 @@ def pe_stubs(exe_path, out_dir):
                 return rptr + (rva - vaddr)
         raise ValueError(f"bad rva {hex(rva)}")
 
-    sys32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    on_windows = os.name == "nt"
+    if on_windows:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.LoadLibraryW.argtypes = [ctypes.c_wchar_p]
+        k32.LoadLibraryW.restype = ctypes.c_void_p
+        k32.GetProcAddress.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        k32.GetProcAddress.restype = ctypes.c_void_p
+    else:
+        sys32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     off = rva_to_off(imp_rva)
@@ -144,9 +156,6 @@ def pe_stubs(exe_path, out_dir):
         noff = rva_to_off(name_rva)
         dll = data[noff : data.index(b"\0", noff)].decode("ascii")
         off += 20
-        low = dll.lower()
-        if low.startswith("api-ms-") or low.startswith("ext-ms-") or (sys32 / dll).is_file():
-            continue
         t_rva = ilt or ft
         funcs = []
         if t_rva:
@@ -159,10 +168,25 @@ def pe_stubs(exe_path, out_dir):
                     hoff = rva_to_off(val & 0x7FFFFFFF) + 2
                     funcs.append(data[hoff : data.index(b"\0", hoff)].decode("ascii"))
                 toff += 8
-        lines = [
-            "#include <stdint.h>",
-            "int DllMain(void *h, unsigned r, void *v) { (void)h; (void)r; (void)v; return 1; }",
-        ]
+        low = dll.lower()
+        need_stub = False
+        if on_windows:
+            h = k32.LoadLibraryW(dll)
+            if not h:
+                err = ctypes.get_last_error()
+                print(f"probe: {dll} LoadLibraryW failed (WinError {err})", file=sys.stderr)
+                need_stub = not (low.startswith("api-ms-") or low.startswith("ext-ms-"))
+            else:
+                missing_fns = [fn for fn in funcs if not k32.GetProcAddress(h, fn.encode("ascii"))]
+                if missing_fns:
+                    print(f"probe: {dll} missing symbols: {missing_fns}", file=sys.stderr)
+                    need_stub = not (low.startswith("api-ms-") or low.startswith("ext-ms-"))
+        else:
+            if not (low.startswith("api-ms-") or low.startswith("ext-ms-") or (sys32 / dll).is_file()):
+                need_stub = True
+        if not need_stub:
+            continue
+        lines = ["#include <stdint.h>"]
         for fn in funcs:
             lines.append(f"__declspec(dllexport) intptr_t {fn}(void) {{ return 0; }}")
         (out / f"{dll}.c").write_text("\n".join(lines) + "\n")

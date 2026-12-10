@@ -97,10 +97,13 @@ if [ "$P" = windows-x64 ]; then
       dll=$(printf '%s' "$dll" | tr -d '\r')
       [ -n "$dll" ] || continue
       echo "  stubbing missing DLL: $dll"
-      gcc -shared -nostdlib -Wl,-e,DllMain -o "$W/hl-run/$dll" "$W/hl-run/stubs/$dll.c"
+      gcc -shared -static-libgcc -o "$W/hl-run/$dll" "$W/hl-run/stubs/$dll.c"
     done < <("$PY" ci/release.py pe-stubs "$(native "$W/hl-run/horizon-launcher.exe")" "$(native "$W/hl-run/stubs")")
     L="$W/hl-run/horizon-launcher.exe"
-    "$L" --version || die "horizon-launcher.exe still failed to start (exit $?)"
+    if ! "$L" --version; then
+      "$PY" -c 'import subprocess, sys; r = subprocess.run([sys.argv[1], "--version"]); print(f"NTSTATUS/exit: {r.returncode} (0x{r.returncode & 0xFFFFFFFF:08X})")' "$(native "$L")"
+      die "horizon-launcher.exe still failed to start"
+    fi
   fi
 else
   "$L" --version
