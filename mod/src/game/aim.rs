@@ -616,14 +616,6 @@ fn clutch(game: &mut Game<'_>) {
                     push(p.velocity.x, p.velocity.z, v);
                 }
             }
-            // Down through the water slowly enough for the server to see the player in it.
-            let floor = runtime::with(|rt| rt.modules.clutch_floor);
-            if let Some(p) = game.player.as_mut()
-                && !p.ground.on_ground
-                && let Some(v) = cl::ease_into_water(p.position.y, p.velocity.y, floor, p.fluids.was_touching_water)
-            {
-                p.velocity.y = v;
-            }
             if !pick_up {
                 if landed {
                     runtime::with(|rt| rt.modules.clutch_at = None);
@@ -693,7 +685,6 @@ fn clutch(game: &mut Game<'_>) {
                     runtime::with(|rt| {
                         rt.modules.clutch_at = Some(if target.waterlogs { target.cell } else { [target.cell[0], target.cell[1] + 1, target.cell[2]] });
                         rt.modules.clutch_slot = slot;
-                        rt.modules.clutch_floor = target.top;
                         rt.modules.clutch_pickup = cl::Pickup::default();
                     });
                     set(Step::Poured(0));

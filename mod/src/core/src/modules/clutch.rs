@@ -23,20 +23,6 @@ pub fn slow_to_reach(ground_below: f64, velocity_y: f64) -> Option<f64> {
     (ground_below <= 7.0 && velocity_y < -1.0).then_some(-1.0)
 }
 
-/// The fall through the poured water, held so the server sees the player in it before the ground: it resets
-/// a fall only in its own tick with the player in water, so a fall that crosses the one-block water in a single
-/// move lands with all its distance. Above the water, the next move stops `IN_WATER_AT` over the floor (inside
-/// the water); in it, the fall is held to `IN_WATER_SPEED` a tick, a few ticks to the floor.
-pub const IN_WATER_AT: f64 = 0.5;
-pub const IN_WATER_SPEED: f64 = 0.2;
-pub fn ease_into_water(feet: f64, velocity_y: f64, floor: f64, in_water: bool) -> Option<f64> {
-    if in_water {
-        return (velocity_y < -IN_WATER_SPEED).then_some(-IN_WATER_SPEED);
-    }
-    let stop = floor + IN_WATER_AT;
-    (feet > stop && feet + velocity_y < stop).then_some(stop - feet)
-}
-
 /// Blocks that can hold water in their own cell: a bucket poured on one fills it ("waterlogs" it)
 /// instead of putting water above it.
 pub fn waterloggable(id: &str) -> bool {
@@ -341,15 +327,5 @@ mod tests {
             assert_eq!(run(&mut p, t, false, true, None, true), Next::Wait);
         }
         assert_eq!(run(&mut p, t, false, true, None, true), Next::Done);
-    }
-
-    #[test]
-    fn the_fall_is_held_inside_the_water() {
-        // From just over the water a one-block step would land at once: it stops half a block over the floor.
-        assert!(ease_into_water(101.95, -1.0, 101.0, false).is_some_and(|v| (v + 0.45).abs() < 1e-9));
-        assert_eq!(ease_into_water(104.0, -1.0, 101.0, false), None, "still above it");
-        assert_eq!(ease_into_water(101.3, -0.8, 101.0, true), Some(-IN_WATER_SPEED));
-        assert_eq!(ease_into_water(101.3, -0.1, 101.0, true), None);
-        assert_eq!(ease_into_water(101.2, -1.0, 101.0, false), None, "not pushed up");
     }
 }

@@ -743,8 +743,6 @@ pub struct States {
     pub clutch_at: Option<[i32; 3]>,
     /// The hotbar slot Clutch poured from, and how its water is being taken back.
     pub clutch_slot: usize,
-    /// The top of the block under Clutch's water: where the fall ends.
-    pub clutch_floor: f64,
     pub clutch_pickup: clutch::Pickup,
     /// The last sequence the server acknowledged (`BlockChangedAck`): its answer to a use is in.
     pub block_ack: Option<i32>,
