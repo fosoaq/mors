@@ -741,6 +741,13 @@ pub struct States {
     pub clutch: extinguish::Step,
     /// Where Clutch poured: the cell its water is in, to be picked up from.
     pub clutch_at: Option<[i32; 3]>,
+    /// The hotbar slot Clutch poured from, and how its water is being taken back.
+    pub clutch_slot: usize,
+    /// The top of the block under Clutch's water: where the fall ends.
+    pub clutch_floor: f64,
+    pub clutch_pickup: clutch::Pickup,
+    /// The last sequence the server acknowledged (`BlockChangedAck`): its answer to a use is in.
+    pub block_ack: Option<i32>,
     /// Clutch's sideways push this tick, a world direction as long as the share of the air's acceleration wanted.
     pub clutch_move: Option<[f64; 2]>,
     pub damage_particles: damage_particles::State,

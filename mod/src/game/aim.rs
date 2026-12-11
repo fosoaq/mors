@@ -554,11 +554,16 @@ fn clutch_columns(game: &Game<'_>, x: f64, z: f64, feet: f64) -> Vec<(::mors::co
     out
 }
 
-/// A bucket used with the look aimed at `to` (the server casts its ray from the packet's angles).
-fn clutch_use(game: &mut Game<'_>, item: &str, to: [f64; 3]) -> bool {
+/// A bucket used with the look aimed at `to` (the server casts its ray from the packet's angles): the slot it was in.
+fn clutch_use(game: &mut Game<'_>, item: &str, to: [f64; 3]) -> Option<usize> {
+    let slot = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == item))?;
+    clutch_use_slot(game, slot, to).map(|_| slot)
+}
+
+/// The item in hotbar `slot` used aimed at `to`: the use's sequence, which the server's `BlockChangedAck` answers.
+fn clutch_use_slot(game: &mut Game<'_>, slot: usize, to: [f64; 3]) -> Option<i32> {
     use ::mors::core::modules::aim_assist as aa;
-    let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == item)) else { return false };
-    let Some(eye) = game.eye_position() else { return false };
+    let eye = game.eye_position()?;
     let (yaw, pitch) = aa::angles(eye, to);
     let before = game.selected;
     game.selected = slot;
@@ -567,7 +572,7 @@ fn clutch_use(game: &mut Game<'_>, item: &str, to: [f64; 3]) -> bool {
     game.send(S::UseItem(play::UseItem { hand: 0, sequence: seq, yaw, pitch }));
     game.selected = before;
     game.remote_send_carried();
-    true
+    Some(seq)
 }
 
 fn clutch(game: &mut Game<'_>) {
@@ -595,7 +600,7 @@ fn clutch(game: &mut Game<'_>) {
     };
     let has = |game: &Game<'_>, item: &str| (0..9).any(|i| game.stack_in(i).is_some_and(|s| &*s.item == item));
     match step {
-        Step::Poured(n) => {
+        Step::Poured(_) => {
             let Some(p) = game.player.as_ref() else { return };
             // In the water counts as down too: a one-deep pool floats the player on its top.
             let (pos, vy, landed) = ([p.position.x, p.position.y, p.position.z], p.velocity.y, p.ground.on_ground || p.fluids.was_touching_water);
@@ -611,20 +616,56 @@ fn clutch(game: &mut Game<'_>) {
                     push(p.velocity.x, p.velocity.z, v);
                 }
             }
-            // The water is back in the bucket (the server's slot update is in): done.
-            // (The slot update that empties the bucket is a few ticks on: until then a full bucket is only the one not yet poured.)
-            let back = n < 50 && pick_up && has(game, "minecraft:water_bucket") && !has(game, "minecraft:bucket");
-            if !pick_up || back || n == 0 {
-                runtime::with(|rt| rt.modules.clutch_at = None);
-                set(Step::Cooling(10));
+            // Down through the water slowly enough for the server to see the player in it.
+            let floor = runtime::with(|rt| rt.modules.clutch_floor);
+            if let Some(p) = game.player.as_mut()
+                && !p.ground.on_ground
+                && let Some(v) = cl::ease_into_water(p.position.y, p.velocity.y, floor, p.fluids.was_touching_water)
+            {
+                p.velocity.y = v;
+            }
+            if !pick_up {
+                if landed {
+                    runtime::with(|rt| rt.modules.clutch_at = None);
+                    set(Step::Cooling(10));
+                }
                 return;
             }
-            // Landed, and the bucket is empty: take the water from its cell, every third tick until it is.
-            // (Not at once: the server needs its ticks in the water to reset the fall.)
-            if landed && n <= 56 && has(game, "minecraft:bucket") && n % 3 == 0 {
-                clutch_use(game, "minecraft:bucket", centre);
+            // The water's cell: a source block, or a block holding water in itself.
+            let water = game.pack.assets.registry.state(game.world.block(cell[0], cell[1], cell[2])).is_some_and(|s| {
+                (&*s.name == "minecraft:water" && s.properties.get("level").is_some_and(|l| l == "0"))
+                    || s.properties.get("waterlogged").is_some_and(|w| w == "true")
+            });
+            // Aimed near the water's top, so a ray from the side comes down onto it.
+            let aim = [centre[0], f64::from(cell[1]) + 0.8, centre[2]];
+            let reach = game.eye_position().is_some_and(|e| ((e[0] - aim[0]).powi(2) + (e[1] - aim[1]).powi(2) + (e[2] - aim[2]).powi(2)).sqrt() <= 4.2);
+            let (mut pickup, from, acked) = runtime::with(|rt| (rt.modules.clutch_pickup, rt.modules.clutch_slot, rt.modules.block_ack));
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            match pickup.tick(water, landed, acked, reach, now) {
+                cl::Next::Done => {
+                    runtime::with(|rt| rt.modules.clutch_at = None);
+                    set(Step::Cooling(10));
+                    return;
+                }
+                cl::Next::Take => {
+                    // The slot poured from: its empty bucket, even while the client still shows it full (the server's slot
+                    // update can come after the water); else any empty bucket on the hotbar.
+                    let item = |i: usize| game.stack_in(i).map(|s| s.item.to_string());
+                    let slot = match item(from).as_deref() {
+                        Some("minecraft:bucket") => Some(from),
+                        Some("minecraft:water_bucket") if !pickup.tried => Some(from),
+                        _ => (0..9).find(|&i| item(i).as_deref() == Some("minecraft:bucket")),
+                    };
+                    if let Some(slot) = slot
+                        && let Some(seq) = clutch_use_slot(game, slot, aim)
+                    {
+                        pickup.sent(seq);
+                    }
+                }
+                cl::Next::Wait => {}
             }
-            set(Step::Poured(n - 1));
+            runtime::with(|rt| rt.modules.clutch_pickup = pickup);
+            set(Step::Poured(0));
         }
         Step::Cooling(n) => set(if n == 0 { Step::Idle } else { Step::Cooling(n - 1) }),
         Step::Idle => {
@@ -648,9 +689,14 @@ fn clutch(game: &mut Game<'_>) {
             }
             let aim = [target.centre()[0], target.top, target.centre()[1]];
             if cl::pour_now(below, -vy) {
-                if clutch_use(game, "minecraft:water_bucket", aim) {
-                    runtime::with(|rt| rt.modules.clutch_at = Some(if target.waterlogs { target.cell } else { [target.cell[0], target.cell[1] + 1, target.cell[2]] }));
-                    set(Step::Poured(60));
+                if let Some(slot) = clutch_use(game, "minecraft:water_bucket", aim) {
+                    runtime::with(|rt| {
+                        rt.modules.clutch_at = Some(if target.waterlogs { target.cell } else { [target.cell[0], target.cell[1] + 1, target.cell[2]] });
+                        rt.modules.clutch_slot = slot;
+                        rt.modules.clutch_floor = target.top;
+                        rt.modules.clutch_pickup = cl::Pickup::default();
+                    });
+                    set(Step::Poured(0));
                 }
             } else {
                 // On the way to the pour: into the column the water goes in, and slowed if the next tick would pass the reach.

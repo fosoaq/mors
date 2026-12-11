@@ -461,6 +461,10 @@ pub(in crate::game) fn packet(game: &Game<'_>, packet: &horizon_protocol::packet
     {
         runtime::with(|rt| rt.modules.true_sight.flags(d.id as u32, flags));
     }
+    // The server's answer to a use (Clutch waits for it before using a bucket again).
+    if let C::BlockChangedAck(a) = packet {
+        runtime::with(|rt| rt.modules.block_ack = Some(a.sequence));
+    }
     // Break Indicators: the server's block breaking stages.
     if let C::BlockDestruction(b) = packet {
         let now = now_ms();
