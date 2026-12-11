@@ -680,7 +680,8 @@ fn clutch(game: &mut Game<'_>) {
                 return;
             }
             let aim = [target.centre()[0], target.top, target.centre()[1]];
-            if cl::pour_now(below, -vy) {
+            let pour = cl::pour_now(below);
+            if pour {
                 if let Some(slot) = clutch_use(game, "minecraft:water_bucket", aim) {
                     runtime::with(|rt| {
                         rt.modules.clutch_at = Some(if target.waterlogs { target.cell } else { [target.cell[0], target.cell[1] + 1, target.cell[2]] });
@@ -690,12 +691,12 @@ fn clutch(game: &mut Game<'_>) {
                     set(Step::Poured(0));
                 }
             } else {
-                // On the way to the pour: into the column the water goes in, and slowed if the next tick would pass the reach.
+                // On the way to the pour: into the column the water goes in, and held one tick if the next move would pass the reach.
                 let ticks = to_landing;
                 let v = cl::steer([x, z], target.centre(), ticks, 0.6);
                 if let Some(p) = game.player.as_mut() {
                     push(p.velocity.x, p.velocity.z, v);
-                    if let Some(vy) = cl::slow_to_reach(below, vy) {
+                    if let Some(vy) = cl::hold_for_pour(below, vy) {
                         p.velocity.y = vy;
                     }
                 }

@@ -11,16 +11,21 @@ pub fn info() -> Info {
         .setting(Setting::bool("pick_up", "Pick up", true).help("The water goes back into the bucket after landing."))
 }
 
-/// The bucket's reach (4.5 from the eyes, 1.62 up) from where the server last saw the player: one
-/// tick's fall above where the client is now. The ground must also not be reached this very tick.
-pub fn pour_now(ground_below: f64, falling_speed: f64) -> bool {
-    ground_below > 0.05 && ground_below + falling_speed <= 2.7
+/// The bucket's reach straight down: 4.5 from the eyes, 1.62 over the feet, less a margin. The use goes
+/// after the tick's move, so the server casts its ray from where the client is now.
+pub const POUR_REACH: f64 = 2.7;
+/// Where a held tick leaves the feet over the ground: inside the reach, with room.
+pub const POUR_AT: f64 = 2.4;
+
+/// Whether to pour now: the ground within the bucket's reach and not yet under the feet.
+pub fn pour_now(ground_below: f64) -> bool {
+    ground_below > 0.05 && ground_below <= POUR_REACH
 }
 
-/// A fall faster than a tick's step of one block gives the bucket's reach too narrow a window (it
-/// is `2.7 - speed` wide and the fall skips `speed` a tick): near the ground it is held to one block a tick.
-pub fn slow_to_reach(ground_below: f64, velocity_y: f64) -> Option<f64> {
-    (ground_below <= 7.0 && velocity_y < -1.0).then_some(-1.0)
+/// The fall is left alone, but for one tick: when the next move would pass the whole reach (a fall
+/// faster than `POUR_REACH` a tick, from about 110 blocks up), that move stops at `POUR_AT` over the ground.
+pub fn hold_for_pour(ground_below: f64, velocity_y: f64) -> Option<f64> {
+    (ground_below > POUR_REACH && ground_below + velocity_y <= 0.05).then_some(POUR_AT - ground_below)
 }
 
 /// Blocks that can hold water in their own cell: a bucket poured on one fills it ("waterlogs" it)
@@ -209,14 +214,14 @@ mod tests {
 
     #[test]
     fn timing() {
-        assert!(pour_now(1.0, 0.8));
-        assert!(pour_now(1.6, 1.0), "the server still saw the player 2.6 above");
-        assert!(!pour_now(2.7, 1.0), "out of the bucket's reach");
-        assert!(!pour_now(1.5, 1.65), "a fast fall is held first");
-        assert!(!pour_now(0.0, 1.0));
-        assert_eq!(slow_to_reach(3.7, -3.0), Some(-1.0));
-        assert_eq!(slow_to_reach(3.7, -0.9), None);
-        assert_eq!(slow_to_reach(20.0, -3.0), None, "far above: the fall is left alone");
+        assert!(pour_now(1.73));
+        assert!(pour_now(2.7));
+        assert!(!pour_now(2.8), "out of the bucket's reach");
+        assert!(!pour_now(0.0));
+        assert_eq!(hold_for_pour(3.0, -3.9), Some(POUR_AT - 3.0), "the next move would land: held once");
+        assert_eq!(hold_for_pour(5.0, -3.9), None, "the next move comes into the reach by itself");
+        assert_eq!(hold_for_pour(3.0, -2.0), None);
+        assert_eq!(hold_for_pour(2.0, -3.9), None, "in reach: it pours");
     }
 
     #[test]
