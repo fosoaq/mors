@@ -1,5 +1,6 @@
-//! The title screen's two list sheets, Profiles and Accounts: a list of what there is (click one to
-//! use it, the cross on its right takes it away) and a field below to add one (Enter or the button).
+//! The title screen's list sheets, Profiles, Accounts and Proxies: a list of what there is (click one
+//! to use it, the cross on its right takes it away) and a field below to add one (Enter or the button).
+//! Accounts and Proxies lead to each other by the link beside the close cross.
 //! Free of game types: `frame` gives the drawing, `press`, `key` and `char` say what was asked,
 //! and the game does it (`Act`).
 
@@ -11,6 +12,8 @@ pub enum Kind {
     Profiles,
     /// Who plays: a Microsoft account of the launcher, or an offline nick.
     Accounts,
+    /// What servers are reached through.
+    Proxies,
 }
 
 impl Kind {
@@ -18,30 +21,42 @@ impl Kind {
         match self {
             Kind::Profiles => "Profiles",
             Kind::Accounts => "Accounts",
+            Kind::Proxies => "Proxies",
+        }
+    }
+    /// The sheet the link in the header opens, and the link's words.
+    fn link(self) -> Option<(Kind, &'static str)> {
+        match self {
+            Kind::Profiles => None,
+            Kind::Accounts => Some((Kind::Proxies, "Proxy >")),
+            Kind::Proxies => Some((Kind::Accounts, "< Accounts")),
         }
     }
     fn field(self) -> &'static str {
         match self {
             Kind::Profiles => "Save as…",
             Kind::Accounts => "Offline nick…",
+            Kind::Proxies => "socks5://name:pass@host:port",
         }
     }
     fn add(self) -> &'static str {
         match self {
             Kind::Profiles => "Save",
-            Kind::Accounts => "Add",
+            Kind::Accounts | Kind::Proxies => "Add",
         }
     }
     fn empty(self) -> &'static str {
         match self {
             Kind::Profiles => "No profiles yet. Name one below to save the current settings.",
             Kind::Accounts => "No accounts yet. Add an offline nick below.",
+            Kind::Proxies => "No proxies yet. Add one below.",
         }
     }
     fn max_input(self) -> usize {
         match self {
             Kind::Profiles => 32,
             Kind::Accounts => 16,
+            Kind::Proxies => 600,
         }
     }
 }
@@ -68,6 +83,8 @@ pub enum Act {
     Remove(String),
     /// A new one, named in the field.
     Add(String),
+    /// The other sheet.
+    Open(Kind),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,6 +93,7 @@ enum Hit {
     Remove(usize),
     Add,
     Close,
+    Link(Kind),
 }
 
 #[derive(Clone, Debug)]
@@ -155,6 +173,11 @@ impl Sheet {
         let close_hover = inside(close, mouse);
         text(&mut out, [close[0] + 7.0, close[1] + 5.0], "x", if close_hover { BRIGHT } else { FAINT });
         self.hits.push((Hit::Close, close));
+        if let Some((to, words)) = self.kind.link() {
+            let link = [close[0] - measure(words) - 14.0, y + 6.0, measure(words) + 8.0, 18.0];
+            text(&mut out, [link[0] + 4.0, link[1] + 5.0], words, if inside(link, mouse) { BRIGHT } else { FAINT });
+            self.hits.push((Hit::Link(to), link));
+        }
 
         let list = [x + 8.0, y + 30.0, w - 16.0, list_h];
         out.push(Draw::Clip(list));
@@ -197,7 +220,11 @@ impl Sheet {
         let button_w = measure(self.kind.add()) + 20.0;
         let field = [x + 8.0, fy, w - 16.0 - button_w - GAP, ROW_H];
         rect(&mut out, field, 4.0, ROW);
-        let shown = if self.input.is_empty() { self.kind.field().to_owned() } else { format!("{}_", self.input) };
+        let mut shown = if self.input.is_empty() { self.kind.field().to_owned() } else { format!("{}_", self.input) };
+        // A long one shows its end, where the typing is.
+        while shown.chars().count() > 1 && measure(&shown) > field[2] - 12.0 {
+            shown.remove(0);
+        }
         text(&mut out, [field[0] + 6.0, field[1] + 6.0], &shown, if self.input.is_empty() { FAINT } else { BRIGHT });
         let button = [field[0] + field[2] + GAP, fy, button_w, ROW_H];
         let usable = !self.input.is_empty();
@@ -232,6 +259,7 @@ impl Sheet {
                 }
             }
             Hit::Add => self.submit(),
+            Hit::Link(kind) => Act::Open(kind),
         }
     }
 
@@ -255,6 +283,13 @@ impl Sheet {
     pub fn char(&mut self, c: char) {
         if !c.is_control() && self.input.chars().count() < self.kind.max_input() {
             self.input.push(c);
+        }
+    }
+
+    /// Pasted text, as if typed; what a line break or a space would carry is dropped.
+    pub fn paste(&mut self, text: &str) {
+        for c in text.trim().chars() {
+            self.char(c);
         }
     }
 
@@ -309,6 +344,14 @@ mod tests {
         s.key("key.keyboard.backspace");
         assert_eq!(s.key("key.keyboard.enter"), Act::Add("my pv".into()));
         assert_eq!(s.key("key.keyboard.escape"), Act::Close);
+    }
+
+    #[test]
+    fn accounts_and_proxies_lead_to_each_other() {
+        let mut s = Sheet::new(Kind::Accounts, Vec::new());
+        s.frame([800.0, 450.0], [0.0, 0.0], 0xFFFF9A4D, &|t| t.chars().count() as f32 * 6.0);
+        let link = centre(&s, Hit::Link(Kind::Proxies));
+        assert_eq!(s.press(link), Act::Open(Kind::Proxies));
     }
 
     #[test]

@@ -1,7 +1,9 @@
-// The title screen's Profiles sheet, the game side: the list of saved profiles, loading, saving and
-// deleting them through the same commands as `.profile` (core `sheet`). Added as `game::mors_sheets`.
+// The title screen's list sheets, the game side (core `sheet`): saved profiles (loaded, saved and
+// deleted through the same commands as `.profile`), accounts and proxies (the list `.proxy` keeps).
+// Added as `game::mors_sheets`.
 use crate::game::Game;
 use ::mors::core::profile::Store;
+use ::mors::core::proxy;
 use ::mors::core::runtime;
 use ::mors::core::sheet::{Act, Entry, Kind, Sheet};
 
@@ -20,6 +22,55 @@ fn entries(kind: Kind) -> Vec<Entry> {
                 .collect()
         }
         Kind::Accounts => accounts(),
+        Kind::Proxies => proxies(),
+    }
+}
+
+/// A direct connection, then the saved proxies.
+fn proxies() -> Vec<Entry> {
+    let list = proxy::List::load(&store());
+    let direct = Entry { key: "off".into(), label: "Direct connection".into(), note: String::new(), removable: false, current: list.current.is_none() };
+    std::iter::once(direct)
+        .chain(list.proxies.iter().enumerate().map(|(i, p)| Entry {
+            key: (i + 1).to_string(),
+            label: p.address(),
+            note: if p.user.is_empty() { p.kind.name().into() } else { format!("{}, sign-in", p.kind.name()) },
+            removable: true,
+            current: list.current == Some(i),
+        }))
+        .collect()
+}
+
+/// What a Proxies action did, for the line under the list, and whether what was typed was taken.
+fn proxy_act(act: Act) -> (String, bool) {
+    let mut store = store();
+    let mut list = proxy::List::load(&store);
+    let mut added = false;
+    let said = match act {
+        Act::Use(k) => {
+            list.current = list.find(&k);
+            match list.current {
+                Some(i) => format!("Joins go through {} from now.", list.proxies[i].address()),
+                None => "Joins are direct from now.".into(),
+            }
+        }
+        Act::Add(text) => match list.add(&text) {
+            Ok(i) => {
+                added = true;
+                format!("Added {}: click it to use it.", list.proxies[i].address())
+            }
+            // The whole help does not fit the sheet's line.
+            Err(_) => return ("Not a proxy: host:port:name:pass".into(), false),
+        },
+        Act::Remove(k) => match list.find(&k).and_then(|i| list.remove(i)) {
+            Some(gone) => format!("Removed {}.", gone.address()),
+            None => return (String::new(), false),
+        },
+        _ => return (String::new(), false),
+    };
+    match list.save(&mut store) {
+        Ok(()) => (said, added),
+        Err(e) => (e, false),
     }
 }
 
@@ -134,9 +185,27 @@ pub(in crate::game) fn act(game: &Game<'_>, act: Act) {
             crate::game::mors_gui::close_overlay(game);
             return;
         }
+        (_, Act::Open(to)) => {
+            open(game, to);
+            return;
+        }
         (Kind::Profiles, Act::Use(n)) => format!("profile load {n}"),
         (Kind::Profiles, Act::Remove(n)) => format!("profile delete {n}"),
         (Kind::Profiles, Act::Add(n)) => format!("profile save {n}"),
+        (Kind::Proxies, a) => {
+            let (said, added) = proxy_act(a);
+            let new = entries(kind);
+            runtime::with(|rt| {
+                if let Some(s) = rt.modules.sheet.as_mut() {
+                    s.set_entries(new);
+                    s.say(said);
+                    if added {
+                        s.clear_input();
+                    }
+                }
+            });
+            return;
+        }
         (Kind::Accounts, a) => {
             let said = account_act(a.clone());
             let new = entries(kind);

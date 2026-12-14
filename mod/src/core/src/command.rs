@@ -4,6 +4,7 @@ use crate::{
     bind::{self, Bind, BindMode},
     module::Category,
     profile::{self, Store},
+    proxy,
     registry::Registry,
     setting::Kind,
 };
@@ -65,6 +66,7 @@ const HELP: &[(&str, &str)] = &[
     (".admin storm|strike", "op-only fireball storm or airstrike (Admin Tools)"),
     (".marker box|sphere|remove|list", "boxes and spheres drawn in the world (Marker)"),
     (".profile save|load|list|delete [name]", "saved states, settings and binds"),
+    (".proxy add|use|off|remove|list [address]", "join servers through a SOCKS or HTTP proxy"),
     (".panic", "Mors off until the game restarts"),
     ("..text", "send .text to chat"),
 ];
@@ -101,6 +103,7 @@ pub fn run(r: &mut Registry, store: &mut dyn Store, line: &str) -> Vec<String> {
         }),
         "friend" | "f" | "friends" => friend(r, &rest),
         "profile" | "p" | "profiles" => profile_cmd(r, store, &rest),
+        "proxy" | "proxies" => proxy_cmd(store, &rest),
         "panic" => {
             r.panic();
             Ok(vec![])
@@ -266,6 +269,53 @@ fn profile_cmd(r: &mut Registry, store: &mut dyn Store, rest: &[&str]) -> Result
     }
 }
 
+fn proxy_cmd(store: &mut dyn Store, rest: &[&str]) -> Result<Vec<String>, String> {
+    const USE: &str = "Use .proxy add|use|off|remove|list [address or number]";
+    let mut list = proxy::List::load(store);
+    let named = |list: &proxy::List| -> Result<usize, String> {
+        let what = rest.get(1).ok_or(USE)?;
+        list.find(what).ok_or_else(|| format!("No proxy {what}: see .proxy list."))
+    };
+    let said = match rest.first().map(|s| s.to_ascii_lowercase()).as_deref() {
+        None | Some("list") => {
+            if list.proxies.is_empty() {
+                return Ok(vec!["No proxies yet: .proxy add host:port".into()]);
+            }
+            let mut out: Vec<String> = list
+                .proxies
+                .iter()
+                .enumerate()
+                .map(|(i, p)| format!("{}. {} {}{}", i + 1, p.address(), p.kind.name(), if list.current == Some(i) { " (in use)" } else { "" }))
+                .collect();
+            if list.current.is_none() {
+                out.push("In use: none, the connection is direct.".into());
+            }
+            return Ok(out);
+        }
+        Some("add") => {
+            let i = list.add(rest.get(1).ok_or(USE)?)?;
+            format!("Added {}: .proxy use {} to join through it.", list.proxies[i].address(), i + 1)
+        }
+        Some("use") => {
+            let i = named(&list)?;
+            list.current = Some(i);
+            format!("Servers are joined through {} from the next join.", list.proxies[i].address())
+        }
+        Some("off") => {
+            list.current = None;
+            "Direct connection from the next join.".into()
+        }
+        Some("remove" | "del") => {
+            let i = named(&list)?;
+            let gone = list.remove(i).ok_or(USE)?;
+            format!("Removed {}.", gone.address())
+        }
+        _ => return Err(USE.into()),
+    };
+    list.save(store)?;
+    Ok(vec![said])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,6 +364,19 @@ mod tests {
         assert_eq!(run(&mut r, &mut s, "modules combat"), vec!["Combat: Kill Aura*"]);
         assert!(run(&mut r, &mut s, "settings ka")[0].starts_with("Kill Aura (on, r)"));
         assert_eq!(run(&mut r, &mut s, "nope"), vec!["No command .nope. Type .help."]);
+    }
+
+    #[test]
+    fn proxies_through_commands() {
+        let mut r = sample();
+        let mut s = Memory::default();
+        assert!(run(&mut r, &mut s, "proxy add 1.2.3.4:1080:bob:secret")[0].starts_with("Added 1.2.3.4:1080:"));
+        assert!(run(&mut r, &mut s, "proxy use 1")[0].contains("through 1.2.3.4:1080"));
+        assert_eq!(run(&mut r, &mut s, "proxy list"), vec!["1. 1.2.3.4:1080 SOCKS5 (in use)"], "the password is never shown");
+        assert_eq!(s.read(".proxies").unwrap(), "* socks5://bob:secret@1.2.3.4:1080\n");
+        run(&mut r, &mut s, "proxy off");
+        assert!(run(&mut r, &mut s, "proxy")[1].contains("direct"));
+        assert!(run(&mut r, &mut s, "proxy remove 2")[0].starts_with("No proxy 2"));
     }
 
     #[test]

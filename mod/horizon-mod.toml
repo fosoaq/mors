@@ -13,7 +13,7 @@ capabilities = ["registries"]
 # commit (fosoaq/mors-horizon, branch mors-hooks/ae632ed).
 [native]
 game = "26.3"
-horizon = "d68f50665b2760690c0428a0228dfd4407efe094"
+horizon = "3ef578dbee4ee3f2119f79f10b384e38abd295c1"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
 # ---- The event bus: one row per game hook; the core dispatches inside the crate.
@@ -1166,3 +1166,24 @@ bindings = [
   { name = "survive", ty = "bool", value = "$value" },
   { name = "reason", ty = "&str", value = "reason" },
 ]
+
+# ---- Proxies: joins, status pings and server pack downloads (the fork's replaceable `net::dial_server`
+# and `server_packs::download::download_proxy`).
+[[native.mixin]]
+id = "dial"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client_lib::net::dial_server"
+helper = "src/mixins/dial.rs"
+bindings = [
+  { name = "host", ty = "&str", value = "host" },
+  { name = "port", ty = "u16", value = "port" },
+  { name = "timeout", ty = "Duration", value = "timeout" },
+]
+
+[[native.mixin]]
+id = "pack_proxy"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client_lib::server_packs::download::download_proxy"
+helper = "src/mixins/pack_proxy.rs"

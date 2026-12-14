@@ -12,6 +12,7 @@ pub mod module;
 pub mod modules;
 pub mod moves;
 pub mod profile;
+pub mod proxy;
 pub mod registry;
 pub mod runtime;
 pub mod scene;

@@ -65,7 +65,7 @@ pub(in crate::game) fn title_overlay(game: &Game<'_>) -> bool {
     game.title.is_some() && game.mod_screen().is_none() && runtime::try_with(|rt| rt.modules.title.overlay.is_some()) == Some(true)
 }
 
-/// Whether the Profiles or Accounts sheet is open over the title.
+/// Whether one of the list sheets is open over the title.
 pub(in crate::game) fn sheet_open(game: &Game<'_>) -> bool {
     title_overlay(game) && runtime::try_with(|rt| rt.modules.sheet.is_some()) == Some(true)
 }
@@ -546,6 +546,12 @@ pub(in crate::game) fn key(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, ke
     }
     if sheet_open(game) {
         *canceled = true;
+        // Proxies are pasted more often than typed.
+        if key == "key.keyboard.v" && (game.modifiers.control_key() || game.modifiers.super_key()) {
+            let text = game.clipboard.text();
+            runtime::with(|rt| rt.modules.sheet.as_mut().map(|s| s.paste(&text)));
+            return;
+        }
         if !repeat || key == "key.keyboard.backspace" {
             let act = runtime::with(|rt| rt.modules.sheet.as_mut().map(|s| s.key(key)));
             if let Some(act) = act {
@@ -581,7 +587,10 @@ pub(in crate::game) fn key(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, ke
 pub(in crate::game) fn typed(game: &Game<'_>, c: char, canceled: &mut bool) {
     if sheet_open(game) {
         *canceled = true;
-        runtime::with(|rt| rt.modules.sheet.as_mut().map(|s| s.char(c)));
+        // A shortcut's letter is no text (Cmd+V would paste and then type a "v"); AltGr is Ctrl+Alt and types.
+        if !(game.modifiers.super_key() || game.modifiers.control_key() && !game.modifiers.alt_key()) {
+            runtime::with(|rt| rt.modules.sheet.as_mut().map(|s| s.char(c)));
+        }
         return;
     }
     act(game, canceled, |rt| if rt.modules.gui.editing { Outcome { used: true, close: false } } else { rt.modules.gui.char(c) });
