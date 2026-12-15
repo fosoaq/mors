@@ -372,26 +372,13 @@ pub fn fact(label: impl Into<SharedString>, value: impl Into<SharedString>) -> D
 }
 
 /// A small word on a shade, beside a name (Native, Modrinth, a category).
+/// A mod's tag. For tags only (`mods::Tag`): categories and facts are plain text.
 pub fn pill(label: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
         .text_size(px(11.))
         .text_color(rgb(DIM))
         .bg(rgb(S2()))
-        .rounded(px(6.))
-        .px(px(7.))
-        .py(px(1.))
-        .child(label.into())
-}
-
-/// An amber pill for Mors' own first-party mods.
-pub fn accent_pill(label: impl Into<SharedString>) -> Div {
-    div()
-        .flex_none()
-        .text_size(px(11.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(ACCENT))
-        .bg(dim_rgba(ACCENT, 0x22))
         .rounded(px(6.))
         .px(px(7.))
         .py(px(1.))

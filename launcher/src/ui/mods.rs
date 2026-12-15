@@ -9,7 +9,7 @@ use mors_launcher::{
     cli::{Cli, INSTANCE},
     content::{self, Block, Datapack, Hit, Kind as CKind, Project, Server, Sort, World},
     i18n::{self, tr, trf},
-    mods::{self, Item, What},
+    mods::{self, Item, Tag, What},
     registry,
     stats::{self, Status},
 };
@@ -1259,8 +1259,7 @@ impl Launcher {
                             .items_center()
                             .gap(px(8.))
                             .child(text(13.5, INK).font_weight(FontWeight::MEDIUM).child("Mors"))
-                            .children(self.installed.clone().map(|v| text(12., DIM).child(v)))
-                            .child(tip(div().id("native-pill").child(pill("Native")), t(NATIVE_HINT))),
+                            .children(self.installed.clone().map(|v| text(12., DIM).child(v))),
                     )
                     .child(text(12., DIM).child(if on { t("The client itself") } else { t("Off: the game starts as plain Horizon") })),
             )
@@ -1323,14 +1322,14 @@ impl Launcher {
         let icon_url = item.icon.clone().or(registry_icon).or_else(|| item.project.as_ref().and_then(|p| self.mods.project_icons.get(p).cloned()));
         let tile = self.tile(icon_url.as_deref(), 40., fallback, cx);
         let is_first_party = self.first_party_entry(&item.id).is_some();
+        // Where it came from, for a mod that says nothing of itself. Never what its tag says.
         let source = match (&item.what, &item.project) {
-            (What::Mod, Some(_)) => tr("Modrinth · ported to Horizon").into_owned(),
-            (What::Mod, None) => tr("Horizon's registry").into_owned(),
-            (What::Hmod, _) => tr("A Horizon mod").into_owned(),
-            (What::Core, _) => tr("Built for this game").into_owned(),
-            (What::Built, _) => tr("Built into this Mors build · a native mod").into_owned(),
-            (What::Native, _) if is_first_party => tr("Mors native mod · optimized for Mors").into_owned(),
-            (What::Native, _) => tr("Your native mod").into_owned(),
+            (What::Mod, Some(_)) => tr("From Modrinth").into_owned(),
+            (What::Mod | What::Hmod, _) => tr("From Horizon's registry").into_owned(),
+            (What::Core, _) => tr("Comes with Mors").into_owned(),
+            (What::Built, _) => tr("Its file is gone: the next Build takes it out").into_owned(),
+            (What::Native, _) if is_first_party => tr("From Mors").into_owned(),
+            (What::Native, _) => tr("Added by you").into_owned(),
             (What::Pack { .. }, _) => item.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         };
         let note = if let Some(why) = self.nb.failed(&item.id) {
@@ -1451,17 +1450,7 @@ impl Launcher {
                             .gap(px(8.))
                             .child(text(13.5, INK).font_weight(FontWeight::MEDIUM).child(item.title.clone()))
                             .when(!item.version.is_empty(), |d| d.child(text(12., DIM).child(item.version.clone())))
-                            .when(item.what == What::Core, |d| {
-                                d.child(tip(div().id(gpui::ElementId::Name(format!("core-nat-{key}").into())).child(pill("Native")), t(NATIVE_HINT)))
-                                    .child(pill(t("Built for this game")))
-                            })
-                            .when(item.what == What::Native && is_first_party, |d| {
-                                d.child(accent_pill(t("Mors")))
-                                    .child(pill("Native"))
-                            })
-                            .when(item.what == What::Mod, |d| {
-                                d.child(tip(div().id(gpui::ElementId::Name(format!("java-{key}").into())).child(pill(t("Ported"))), t(PORTED_HINT)))
-                            }),
+                            .children(Tag::of(&item).map(|tag| tag_pill(&key, tag))),
                     )
                     .child(text(12., DIM).whitespace_nowrap().overflow_hidden().text_ellipsis().child(note)),
             )
@@ -1822,6 +1811,10 @@ impl Launcher {
             hits.retain(|h| !fp_ids.contains(&h.id) && !fp_ids.contains(&h.slug));
         }
         let mut rows = div().flex().flex_col().gap(px(2.));
+        // A heading says whose they are, once, in place of a badge on each.
+        if !pinned_entries.is_empty() {
+            rows = rows.child(text(12., FAINT).px(px(12.)).pb(px(2.)).child(t("From Mors")));
+        }
         for fp in &pinned_entries {
             let ph = self.first_party_hit(fp);
             let inst = installed_ids.contains(&fp.id);
@@ -1857,6 +1850,10 @@ impl Launcher {
             .flatten()
             .filter_map(|e| Some((e.id.clone(), e.latest()?.file.clone())))
             .collect();
+        if self.mods.total > 0 && !self.mods.searching {
+            let found = trf("{count} found", &[("count", &stats::thousands(self.mods.total))]);
+            rows = rows.child(text(12., FAINT).px(px(12.)).pb(px(2.)).when(!pinned_entries.is_empty(), |d| d.pt(px(14.))).child(found));
+        }
         for h in hits {
             let installed = installed_ids.contains(&h.slug) || (horizon && reg_files.get(&h.id).is_some_and(|f| installed_ids.contains(f)));
             rows = rows.child(self.hit_row(h, installed, horizon, no_world, cx));
@@ -1870,9 +1867,6 @@ impl Launcher {
             .child(toolbar)
             .children(notice)
             .children(java_note)
-            .when(self.mods.total > 0 && !self.mods.searching, |d| {
-                d.child(text(12., FAINT).px(px(2.)).child(trf("{count} found", &[("count", &stats::thousands(self.mods.total))])))
-            })
             .child(rows)
             .children(pager)
     }
@@ -1952,8 +1946,9 @@ impl Launcher {
         if let Some(when) = iso_time(&h.updated) {
             meta = meta.child(div().flex().items_center().gap(px(5.)).child(icon("refresh-cw", 12., FAINT)).child(super::play::ago(when)));
         }
-        for c in h.categories.iter().take(3) {
-            meta = meta.child(pill(category_words(c)));
+        // Categories are plain words: a pill is a tag.
+        if !h.categories.is_empty() {
+            meta = meta.child(category_line(h.categories.iter().take(3)));
         }
         let first_party = h.id.strip_prefix("mors:").and_then(|id| self.first_party_entry(id));
         let support = if first_party.is_some() { None } else { self.mods.support.get(&h.slug).cloned() };
@@ -1966,7 +1961,7 @@ impl Launcher {
         let fp_version = first_party.as_ref().map(|e| e.version.clone());
         let is_pinned = first_party.is_some();
         let control = self.install_control(&h, horizon, installed, no_world, false, cx);
-        row_box(gpui::ElementId::Name(format!("hit-{}", h.id).into()), is_pinned)
+        row_box(gpui::ElementId::Name(format!("hit-{}", h.id).into()), false)
             .items_start()
             .cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_detail(h1.clone(), None, horizon || is_pinned, cx)))
@@ -1987,11 +1982,7 @@ impl Launcher {
                             .child(text(14., INK).font_weight(FontWeight::SEMIBOLD).child(h.title.clone()))
                             .when_some(fp_version, |d, v| d.child(text(12., DIM).child(v)))
                             .when(!h.author.is_empty(), |d| d.child(text(12., FAINT).child(trf("by {author}", &[("author", &h.author)]))))
-                            .when(is_pinned, |d| {
-                                d.child(accent_pill(t("Mors")))
-                                    .child(pill(t("Optimized for Mors")))
-                            })
-                            .when(native, |d| d.child(tip(div().id(gpui::ElementId::Name(format!("nat-{}", h.id).into())).child(pill("Native")), t(NATIVE_BUILD))))
+                            .when(native, |d| d.child(tag_pill(&h.id, Tag::Native)))
                             .when_some(support, |d, s| d.child(text(12., if s == "Works" { GOOD } else { WARN }).child(t(&s)))),
                     )
                     .child(text(12.5, DIM).line_clamp(2).child(h.summary.clone()))
@@ -2038,6 +2029,13 @@ impl Launcher {
         let page_url = p.as_ref().map(|p| p.page.clone()).or(Some(d.hit.page.clone()).filter(|u| !u.is_empty()));
         let installed_ids: HashSet<String> = self.mods.installed.iter().map(|i| i.id.clone()).collect();
         let is_installed = d.installed.is_some() || installed_ids.contains(&d.hit.slug) || p.as_ref().is_some_and(|p| installed_ids.contains(&p.slug));
+        // The same tag as in the lists.
+        let tag = match &d.installed {
+            Some(it) => Tag::of(it),
+            None if d.hit.id.starts_with("mors:") || entry.as_ref().is_some_and(|e| e.native()) => Some(Tag::Native),
+            None if !d.horizon && self.mods.tab == Tab::Mods => Some(Tag::Ported),
+            None => None,
+        };
         let is_fp_detail = d.hit.id.starts_with("mors:") || self.first_party_entry(&d.hit.slug).is_some();
         let hit = d.hit.clone();
         let mut actions = div().flex().items_center().gap(px(8.));
@@ -2082,7 +2080,7 @@ impl Launcher {
                         })))
                         .child(text(13., DIM).child(if it.on { t("On") } else { t("Off") })),
                 )
-                .child(pill(t("Built for this game")));
+;
         } else if d.installed.is_some() {
             actions = actions.child(
                 div()
@@ -2174,10 +2172,12 @@ impl Launcher {
                     div()
                         .pt(px(8.))
                         .flex()
-                        .flex_wrap()
-                        .gap(px(6.))
-                        .children(p.categories.iter().map(|c| pill(category_words(c))))
-                        .children(p.versions.iter().map(|v| pill(format!("Minecraft {v}")))),
+                        .flex_col()
+                        .gap(px(4.))
+                        .text_size(px(12.))
+                        .text_color(rgb(FAINT))
+                        .when(!p.categories.is_empty(), |d| d.child(category_line(p.categories.iter())))
+                        .when(!p.versions.is_empty(), |d| d.child(format!("Minecraft {}", p.versions.join(", ")))),
                 );
             }
             if !p.links.is_empty() && !native_page {
@@ -2187,8 +2187,8 @@ impl Launcher {
                 })));
             }
         }
-        if d.horizon && d.installed.as_ref().is_some_and(|i| i.id == "mors" || i.what == What::Native) {
-            body = body.child(text(13., DIM).line_height(px(20.)).child(t(NATIVE_HINT)));
+        if let Some(tag) = tag {
+            body = body.child(text(13., DIM).line_height(px(20.)).child(t(tag.hint())));
         }
         let height = (f32::from(window.viewport_size().height) - 90.).min(640.);
         div()
@@ -2250,10 +2250,7 @@ impl Launcher {
                                                     .items_center()
                                                     .gap(px(8.))
                                                     .child(text(21., INK).font_weight(FontWeight::SEMIBOLD).child(title))
-                                                    .when(is_fp_detail, |x| {
-                                                        x.child(accent_pill(t("Mors")))
-                                                            .child(pill(t("Optimized for Mors")))
-                                                    }),
+                                                    .children(tag.map(|tag| tag_pill("detail", tag))),
                                             )
                                             .when(!d.hit.author.is_empty(), |x| x.child(text(12.5, FAINT).child(trf("by {author}", &[("author", &d.hit.author)]))))
                                             .child(text(13., DIM).child(summary)),
@@ -2589,9 +2586,6 @@ impl Launcher {
     }
 }
 
-/// What installing a native mod means.
-const NATIVE_BUILD: &str = "A native mod is compiled into the game. Install puts it in the native mods folder; Build on the Mods page then makes it part of the game.";
-
 /// A big quiet note in the middle of an empty list.
 pub fn empty_state(name: &'static str, title: SharedString, note: SharedString) -> gpui::Div {
     div()
@@ -2606,10 +2600,21 @@ pub fn empty_state(name: &'static str, title: SharedString, note: SharedString) 
         .child(text(12.5, DIM).max_w(px(360.)).text_center().child(note))
 }
 
-/// What the Native word means (Horizon's own words for it).
-pub const NATIVE_HINT: &str =
-    "Has its own program code. It runs inside your game and is built for it, so it needs your trust: Mors comes built and signed.";
-const PORTED_HINT: &str = "A Java mod from Modrinth, carried over to Horizon by its launcher. Some of it may not run: its page says how much.";
+/// A mod's tag, its meaning on hover.
+fn tag_pill(key: &str, tag: Tag) -> impl IntoElement {
+    tip(div().id(gpui::ElementId::Name(format!("tag-{key}").into())).child(pill(t(tag.label()))), t(tag.hint()))
+}
+
+/// Categories as one quiet line of words.
+fn category_line<'a>(of: impl Iterator<Item = &'a String>) -> String {
+    let mut words: Vec<String> = Vec::new();
+    for w in of.map(|c| category_words(c).to_string()) {
+        if !words.contains(&w) {
+            words.push(w);
+        }
+    }
+    words.join(" · ")
+}
 
 /// A Modrinth category as words (`game-mechanics` → "Game mechanics").
 fn category_words(c: &str) -> SharedString {

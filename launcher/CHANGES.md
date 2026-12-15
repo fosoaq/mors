@@ -4,6 +4,7 @@
 - Release files download through GitHub's public links, so frequent update checks no longer run into GitHub's request limit.
 - Settings → About opens the licences of the libraries the launcher is built with.
 - Discover reads Horizon's own registry, which is back online: its mods, packs and shaders install again, native mods included.
+- Mods carry one tag at most, the same on every page: Native (a change takes a Build) or Ported (a Java mod, parts of it may not run). Hover it for what it means. Mors' own mods stand under their own heading in Discover instead of wearing badges.
 
 ## 0.8.0
 

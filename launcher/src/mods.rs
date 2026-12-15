@@ -17,7 +17,7 @@ pub enum What {
     /// switched by its line in `horizon-mods.txt`, as the game reads it.
     Hmod,
     /// A core native mod compiled into every Mors build beside Mors (`baritone`): non-removable
-    /// ("Built for this game"), switched on or off via `horizon-mods.txt` without rebuilding.
+    /// (it comes with Mors), switched on or off via `horizon-mods.txt` without rebuilding.
     Core,
     /// A native mod compiled into Mors' game build beside Mors (`native-mods.json` of the build):
     /// it comes and goes with the build, so it has no switch of its own.
@@ -43,6 +43,42 @@ pub struct Item {
     pub icon: Option<String>,
     /// A native mod (`Native`, `Built`): the current build holds it. `on` then says it is not turned off.
     pub built: bool,
+}
+
+/// The one tag a mod may carry: what sets it apart from a mod that just works once installed. Every
+/// place that lists mods takes it from here, so one mod never reads differently on two pages. Mors and
+/// Baritone come with the game and carry none; who made a mod is its author line, not a tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tag {
+    /// Compiled into the game: a change waits for Build.
+    Native,
+    /// A Java mod carried over to Horizon: parts of it may not run.
+    Ported,
+}
+
+impl Tag {
+    pub fn of(item: &Item) -> Option<Tag> {
+        match item.what {
+            What::Native | What::Built => Some(Tag::Native),
+            // Only Modrinth's are Java mods; the registry's are made for Horizon.
+            What::Mod if item.project.is_some() => Some(Tag::Ported),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tag::Native => "Native",
+            Tag::Ported => "Ported",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Tag::Native => "Compiled into the game: installing, updating or removing it takes a Build. It runs with full access to your computer.",
+            Tag::Ported => "A Java mod from Modrinth, carried over to Horizon: blocks, items, recipes and textures. What is only Java code in it doesn't run.",
+        }
+    }
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -626,5 +662,29 @@ mod tests {
         assert_eq!(list[1].id, "orphan");
         assert_eq!(list[1].what, What::Built);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tag_says_what_sets_a_mod_apart() {
+        let item = |what, project: Option<&str>| Item {
+            what,
+            id: "x".into(),
+            title: "X".into(),
+            version: String::new(),
+            note: String::new(),
+            on: true,
+            path: None,
+            project: project.map(str::to_owned),
+            icon: None,
+            built: false,
+        };
+        assert_eq!(Tag::of(&item(What::Core, None)), None);
+        assert_eq!(Tag::of(&item(What::Native, None)), Some(Tag::Native));
+        assert_eq!(Tag::of(&item(What::Built, None)), Some(Tag::Native));
+        assert_eq!(Tag::of(&item(What::Mod, Some("p"))), Some(Tag::Ported));
+        // From Horizon's registry: made for Horizon, nothing to warn of.
+        assert_eq!(Tag::of(&item(What::Mod, None)), None);
+        assert_eq!(Tag::of(&item(What::Hmod, None)), None);
+        assert_eq!(Tag::of(&item(What::Pack { shader: false }, Some("p"))), None);
     }
 }
