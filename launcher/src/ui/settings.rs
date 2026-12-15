@@ -1050,6 +1050,7 @@ impl Launcher {
             "Mors is free software under the GPL 3.0 or later",
         ];
         let logs = self.home.root.join("horizon").join("launcher").join("run-records");
+        let licences_dir = self.home.root.clone();
         div()
             .flex()
             .flex_col()
@@ -1064,7 +1065,12 @@ impl Launcher {
                     .flex()
                     .gap(px(6.))
                     .child(icon_text_button("about-star", "star", t("Star on GitHub")).on_click(|_: &ClickEvent, _, cx| cx.open_url(REPO_LINK)))
-                    .child(icon_text_button("about-logs", "scroll-text", t("Launcher logs")).on_click(move |_: &ClickEvent, _, cx| cx.open_with_system(&logs))),
+                    .child(icon_text_button("about-logs", "scroll-text", t("Launcher logs")).on_click(move |_: &ClickEvent, _, cx| cx.open_with_system(&logs)))
+                    .child(icon_text_button("about-licences", "file", t("Third-party licences")).on_click(move |_: &ClickEvent, _, cx| {
+                        if let Ok(file) = mors_launcher::third_party_licenses_file(&licences_dir) {
+                            cx.open_with_system(&file);
+                        }
+                    })),
             )
             .into_any_element()
     }

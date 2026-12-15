@@ -32,6 +32,19 @@ pub mod settings;
 pub mod stats;
 pub mod update;
 
+/// The licences of the crates built into the launcher (`THIRD-PARTY-LICENSES.md`, made by
+/// `cargo about generate about.hbs -o THIRD-PARTY-LICENSES.md`): carried inside the program, so every
+/// copy of it comes with them.
+pub const THIRD_PARTY_LICENSES: &str = include_str!("../THIRD-PARTY-LICENSES.md");
+
+/// Writes [`THIRD_PARTY_LICENSES`] into `dir` for the player to read, and returns the file.
+pub fn third_party_licenses_file(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let file = dir.join("THIRD-PARTY-LICENSES.md");
+    std::fs::write(&file, THIRD_PARTY_LICENSES).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(file)
+}
+
 /// Environment flag set on Windows `native-build` so `mors-launcher.exe` acts as a hidden
 /// `CREATE_NO_WINDOW` inner `RUSTC_WRAPPER` for Horizon's `SUBSYSTEM:WINDOWS` `registry_rustc`.
 pub const RUSTC_WRAPPER_ENV: &str = "MORS_RUSTC_WRAPPER";
