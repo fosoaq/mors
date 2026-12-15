@@ -16,43 +16,7 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
-pub type Argb = u32;
-
-/// What the game draws, in order (GUI pixels).
-#[derive(Clone, Debug, PartialEq)]
-pub enum Draw {
-    Rect { r: [f32; 4], radius: f32, color: Argb },
-    Text { at: [f32; 2], text: String, color: Argb },
-    /// What follows is cut to this rect, until `Unclip`.
-    Clip([f32; 4]),
-    Unclip,
-    /// HUD text: scaled about its top left, with the game's shadow.
-    Label { at: [f32; 2], text: String, color: Argb, scale: f32, shadow: bool },
-    /// The icon of the player's inventory slot (0..36), 16 × 16.
-    Item { at: [f32; 2], slot: usize },
-    /// Part of a picture (a mod texture, `mors:gui/...`) mapped onto a quad: corners clockwise
-    /// from the top left, each with its picture coordinates (0..1); `tint` is ARGB.
-    Picture { name: &'static str, quad: [[f32; 2]; 4], uv: [[f32; 2]; 4], tint: Argb },
-    /// A filled triangle, each corner its own ARGB colour (blended between them).
-    Triangle { points: [[f32; 2]; 3], colors: [Argb; 3] },
-}
-
-impl Draw {
-    /// The same draw, `by` further right and down.
-    pub fn moved(self, by: [f32; 2]) -> Draw {
-        let add = |p: [f32; 2]| [p[0] + by[0], p[1] + by[1]];
-        match self {
-            Draw::Rect { r, radius, color } => Draw::Rect { r: [r[0] + by[0], r[1] + by[1], r[2], r[3]], radius, color },
-            Draw::Text { at, text, color } => Draw::Text { at: add(at), text, color },
-            Draw::Clip(r) => Draw::Clip([r[0] + by[0], r[1] + by[1], r[2], r[3]]),
-            Draw::Unclip => Draw::Unclip,
-            Draw::Label { at, text, color, scale, shadow } => Draw::Label { at: add(at), text, color, scale, shadow },
-            Draw::Item { at, slot } => Draw::Item { at: add(at), slot },
-            Draw::Picture { name, quad, uv, tint } => Draw::Picture { name, quad: quad.map(add), uv, tint },
-            Draw::Triangle { points, colors } => Draw::Triangle { points: points.map(add), colors },
-        }
-    }
-}
+pub use crate::kit::{Argb, Draw};
 
 /// What a frame put where, for the clicks after it.
 #[derive(Clone, Copy, Debug, PartialEq)]

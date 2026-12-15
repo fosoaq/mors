@@ -398,7 +398,7 @@ pub fn content(kind: Kind, facts: &Facts, accent: u32, right: bool, measure: &dy
             for (i, count) in facts.bag.iter().take(27).enumerate() {
                 let Some(count) = count else { continue };
                 let at = [2.0 + (i % 9) as f32 * CELL + 1.0, 2.0 + (i / 9) as f32 * CELL + 1.0];
-                out.push(Draw::Item { at, slot: 9 + i });
+                out.push(Draw::Item { at, slot: 9 + i, scale: 1.0 });
                 if *count > 1 {
                     let text = count.to_string();
                     let x = at[0] + 17.0 - measure(&text);

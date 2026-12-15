@@ -169,6 +169,58 @@ fn rounded(game: &Game<'_>, batch: &mut HudBatch, [x, y, w, h]: [f32; 4], radius
     batch.scale_since(start, 0.0, 0.0, 1.0 / k, 1.0 / k);
 }
 
+/// An item's icon, `scale` times its 16 GUI pixels.
+fn item(game: &Game<'_>, batch: &mut HudBatch, stack: &horizon_client::items::ItemStack, at: [f32; 2], scale: f32) {
+    let start = batch.vertices.len();
+    game.draw_item(batch, stack, at[0], at[1]);
+    if (scale - 1.0).abs() > f32::EPSILON {
+        batch.scale_since(start, at[0], at[1], scale, scale);
+    }
+}
+
+/// The sizes Onest comes in (`assets/mors/font/onest_*.json`), in screen pixels: at one of them
+/// a glyph's pixels are the screen's own, so text is as sharp as it can be at any GUI scale.
+const FACES: std::ops::RangeInclusive<u32> = 10..=40;
+
+/// `text` in Onest's face for `px` screen pixels, and the face's size.
+fn face(text: &str, px: f32, weight: ::mors::core::kit::Weight) -> (horizon_client::text::Text, f32) {
+    use horizon_client::text::{Style, Text};
+    let px = (px.round().max(1.0) as u32).clamp(*FACES.start(), *FACES.end());
+    let kind = match weight {
+        ::mors::core::kit::Weight::Medium => "medium",
+        ::mors::core::kit::Weight::Bold => "bold",
+    };
+    let mut t = Text::literal(text);
+    t.prepend_style(&Style { font: Some(format!("mors:onest_{kind}_{px}")), ..Style::default() });
+    (t, px as f32)
+}
+
+/// A line of Onest, `size` GUI pixels high, from its line's top left.
+#[allow(clippy::too_many_arguments)]
+fn onest(game: &Game<'_>, batch: &mut HudBatch, text: &str, at: [f32; 2], size: f32, weight: ::mors::core::kit::Weight, color: u32, shadow: bool) {
+    if color >> 24 == 0 || text.is_empty() {
+        return;
+    }
+    let scale = batch.scale.max(1.0);
+    let (t, px) = face(text, size * scale, weight);
+    let [a, r, g, b] = color.to_be_bytes();
+    // On the screen's own pixels, or the glyphs blur.
+    let [x, y] = at.map(|v| (v * scale).round() / scale);
+    let start = batch.vertices.len();
+    // The game puts a line's baseline 7 pixels under its top; Onest's is 0.97 of its size under its.
+    batch.text_styled(&game.gui.atlas, &t, x, y, horizon_client::hud::rgba(r, g, b, a), shadow);
+    let k = size / px;
+    batch.scale_since(start, x, y, k, k);
+    batch.translate_since(start, 0.0, ((size * 0.97 - 7.0 * k) * scale).round() / scale);
+}
+
+/// How wide a line of Onest is, in design pixels (`k` GUI pixels each).
+pub(in crate::game) fn onest_width(game: &Game<'_>, scale: f32, k: f32, text: &str, font: ::mors::core::kit::Font) -> f32 {
+    let size = f32::from(font.size);
+    let (t, px) = face(text, size * k * scale.max(1.0), font.weight);
+    game.gui.atlas.font.width_text(&t) * size / px
+}
+
 /// The core's draws, in order.
 pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Vec<Draw>) {
     let mut clip: Option<(usize, [f32; 4])> = None;
@@ -183,11 +235,19 @@ pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Ve
                     batch.scale_since(start, at[0], at[1], scale, scale);
                 }
             }
-            Draw::Item { at, slot } => {
+            Draw::Type { at, text, size, weight, color, shadow } => onest(game, batch, &text, at, size, weight, color, shadow),
+            Draw::Icon { name, at: [x, y], size, color } => {
+                let quad = [[x, y], [x + size, y], [x + size, y + size], [x, y + size]];
+                picture(&game.gui.atlas, batch, &format!("mors:gui/icon/{name}"), quad, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], color);
+            }
+            Draw::Item { at, slot, scale } => {
                 if let Some(stack) = game.stack_in(slot) {
-                    game.draw_item(batch, stack, at[0], at[1]);
+                    item(game, batch, stack, at, scale);
                 }
             }
+            Draw::Stack { id, at, size } => item(game, batch, &horizon_client::items::ItemStack::new(id, 1), at, size / 16.0),
+            // Drawn by the windows that show players (`mors_sheets`).
+            Draw::Head { .. } | Draw::Skin { .. } => {}
             Draw::Picture { name, quad, uv, tint } => picture(&game.gui.atlas, batch, name, quad, uv, tint),
             Draw::Triangle { points, colors } => {
                 let abgr = colors.map(|c| {

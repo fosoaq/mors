@@ -7,6 +7,7 @@ pub mod command;
 pub mod gui;
 pub mod live;
 pub mod hud_layout;
+pub mod kit;
 pub mod matching;
 pub mod module;
 pub mod modules;
