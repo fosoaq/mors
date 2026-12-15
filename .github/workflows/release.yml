@@ -117,7 +117,14 @@ jobs:
             echo "$w: run $id"; ids+=("$id")
           done
           fail=0
-          for id in "${ids[@]}"; do gh run watch "$id" --interval 60 --exit-status > /dev/null || { echo "::error::run $id failed"; fail=1; }; done
+          passed() { gh run watch "$1" --interval 60 --exit-status > /dev/null; }
+          for id in "${ids[@]}"; do
+            passed "$id" && continue
+            # Once more, only what failed: now and then GitHub has no free Mac for a job.
+            echo "::warning::run $id failed, its failed jobs run again"
+            gh run rerun "$id" --failed && sleep 20 && passed "$id" && continue
+            echo "::error::run $id failed"; fail=1
+          done
           [ "$fail" = 0 ]
           # A rehearsal's files are the runs' artifacts (of the game for Linux and Windows, the manifests).
           if [ -z "$TAG" ]; then
