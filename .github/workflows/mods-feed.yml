@@ -1,0 +1,67 @@
+name: Mods feed
+
+# Keeps mods/index.json, the signed list of first-party mods the launcher's Discover shows, at each mod's newest
+# GitHub release: every six hours, or by hand (optionally for one repository, which adds a new mod to the feed).
+# A mod repository publishes a release by pushing a tag vX.Y.Z (its own workflow "Release"); this one downloads the
+# .hmod, writes its size, SHA-256, icon and notes into the feed, signs it with the release key and commits it.
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Only this repository (owner/name); empty = every mod in the feed"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mods-feed
+  cancel-in-progress: false
+
+env:
+  RUST: "1.99.1"
+
+jobs:
+  feed:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Newer releases
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ONLY: ${{ inputs.repo }}
+        run: |
+          python3 .github/scripts/mods_feed.py plan "$ONLY" > "$RUNNER_TEMP/plan.jsonl"
+          echo "count=$(wc -l < "$RUNNER_TEMP/plan.jsonl" | tr -d ' ')" >> "$GITHUB_OUTPUT"
+      - name: mors-release
+        if: steps.plan.outputs.count != '0'
+        run: |
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
+          (cd launcher && cargo build --release --locked --no-default-features --bin mors-release)
+      - name: Write and sign the feed
+        id: apply
+        if: steps.plan.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY }}
+          MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
+        run: |
+          done=$(python3 .github/scripts/mods_feed.py apply "$RUNNER_TEMP/plan.jsonl" launcher/target/release/mors-release | tail -1)
+          echo "done=$done" >> "$GITHUB_OUTPUT"
+      - name: Commit
+        if: steps.plan.outputs.count != '0'
+        env:
+          DONE: ${{ steps.apply.outputs.done }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add mods
+          git diff --cached --quiet && exit 0
+          git commit -m "chore(mods): $DONE in the signed mods feed"
+          git push
