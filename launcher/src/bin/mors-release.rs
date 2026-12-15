@@ -225,6 +225,8 @@ fn publish_mod(flags: &HashMap<String, String>) -> Result<(), String> {
     let repo = need(flags, "repo")?;
     let tag = need(flags, "tag")?;
     let mods_dir = PathBuf::from(flags.get("mods-dir").map(String::as_str).unwrap_or("mods"));
+    // What the feed signs must read the same to every zip reader, the game's included.
+    mors_launcher::native::strict(&hmod).map_err(|e| format!("{}: {e}", hmod.display()))?;
     let pkg = mors_launcher::native::read(&hmod).map_err(|e| format!("{}: {e}", hmod.display()))?;
     if !pkg.native {
         return Err(format!("{} is not a native .hmod", hmod.display()));
@@ -233,16 +235,6 @@ fn publish_mod(flags: &HashMap<String, String>) -> Result<(), String> {
         return Err(format!("{} is a core built-in mod, not an optional Discover mod", pkg.id));
     }
     let file_meta = file_ref(&hmod)?;
-    let icons_dir = mods_dir.join("icons");
-    fs::create_dir_all(&icons_dir).map_err(|e| e.to_string())?;
-    let (icon_rel, icon_sha) = match &pkg.icon {
-        Some(png) => {
-            let icon_path = icons_dir.join(format!("{}.png", pkg.id));
-            fs::write(&icon_path, png).map_err(|e| e.to_string())?;
-            (format!("mods/icons/{}.png", pkg.id), sha256_file(&icon_path)?)
-        }
-        None => (String::new(), String::new()),
-    };
     let index_path = mods_dir.join("index.json");
     let mut index: mors_launcher::first_party::Index = fs::read(&index_path)
         .ok()
@@ -259,6 +251,17 @@ fn publish_mod(flags: &HashMap<String, String>) -> Result<(), String> {
         }
         _ => {}
     }
+    // Only now, with the entry allowed, anything is written.
+    let icons_dir = mods_dir.join("icons");
+    fs::create_dir_all(&icons_dir).map_err(|e| e.to_string())?;
+    let (icon_rel, icon_sha) = match &pkg.icon {
+        Some(png) => {
+            let icon_path = icons_dir.join(format!("{}.png", pkg.id));
+            fs::write(&icon_path, png).map_err(|e| e.to_string())?;
+            (format!("mods/icons/{}.png", pkg.id), sha256_file(&icon_path)?)
+        }
+        None => (String::new(), String::new()),
+    };
     let summary = flags
         .get("summary")
         .cloned()

@@ -60,11 +60,6 @@ fn plain(id: &str) -> bool {
 pub fn read(file: &Path) -> Result<Package, String> {
     let f = fs::File::open(file).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipArchive::new(f).map_err(|e| format!("not a .hmod: {e}"))?;
-    // Two entries of one name could be read differently by different readers: never a .hmod. The zip reader keeps
-    // one entry per name, so the archive's own count (its end record) is compared with what it kept.
-    if central_count(file)? != zip.len() {
-        return Err("it holds a file twice".into());
-    }
     let mut text = String::new();
     zip.by_name("horizon-mod.toml")
         .map_err(|_| "it has no horizon-mod.toml".to_string())?
@@ -87,19 +82,62 @@ pub fn read(file: &Path) -> Result<Package, String> {
         license: get("license"), homepage: get("homepage"), issues: get("issues"), credits: get("credits") })
 }
 
-/// The number of entries a zip's end-of-central-directory record names (zip64 archives are refused: a .hmod is small).
-fn central_count(file: &Path) -> Result<usize, String> {
-    let bytes = fs::read(file).map_err(|e| e.to_string())?;
-    let at = bytes
-        .windows(4)
-        .rposition(|w| w == [0x50, 0x4b, 0x05, 0x06])
-        .filter(|&i| i + 22 <= bytes.len())
-        .ok_or("not a .hmod: no end record")?;
-    let total = u16::from_le_bytes([bytes[at + 10], bytes[at + 11]]);
-    if total == u16::MAX {
-        return Err("not a .hmod: a zip64 archive".into());
+/// For what Mors signs (the mods feed): the archive must read the same to any zip reader. Third-party `.hmod`s the
+/// player installs are not held to it.
+pub fn strict(file: &Path) -> Result<(), String> {
+    let names = central_names(file)?;
+    let zip = zip::ZipArchive::new(fs::File::open(file).map_err(|e| e.to_string())?).map_err(|e| format!("not a .hmod: {e}"))?;
+    if names.len() != zip.len() {
+        return Err("not a .hmod: its zip reader sees another set of files".into());
     }
-    Ok(total as usize)
+    Ok(())
+}
+
+/// Every entry name of a zip's central directory, read strictly: the end record must be the archive's last 22 bytes
+/// (no comment, no zip64: a .hmod is small and written without them), the directory must end right where the end
+/// record starts and hold exactly the entries it declares, and no name may repeat. A reader that differs from this
+/// one would then see the same files, so the id the feed checks is the id the game builds.
+pub fn central_names(file: &Path) -> Result<Vec<String>, String> {
+    let b = fs::read(file).map_err(|e| e.to_string())?;
+    let bad = |why: &str| format!("not a .hmod: {why}");
+    let u16_at = |i: usize| u16::from_le_bytes([b[i], b[i + 1]]) as usize;
+    let u32_at = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]) as usize;
+    if b.len() < 22 {
+        return Err(bad("too short"));
+    }
+    let end = b.len() - 22;
+    if b[end..end + 4] != [0x50, 0x4b, 0x05, 0x06] || u16_at(end + 20) != 0 {
+        return Err(bad("the end record is not the archive's last bytes"));
+    }
+    if u16_at(end + 4) != 0 || u16_at(end + 6) != 0 || u16_at(end + 8) != u16_at(end + 10) {
+        return Err(bad("a split archive"));
+    }
+    let (count, size, offset) = (u16_at(end + 10), u32_at(end + 12), u32_at(end + 16));
+    if count == 0xffff || size == 0xffff_ffff || offset == 0xffff_ffff || offset + size != end {
+        return Err(bad("its directory is not where the end record says"));
+    }
+    let (mut at, mut names) = (offset, Vec::with_capacity(count));
+    let mut seen = std::collections::HashSet::new();
+    while at < end {
+        if at + 46 > end || b[at..at + 4] != [0x50, 0x4b, 0x01, 0x02] {
+            return Err(bad("a broken directory entry"));
+        }
+        let (n, x, c) = (u16_at(at + 28), u16_at(at + 30), u16_at(at + 32));
+        let next = at + 46 + n + x + c;
+        if next > end {
+            return Err(bad("a broken directory entry"));
+        }
+        let name = String::from_utf8(b[at + 46..at + 46 + n].to_vec()).map_err(|_| bad("a name that is not UTF-8"))?;
+        if !seen.insert(name.clone()) {
+            return Err(format!("it holds {name} twice"));
+        }
+        names.push(name);
+        at = next;
+    }
+    if names.len() != count {
+        return Err(bad("its directory holds another number of entries than it says"));
+    }
+    Ok(names)
 }
 
 /// Unpacks `file` into `out`, refusing any path that leaves it.
