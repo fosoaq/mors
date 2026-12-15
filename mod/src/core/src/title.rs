@@ -283,10 +283,10 @@ impl State {
         let lit = self.lit(choice, page.hover(r), step_ms);
         page.rect(r, 16.0, tone(kit::mix(FILL, FILL_HOVER, lit), p));
         // The icon and the label as one group, in the middle of the button.
-        let tw = page.width(label, medium(28));
-        let left = r[0] + ((r[2] - (32.0 + 20.0 + tw)) / 2.0).max(8.0).round();
-        page.icon(icon, [left, r[1] + (r[3] - 32.0) / 2.0], 32.0, tone(kit::mix(kit::DIM, page.cx.accent, lit), p));
-        page.line([left + 52.0, r[1], tw + 2.0, r[3]], label, medium(28), tone(kit::mix(TEXT, BRIGHT, lit), p), Align::Left);
+        let tw = page.width(label, medium(36));
+        let left = r[0] + ((r[2] - (38.0 + 22.0 + tw)) / 2.0).max(8.0).round();
+        page.icon(icon, [left, r[1] + (r[3] - 38.0) / 2.0], 38.0, tone(kit::mix(kit::DIM, page.cx.accent, lit), p));
+        page.line([left + 60.0, r[1], tw + 2.0, r[3]], label, medium(36), tone(kit::mix(TEXT, BRIGHT, lit), p), Align::Left);
         page.hit(r, choice);
     }
 
@@ -309,17 +309,17 @@ impl State {
             if plate >> 24 != 0 {
                 page.rect(r, 16.0, tone(plate, p));
             }
-            page.icon_in(r, icon, 40.0, tone(kit::mix(CORNER_INK, BRIGHT, lit), p));
+            page.icon_in(r, icon, 46.0, tone(kit::mix(CORNER_INK, BRIGHT, lit), p));
             page.hit(r, choice);
             if page.hover(r) {
                 tip = Some((r[0] + r[2], r[1], if choice == Choice::Menu && !mors { BACK } else { label }));
             }
         }
         if let Some((right, y, label)) = tip {
-            let w = page.width(label, medium(20)) + 28.0;
+            let w = page.width(label, medium(26)) + 28.0;
             let r = [right - w, y - 52.0, w, 42.0];
             page.rect(r, 10.0, kit::POP);
-            page.line([r[0] + 14.0, r[1], r[2], r[3]], label, medium(20), kit::INK, Align::Left);
+            page.line([r[0] + 14.0, r[1], r[2], r[3]], label, medium(26), kit::INK, Align::Left);
         }
     }
 }
@@ -385,7 +385,7 @@ impl State {
     fn motto_line(&mut self, page: &mut Page<'_>, motto: &Motto, russian: bool, y: f32, p: f32, step_ms: f32) {
         let w = page.cx.size[0];
         let meaning = if russian { motto.russian } else { motto.english };
-        let (latin_w, meaning_w) = (page.width(motto.latin, medium(24)), page.width(meaning, medium(20)));
+        let (latin_w, meaning_w) = (page.width(motto.latin, medium(30)), page.width(meaning, medium(26)));
         // The pointed zone is as wide as the longer line, and takes in the translation while it
         // shows, so the pointer going down to it doesn't lose it.
         let wide = latin_w.max(meaning_w) + 24.0;
@@ -394,9 +394,9 @@ impl State {
         let step = step_ms / MOTTO_FADE_MS;
         self.motto_shown = (self.motto_shown + if pointed { step } else { -step }).clamp(0.0, 1.0);
         let shown = kit::ease(self.motto_shown);
-        page.text([((w - latin_w) / 2.0).round(), y], motto.latin, medium(24), tone(kit::mix(MOTTO_INK, MOTTO_HOVER, shown), p));
+        page.text([((w - latin_w) / 2.0).round(), y], motto.latin, medium(30), tone(kit::mix(MOTTO_INK, MOTTO_HOVER, shown), p));
         if self.motto_shown > 0.0 {
-            page.text([((w - meaning_w) / 2.0).round(), y + 36.0], meaning, medium(20), tone(MOTTO_MEANING, p * shown));
+            page.text([((w - meaning_w) / 2.0).round(), y + 36.0], meaning, medium(26), tone(MOTTO_MEANING, p * shown));
         }
     }
 
@@ -477,11 +477,11 @@ impl State {
 
         // The track playing, and the version.
         if let Some(track) = &facts.track {
-            let shown = elide(track, w * 0.34, medium(20), cx.width);
-            let tw = page.width(&shown, medium(20));
-            page.text([((w - tw) / 2.0).round(), h - MARGIN - 30.0], &shown, medium(20), tone(TRACK_INK, p));
+            let shown = elide(track, w * 0.34, medium(26), cx.width);
+            let tw = page.width(&shown, medium(26));
+            page.text([((w - tw) / 2.0).round(), h - MARGIN - 30.0], &shown, medium(26), tone(TRACK_INK, p));
         }
-        page.text([MARGIN + 6.0, h - MARGIN - 30.0], &format!("Mors {}", facts.version), medium(20), tone(VERSION_INK, p));
+        page.text([MARGIN + 6.0, h - MARGIN - 30.0], &format!("Mors {}", facts.version), medium(26), tone(VERSION_INK, p));
 
         self.hits = page.hits;
         page.draws
