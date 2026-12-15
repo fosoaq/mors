@@ -113,12 +113,18 @@ const ORIGINAL_BOTTOM: f32 = 48.0;
 /// The translation fades in under the motto, and out again, in this long.
 const MOTTO_FADE_MS: f32 = 140.0;
 
-const MARGIN: f32 = 22.0;
-const BUTTON_W: f32 = 380.0;
-const BUTTON_H: f32 = 54.0;
-const GAP: f32 = 9.0;
-const ICON_BOX: f32 = 44.0;
-const ICON_GAP: f32 = 4.0;
+// The page is laid out as the game's own screens are, in GUI pixels (here four design pixels each,
+// `kit::fit_by_gui`): a button 20 high, a gap of 4, a margin of 8, and a width that follows the screen.
+const MARGIN: f32 = 32.0;
+const BUTTON_H: f32 = 80.0;
+const GAP: f32 = 16.0;
+const ICON_BOX: f32 = 80.0;
+const ICON_GAP: f32 = 16.0;
+
+/// The main buttons' width: three tenths of the screen, between 120 and 170 GUI pixels.
+fn button_w(w: f32) -> f32 {
+    (w * 0.3).clamp(480.0, 680.0)
+}
 /// The page fades in this fast, all of it at once; its buttons answer from the first frame.
 const INTRO_MS: f32 = 120.0;
 /// A plate lights up under the pointer in this long.
@@ -275,12 +281,12 @@ impl State {
     /// A main button: a glass plate, its icon (accent under the pointer) and its words.
     fn button(&mut self, page: &mut Page<'_>, r: kit::Rect, (choice, icon, label): (Choice, &'static str, &str), p: f32, step_ms: f32) {
         let lit = self.lit(choice, page.hover(r), step_ms);
-        page.rect(r, 12.0, tone(kit::mix(FILL, FILL_HOVER, lit), p));
+        page.rect(r, 16.0, tone(kit::mix(FILL, FILL_HOVER, lit), p));
         // The icon and the label as one group, in the middle of the button.
-        let tw = page.width(label, medium(18));
-        let left = r[0] + ((r[2] - (21.0 + 14.0 + tw)) / 2.0).max(8.0).round();
-        page.icon(icon, [left, r[1] + (r[3] - 21.0) / 2.0], 21.0, tone(kit::mix(kit::DIM, page.cx.accent, lit), p));
-        page.line([left + 35.0, r[1], tw + 2.0, r[3]], label, medium(18), tone(kit::mix(TEXT, BRIGHT, lit), p), Align::Left);
+        let tw = page.width(label, medium(28));
+        let left = r[0] + ((r[2] - (32.0 + 20.0 + tw)) / 2.0).max(8.0).round();
+        page.icon(icon, [left, r[1] + (r[3] - 32.0) / 2.0], 32.0, tone(kit::mix(kit::DIM, page.cx.accent, lit), p));
+        page.line([left + 52.0, r[1], tw + 2.0, r[3]], label, medium(28), tone(kit::mix(TEXT, BRIGHT, lit), p), Align::Left);
         page.hit(r, choice);
     }
 
@@ -301,19 +307,19 @@ impl State {
             // Over the game's own menu the icons need a plate to be seen on any panorama.
             let plate = if mors { tone(FILL_HOVER, lit) } else { kit::mix(FILL, FILL_HOVER, lit) };
             if plate >> 24 != 0 {
-                page.rect(r, 11.0, tone(plate, p));
+                page.rect(r, 16.0, tone(plate, p));
             }
-            page.icon_in(r, icon, 23.0, tone(kit::mix(CORNER_INK, BRIGHT, lit), p));
+            page.icon_in(r, icon, 40.0, tone(kit::mix(CORNER_INK, BRIGHT, lit), p));
             page.hit(r, choice);
             if page.hover(r) {
                 tip = Some((r[0] + r[2], r[1], if choice == Choice::Menu && !mors { BACK } else { label }));
             }
         }
         if let Some((right, y, label)) = tip {
-            let w = page.width(label, medium(14)) + 20.0;
-            let r = [right - w, y - 36.0, w, 30.0];
-            page.rect(r, 8.0, kit::POP);
-            page.line([r[0] + 10.0, r[1], r[2], r[3]], label, medium(14), kit::INK, Align::Left);
+            let w = page.width(label, medium(20)) + 28.0;
+            let r = [right - w, y - 52.0, w, 42.0];
+            page.rect(r, 10.0, kit::POP);
+            page.line([r[0] + 14.0, r[1], r[2], r[3]], label, medium(20), kit::INK, Align::Left);
         }
     }
 }
@@ -379,18 +385,18 @@ impl State {
     fn motto_line(&mut self, page: &mut Page<'_>, motto: &Motto, russian: bool, y: f32, p: f32, step_ms: f32) {
         let w = page.cx.size[0];
         let meaning = if russian { motto.russian } else { motto.english };
-        let (latin_w, meaning_w) = (page.width(motto.latin, medium(17)), page.width(meaning, medium(15)));
+        let (latin_w, meaning_w) = (page.width(motto.latin, medium(24)), page.width(meaning, medium(20)));
         // The pointed zone is as wide as the longer line, and takes in the translation while it
         // shows, so the pointer going down to it doesn't lose it.
         let wide = latin_w.max(meaning_w) + 24.0;
-        let below = if self.motto_shown > 0.0 { 28.0 } else { 0.0 };
-        let pointed = page.hover([(w - wide) / 2.0, y - 6.0, wide, 34.0 + below]);
+        let below = if self.motto_shown > 0.0 { 36.0 } else { 0.0 };
+        let pointed = page.hover([(w - wide) / 2.0, y - 6.0, wide, 44.0 + below]);
         let step = step_ms / MOTTO_FADE_MS;
         self.motto_shown = (self.motto_shown + if pointed { step } else { -step }).clamp(0.0, 1.0);
         let shown = kit::ease(self.motto_shown);
-        page.text([((w - latin_w) / 2.0).round(), y], motto.latin, medium(17), tone(kit::mix(MOTTO_INK, MOTTO_HOVER, shown), p));
+        page.text([((w - latin_w) / 2.0).round(), y], motto.latin, medium(24), tone(kit::mix(MOTTO_INK, MOTTO_HOVER, shown), p));
         if self.motto_shown > 0.0 {
-            page.text([((w - meaning_w) / 2.0).round(), y + 28.0], meaning, medium(15), tone(MOTTO_MEANING, p * shown));
+            page.text([((w - meaning_w) / 2.0).round(), y + 36.0], meaning, medium(20), tone(MOTTO_MEANING, p * shown));
         }
     }
 
@@ -451,17 +457,18 @@ impl State {
         let logo = if self.splashed { 1.0 } else { p };
         let starts = morse_starts();
         let my = head_draws(&mut page.draws, cx.size, cx.accent, logo, &|k| kit::ease((elapsed - starts[k] * MORSE_UNIT_MS) / 90.0));
-        self.motto_line(&mut page, motto, facts.russian, my + 22.0, p, step);
+        self.motto_line(&mut page, motto, facts.russian, my + 28.0, p, step);
 
         // The main buttons, in the black hole's shadow below the disk.
-        let x = ((w - BUTTON_W) / 2.0).round();
+        let bw = button_w(w);
+        let x = ((w - bw) / 2.0).round();
         let tall = 3.0 * BUTTON_H + 2.0 * GAP;
-        let y = (h * 0.605).max(my + 90.0).min(h - MARGIN - ICON_BOX - 12.0 - tall).round();
-        let half = ((BUTTON_W - GAP) / 2.0).floor();
+        let y = (h * 0.55).max(my + 120.0).min(h - MARGIN - ICON_BOX - 48.0 - tall).round();
+        let half = ((bw - GAP) / 2.0).floor();
         for (k, main) in MAIN.into_iter().enumerate() {
             let r = match k {
-                0 | 1 => [x, y + k as f32 * (BUTTON_H + GAP), BUTTON_W, BUTTON_H],
-                _ => [x + (k - 2) as f32 * (BUTTON_W - half), y + 2.0 * (BUTTON_H + GAP), half, BUTTON_H],
+                0 | 1 => [x, y + k as f32 * (BUTTON_H + GAP), bw, BUTTON_H],
+                _ => [x + (k - 2) as f32 * (bw - half), y + 2.0 * (BUTTON_H + GAP), half, BUTTON_H],
             };
             self.button(&mut page, r, main, p, step);
         }
@@ -470,11 +477,11 @@ impl State {
 
         // The track playing, and the version.
         if let Some(track) = &facts.track {
-            let shown = elide(track, w * 0.34, medium(14), cx.width);
-            let tw = page.width(&shown, medium(14));
-            page.text([((w - tw) / 2.0).round(), h - MARGIN - 24.0], &shown, medium(14), tone(TRACK_INK, p));
+            let shown = elide(track, w * 0.34, medium(20), cx.width);
+            let tw = page.width(&shown, medium(20));
+            page.text([((w - tw) / 2.0).round(), h - MARGIN - 30.0], &shown, medium(20), tone(TRACK_INK, p));
         }
-        page.text([MARGIN + 6.0, h - MARGIN - 24.0], &format!("Mors {}", facts.version), medium(14), tone(VERSION_INK, p));
+        page.text([MARGIN + 6.0, h - MARGIN - 30.0], &format!("Mors {}", facts.version), medium(20), tone(VERSION_INK, p));
 
         self.hits = page.hits;
         page.draws
@@ -504,11 +511,11 @@ fn morse_starts() -> Vec<f32> {
 /// The logo (alpha `p`) and "MORS" in Morse under it, symbol `k` lit `lit(k)` (0..1); the Morse
 /// line's bottom. The splash and the page draw it alike, so the page takes over in place.
 fn head_draws(out: &mut Vec<Draw>, [w, h]: [f32; 2], accent: u32, p: f32, lit: &dyn Fn(usize) -> f32) -> f32 {
-    let lw = 430.0_f32.min(w * 0.6);
+    let lw = (w * 0.24).clamp(360.0, 680.0);
     let lh = lw * LOGO_RATIO;
-    let ly = (h * 0.2).round();
+    let ly = (h * 0.11).round();
     out.push(picture(LOGO, [((w - lw) / 2.0).round(), ly, lw, lh], tone(BRIGHT, p)));
-    let (dot, dash, gap, letter) = (5.0, 15.0, 5.0, 13.0);
+    let (dot, dash, gap, letter) = (8.0, 24.0, 8.0, 20.0);
     let symbols: Vec<char> = MORSE.chars().collect();
     let width: f32 = symbols
         .iter()
@@ -522,7 +529,7 @@ fn head_draws(out: &mut Vec<Draw>, [w, h]: [f32; 2], accent: u32, p: f32, lit: &
             len + if k + 1 < symbols.len() { gap } else { 0.0 }
         })
         .sum();
-    let my = (ly + lh + 22.0).round();
+    let my = (ly + lh + 32.0).round();
     let mut x = ((w - width) / 2.0).round();
     let mut k = 0;
     for &c in &symbols {
@@ -534,7 +541,7 @@ fn head_draws(out: &mut Vec<Draw>, [w, h]: [f32; 2], accent: u32, p: f32, lit: &
                 continue;
             }
         };
-        out.push(Draw::Rect { r: [x, my, len, dot], radius: 2.5, color: tone(accent | 0xFF00_0000, p * (0.15 + 0.85 * lit(k))) });
+        out.push(Draw::Rect { r: [x, my, len, dot], radius: 4.0, color: tone(accent | 0xFF00_0000, p * (0.15 + 0.85 * lit(k))) });
         x += len + gap;
         k += 1;
     }
@@ -747,7 +754,7 @@ mod tests {
         let mut s = State::default();
         // Screens in the game's GUI pixels, with its GUI scale: its smallest, and larger ones.
         for (gui, scale) in [([320.0, 240.0], 2.0), ([427.0, 240.0], 3.0), ([640.0, 360.0], 3.0), ([480.0, 270.0], 4.0), ([860.0, 360.0], 4.0)] {
-            let fit = kit::fit(gui, scale, 100.0);
+            let fit = kit::fit_by_gui(gui, scale, 100.0);
             let [w, h] = fit.size;
             let per = 1.0 / fit.k;
             let draws = s.original(&cx(fit.size, AWAY, 1_000), per);

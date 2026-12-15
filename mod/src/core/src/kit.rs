@@ -164,7 +164,7 @@ pub fn fit(gui: [f32; 2], scale: f32, percent: f32) -> Fit {
 /// design pixel is a GUI pixel of scale 4 (what 1080 lines get), times `percent`.
 pub fn fit_by_gui(gui: [f32; 2], scale: f32, percent: f32) -> Fit {
     let scale = scale.max(1.0);
-    let ui = (scale / 4.0 * percent / 100.0).max(0.8);
+    let ui = scale / 4.0 * percent / 100.0;
     let k = ui / scale;
     Fit { k, size: [gui[0] / k, gui[1] / k] }
 }
