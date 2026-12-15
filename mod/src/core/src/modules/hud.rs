@@ -1,11 +1,12 @@
-//! HUD: the watermark, the module list and notices (drawn by the game side's bus).
+//! HUD: what Mors writes on the screen while playing. Its components, where they stand and how they
+//! look are `hud_layout`'s.
 
 use crate::{module::{Category, Info}, setting::Setting};
 
 pub const ID: &str = "hud";
 
 pub fn info() -> Info {
-    Info::new(ID, "HUD", Category::Client, "The watermark, the module list and notices.")
+    Info::new(ID, "HUD", Category::Client, "Information on the screen. Open the chat to drag its elements.")
         .on()
         .safe()
         .setting(Setting::bool("watermark", "Watermark", true))
