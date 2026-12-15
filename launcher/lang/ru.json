@@ -757,5 +757,6 @@
   "Added by you": "Добавлен вами",
   "Reading Horizon's registry…": "Читаем реестр Horizon…",
   "Horizon's registry has no file for it.": "В реестре Horizon нет его файла.",
-  "Could not reach Horizon's registry. Check your internet connection.": "Не удалось связаться с реестром Horizon. Проверьте подключение к интернету."
+  "Could not reach Horizon's registry. Check your internet connection.": "Не удалось связаться с реестром Horizon. Проверьте подключение к интернету.",
+  "Horizon's registry no longer offers this version. Open Discover again for the current one.": "В реестре Horizon больше нет этой версии. Откройте «Обзор» ещё раз, чтобы увидеть текущую."
 }

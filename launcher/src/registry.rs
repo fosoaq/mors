@@ -82,8 +82,15 @@ impl Entry {
 
     /// Whether the registry gives a file and its checksum for this game.
     pub fn installable(&self) -> bool {
-        self.download.starts_with(FILES) && self.latest().is_some_and(|v| !v.file.is_empty() && v.sha256.len() == 64)
+        self.latest().is_some_and(|v| v.sha256.len() == 64 && file_url(&self.id, &v.version, &v.file).is_some_and(|u| u == self.download))
     }
+}
+
+/// Where the registry keeps a version's file: the release `<id>-<version>` of its repository. Made from
+/// plain names, so no address the index gives is ever followed.
+fn file_url(id: &str, version: &str, file: &str) -> Option<String> {
+    let plain = |s: &str| !s.is_empty() && !s.starts_with('.') && !s.contains("..") && s.chars().all(|c| c.is_ascii_alphanumeric() || "_.+-".contains(c));
+    (plain(id) && plain(version) && plain(file)).then(|| format!("{FILES}{id}-{version}/{file}"))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -103,15 +110,19 @@ pub fn cached(home: &Path) -> Option<(Vec<Entry>, bool)> {
 
 /// Reads the registry's index and keeps its entries.
 pub fn refresh(home: &Path) -> Result<Vec<Entry>, String> {
+    let entries = read()?;
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let text = agent()
+    let _ = fs::write(home.join("horizon-registry.json"), serde_json::to_vec(&Cached { at: now, entries: entries.clone() }).unwrap_or_default());
+    Ok(entries)
+}
+
+fn read() -> Result<Vec<Entry>, String> {
+    let index = agent()
         .get(INDEX)
         .call()
         .map_err(|_| "Could not reach Horizon's registry. Check your internet connection.".to_owned())?
         .into_reader();
-    let entries = parse(std::io::Read::take(text, 64 << 20))?;
-    let _ = fs::write(home.join("horizon-registry.json"), serde_json::to_vec(&Cached { at: now, entries: entries.clone() }).unwrap_or_default());
-    Ok(entries)
+    parse(std::io::Read::take(index, 64 << 20))
 }
 
 /// The index's projects as entries, without what the registry took down.
@@ -150,7 +161,6 @@ fn parse(index: impl std::io::Read) -> Result<Vec<Entry>, String> {
     #[derive(Deserialize)]
     struct File {
         name: String,
-        url: String,
         sha256: String,
     }
     let index: Index = serde_json::from_reader(std::io::BufReader::new(index)).map_err(|e| format!("The registry's list did not read: {e}"))?;
@@ -159,15 +169,13 @@ fn parse(index: impl std::io::Read) -> Result<Vec<Entry>, String> {
     // One project that does not read (a field of a later schema) leaves the others.
     for p in index.projects.into_iter().filter_map(|v| serde_json::from_value::<Project>(v).ok()) {
         let Project { mut entry, releases } = p;
-        let mut urls = std::collections::HashMap::new();
         for r in releases {
-            if gone(&entry.id, &r.file.sha256) || !r.file.url.starts_with(FILES) || r.file.url.contains("..") {
+            if gone(&entry.id, &r.file.sha256) || file_url(&entry.id, &r.version, &r.file.name).is_none() {
                 continue;
             }
-            urls.insert(r.file.sha256.clone(), r.file.url);
             entry.versions.push(Version { version: r.version, published: r.published, game: r.game, changelog: r.changelog, file: r.file.name, sha256: r.file.sha256 });
         }
-        entry.download = entry.latest().and_then(|v| urls.remove(&v.sha256)).unwrap_or_default();
+        entry.download = entry.latest().and_then(|v| file_url(&entry.id, &v.version, &v.file)).unwrap_or_default();
         if crate::mods::plain_id(&entry.id) && entry.installable() {
             out.push(entry);
         }
@@ -195,17 +203,20 @@ pub fn search<'a>(all: &'a [Entry], kinds: &[&str], text: &str) -> Vec<&'a Entry
         .collect()
 }
 
-/// Whether the reviewed entry names the same file with the same SHA-256 as the published index:
-/// the two don't share a host, so a file swapped in one is caught by the other.
+/// Whether `reviewed` names the same file with the same SHA-256 as the newest version of `index`.
 fn agrees(index: &Entry, reviewed: &Entry) -> bool {
+    if index.id != reviewed.id {
+        return false;
+    }
     let (Some(a), Some(b)) = (index.latest(), reviewed.versions.iter().find(|v| v.version == index.latest().map(|m| m.version.clone()).unwrap_or_default())) else {
         return false;
     };
     a.sha256.len() == 64 && a.file == b.file && a.sha256.eq_ignore_ascii_case(&b.sha256)
 }
 
-/// A native mod runs with full access, so the index's checksum alone is not enough for it: the
-/// reviewed entry in the registry's repository (another host) must give the same one.
+/// A native mod runs with full access, so its checksum must also be in the entry as reviewed and merged
+/// (`mods/<id>.toml` on the registry's main branch). That catches an index published wrong, not a
+/// takeover of the registry itself: index, files and entries are all Horizon's, and it is trusted here.
 pub fn verify_native(entry: &Entry) -> Result<(), String> {
     if !crate::mods::plain_id(&entry.id) {
         return Err("Its id is not one the launcher takes.".into());
@@ -234,8 +245,12 @@ pub fn download(entry: &Entry, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -
     if v.sha256.len() != 64 {
         return Err("The registry gives no checksum for its file, so the launcher won't install it.".into());
     }
-    if !entry.download.starts_with(FILES) {
+    if !entry.installable() {
         return Err("The registry gives no file for it.".into());
+    }
+    // The list on the page may be old: what was taken down since is not installed.
+    if !read()?.iter().any(|now| agrees(entry, now)) {
+        return Err("Horizon's registry no longer offers this version. Open Discover again for the current one.".into());
     }
     let r = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
@@ -273,16 +288,15 @@ mod tests {
     const INDEX_TEXT: &str = r#"{"schema":1,"projects":[
         {"id":"x","kind":"native-mod","name":"X","summary":"s","authors":["a"],"icon":"https://horizon-rust.github.io/horizon-mods/icons/x.png?v=1",
          "source":"https://github.com/a/x","downloads":5,"versions":[
-            {"version":"0.2.1","published":"2026-11-23","game":"26.3","api":"n","file":{"name":"x.hmod","size":1,"sha256":"SHA2","url":"URL/x-0.2.1/x.hmod"}},
-            {"version":"0.2.0","published":"2026-11-23","game":"26.3","api":"n","file":{"name":"x.hmod","size":1,"sha256":"SHA1","url":"URL/x-0.2.0/x.hmod"}}]},
-        {"id":"gone","kind":"mod","name":"Gone","versions":[{"version":"1","game":"26.3","file":{"name":"g.hmod","sha256":"SHA1","url":"URL/g-1/g.hmod"}}]},
-        {"id":"elsewhere","kind":"mod","name":"E","versions":[{"version":"1","game":"26.3","file":{"name":"e.hmod","sha256":"SHA1","url":"https://example.com/e.hmod"}}]},
+            {"version":"0.2.1","published":"2026-11-23","game":"26.3","api":"n","file":{"name":"x.hmod","size":1,"sha256":"SHA2","url":"u"}},
+            {"version":"0.2.0","published":"2026-11-23","game":"26.3","api":"n","file":{"name":"x.hmod","size":1,"sha256":"SHA1","url":"u"}}]},
+        {"id":"gone","kind":"mod","name":"Gone","versions":[{"version":"1","game":"26.3","file":{"name":"g.hmod","sha256":"SHA1"}}]},
+        {"id":"elsewhere","kind":"mod","name":"E","versions":[{"version":"1","game":"26.3","file":{"name":"../../e.hmod","sha256":"SHA1"}}]},
         {"id":"odd","versions":7}],
         "revoked":[{"id":"gone","reason":"r"}]}"#;
 
     fn index(revoke: &str) -> String {
         INDEX_TEXT
-            .replace("URL/", FILES)
             .replace("SHA1", &"1".repeat(64))
             .replace("SHA2", &"2".repeat(64))
             .replace("\"revoked\":[", &format!("\"revoked\":[{revoke}"))
@@ -301,6 +315,9 @@ mod tests {
         assert_eq!(all[0].latest().unwrap().version, "0.2.0");
         assert!(all[0].download.ends_with("x-0.2.0/x.hmod"));
         assert!(parse("nothing".as_bytes()).is_err());
+        for (id, version, file) in [("a/b", "1", "f"), ("a", "1%2f", "f"), ("a", "1", "..\\f"), ("a", "", "f"), ("a", "1", ".f"), ("a@b", "1", "f")] {
+            assert_eq!(file_url(id, version, file), None);
+        }
     }
 
     #[test]
