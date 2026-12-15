@@ -3528,6 +3528,7 @@ Used by:
 - [jni-sys 0.4.1](https://github.com/jni-rs/jni-sys)
 - [quick-error 2.0.1](http://github.com/tailhook/quick-error)
 - [serde_spanned 0.6.9](https://github.com/toml-rs/toml)
+- [socks 0.3.4](https://github.com/sfackler/rust-socks)
 - [toml 0.8.23](https://github.com/toml-rs/toml)
 - [toml_datetime 0.6.11](https://github.com/toml-rs/toml)
 - [toml_edit 0.22.27](https://github.com/toml-rs/toml)

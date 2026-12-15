@@ -1,3 +1,9 @@
+## 0.9.1
+
+- Signing in and switching accounts no longer go through the proxy: a proxy that blocks Microsoft's addresses made the launcher say it could not reach Microsoft. Only connections to game servers use the proxy.
+- The Wardrobe follows the chosen account: an offline account shows its own name and default skin, and says cosmetics need a Microsoft account.
+- Accounts without a skin of their own show the game's real default skin instead of a drawn placeholder.
+
 ## 0.9.0
 
 - No access token any more: Mors' releases, profiles and mods come from the public repository. A token an older launcher kept is removed at the first start.
