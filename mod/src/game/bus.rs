@@ -331,5 +331,5 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut 
             game.native_text(batch, &label, [x as f32 - 4.0 - w, y as f32 - 2.0], 0xFFFF_FFFF, true);
         }
     }
-    crate::game::mors_gui::hud(game, batch);
+    crate::game::mors_hud::hud(game, batch);
 }

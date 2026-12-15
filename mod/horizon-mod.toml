@@ -479,6 +479,13 @@ file = "crates/horizon-client/src/game.rs"
 name = "mors_gui"
 source = "src/game/gui.rs"
 
+# The HUD's components and their editing.
+[[native.module]]
+id = "hud"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_hud"
+source = "src/game/hud.rs"
+
 # The title screen: Mors' main menu drawn over the game's, through the hooks above.
 [[native.module]]
 id = "title"

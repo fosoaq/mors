@@ -3,21 +3,20 @@
 // menu blur behind the menu; the HUD's components drawn while playing. Added as `game::mors_gui`.
 use crate::game::Game;
 use ::mors::core::gui::{Draw, Outcome};
-use ::mors::core::hud_layout::{Facts, Layout};
 use ::mors::core::modules::{click_gui, hud};
 use ::mors::core::runtime;
 use horizon_client::hud::HudBatch;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-fn now_ms() -> u64 {
+pub(in crate::game) fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn data_file(game: &Game<'_>, name: &str) -> std::path::PathBuf {
+pub(in crate::game) fn data_file(game: &Game<'_>, name: &str) -> std::path::PathBuf {
     game.native_data_dir(::mors::ID).join(name)
 }
 
-fn write(game: &Game<'_>, name: &str, text: &str) {
+pub(in crate::game) fn write(game: &Game<'_>, name: &str, text: &str) {
     let path = data_file(game, name);
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -33,20 +32,12 @@ pub(in crate::game) fn ours(game: &Game<'_>) -> bool {
     game.mod_screen() == Some(::mors::ID)
 }
 
-/// The HUD's components, read from `hud.txt` the first time.
-fn ensure_layout(game: &Game<'_>) {
-    if runtime::with(|rt| rt.modules.hud_layout.is_some()) {
-        return;
-    }
-    let layout = std::fs::read_to_string(data_file(game, "hud.txt")).map_or_else(|_| Layout::default(), |t| Layout::load(&t));
-    runtime::with(|rt| rt.modules.hud_layout = Some(layout));
-}
-
 /// The menu (or the HUD editor) set up to show: its places read, the HUD's layout loaded.
 pub(in crate::game) fn prepare(game: &Game<'_>, editing: bool) {
     let places = std::fs::read_to_string(data_file(game, "gui.txt")).ok();
-    ensure_layout(game);
+    crate::game::mors_hud::ensure_layout(game);
     runtime::with(|rt| {
+        rt.modules.hud_editor.reset();
         if let Some(text) = places {
             rt.modules.gui.load(&text);
         }
@@ -124,16 +115,7 @@ pub(in crate::game) fn frame(game: &mut Game<'_>) {
         runtime::with(|rt| rt.modules.open_editor = false);
         open(game, true);
     }
-    let text = runtime::with(|rt| {
-        let ed = &mut rt.modules.hud_editor;
-        (ed.dirty && !ed.dragging()).then(|| {
-            ed.dirty = false;
-            rt.modules.hud_layout.as_ref().map(Layout::save)
-        })
-    });
-    if let Some(Some(text)) = text {
-        write(game, "hud.txt", &text);
-    }
+    crate::game::mors_hud::save(game);
 }
 
 /// `.hud`: the editor, once the chat screen it was typed in has closed.
@@ -312,170 +294,6 @@ pub(in crate::game) fn picture(atlas: &horizon_client::hud::HudAtlas, batch: &mu
     let at = batch.vertices.len();
     batch.quad(quad, uv, abgr);
     batch.blend_since(at, blend);
-}
-
-/// What the HUD's components show now.
-fn facts(game: &Game<'_>) -> Facts {
-    let hud = runtime::with(|rt| rt.hud(now_ms()));
-    let player = game.player.as_ref();
-    let own = player.and_then(|p| game.remote_player_uuid(p.entity_id as u32));
-    Facts {
-        version: runtime::VERSION,
-        modules: hud.modules,
-        notices: hud.notices,
-        fps: game.fps.round().max(0.0) as u32,
-        ping: own.and_then(|u| crate::game::remote::mors_watch::tab(game, u)).map(|t| t.0.max(0) as u32),
-        pos: player.map(|p| ::mors::fake_place([p.position.x, p.position.y, p.position.z])),
-        dim: game.dim.id().to_owned(),
-        speed: player.map_or(0.0, |p| (p.velocity.x * p.velocity.x + p.velocity.z * p.velocity.z).sqrt() * 20.0),
-        yaw: game.yaw,
-        clock: crate::game::item_draw::local_time("HH:mm"),
-        radar: radar(game),
-        potions: game
-            .potions
-            .effects
-            .list
-            .iter()
-            .filter(|e| e.show_icon)
-            .map(|e| (e.id.to_owned(), (e.duration >= 0).then(|| e.duration as u32 / 20), e.amplifier.max(0) as u32 + 1))
-            .collect(),
-        armor: game.armor.iter().flatten().map(|s| (s.item.to_string(), wear(game, s).map(|(l, m)| l as f32 / m as f32))).collect(),
-        held: game.held().map(|s| (s.item.to_string(), wear(game, s).map(|(l, _)| l))),
-        totems: (0..36).filter_map(|i| game.stack_in(i)).chain(game.offhand.as_ref()).filter(|s| &*s.item == "minecraft:totem_of_undying").map(|s| s.count).sum(),
-        server: game.server_address().map(str::to_owned),
-        tps: if game.remote.is_some() && game.server_address().is_some() { runtime::with(|rt| rt.modules.tps) } else { None },
-        keys: keys(game),
-        target: target(game),
-        bag: (9..36).map(|i| game.stack_in(i).map(|s| s.count)).collect(),
-        // A server sends the time every second: three without anything is lag.
-        lag: crate::game::remote::mors_misc::silence(game).filter(|s| *s >= 3.0),
-    }
-}
-
-fn keys(game: &Game<'_>) -> [bool; 7] {
-    use horizon_client::actions::Action;
-    let held = |a| game.keys.held(a);
-    // The mouse's buttons aren't in `keys`, and an agent's are held apart.
-    let mouse = |n: usize, binding| game.agent_mouse_holds[n] || game.input_holds(binding);
-    [held(Action::Forward), held(Action::Left), held(Action::Back), held(Action::Right), held(Action::Jump), mouse(0, "key.attack"), mouse(1, "key.use")]
-}
-
-/// Whom Kill Aura or TP Aura fights, else whom the crosshair is on.
-fn target(game: &Game<'_>) -> Option<(String, f32, f32)> {
-    let fought = runtime::with(|rt| {
-        use ::mors::core::modules::{kill_aura, tp_aura};
-        let aura = rt.registry.is_on(kill_aura::ID).then(|| rt.modules.kill_aura.striker.last).flatten();
-        aura.or_else(|| rt.modules.tp_aura.away().then_some(rt.modules.tp_aura.target))
-    });
-    let looked = || {
-        game.crosshair_entity(true).and_then(|p| match p.kind {
-            crate::game::remote_vehicles::PickKind::Mob(i) => game.mobs.get(i).map(|m| m.id),
-            _ => None,
-        })
-    };
-    let id = fought.or_else(looked)?;
-    let m = game.mobs.iter().find(|m| m.id == id && !m.removed && m.alive())?;
-    let p = game.player.as_ref()?;
-    let d = [m.position.x - p.position.x, m.position.y - p.position.y, m.position.z - p.position.z];
-    let name = match game.remote_player_name(id) {
-        Some(n) => ::mors::protected().and_then(|p| ::mors::core::modules::name_protect::replace(n, &p)).unwrap_or_else(|| n.to_owned()),
-        None => m.kind.id.trim_start_matches("minecraft:").replace('_', " "),
-    };
-    Some((name, m.health, (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32))
-}
-
-/// Durability left and the most, of an item that wears.
-fn wear(game: &Game<'_>, s: &horizon_client::items::ItemStack) -> Option<(u32, u32)> {
-    let max = horizon_items::durability::stack_max_damage(game.items(), s);
-    (max > 0).then(|| (max.saturating_sub(s.damage), max))
-}
-
-/// The radar's dots: the others within 32 blocks, turned so ahead is up.
-fn radar(game: &Game<'_>) -> Vec<([f32; 2], u8)> {
-    let Some(p) = game.player.as_ref() else { return Vec::new() };
-    let me = p.entity_id as i64;
-    let (sin, cos) = (game.yaw.to_radians().sin() as f64, game.yaw.to_radians().cos() as f64);
-    game.mobs
-        .iter()
-        .filter(|m| !m.removed && m.alive() && m.id as i64 != me)
-        .filter_map(|m| {
-            let (dx, dz) = (m.position.x - p.position.x, m.position.z - p.position.z);
-            if dx * dx + dz * dz > 32.0 * 32.0 {
-                return None;
-            }
-            // Ahead is (-sin, cos) in the world; right is (-cos, -sin).
-            let ahead = -dx * sin + dz * cos;
-            let right = -dx * cos - dz * sin;
-            let kind = if &*m.kind.id == "minecraft:player" { 0 } else if m.is_enemy() { 1 } else { 2 };
-            Some(([right as f32, ahead as f32], kind))
-        })
-        .collect()
-}
-
-/// The HUD's components drawn for this frame, the ones turned off left out.
-fn components(game: &Game<'_>, batch: &HudBatch) -> Vec<(usize, [f32; 4], Vec<Draw>)> {
-    ensure_layout(game);
-    let facts = facts(game);
-    let measure = |s: &str| game.native_text_width(batch, s);
-    let size = [batch.width, batch.height];
-    runtime::with(|rt| {
-        let accent = rt.registry.color(hud::ID, "accent");
-        let (watermark, list) = (rt.registry.bool(hud::ID, "watermark"), rt.registry.bool(hud::ID, "module_list"));
-        let Some(layout) = rt.modules.hud_layout.as_ref() else { return Vec::new() };
-        layout
-            .frame(&facts, accent, size, &measure)
-            .into_iter()
-            .filter(|(n, ..)| match layout.placed[*n].kind {
-                ::mors::core::hud_layout::Kind::Watermark => watermark,
-                ::mors::core::hud_layout::Kind::ModuleList => list,
-                _ => true,
-            })
-            .collect()
-    })
-}
-
-/// The HUD while playing (not under the editor, which draws its own).
-pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch) {
-    let shown = runtime::with(|rt| rt.registry.is_on(hud::ID) && !rt.registry.panicked() && !rt.registry.is_on(::mors::core::modules::hide::ID));
-    let editing = ours(game) && runtime::with(|rt| rt.modules.gui.editing);
-    if !shown || editing {
-        return;
-    }
-    for (_, _, draws) in components(game, batch) {
-        draw_all(game, batch, draws);
-    }
-    let arrows = arrows(game, [batch.width / 2.0, batch.height / 2.0]);
-    draw_all(game, batch, arrows);
-}
-
-/// Arrows' arrows: the other players around, in first person only (behind the player the
-/// crosshair isn't the middle of what they see).
-fn arrows(game: &Game<'_>, centre: [f32; 2]) -> Vec<Draw> {
-    use ::mors::core::modules::arrows::{self, Other};
-    if !runtime::with(|rt| rt.registry.is_on(arrows::ID)) || game.camera_type != horizon_client::camera::CameraType::FirstPerson {
-        return Vec::new();
-    }
-    let Some(p) = game.player.as_ref() else { return Vec::new() };
-    let me = p.entity_id as u32;
-    let (sin, cos) = (game.yaw.to_radians().sin() as f64, game.yaw.to_radians().cos() as f64);
-    let others: Vec<Other> = game
-        .mobs
-        .iter()
-        .filter(|m| !m.removed && m.alive() && m.id != me && &*m.kind.id == "minecraft:player")
-        .filter(|m| !crate::game::mors_world::is_bot(game, m.id))
-        .map(|m| {
-            let (dx, dz) = (m.position.x - p.position.x, m.position.z - p.position.z);
-            // As the radar: ahead is (-sin, cos) in the world, right is (-cos, -sin).
-            Other { right: -dx * cos - dz * sin, ahead: -dx * sin + dz * cos, friend: friend(game, m.id) }
-        })
-        .collect();
-    runtime::with(|rt| arrows::draw(&rt.registry, &others, centre))
-}
-
-fn friend(game: &Game<'_>, id: u32) -> bool {
-    let name = game.remote_player_name(id).map(str::to_owned);
-    let uuid = game.remote_player_uuid(id).map(|u| format!("{u:032x}"));
-    name.is_some_and(|n| runtime::with(|rt| rt.registry.is_friend(&n, uuid.as_deref())))
 }
 
 /// The screen has drawn itself: the menu or the HUD editor over it.

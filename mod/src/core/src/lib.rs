@@ -23,6 +23,7 @@ pub mod share;
 pub mod sheet;
 pub mod status;
 pub mod title;
+pub mod windows;
 pub mod world;
 
 pub use bind::{Bind, BindMode};
