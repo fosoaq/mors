@@ -1,5 +1,5 @@
-//! The Mors launcher's core, free of UI: where it keeps its files, the GitHub token, the signed
-//! release manifest, the archives, and Horizon's own launcher program (the CLI) it drives.
+//! The Mors launcher's core, free of UI: where it keeps its files, the signed release manifest, the
+//! archives, and Horizon's own launcher program (the CLI) it drives.
 //!
 //! Horizon's signed `horizon-launcher` does everything that touches the account and the game:
 //! Microsoft sign-in (only its signed build carries Horizon's client ID), preparing Minecraft's
@@ -19,13 +19,12 @@ pub mod first_party;
 pub mod flow;
 pub mod game;
 pub mod github;
-pub mod gitlab;
 pub mod home;
 pub mod i18n;
-pub mod keychain;
 pub mod manifest;
 pub mod mods;
 pub mod native;
+pub mod old_token;
 pub mod profiles;
 pub mod registry;
 pub mod selfupdate;

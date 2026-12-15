@@ -6,7 +6,7 @@ use crate::{
     disk, github,
     home::{ClientInstalled, CliInstalled, Home, State},
     i18n::{tr, trf},
-    keychain, manifest, update,
+    manifest, update,
 };
 use std::{fs, path::Path};
 
@@ -121,16 +121,16 @@ pub fn account_do(home: &Home, tx: &Tx, what: &str, uuid: &str) {
 /// The newest release and the whole list, asked of GitHub at once: the window's check on start
 /// and while it is open.
 pub fn check(home: &Home, tx: &Tx) {
-    let result = keychain::get(home).ok_or_else(|| "No access token.".to_string()).and_then(|token| {
+    let result = (|| {
         let local_cli = cli(home);
         let (release, manifest) = std::thread::scope(|s| {
-            let list = s.spawn(|| github::releases(&token).map(|l| say(tx, Event::Releases(l))));
+            let list = s.spawn(|| github::releases().map(|l| say(tx, Event::Releases(l))));
             let mods_sync = s.spawn(|| {
-                if let Ok((index, updated)) = crate::first_party::sync_installed(home, local_cli.as_ref(), Some(&token)) {
+                if let Ok((index, updated)) = crate::first_party::sync_installed(home, local_cli.as_ref()) {
                     say(tx, Event::FirstPartyMods { index, updated });
                 }
             });
-            let found = newest(home, &token, tx);
+            let found = newest(home, tx);
             let _ = mods_sync.join();
             list.join().unwrap_or_else(|_| Err("The release list did not read.".into()))?;
             found
@@ -143,15 +143,15 @@ pub fn check(home: &Home, tx: &Tx) {
             .map(|launcher| Box::new(crate::selfupdate::Offer { release, launcher }));
         say(tx, Event::Launcher(offer));
         Ok(())
-    });
+    })();
     say(tx, Event::Done(result));
 }
 
 /// Downloads the launcher `offer` names, beside whatever else runs.
 pub fn download_launcher(home: &Home, tx: &Tx, offer: &crate::selfupdate::Offer, asked: bool) {
-    let result = keychain::get(home).ok_or_else(|| "No access token.".to_string()).and_then(|token| {
+    let result = {
         let mut told = 0;
-        crate::selfupdate::stage(home, &token, offer, asked, &mut |done, total| {
+        crate::selfupdate::stage(home, offer, asked, &mut |done, total| {
             // Every quarter of a megabyte is often enough for a bar.
             if done == total || done >= told + (1 << 18) {
                 told = done;
@@ -159,37 +159,36 @@ pub fn download_launcher(home: &Home, tx: &Tx, offer: &crate::selfupdate::Offer,
             }
         })
         .map(drop)
-    });
+    };
     say(tx, Event::Done(result));
 }
 
 /// The newest release's verified manifest, and the release.
-fn newest(home: &Home, token: &str, tx: &Tx) -> Result<(github::Release, manifest::Manifest), String> {
-    chosen(home, token, tx, None)
+fn newest(home: &Home, tx: &Tx) -> Result<(github::Release, manifest::Manifest), String> {
+    chosen(home, tx, None)
 }
 
 /// A release (the newest, or the one tagged `tag`) and its verified manifest.
 pub(crate) fn chosen(
     home: &Home,
-    token: &str,
     tx: &Tx,
     tag: Option<&str>,
 ) -> Result<(github::Release, manifest::Manifest), String> {
     let release = match tag {
         None => {
             say(tx, Event::Status("Looking for the newest Mors…".into()));
-            github::latest(token)?
+            github::latest()?
         }
-        Some(tag) => match github::releases(token)?.into_iter().find(|r| r.tag_name == tag) {
+        Some(tag) => match github::releases()?.into_iter().find(|r| r.tag_name == tag) {
             Some(release) => release,
-            None => github::release_by_tag(token, tag)?,
+            None => github::release_by_tag(tag)?,
         },
     };
     let name = manifest::name(manifest::platform());
     let (file, signed) = (release.asset(&name)?, release.asset(&format!("{name}.minisig"))?);
     let (bytes, signature) = std::thread::scope(|s| {
-        let signature = s.spawn(|| github::fetch(token, signed));
-        let bytes = github::fetch(token, file);
+        let signature = s.spawn(|| github::fetch(signed));
+        let bytes = github::fetch(file);
         (bytes, signature.join().unwrap_or_else(|_| Err("The release's signature did not download.".into())))
     });
     let (bytes, signature) = (bytes?, signature?);
@@ -206,15 +205,6 @@ pub(crate) fn chosen(
     Ok((release, manifest))
 }
 
-/// Saves a token once GitHub accepts it.
-pub fn save_token(home: &Home, token: &str, tx: &Tx) {
-    let result = github::check(token.trim()).and_then(|()| keychain::set(home, token));
-    if result.is_ok() {
-        say(tx, Event::Log("The token reads Mors' releases; it is kept in the keychain.".into()));
-    }
-    say(tx, Event::Done(result));
-}
-
 /// Installs or updates Mors and the program that plays it.
 pub fn install(home: &Home, tx: &Tx) {
     let result = install_steps(home, tx, None);
@@ -227,14 +217,14 @@ pub fn install_tag(home: &Home, tx: &Tx, tag: &str) {
     say(tx, Event::Done(result));
 }
 
-pub(crate) fn download(token: &str, release: &github::Release, file: &manifest::FileRef, dest: &Path, tx: &Tx) -> Result<(), String> {
+pub(crate) fn download(release: &github::Release, file: &manifest::FileRef, dest: &Path, tx: &Tx) -> Result<(), String> {
     let asset = release.asset(&file.file)?;
     if asset.size != file.size {
         return Err(format!("{} is not the size the manifest names.", file.file));
     }
     let label = file.file.clone();
     let mut last = 0u64;
-    let sha = github::download(token, asset, dest, &mut |done, total| {
+    let sha = github::download(asset, dest, &mut |done, total| {
         if done - last >= 1 << 20 || done == total {
             last = done;
             say(tx, Event::Progress(label.clone(), done, total));
@@ -256,9 +246,9 @@ fn install_steps(home: &Home, tx: &Tx, tag: Option<&str>) -> Result<(), String> 
     say(tx, Event::Installed(Some(version.clone())));
     if tag.is_none() {
         say(tx, Event::Release { version, installed: true });
-    } else if let Some(token) = keychain::get(home) {
+    } else {
         // Whether the newest is on the computer, after an older one went in.
-        if let Err(e) = newest(home, &token, tx) {
+        if let Err(e) = newest(home, tx) {
             say(tx, Event::Log(format!("{}: {e}", release.release)));
         }
     }
@@ -321,10 +311,8 @@ fn swap(home: &Home, tx: &Tx, version: &str) -> Result<(), String> {
     home.save(&state).map_err(|e| e.to_string())?;
     say(tx, Event::Installed(Some(version.to_owned())));
     // Whether the newest is the one installed: no news without GitHub, the switch is done.
-    if let Some(token) = keychain::get(home) {
-        if let Err(e) = newest(home, &token, tx) {
-            say(tx, Event::Log(e));
-        }
+    if let Err(e) = newest(home, tx) {
+        say(tx, Event::Log(e));
     }
     Ok(())
 }

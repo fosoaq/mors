@@ -1,7 +1,7 @@
 //! The launcher's steps without its window: look, install, and everything Play does before it
 //! starts the game. For checking a release on a machine someone is using.
 //!
-//!   MORS_LAUNCHER_HOME=DIR MORS_GITHUB_TOKEN=… mors-check [look|check|install|download-update|apply-update|ready|build|signin]...
+//!   MORS_LAUNCHER_HOME=DIR mors-check [look|check|install|download-update|apply-update|ready|build|signin]...
 
 use mors_launcher::{
     flow::{self, Event},

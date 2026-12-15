@@ -8,7 +8,6 @@ use crate::{
     github,
     home::{remove_inside, ClientInstalled, CliInstalled, Home, State},
     i18n::tr,
-    keychain,
     manifest::Manifest,
 };
 use serde::{Deserialize, Serialize};
@@ -56,8 +55,7 @@ fn already<'a>(home: &Home, state: &'a State, sha256: &str) -> Option<&'a Client
 /// Downloads and unpacks the release tagged `tag` (None: the newest) into `area`. Writes nothing
 /// outside the area and its downloads.
 pub fn stage(home: &Home, tx: &Tx, tag: Option<&str>, area: &Area) -> Result<Staged, String> {
-    let token = keychain::get(home).ok_or("No access token.")?;
-    let (release, manifest) = flow::chosen(home, &token, tx, tag)?;
+    let (release, manifest) = flow::chosen(home, tx, tag)?;
     // Downloaded before (the game ran, or the launcher quit): no second time.
     if let Some(waiting) = staged(area).filter(|s| s.manifest == manifest) {
         return Ok(waiting);
@@ -68,13 +66,13 @@ pub fn stage(home: &Home, tx: &Tx, tag: Option<&str>, area: &Area) -> Result<Sta
     // Horizon's launcher program.
     let cli_ok = state.cli.as_ref().is_some_and(|c| c.sha256 == manifest.cli.archive.sha256 && c.present());
     if !cli_ok {
-        stage_program(&token, &release, &manifest, tx, area)?;
+        stage_program(&release, &manifest, tx, area)?;
     }
     // Mors: the base and the native build.
     if already(home, &state, &manifest.package.sha256).is_none() {
         say(tx, Event::Status(format!("Downloading Mors {}…", manifest.version)));
         let file = area.downloads.join(&manifest.package.file);
-        flow::download(&token, &release, &manifest.package, &file, tx)?;
+        flow::download(&release, &manifest.package, &file, tx)?;
         say(tx, Event::Status("Unpacking…".into()));
         archive::unpack(&file, &area.dir)?;
         let _ = fs::remove_file(&file);
@@ -93,11 +91,11 @@ pub fn stage(home: &Home, tx: &Tx, tag: Option<&str>, area: &Area) -> Result<Sta
 }
 
 /// Downloads and unpacks Horizon's launcher program into `area`.
-fn stage_program(token: &str, release: &github::Release, manifest: &Manifest, tx: &Tx, area: &Area) -> Result<(), String> {
+fn stage_program(release: &github::Release, manifest: &Manifest, tx: &Tx, area: &Area) -> Result<(), String> {
     say(tx, Event::Status(format!("Downloading Horizon's launcher {}…", manifest.cli.version)));
     fs::create_dir_all(&area.downloads).map_err(|e| format!("{}: {e}", area.downloads.display()))?;
     let file = area.downloads.join(&manifest.cli.archive.file);
-    flow::download(token, release, &manifest.cli.archive, &file, tx)?;
+    flow::download(release, &manifest.cli.archive, &file, tx)?;
     let dir = area.dir.join("cli");
     archive::unpack(&file, &dir)?;
     let _ = fs::remove_file(&file);
@@ -130,12 +128,11 @@ fn place_program(home: &Home, state: &mut State, manifest: &Manifest, area: &Are
 
 /// Horizon's launcher program alone, from the newest release: it signs in, with no Mors installed.
 pub fn program(home: &Home, tx: &Tx) -> Result<(), String> {
-    let token = keychain::get(home).ok_or("No access token.")?;
-    let (release, manifest) = flow::chosen(home, &token, tx, None)?;
+    let (release, manifest) = flow::chosen(home, tx, None)?;
     // Its own folder: an install's area may hold a download that waits.
     let area = Area { dir: home.root.join(".mors-program"), downloads: home.downloads().join("program") };
     remove_inside(&home.root, &area.dir).map_err(|e| e.to_string())?;
-    stage_program(&token, &release, &manifest, tx, &area)?;
+    stage_program(&release, &manifest, tx, &area)?;
     place_program(home, &mut home.reconcile(), &manifest, &area)?;
     remove_inside(&home.root, &area.dir).map_err(|e| e.to_string())
 }

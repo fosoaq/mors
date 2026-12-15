@@ -2,18 +2,17 @@
 //! them, every change saved at once. The launcher's own (settings.json) beside the game's, which
 //! Horizon's program keeps (`settings`, `game-args`, `instance launch`, `data`, `storage`).
 
-use super::{field::Key, t, theme::*, Launcher, Page, REPO_LINK, TOKEN_LINK};
+use super::{field::Key, t, theme::*, Launcher, Page, REPO_LINK};
 use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Window};
 use mors_launcher::{
     cli, disk, flow,
     i18n::{self, tr, trf},
-    keychain,
     settings::{GameWindow, HoleLayout, Language, TitleSize, WhilePlaying},
     stats,
 };
 use serde_json::Value;
 
-pub const SECTIONS: [(&str, &str); 10] = [
+pub const SECTIONS: [(&str, &str); 9] = [
     ("General", "sliders-horizontal"),
     ("Appearance", "palette"),
     ("Accounts", "user"),
@@ -22,7 +21,6 @@ pub const SECTIONS: [(&str, &str); 10] = [
     ("Network", "globe"),
     ("Storage", "hard-drive"),
     ("Data & privacy", "shield"),
-    ("Access", "keyboard"),
     ("About", "info"),
 ];
 pub const ACCOUNTS: usize = 2;
@@ -61,7 +59,6 @@ enum Row {
     Folder,
     Ping,
     Collection,
-    Token,
     About,
     GameWindow,
     GameSize,
@@ -73,7 +70,7 @@ enum Row {
 }
 
 impl Row {
-    const ALL: [Row; 32] = [
+    const ALL: [Row; 31] = [
         Row::Language,
         Row::WhilePlaying,
         Row::Accounts,
@@ -99,7 +96,6 @@ impl Row {
         Row::Folder,
         Row::Ping,
         Row::Collection,
-        Row::Token,
         Row::About,
         Row::HoleLayout,
         Row::HoleArt,
@@ -118,8 +114,7 @@ impl Row {
             Row::Proxy => 5,
             Row::Disk | Row::CacheLimit | Row::Folder => 6,
             Row::Ping | Row::Collection => 7,
-            Row::Token => 8,
-            Row::About => 9,
+            Row::About => 8,
         }
     }
 
@@ -151,7 +146,6 @@ impl Row {
                 "While you play, the game sends Horizon an anonymous ping once a minute, so launchers can show how many play. It holds a random number made at start, the Horizon version and your OS; never your account, servers or anything you do.",
             ),
             Row::Collection => ("Horizon's data collection", "Off until you allow a kind; nothing leaves without it"),
-            Row::Token => ("Access token", "GitLab's or GitHub's, needed while Mors' repository is private"),
             Row::About => ("Versions", "The launcher, Horizon's program, fonts and their licences"),
             Row::GameWindow => ("Game window", "How the game opens; F11 in the game still switches full screen"),
             Row::GameSize => ("Window size", "In points; the default is wide, 21:9, three quarters of the screen"),
@@ -683,26 +677,6 @@ impl Launcher {
                     .into_any_element(),
             ),
             Row::Collection => self.collection_rows(cx),
-            Row::Token => {
-                let has = keychain::get(&self.home).is_some();
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .py(px(10.))
-                    .child(div().flex_1().min_w(px(0.)).child(two_lines(
-                        t(title),
-                        Some(if has { t("Kept in the system keychain") } else { t("None") }),
-                    )))
-                    .child(button("s-token", t("Replace")).on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.settings_open = false;
-                        this.needs_token = true;
-                        window.focus(&this.token.focus, cx);
-                        cx.notify();
-                    })))
-                    .child(link("s-token-new", t("Make one on GitLab")).on_click(|_: &ClickEvent, _, cx| cx.open_url(TOKEN_LINK)))
-                    .into_any_element()
-            }
             Row::About => self.about_rows(cx),
             Row::GameWindow => {
                 let cur = self.settings.game_window;

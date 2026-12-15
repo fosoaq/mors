@@ -66,18 +66,9 @@ tar -xzf Mors-Linux-x64.tar.gz
 
 ## First start
 
-1. **GitHub token.** While this repository is private, the launcher asks for a token that can read it.
-   - On the account that holds the repository:
-     [a fine-grained token](https://github.com/settings/personal-access-tokens/new) for `fosoaq/mors` with
-     **Contents: Read-only**.
-   - An invited collaborator: GitHub's fine-grained tokens do not reach another person's repository, so make a
-     [classic token](https://github.com/settings/tokens/new) with the `repo` scope. That scope covers every
-     repository you can access, so give it an expiry date.
-
-   On a Mac the token is kept in the keychain.
-2. Press **Install**.
-3. Press **Sign in with Microsoft**. The sign-in is done by Horizon's own signed launcher program.
-4. Press **Play**. The first time, Minecraft's files are prepared (from an installed Minecraft 26.3, else downloaded
+1. Press **Install**.
+2. Press **Sign in with Microsoft**. The sign-in is done by Horizon's own signed launcher program.
+3. Press **Play**. The first time, Minecraft's files are prepared (from an installed Minecraft 26.3, else downloaded
    from Mojang), so it takes longer.
 
 In the game, **Right Shift** opens the menu with every module.
@@ -122,21 +113,6 @@ export MORS_DMGBUILD="$PWD/dmg-venv/bin/dmgbuild"
 
 The window's background is drawn by `launcher/packaging/macos/background.py` (needs Pillow).
 
-### GitLab releases
-
-The private mirror at `gitlab.com/fosoaq/mors` builds Linux and Windows in `.gitlab-ci.yml`. Build inputs and
-release files live in its Generic Package Registry; the launcher reads them with either a GitLab personal token
-(`read_api`) or a project deploy token (`read_package_registry`). Set the protected CI/CD variables
-`MORS_SIGN_KEY_B64` (base64 of `~/.config/mors/minisign.key`) and `MORS_SIGN_PASSWORD`, and protect `mors-v*` tags.
-The `mors` project must allow its CI job token to read the private `baritone-mors` submodule; the allowlist is now
-configured for that access.
-
-For a release, build the macOS package with `mors-release package` and upload its unsigned files first:
-`bash ci/upload-macos.sh VERSION PACKAGE_DIR`. Then push the matching `mors-vVERSION` tag; GitLab builds the other
-platforms, signs all manifests, verifies the release, and publishes the launcher feed. To publish an optional mod,
-run `mors-release publish-mod` to update/sign `mods/index.json`, upload its `.hmod` with
-`bash ci/publish-mod-package.sh ID FILE.hmod`, then run `bash ci/sync-index.sh` so the launcher can see the new signed feed.
-
 ### Commits
 
 English, lowercase conventional prefixes with the area as scope: `feat(aura): ...`, `fix(esp): ...`, `perf:`,
@@ -144,5 +120,5 @@ English, lowercase conventional prefixes with the area as scope: `feat(aura): ..
 
 ## Licence
 
-Mors is GPL-3.0-or-later (`LICENSE`). The Horizon patches are LGPL-3.0-or-later, as Horizon is. Code ported from
-other clients names its source and licence where it is used.
+Mors is GPL-3.0-or-later (`LICENSE`). The Horizon patches are LGPL-3.0-or-later, as Horizon is. What Mors takes
+from other projects, and under which licence, is listed in `CREDITS.md`.

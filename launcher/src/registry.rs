@@ -121,16 +121,13 @@ pub fn cached(home: &Path) -> Option<(Vec<Entry>, bool)> {
 }
 
 /// Reads every entry from the mirror and keeps them (`progress(done, all)` while it reads).
-pub fn refresh(home: &Path, token: Option<&str>, progress: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String> {
+pub fn refresh(home: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String> {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let from_dl = DL_MIRROR.and_then(|base| fetch_dl(base).ok());
-    // One GraphQL request carries all ~300 entries (~4 s); without a token, one request each.
+    // The download mirror's one page first; else the list from the API and one raw file each.
     let entries = match from_dl {
         Some(e) => e,
-        None => match token.map(fetch_at_once) {
-            Some(Ok(e)) => e,
-            _ => fetch(token, progress)?,
-        },
+        None => fetch(progress)?,
     };
     let _ = fs::write(home.join("horizon-registry.json"), serde_json::to_vec(&Cached { at: now, entries: entries.clone() }).unwrap_or_default());
     Ok(entries)
@@ -207,49 +204,16 @@ fn parse_dl(page: &str, base: &str) -> Result<Vec<Entry>, String> {
     Ok(out)
 }
 
-/// Every entry in one GraphQL request (needs a GitHub token).
-fn fetch_at_once(token: &str) -> Result<Vec<Entry>, String> {
-    let (owner, name) = MIRROR.split_once('/').unwrap_or_default();
-    let query = format!(
-        "{{ repository(owner: \"{owner}\", name: \"{name}\") {{ object(expression: \"main:mods\") {{ ... on Tree {{ entries {{ name object {{ ... on Blob {{ text }} }} }} }} }} }} }}"
-    );
-    let answer: serde_json::Value = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(40))
-        .user_agent("mors-launcher")
-        .build()
-        .post("https://api.github.com/graphql")
-        .set("Authorization", &format!("Bearer {token}"))
-        .send_json(serde_json::json!({ "query": query }))
-        .map_err(|e| e.to_string())?
-        .into_json()
-        .map_err(|e| e.to_string())?;
-    let mut out: Vec<Entry> = answer["data"]["repository"]["object"]["entries"]
-        .as_array()
-        .ok_or("no entries")?
-        .iter()
-        .filter(|e| e["name"].as_str().is_some_and(|n| n.ends_with(".toml")))
-        .filter_map(|e| toml::from_str::<Entry>(e["object"]["text"].as_str()?).ok())
-        .collect();
-    if out.is_empty() {
-        return Err("no entries".into());
-    }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    Ok(out)
-}
-
 fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent("mors-launcher").build()
 }
 
-fn fetch(token: Option<&str>, progress: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String> {
+fn fetch(progress: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String> {
     #[derive(Deserialize)]
     struct Item {
         name: String,
     }
-    let mut req = agent().get(&format!("https://api.github.com/repos/{MIRROR}/contents/mods")).set("Accept", "application/vnd.github+json");
-    if let Some(t) = token {
-        req = req.set("Authorization", &format!("Bearer {t}"));
-    }
+    let req = agent().get(&format!("https://api.github.com/repos/{MIRROR}/contents/mods")).set("Accept", "application/vnd.github+json");
     let list: Vec<Item> = req
         .call()
         .map_err(|_| "Could not reach the mirror of Horizon's registry. Check your internet connection.".to_owned())?
@@ -302,7 +266,7 @@ pub fn search<'a>(all: &'a [Entry], kinds: &[&str], text: &str) -> Vec<&'a Entry
 }
 
 /// The address of `file` in its author's GitHub releases.
-fn author_file_url(entry: &Entry, file: &str, token: Option<&str>) -> Result<String, String> {
+fn author_file_url(entry: &Entry, file: &str) -> Result<String, String> {
     let repo = entry.repo().ok_or("Its source is not on GitHub, so the launcher can't fetch it.")?;
     #[derive(Deserialize)]
     struct Rel {
@@ -313,10 +277,7 @@ fn author_file_url(entry: &Entry, file: &str, token: Option<&str>) -> Result<Str
         name: String,
         browser_download_url: String,
     }
-    let mut req = agent().get(&format!("https://api.github.com/repos/{repo}/releases?per_page=50")).set("Accept", "application/vnd.github+json");
-    if let Some(t) = token {
-        req = req.set("Authorization", &format!("Bearer {t}"));
-    }
+    let req = agent().get(&format!("https://api.github.com/repos/{repo}/releases?per_page=50")).set("Accept", "application/vnd.github+json");
     let releases: Vec<Rel> = req.call().map_err(|_| "Its author's GitHub releases could not be read.".to_owned())?.into_json().map_err(|e| e.to_string())?;
     releases
         .iter()
@@ -360,7 +321,7 @@ pub fn verify_native(entry: &Entry) -> Result<(), String> {
 
 /// Downloads an entry's file from the download mirror, else from its author's GitHub release, checked against the entry's SHA-256:
 /// where it now is.
-pub fn download(entry: &Entry, token: Option<&str>, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, String> {
+pub fn download(entry: &Entry, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, String> {
     let v = entry.latest().ok_or("It has no version for this game.")?;
     if v.file.is_empty() || v.file.contains('/') || v.file.contains('\\') || v.file.contains("..") || v.file.starts_with('.') {
         return Err("Its file's name is not one the launcher takes.".into());
@@ -369,7 +330,7 @@ pub fn download(entry: &Entry, token: Option<&str>, dir: &Path, progress: &mut d
     if v.sha256.len() != 64 {
         return Err("The registry gives no checksum for its file, so the launcher won't install it.".into());
     }
-    let url = if entry.download.is_empty() { author_file_url(entry, &v.file, token)? } else { entry.download.clone() };
+    let url = if entry.download.is_empty() { author_file_url(entry, &v.file)? } else { entry.download.clone() };
     let r = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(60))

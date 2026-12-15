@@ -15,7 +15,7 @@ mod theme;
 mod versions;
 mod wardrobe;
 
-use field::{Field, Key};
+use field::Field;
 use gpui::{
     div, img, prelude::*, px, rgb, AnyWindowHandle, App, ClickEvent, Context, FocusHandle, FontWeight, Image,
     ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Window, WindowControlArea,
@@ -26,7 +26,6 @@ use mors_launcher::{
     disk, game, github, update,
     home::Home,
     i18n::{self, tr, trf},
-    keychain,
     settings::{Settings, WhilePlaying},
     stats,
 };
@@ -37,8 +36,6 @@ use std::{
 };
 use theme::*;
 
-/// A GitLab personal access token with the one scope the launcher needs, named for it.
-pub const TOKEN_LINK: &str = "https://gitlab.com/-/user_settings/personal_access_tokens?name=Mors%20launcher&scopes=read_api";
 pub const REPO_LINK: &str = "https://github.com/fosoaq/mors";
 pub const STATS_LINK: &str = "https://playhorizon.dev/stats";
 
@@ -118,11 +115,6 @@ pub struct Launcher {
     pub settings: Settings,
     pub window: AnyWindowHandle,
     pub focus: FocusHandle,
-    /// No token yet, or only a GitHub one since Mors moved to GitLab: the window asks first.
-    pub needs_token: bool,
-    /// The kept token is GitHub's: the token screen says Mors moved and lets it wait.
-    pub token_moved: bool,
-    pub token: Field,
 
     pub page: Page,
     pub menu: Menu,
@@ -322,19 +314,21 @@ impl Launcher {
             Ok("en") => mors_launcher::settings::Language::En,
             _ => settings.language,
         });
-        let kept_token = keychain::get(&home);
-        let token_moved = !settings.gitlab_prompted
-            && kept_token.as_deref().is_some_and(|t| !mors_launcher::gitlab::is_token(t));
-        let needs_token = kept_token.is_none() || token_moved;
+        let mut settings = settings;
+        if !settings.old_token_removed {
+            mors_launcher::old_token::forget(&home);
+            settings.old_token_removed = true;
+            // From the file, not the shot mode's look above.
+            let mut kept = Settings::load(&home);
+            kept.old_token_removed = true;
+            let _ = kept.save(&home);
+        }
         let focus = cx.focus_handle();
         let mut this = Launcher {
             home,
             settings,
             window: window.window_handle(),
             focus: focus.clone(),
-            needs_token,
-            token_moved,
-            token: Field::new(cx, "glpat-… / gldt-…", true),
             page: Page::Play,
             menu: Menu::None,
             settings_open: false,
@@ -430,14 +424,10 @@ impl Launcher {
         if this.mods.find {
             this.mods_search(cx);
         }
-        if this.needs_token {
-            window.focus(&this.token.focus, cx);
-        } else {
-            window.focus(&focus, cx);
-            this.first_look(cx);
-            // Discover's catalogue gets ready meanwhile.
-            this.registry_load(cx);
-        }
+        window.focus(&focus, cx);
+        this.first_look(cx);
+        // Discover's catalogue gets ready meanwhile.
+        this.registry_load(cx);
         this.timers(cx);
         this
     }
@@ -496,7 +486,6 @@ impl Launcher {
             "account" => self.menu = Menu::Account,
             "more" => self.menu = Menu::More,
             "version-menu" => self.menu = Menu::Version,
-            "token" => self.needs_token = true,
             s if s.starts_with("settings") => {
                 self.settings_open = true;
                 self.settings_section = s.strip_prefix("settings-").and_then(|n| n.parse().ok()).unwrap_or(0);
@@ -562,7 +551,7 @@ impl Launcher {
     /// "Check for updates": the same question, with the wait and the answer shown where the
     /// button is (`check_view`).
     pub fn check_by_hand(&mut self, cx: &mut Context<Self>) {
-        if self.needs_token || self.checking {
+        if self.checking {
             return;
         }
         self.checking = true;
@@ -622,7 +611,7 @@ impl Launcher {
     /// Asks GitHub for a new Mors now, without a word (the window's own check).
     pub fn check_now(&mut self, cx: &mut Context<Self>) {
         // While the game runs too: a new release can come down beside it.
-        if self.needs_token || (self.busy && !self.playing) {
+        if self.busy && !self.playing {
             return;
         }
         self.update_failed = None;
@@ -709,9 +698,7 @@ impl Launcher {
                                     this.checked = Some(Instant::now());
                                 }
                                 if let Err(e) = result {
-                                    if !e.contains("No access token") {
-                                        this.toast(e);
-                                    }
+                                    this.toast(e);
                                 }
                                 this.after_check(cx);
                             }
@@ -931,9 +918,9 @@ impl Launcher {
             }
             self.version_error = Some((v, error));
         } else {
-            // The token screen shows it itself. A sign-in may have been asked for far from the
-            // line under Play: its failure also comes up over the page.
-            if (!on_play || self.signing_in) && !self.needs_token {
+            // A sign-in may have been asked for far from the line under Play: its failure also
+            // comes up over the page.
+            if !on_play || self.signing_in {
                 self.toast(error.clone());
             }
             self.error = Some(error);
@@ -1030,11 +1017,6 @@ impl Launcher {
                 self.signing = None;
                 self.status.clear();
                 self.reread_installed();
-                if result.is_ok() && self.needs_token {
-                    self.needs_token = false;
-                    self.token_moved = false;
-                    self.token.text.clear();
-                }
                 self.finish(result);
                 self.signing_in = false;
                 self.stopping = false;
@@ -1592,110 +1574,6 @@ impl Launcher {
             )
     }
 
-    fn token_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(0.))
-            .child(div().mb(px(44.)).child(logo(52.)))
-            .child(
-                div()
-                    .w(px(320.))
-                    .child(
-                        self.token
-                            .view("token-field", window, None)
-                            .h(px(44.))
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                window.focus(&this.token.focus, cx);
-                                cx.notify();
-                            }))
-                            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                                let key = this.token.key(ev, cx);
-                                if let Key::Enter | Key::Changed = key {
-                                    cx.stop_propagation();
-                                }
-                                if matches!(key, Key::Enter) || (whole_token(&this.token.text) && ev.keystroke.key != "backspace") {
-                                    this.save_token(cx);
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(
-                text(12.5, DIM)
-                    .mt(px(14.))
-                    .max_w(px(360.))
-                    .text_center()
-                    .child(if self.token_moved {
-                        t("Mors moved to GitLab: new releases come only from there. Enter a GitLab token that can read fosoaq/mors.")
-                    } else {
-                        t("While Mors is in a private repository, it needs a token that can read fosoaq/mors: GitLab's (glpat-… or gldt-…) or GitHub's.")
-                    }),
-            )
-            .child(link("make-token", t("How to make one")).text_color(rgb(ACCENT)).on_click(
-                |_: &ClickEvent, _, cx: &mut App| cx.open_url(TOKEN_LINK),
-            ))
-            .when(self.token_moved && !self.busy, |d| {
-                d.child(link("token-later", t("Not now, keep the GitHub token")).mt(px(6.)).on_click(cx.listener(
-                    |this, _: &ClickEvent, window, cx| {
-                        this.needs_token = false;
-                        this.token_moved = false;
-                        this.settings.gitlab_prompted = true;
-                        this.save_settings();
-                        this.error = None;
-                        window.focus(&this.focus, cx);
-                        this.first_look(cx);
-                        this.registry_load(cx);
-                        cx.notify();
-                    },
-                )))
-            })
-            .when(!self.token_moved && !self.busy && keychain::get(&self.home).is_some(), |d| {
-                d.child(link("token-cancel", t("Cancel")).mt(px(6.)).on_click(cx.listener(
-                    |this, _: &ClickEvent, window, cx| {
-                        this.needs_token = false;
-                        this.token.text.clear();
-                        this.error = None;
-                        window.focus(&this.focus, cx);
-                        cx.notify();
-                    },
-                )))
-            })
-            .when(self.busy, |d| d.child(text(12.5, DIM).mt(px(8.)).child(t("Checking…"))))
-            .when_some(self.error.clone(), |d, e| d.child(text(12.5, BAD).mt(px(8.)).max_w(px(420.)).text_center().child(e)))
-    }
-
-    fn save_token(&mut self, cx: &mut Context<Self>) {
-        let token = self.token.text.trim().to_owned();
-        if token.is_empty() || self.busy {
-            return;
-        }
-        self.start(cx, move |home, tx| {
-            flow::save_token(home, &token, tx);
-        });
-        // After the token is in, the first look.
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(300)).await;
-            let Ok(ready) = this.update(cx, |this, cx| {
-                if !this.busy && !this.needs_token {
-                    this.first_look(cx);
-                    this.registry_load(cx);
-                    return true;
-                }
-                !this.busy && this.error.is_some()
-            }) else {
-                break;
-            };
-            if ready {
-                break;
-            }
-        })
-        .detach();
-    }
-
     fn toast_view(&self) -> Option<impl IntoElement> {
         let (text_, _) = self.toast.as_ref()?;
         Some(
@@ -1829,19 +1707,6 @@ impl Render for Launcher {
             .text_color(rgb(INK))
             .font_family(UI)
             .text_size(px(13.));
-        if self.needs_token {
-            // No bar on this screen: its top still moves the window.
-            let top = div()
-                .id("token-top")
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(px(TITLE_H))
-                .window_control_area(WindowControlArea::Drag)
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move());
-            return root.child(self.token_screen(window, cx)).child(top).children(window_buttons(window));
-        }
         let page = div()
             .absolute()
             .top(px(TITLE_H))
@@ -1898,11 +1763,4 @@ impl Render for Launcher {
         // Last: no sheet or screenshot may cover them.
         root.children(self.toast_view()).children(window_buttons(window))
     }
-}
-
-/// Whether `text` looks like a whole token, so pasting one saves it without Enter.
-fn whole_token(text: &str) -> bool {
-    let t = text.trim();
-    let at_least = |prefix: &str, len: usize| t.starts_with(prefix) && t.len() >= len;
-    at_least("glpat-", 26) || at_least("gldt-", 25) || at_least("github_pat_", 80) || at_least("ghp_", 40)
 }

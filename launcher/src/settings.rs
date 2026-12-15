@@ -114,8 +114,8 @@ pub struct Settings {
     pub whole_page: bool,
     pub title_size: TitleSize,
     pub colours: String,
-    /// Shown the one-time prompt to switch from a saved GitHub token to a GitLab token.
-    pub gitlab_prompted: bool,
+    /// The access token older launchers kept was removed (`old_token::forget`), once.
+    pub old_token_removed: bool,
 }
 
 impl Default for Settings {
@@ -141,7 +141,7 @@ impl Default for Settings {
             whole_page: true,
             title_size: TitleSize::Standard,
             colours: "graphite".into(),
-            gitlab_prompted: false,
+            old_token_removed: false,
         }
     }
 }

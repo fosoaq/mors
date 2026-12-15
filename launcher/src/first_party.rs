@@ -7,7 +7,7 @@
 //! request, and automatically download newer signed `.hmod` releases in the background ONLY for
 //! players who currently have them installed.
 
-use crate::{cli::Cli, github, gitlab, home::Home, manifest, mods, native};
+use crate::{cli::Cli, github, home::Home, manifest, mods, native};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -180,9 +180,9 @@ pub fn verify_index(bytes: &[u8], signature: &str, key: &str) -> Result<Index, S
 }
 
 /// Fetches and verifies `mods/index.json` (+ icons) from GitHub and caches them locally.
-pub fn refresh(home: &Home, token: Option<&str>) -> Result<Index, String> {
-    let bytes = github::raw_opt(token, "mods/index.json")?;
-    let sig_bytes = github::raw_opt(token, "mods/index.json.minisig")?;
+pub fn refresh(home: &Home) -> Result<Index, String> {
+    let bytes = github::raw("mods/index.json")?;
+    let sig_bytes = github::raw("mods/index.json.minisig")?;
     let sig = String::from_utf8(sig_bytes).map_err(|_| "The mods index signature is not text.".to_string())?;
     let index = verify_index(&bytes, &sig, manifest::PUBLIC_KEY)?;
     seed_embedded_icons(home);
@@ -192,7 +192,7 @@ pub fn refresh(home: &Home, token: Option<&str>) -> Result<Index, String> {
         if !entry.icon.is_empty() && entry.icon_sha256.len() == 64 {
             let dest = dir.join(format!("{}-{}.png", entry.id, &entry.icon_sha256[..12]));
             if !dest.is_file() {
-                if let Ok(png) = github::raw_opt(token, &entry.icon) {
+                if let Ok(png) = github::raw(&entry.icon) {
                     if png.starts_with(&[0x89, b'P', b'N', b'G'])
                         && github::hex(&Sha256::digest(&png)).eq_ignore_ascii_case(&entry.icon_sha256)
                     {
@@ -259,15 +259,10 @@ pub fn migrate_once(home: &Home, cli: &Cli) {
     let _ = fs::write(marker, "1\n");
 }
 
-/// Downloads `entry`'s `.hmod` from GitLab's Mors package registry when using a GitLab token,
-/// otherwise from its GitHub repository release. Verifies the size and SHA-256 against the signed
+/// Downloads `entry`'s `.hmod` from its GitHub repository's release (or the transitional
+/// fallback release on Mors' own repository). Verifies the size and SHA-256 against the signed
 /// index before returning the file.
-pub fn download(
-    home: &Home,
-    entry: &Entry,
-    token: Option<&str>,
-    progress: &mut dyn FnMut(u64, u64),
-) -> Result<PathBuf, String> {
+pub fn download(home: &Home, entry: &Entry, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, String> {
     if !entry.valid() {
         return Err("This mod entry is not valid.".into());
     }
@@ -276,40 +271,19 @@ pub fn download(
     let dest = dir.join(&entry.file);
     let _ = fs::remove_file(&dest);
 
-    let got = if token.is_some_and(gitlab::is_token) {
-        let asset = github::Asset {
-            id: 0,
-            name: entry.file.clone(),
-            size: entry.size,
-            url: gitlab::package_url(&format!("mod-{}", entry.id), &entry.version, &entry.file),
+    let public_url = format!("https://github.com/{}/releases/download/{}/{}", entry.repo, entry.tag, entry.file);
+    let got = github::download_public(&public_url, &entry.file, entry.size, &dest, progress).or_else(|first_err| {
+        // Transitional fallback release on `fosoaq/mors` for older entries.
+        let Some(fallback_tag) = entry.fallback_release.as_deref() else {
+            return Err(first_err);
         };
-        github::download_opt(token, &asset, &dest, progress)?
-    } else {
-        // Public GitHub download first (no API rate limit), then the release API for private repos.
-        let public_url = format!("https://github.com/{}/releases/download/{}/{}", entry.repo, entry.tag, entry.file);
-        github::download_public(&public_url, &entry.file, entry.size, &dest, progress)
-            .or_else(|_| {
-                // GitHub Releases API on the mod's own repository (works while private when the token has access).
-                let rel = github::release_by_tag_in(token, &entry.repo, &entry.tag)?;
-                let asset = rel.asset(&entry.file)?;
-                if asset.size != entry.size {
-                    return Err(format!("{} on {} is not the size the signed index names.", entry.file, entry.repo));
-                }
-                github::download_opt(token, asset, &dest, progress)
-            })
-            .or_else(|first_err| {
-                // Transitional fallback release on `fosoaq/mors` for older entries.
-                let Some(fallback_tag) = entry.fallback_release.as_deref() else {
-                    return Err(first_err);
-                };
-                let rel = github::release_by_tag_in(token, github::REPO, fallback_tag)?;
-                let asset = rel.asset(&entry.file)?;
-                if asset.size != entry.size {
-                    return Err(format!("{} on {fallback_tag} is not the size the signed index names.", entry.file));
-                }
-                github::download_opt(token, asset, &dest, progress)
-            })?
-    };
+        let rel = github::release_by_tag_in(github::REPO, fallback_tag)?;
+        let asset = rel.asset(&entry.file)?;
+        if asset.size != entry.size {
+            return Err(format!("{} on {fallback_tag} is not the size the signed index names.", entry.file));
+        }
+        github::download(asset, &dest, progress)
+    })?;
 
     let actual_size = fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
     if actual_size != entry.size || !got.eq_ignore_ascii_case(&entry.sha256) {
@@ -344,15 +318,11 @@ pub fn installed_versions(folder: &Path) -> HashMap<String, String> {
 /// Refreshes the signed first-party mods index and auto-downloads newer `.hmod` versions in the
 /// background ONLY for first-party mods the player currently has installed in `horizon-native-mods/`.
 /// Returns the refreshed index and the display names (`"EMI 0.4.1"`) of any updated mods.
-pub fn sync_installed(
-    home: &Home,
-    cli: Option<&Cli>,
-    token: Option<&str>,
-) -> Result<(Index, Vec<String>), String> {
+pub fn sync_installed(home: &Home, cli: Option<&Cli>) -> Result<(Index, Vec<String>), String> {
     if let Some(cli) = cli {
         migrate_once(home, cli);
     }
-    let index = match refresh(home, token) {
+    let index = match refresh(home) {
         Ok(idx) => idx,
         // Before `mods/index.json` is pushed to `main`, fall back cleanly to the cached/embedded index.
         Err(_) => cached(home),
@@ -369,7 +339,7 @@ pub fn sync_installed(
         if native::newer(&entry.version, current) != std::cmp::Ordering::Greater {
             continue;
         }
-        let file = download(home, entry, token, &mut |_, _| {})?;
+        let file = download(home, entry, &mut |_, _| {})?;
         let res = mods::add_native(cli, &file);
         let _ = fs::remove_file(&file);
         res?;

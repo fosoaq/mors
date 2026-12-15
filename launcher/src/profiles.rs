@@ -292,15 +292,15 @@ pub fn import(instance_home: &Path, file: &Path) -> Result<String, String> {
 
 /// Brings the profiles from Mors up to date: the signed index from GitHub, then each profile whose
 /// checksum changed, unless the player changed their copy. How many were updated.
-pub fn sync(token: &str, instance_home: &Path) -> Result<usize, String> {
-    let index_bytes = github::raw(token, "profiles/index.json").map_err(|e| {
+pub fn sync(instance_home: &Path) -> Result<usize, String> {
+    let index_bytes = github::raw("profiles/index.json").map_err(|e| {
         if e.starts_with("Nothing of") {
             "Mors hasn't published profiles yet.".to_string()
         } else {
             e
         }
     })?;
-    let signature = String::from_utf8(github::raw(token, "profiles/index.json.minisig")?).map_err(|e| e.to_string())?;
+    let signature = String::from_utf8(github::raw("profiles/index.json.minisig")?).map_err(|e| e.to_string())?;
     manifest::signed(&index_bytes, &signature, manifest::PUBLIC_KEY)?;
     let index: Index = serde_json::from_slice(&index_bytes).map_err(|e| format!("The profiles' index did not read: {e}"))?;
     let dir = dir(instance_home);
@@ -325,7 +325,7 @@ pub fn sync(token: &str, instance_home: &Path) -> Result<usize, String> {
                 continue;
             }
         }
-        let bytes = github::raw(token, &format!("profiles/{}.txt", p.name))?;
+        let bytes = github::raw(&format!("profiles/{}.txt", p.name))?;
         if sha(&bytes) != p.sha256 {
             return Err(format!("Profile {} does not match the signed index: not taken.", p.name));
         }

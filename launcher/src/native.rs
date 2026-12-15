@@ -357,7 +357,7 @@ pub fn compile_words(lines: &[String]) -> String {
 pub fn build(home: &Home, cli: &crate::cli::Cli, report: &mut dyn FnMut(Update)) -> Result<Report, String> {
     let client = home.load().client.ok_or("Mors is not installed.")?;
     // Refresh signed first-party mods so any installed one (e.g. EMI) builds at its latest version.
-    match crate::first_party::sync_installed(home, Some(cli), crate::keychain::get(home).as_deref()) {
+    match crate::first_party::sync_installed(home, Some(cli)) {
         Ok((_, updated)) if !updated.is_empty() => {
             report(Update::Line(format!("Updated before building: {}.", updated.join(", "))));
         }
@@ -587,8 +587,7 @@ pub fn get_sdk(home: &Home, tx: &crate::flow::Tx) -> Result<(), String> {
     if sdk_present(home, &client.horizon) {
         return Ok(());
     }
-    let token = crate::keychain::get(home).ok_or("No access token.")?;
-    let (release, manifest) = crate::flow::chosen(home, &token, tx, Some(&client.release))?;
+    let (release, manifest) = crate::flow::chosen(home, tx, Some(&client.release))?;
     let sdk = manifest.sdk.ok_or("This Mors release comes without mod tools for this system yet.")?;
     if sdk.revision != client.horizon {
         return Err("The mod tools of this release are for another game build.".into());
@@ -596,7 +595,7 @@ pub fn get_sdk(home: &Home, tx: &crate::flow::Tx) -> Result<(), String> {
     let dir = home.downloads().join("sdk");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join(&sdk.archive.file);
-    crate::flow::download(&token, &release, &sdk.archive, &file, tx)?;
+    crate::flow::download(&release, &sdk.archive, &file, tx)?;
     let result = install_sdk(home, &file, &sdk.revision, &sdk.tag);
     let _ = fs::remove_file(&file);
     result
@@ -762,7 +761,7 @@ mod tests {
     }
 
     /// Needs the network and a release holding the mod tools: `MORS_TEST_HOME=dir` whose state.json
-    /// names that release; `MORS_GITHUB_TOKEN` is read as the launcher does.
+    /// names that release.
     #[test]
     #[ignore]
     fn sdk_download() {

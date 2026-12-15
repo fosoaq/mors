@@ -1,10 +1,14 @@
+## 0.9.0
+
+- No access token any more: Mors' releases, profiles and mods come from the public repository. A token an older launcher kept is removed at the first start.
+- Release files download through GitHub's public links, so frequent update checks no longer run into GitHub's request limit.
+
 ## 0.8.0
 
 - Baritone now comes built directly into Mors on every platform ("Built for this game") with its own On/Off switch in Library → Mods that takes effect without rebuilding.
 - Optional first-party mods (EMI, Horizonmatica) are no longer installed for everyone by default: they appear pinned at the top of Discover → Mods, and update in the background from Mors' signed mod feed for players who have them installed.
 - After a Mors or mod update, Play switches straight to "Build and play" when enabled native mods wait for a build, and Build always compiles against the newly installed Mors version.
 - On Windows, building native mods no longer flashes console windows for each crate compiled.
-- Mors moved to GitLab. The launcher takes a GitLab token (a personal one, `glpat-…`, or a shared deploy token, `gldt-…`) as well as a GitHub one, and asks once for a GitLab token when only a GitHub one is kept, since new releases come only from GitLab.
 
 ## 0.7.2
 

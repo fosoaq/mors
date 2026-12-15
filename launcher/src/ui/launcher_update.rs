@@ -509,8 +509,6 @@ impl Launcher {
 fn download_words(e: &str) -> String {
     tr(if e == selfupdate::MISMATCH {
         selfupdate::MISMATCH
-    } else if e.starts_with("No connection to GitLab") {
-        "No connection to GitLab."
     } else if e.starts_with("No connection to GitHub") {
         "No connection to GitHub."
     } else if e.starts_with("The download") {

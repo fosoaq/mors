@@ -102,7 +102,7 @@ fn is_version(v: &str) -> bool {
 
 /// Downloads and unpacks the launcher `offer` names, once. `asked`: the player pressed Download.
 /// One at a time: a second caller waits, then finds it done.
-pub fn stage(home: &Home, token: &str, offer: &Offer, asked: bool, progress: &mut dyn FnMut(u64, u64)) -> Result<Staged, String> {
+pub fn stage(home: &Home, offer: &Offer, asked: bool, progress: &mut dyn FnMut(u64, u64)) -> Result<Staged, String> {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let r = &offer.launcher;
@@ -125,7 +125,7 @@ pub fn stage(home: &Home, token: &str, offer: &Offer, asked: bool, progress: &mu
     let downloads = home.downloads().join("launcher");
     fs::create_dir_all(&downloads).map_err(|e| format!("{}: {e}", downloads.display()))?;
     let file = downloads.join(&r.archive.file);
-    let sha = github::download(token, asset, &file, progress)?;
+    let sha = github::download(asset, &file, progress)?;
     if sha != r.archive.sha256 {
         let _ = fs::remove_file(&file);
         return Err(MISMATCH.into());
@@ -523,7 +523,7 @@ mod tests {
         app(&current, "old");
         assert!(can_replace(&current));
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
-        // GitLab's Linux container runs as root, which can create entries despite the mode bits.
+        // A CI container that runs as root can create entries despite the mode bits.
         // The helper correctly reports actual write access, so this permission-only test does not
         // apply to that privileged environment.
         #[cfg(target_os = "linux")]

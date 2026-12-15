@@ -406,7 +406,6 @@ impl Launcher {
             return;
         }
         self.mods.registry_reading = true;
-        let token = mors_launcher::keychain::get(&self.home);
         let (tx, rx) = async_channel::unbounded::<(usize, usize)>();
         cx.spawn(async move |this, cx| {
             while let Ok((done, all)) = rx.recv().await {
@@ -425,7 +424,7 @@ impl Launcher {
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
-                .spawn(async move { registry::refresh(&home, token.as_deref(), &mut |d, a| { let _ = tx.send_blocking((d, a)); }) })
+                .spawn(async move { registry::refresh(&home, &mut |d, a| { let _ = tx.send_blocking((d, a)); }) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.mods.registry_progress = None;
@@ -677,7 +676,6 @@ impl Launcher {
         self.mods.failed.remove(&id);
         self.mods.jobs.insert(id.clone(), Job { step: "Starting…", done: 0, total: 0 });
         let home_for_dl = self.home.clone();
-        let token = mors_launcher::keychain::get(&self.home);
         let dir = self.home.downloads().join("registry");
         let slug = if hit.slug.is_empty() { hit.id.clone() } else { hit.slug.clone() };
         let (tx, rx) = async_channel::unbounded::<(&'static str, u64, u64)>();
@@ -702,7 +700,7 @@ impl Launcher {
                 .spawn(async move {
                     if let Some(fp) = first_party {
                         let _ = tx.send_blocking(("Downloading…", 0, fp.size));
-                        let file = mors_launcher::first_party::download(&home_for_dl, &fp, token.as_deref(), &mut |d, t| {
+                        let file = mors_launcher::first_party::download(&home_for_dl, &fp, &mut |d, t| {
                             let _ = tx.try_send(("Downloading…", d, t));
                         })?;
                         let _ = tx.send_blocking(("Installing…", 0, 0));
@@ -713,7 +711,7 @@ impl Launcher {
                     match entry {
                         Some(e) => {
                             let _ = tx.send_blocking(("Downloading…", 0, 0));
-                            let file = registry::download(&e, token.as_deref(), &dir, &mut |d, t| {
+                            let file = registry::download(&e, &dir, &mut |d, t| {
                                 let _ = tx.try_send(("Downloading…", d, t));
                             })?;
                             let _ = tx.send_blocking(("Installing…", 0, 0));

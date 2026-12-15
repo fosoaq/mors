@@ -6,7 +6,6 @@ use super::{t, theme::*, Ask, Launcher};
 use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, MouseButton, PathPromptOptions, SharedString, Window};
 use mors_launcher::{
     i18n::{tr, trf},
-    keychain,
     profiles::{self, Profile},
 };
 use std::time::Instant;
@@ -59,13 +58,13 @@ impl Launcher {
 
     /// Profiles from Mors, fresh from GitHub (on start, every check, and on request).
     pub fn profiles_sync(&mut self, cx: &mut Context<Self>) {
-        let (Some(i), Some(token)) = (self.instance.clone(), keychain::get(&self.home)) else { return };
+        let Some(i) = self.instance.clone() else { return };
         if self.profiles.syncing || !self.settings.profiles_auto && self.profiles.synced.is_some() {
             return;
         }
         self.profiles.syncing = true;
         cx.spawn(async move |this, cx| {
-            let r = cx.background_executor().spawn(async move { profiles::sync(&token, &i.home) }).await;
+            let r = cx.background_executor().spawn(async move { profiles::sync(&i.home) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.profiles.syncing = false;
                 match r {
