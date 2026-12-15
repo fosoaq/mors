@@ -3,7 +3,6 @@
 //! keyboard. Wander: small eased turns and short walks within a block, at random moments. Routine:
 //! a spinning view, jumps, sneaks, strafes. Either swings the arm and sends chat lines from its
 //! list, and can switch hotbar slots. Any key or mouse move of the player's own ends it.
-//!
 
 use crate::{
     module::{Category, Info},

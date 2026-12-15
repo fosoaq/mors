@@ -1,5 +1,5 @@
-//! Auto Fish: each bite reeled in and the rod cast again, as the right mouse button does. The
-//! bite is the server's own (the hook's DATA_BITING), as a player sees the bobber plunge.
+//! Auto Fish: each bite reeled in and the rod cast again, as the right mouse button does. The bite
+//! is the server's own (the hook's DATA_BITING), as a player sees the bobber plunge.
 //!
 //! Options: random catch and recast delays, casting without the player's first cast and taking a
 //! rod from the hotbar, a recast after a cast with no bite, and anti-break.

@@ -1,7 +1,7 @@
-//! Free Look: while the module is on (its key held, by default left Alt), the mouse turns only
-//! the camera; the body keeps its way, so running, aiming and where blows land stay where the
-//! player faced. Let go, and the view swings back in front of the player. The server sees the
-//! body's yaw and pitch only.
+//! Free Look: while the module is on (its key held, by default left Alt), the mouse turns only the
+//! camera; the body keeps its way, so running, aiming and where blows land stay where the player
+//! faced. Let go, and the view swings back in front of the player. The server sees the body's yaw
+//! and pitch only.
 //!
 //! The view goes third person while looking (back by default) and has a sensitivity of its own; the
 //! turn is limited and eases back.

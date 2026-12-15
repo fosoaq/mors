@@ -1,6 +1,6 @@
 //! Freecam: the camera leaves the player and flies on its own (W A S D where it looks, jump up,
-//! sneak down, sprint faster, the wheel sets the speed) while the player stands still, turns no
-//! way and clicks nothing, seen from outside. Only this client's picture moves: the server sees a
+//! sneak down, sprint faster, the wheel sets the speed) while the player stands still, turns no way
+//! and clicks nothing, seen from outside. Only this client's picture moves: the server sees a
 //! player who stays put.
 //!
 //! Interacting from the camera with the player turned to its target, a vertical speed of its own,

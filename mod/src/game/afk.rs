@@ -1,10 +1,10 @@
 // Anti AFK, the game side. Added as `game::mors_afk`, a child of `game`, so it reaches the view,
 // the player, the swing, the packets and the chat.
 //
-// At the end of each client tick the module is told whether the player touched the mouse (the
-// view is not where the module left it) or the movement keys (the movement hook saw them), and
-// does what it answers: the next tick's keys, a swing, a chat line, a turn to make. The turn is
-// drawn each frame (`frame`), so it runs smooth at any frame rate.
+// At the end of each client tick the module is told whether the player touched the mouse (the view
+// is not where the module left it) or the movement keys (the movement hook saw them), and does what
+// it answers: the next tick's keys, a swing, a chat line, a turn to make. The turn is drawn each
+// frame (`frame`), so it runs smooth at any frame rate.
 use crate::game::{Game, Screen};
 use ::mors::core::modules::anti_afk as afk;
 use ::mors::core::runtime;
