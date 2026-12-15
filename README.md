@@ -35,7 +35,7 @@ You only need the **launcher**. It downloads the client itself and keeps both up
 There is no build for Intel Macs. The Windows and Linux launchers are new and have not been tried on real Windows or
 Linux computers yet.
 
-**Skip the other files** on the release (`mors-…`, `horizon-launcher-…`, `manifest-…`, `.sha256`): the launcher
+**Skip the other files** on the release (`mors-…`, `horizon-launcher-…`, `manifest-…`): the launcher
 downloads and checks what it needs by itself. "Source code" is added by GitHub and is not an app.
 
 You also need a Microsoft account that owns Minecraft: Java Edition.
@@ -113,7 +113,8 @@ exist only in a game built from it.
 
 ### The macOS installer
 
-`mors-release package` and `add-launcher` build `Mors-macOS-arm64.dmg` along with the launcher's archive;
+`launcher/packaging/macos/make_app.sh PROGRAM VERSION OUT_DIR` makes `Mors.app` from a built launcher and signs it ad
+hoc. On a Mac `mors-release package` and `add-launcher` build `Mors-macOS-arm64.dmg` along with the launcher's archive;
 `mors-release dmg --launcher-app Mors.app --out DIR` builds it alone. It needs `dmgbuild`:
 
 ```sh
@@ -126,8 +127,10 @@ The window's background is drawn by `launcher/packaging/macos/background.py` (ne
 
 ### Releases
 
-- **Mors**: the macOS set is built and packed on a Mac, then the workflow **Release** (`.github/workflows/release.yml`)
-  builds Linux, Windows and the launcher, signs every manifest and publishes the release.
+- **Mors**: everything is built by GitHub Actions. Create the release as a prerelease with its notes, then run the
+  workflow **release** (`.github/workflows/release.yml`) with its tag: it builds the game and the launcher for macOS,
+  Linux and Windows, signs every manifest, checks the release and publishes it. Without a tag it is a rehearsal that
+  publishes nothing. `macos.yml`, `linux.yml`, `windows.yml` and `launcher.yml` also run alone, as trial builds.
 - **Mods**: each mod repository publishes a release when a tag `vX.Y.Z` is pushed; the workflow **Mods feed** here
   then adds it to the signed list the launcher's Discover reads (`mods/index.json`).
 

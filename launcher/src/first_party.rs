@@ -41,7 +41,7 @@ pub struct Entry {
     pub file: String,
     pub size: u64,
     pub sha256: String,
-    /// Optional fallback release tag on `fosoaq/mors` while standalone mod repositories are still private.
+    /// A release of `fosoaq/mors` that also holds the file, for a mod whose own repository has no release yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_release: Option<String>,
     #[serde(default)]

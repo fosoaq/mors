@@ -1,28 +1,33 @@
-# One button for a Mors release: builds Linux and Windows (linux.yml, windows.yml), names the
-# launcher in their manifests, signs every manifest with the release key (the MORS_SIGN_KEY and
-# MORS_SIGN_PASSWORD secrets, so nothing is signed on a Mac any more), checks the whole release
-# as the launcher does and only then makes it the latest.
+# One button for a Mors release: builds the game for macOS, Linux and Windows (macos.yml, linux.yml,
+# windows.yml) and the launcher for all three (launcher.yml), names the launcher in the manifests, signs
+# every manifest with the release key (the MORS_SIGN_KEY and MORS_SIGN_PASSWORD secrets), checks the
+# whole release as the launcher does and only then makes it the latest.
 #
-# Before pressing it, on the Mac (macOS is built there: GitHub's macOS minutes cost ten times):
-#   1. raise the version, build, check in the game, commit and push (the patches too);
-#   2. `mors-release package ... --no-sign yes` (an unsigned macOS manifest);
-#   3. `gh release create mors-vX.Y.Z --prerelease --target <full sha> --notes-file notes.md`
-#      and upload what `package` wrote (Mors-macOS-arm64.dmg, the .tar.gz archives, the manifest;
-#      no .minisig). Baritone is compiled directly into Mors on all three platforms; optional
-#      first-party mods (EMI, Horizonmatica) publish independently via `mods/index.json`
-#      (`mors-release publish-mod`), never coupled to Mors client releases.
+# Before pressing it:
+#   1. raise the version, check it in the game, commit and push (the patches too);
+#   2. `gh release create mors-vX.Y.Z --prerelease --target <full sha of main> --notes-file notes.md`:
+#      no files, only the notes.
 # Then: Actions -> release -> tag mors-vX.Y.Z. The release is a prerelease until the last step
 # passes, so the launcher never sees a half-made one.
+#
+# Without a tag it is a rehearsal: the same builds, signed and checked here, and nothing is published.
+#
+# Baritone is compiled into Mors; the optional mods (EMI, Horizonmatica) have releases of their own and
+# reach players through the signed feed (mods-feed.yml), never through this one.
+#
+# The first run at a new Horizon pin builds the game's base on each system, which takes hours: run the
+# three workflows by themselves first (each keeps its base in the `deps` release).
 name: release
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "The release (mors-vX.Y.Z): created as a prerelease, with the unsigned macOS set uploaded"
-        required: true
+        description: "The release (mors-vX.Y.Z), created as a prerelease with its notes; empty for a rehearsal that publishes nothing"
+        required: false
+        default: ""
       build_game:
-        description: "Build Linux and Windows (linux.yml, windows.yml). false: their manifests already on the release are kept"
+        description: "Build the game (macos.yml, linux.yml, windows.yml). false: the manifests already on the release are kept"
         type: boolean
         default: true
       launcher_from:
@@ -30,7 +35,7 @@ on:
         required: false
         default: ""
       build_launcher:
-        description: "Build the launcher for Linux and Windows (launcher.yml). false: the launcher of launcher_from is kept"
+        description: "Build the launcher (launcher.yml). false: the launcher of launcher_from is kept"
         type: boolean
         default: true
 
@@ -38,8 +43,13 @@ permissions:
   contents: write
   actions: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 env:
   RUST: "1.99.1"
+  PLATFORMS: "macos-arm64 linux-x64 windows-x64"
 
 jobs:
   release:
@@ -63,13 +73,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: The release exists with the macOS set, and is still a prerelease
+      - name: The release is there, still a prerelease, and of this version
         run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' mod/horizon-mod.toml | head -1)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [ -z "$TAG" ]; then
+            [ "$BUILD_GAME" = true ] || { echo "::error::a rehearsal builds the game: there is no release to take it from"; exit 1; }
+            echo "A rehearsal of Mors $version: nothing is published."; exit 0
+          fi
+          [ "$TAG" = "mors-v$version" ] || { echo "::error::$TAG, but mod/horizon-mod.toml says $version"; exit 1; }
           gh release view "$TAG" --json isPrerelease,assets > rel.json
           [ "$(jq -r .isPrerelease rel.json)" = true ] || { echo "::error::$TAG is not a prerelease"; exit 1; }
-          for f in manifest-macos-arm64.json Mors-macOS-arm64.dmg; do
-            jq -e --arg f "$f" '.assets[]|select(.name==$f)' rel.json > /dev/null || { echo "::error::$f is not on $TAG"; exit 1; }
-          done
+          if [ "$BUILD_GAME" != true ]; then
+            for p in $PLATFORMS; do
+              jq -e --arg f "manifest-$p.json" '.assets[]|select(.name==$f)' rel.json > /dev/null || { echo "::error::manifest-$p.json is not on $TAG"; exit 1; }
+            done
+          fi
 
       - name: mors-release
         run: |
@@ -77,21 +96,22 @@ jobs:
           rustup default "$RUST"
           (cd launcher && cargo build --release --locked --no-default-features --bin mors-release)
 
-      - name: Linux and Windows, and the launcher for both, built by their workflows
+      - name: The game and the launcher, built by their workflows
         run: |
           start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           ws=()
-          [ "$BUILD_GAME" = true ] && ws+=(linux windows)
-          [ "$BUILD_LAUNCHER" = true ] && ws+=(launcher)
+          if [ "$BUILD_GAME" = true ]; then ws+=(macos linux windows); fi
+          if [ "$BUILD_LAUNCHER" = true ]; then ws+=(launcher); fi
           [ "${#ws[@]}" -gt 0 ] || { echo "nothing to build"; exit 0; }
           for w in "${ws[@]}"; do gh workflow run "$w.yml" --ref "${GITHUB_REF_NAME}" -f "tag=$TAG"; done
-          # The runs the three dispatches made.
+          # The runs these dispatches made.
           ids=()
           for w in "${ws[@]}"; do
-            for i in $(seq 30); do
+            for _ in $(seq 30); do
               id=$(gh run list --workflow "$w.yml" --event workflow_dispatch --json databaseId,createdAt \
                     -q "[.[]|select(.createdAt >= \"$start\")]|sort_by(.createdAt)|.[0].databaseId // empty")
-              [ -n "$id" ] && break; sleep 10
+              if [ -n "$id" ]; then break; fi
+              sleep 10
             done
             [ -n "$id" ] || { echo "::error::$w.yml did not start"; exit 1; }
             echo "$w: run $id"; ids+=("$id")
@@ -99,6 +119,12 @@ jobs:
           fail=0
           for id in "${ids[@]}"; do gh run watch "$id" --interval 60 --exit-status > /dev/null || { echo "::error::run $id failed"; fail=1; }; done
           [ "$fail" = 0 ]
+          # A rehearsal's files are the runs' artifacts (of the game for Linux and Windows, the manifests).
+          if [ -z "$TAG" ]; then
+            mkdir -p built
+            for id in "${ids[@]}"; do gh run download "$id" -D "built/$id"; done
+            find built -type f | sort
+          fi
 
       - name: The launcher named in the manifests, signed
         # The signing key is read by this step only.
@@ -107,71 +133,86 @@ jobs:
           MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
         run: |
           rel=launcher/target/release/mors-release
-          mkdir -p dl
-          # The launcher: built for this release, else the one of $LAUNCHER_FROM (a folder-made archive).
-          gh release download "$TAG" -D dl -p 'manifest-*.json' --clobber
-          mkdir -p old
+          # built_files DIR PATTERN...: what the workflows made, from the release or the runs' artifacts.
+          built_files() {
+            local dir=$1 p; shift
+            if [ -n "$TAG" ]; then
+              local args=(); for p in "$@"; do args+=(-p "$p"); done
+              gh release download "$TAG" -D "$dir" --clobber "${args[@]}"
+            else
+              for p in "$@"; do find built -type f -name "$p" -exec cp {} "$dir/" \;; done
+            fi
+          }
+          # newest DIR PATTERN: the one file of that name, of several versions the newest.
+          newest() { find "$1" -maxdepth 1 -type f -name "$2" | sort -V | tail -1; }
+          mkdir -p dl old out-copies
+          built_files dl 'manifest-*.json'
           if [ "$BUILD_LAUNCHER" = true ]; then
-            gh release download "$TAG" -D old -p 'mors-launcher-*-linux-x64.tar.gz' -p 'mors-launcher-*-windows-x64.zip' --clobber
+            built_files old 'mors-launcher-*-macos-arm64.tar.gz' 'mors-launcher-*-linux-x64.tar.gz' 'mors-launcher-*-windows-x64.zip' 'Mors-macOS-arm64.dmg'
           else
             from="$LAUNCHER_FROM"
             [ -n "$from" ] || from=$(gh release list --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName')
             [ -n "$from" ] || { echo "::error::no release to take the launcher from"; exit 1; }
             echo "launcher from $from"
-            gh release download "$from" -D old -p 'mors-launcher-*-linux-x64.tar.gz' -p 'mors-launcher-*-windows-x64.tar.gz' \
-              -p 'Mors-Linux-x64.tar.gz' -p 'Mors-Windows-x64.zip' --clobber
+            gh release download "$from" -D old --clobber -p 'mors-launcher-*.tar.gz' \
+              -p 'Mors-macOS-arm64.dmg' -p 'Mors-Linux-x64.tar.gz' -p 'Mors-Windows-x64.zip'
           fi
-          for p in linux-x64 windows-x64; do
-            [ -f "dl/manifest-$p.json" ] || { echo "::error::no manifest for $p on $TAG"; exit 1; }
-            rm -rf "app-$p" && mkdir -p "app-$p/mors-launcher"
-            if [ "$BUILD_LAUNCHER" = true ]; then
-              if [ "$p" = linux-x64 ]; then
-                a=$(ls old/mors-launcher-*-"$p".tar.gz | sort -V | tail -1)
-                tar -xzf "$a" -C "app-$p/mors-launcher"
-                v=$(basename "$a" | sed -e 's/^mors-launcher-//' -e "s/-$p.tar.gz\$//")
-              else
-                a=$(ls old/mors-launcher-*-"$p".zip | sort -V | tail -1)
-                unzip -q -j "$a" -d "app-$p/mors-launcher"
-                v=$(basename "$a" | sed -e 's/^mors-launcher-//' -e "s/-$p.zip\$//")
-              fi
+          for p in $PLATFORMS; do
+            m="dl/manifest-$p.json"
+            [ -f "$m" ] || { echo "::error::no manifest for $p"; exit 1; }
+            # Only what was asked for is signed.
+            [ "$(jq -r .version "$m")" = "$VERSION" ] && [ "$(jq -r .platform "$m")" = "$p" ] || { echo "::error::$m is not Mors $VERSION for $p"; exit 1; }
+            mkdir -p "app-$p"
+            a=$(newest old "mors-launcher-*-$p.tar.gz")
+            if [ "$p" = windows-x64 ] && [ "$BUILD_LAUNCHER" = true ]; then a=$(newest old "mors-launcher-*-$p.zip"); fi
+            [ -n "$a" ] || { echo "::error::no launcher for $p"; exit 1; }
+            v=$(basename "$a" | sed -e 's/^mors-launcher-//' -e "s/-$p\..*\$//")
+            app="app-$p/mors-launcher"
+            if [ "$p" = macos-arm64 ]; then
+              # Mors.app whole, as it was signed where it was built.
+              app="app-$p/Mors.app"; tar -xzf "$a" -C "app-$p"
+            elif [ "$BUILD_LAUNCHER" != true ]; then
+              tar -xzf "$a" -C "app-$p"
+            elif [ "$p" = windows-x64 ]; then
+              unzip -q -j "$a" -d "$app"
             else
-              a=$(ls old/mors-launcher-*-"$p".tar.gz | sort -V | tail -1)
-              v=$(basename "$a" | sed -e 's/^mors-launcher-//' -e "s/-$p.tar.gz\$//")
-              rm -rf "app-$p" && mkdir -p "app-$p" && tar -xzf "$a" -C "app-$p"
+              mkdir -p "$app"; tar -xzf "$a" -C "$app"
             fi
-            ls "app-$p/mors-launcher"
-            $rel add-launcher --manifest "dl/manifest-$p.json" --launcher-app "app-$p/mors-launcher" \
-              --launcher-version "$v" --out "out-$p"
+            ls "$app"
+            $rel add-launcher --manifest "$m" --launcher-app "$app" --launcher-version "$v" --out "out-$p"
           done
-          # The download-link copies: the launcher's own first-install files, no version in the name.
-          mkdir -p out-copies
+          # What the README links: the first-install files, no version in the name.
           if [ "$BUILD_LAUNCHER" = true ]; then
-            cp "$(ls old/mors-launcher-*-linux-x64.tar.gz | sort -V | tail -1)" out-copies/Mors-Linux-x64.tar.gz
-            cp "$(ls old/mors-launcher-*-windows-x64.zip | sort -V | tail -1)" out-copies/Mors-Windows-x64.zip
+            cp "$(newest old 'mors-launcher-*-linux-x64.tar.gz')" out-copies/Mors-Linux-x64.tar.gz
+            cp "$(newest old 'mors-launcher-*-windows-x64.zip')" out-copies/Mors-Windows-x64.zip
           else
             cp old/Mors-Linux-x64.tar.gz old/Mors-Windows-x64.zip out-copies/
           fi
-          # The macOS manifest: signed here.
-          mkdir -p dl-mac out-mac
-          gh release download "$TAG" -D dl-mac -p manifest-macos-arm64.json --clobber
-          $rel sign --manifest dl-mac/manifest-macos-arm64.json --platform macos-arm64 \
-            --version "${TAG#mors-v}" --out out-mac
+          cp old/Mors-macOS-arm64.dmg out-copies/
+
+      - name: The signed manifests, checked as the launcher checks them
+        run: |
+          mkdir signed
+          cp out-*/manifest-*.json out-*/manifest-*.json.minisig signed/
+          launcher/target/release/mors-release verify signed
+          for p in $PLATFORMS; do [ -s "signed/manifest-$p.json.minisig" ]; done
+          ls -la out-*
 
       - name: Upload, check, publish
+        if: inputs.tag != ''
         run: |
-          # Files first, the manifests last (a manifest never names a file that is not there).
-          # (The .hmod files are on the release already, and one name goes up once: two files of the
-          # same name in one upload make GitHub answer 404.)
+          # Files first, the manifests last (a manifest never names a file that is not there). One name goes
+          # up once: two files of the same name in one upload make GitHub answer 404.
           shopt -s nullglob
           declare -A seen; files=()
-          for f in out-*/*.tar.gz out-*/*.zip out-*/*.sha256; do
+          for f in out-*/*.tar.gz out-*/*.zip out-*/*.dmg; do
             [ -z "${seen[$(basename "$f")]:-}" ] || continue
             seen[$(basename "$f")]=1; files+=("$f")
           done
           printf 'uploading %s\n' "${files[@]}"
           for f in "${files[@]}"; do gh release upload "$TAG" --clobber "$f"; done
-          gh release upload "$TAG" --clobber out-*/manifest-*.json out-*/manifest-*.json.minisig
-          rm -rf chk && mkdir chk
+          gh release upload "$TAG" --clobber signed/*
+          mkdir chk
           gh release download "$TAG" -D chk -p 'manifest-*'
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > chk/assets.json
           launcher/target/release/mors-release verify chk
