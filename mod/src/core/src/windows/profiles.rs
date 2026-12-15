@@ -457,7 +457,7 @@ impl ProfilesWindow {
     fn draw_name(&self, ui: &mut Ui<Hit>, from: &Option<String>, f: &Field, error: &Option<String>) {
         let title = if from.is_some() { "Rename profile" } else { "New profile" };
         let (text, yes) = if from.is_some() {
-            ("A name can't hold / \\ : * ? < > | or a quote, or be longer than 64 letters.", "Rename")
+            ("A new name for the profile and its file.", "Rename")
         } else {
             ("A copy of the profile in use, under a name of its own.", "Make")
         };

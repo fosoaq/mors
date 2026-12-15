@@ -368,8 +368,13 @@ fn add_proxies(found: Vec<proxy::Proxy>) {
         return;
     }
     let n = found.len();
-    let mut first = None;
-    let r = found.into_iter().try_for_each(|p| shared().add_proxy(p).map(|id| drop(first.get_or_insert(id))));
+    let mut first: Option<String> = None;
+    let r = shared().edit_proxies(|list| {
+        for p in found {
+            let id: String = list.add(p);
+            first.get_or_insert(id);
+        }
+    });
     change(r, &if n == 1 { "Added".to_owned() } else { format!("Added {n}") });
     if let Some(id) = first {
         window(|w| if let Window::Proxies(w) = w { w.select(&id) });
