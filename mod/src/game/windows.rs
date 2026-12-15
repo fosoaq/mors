@@ -54,6 +54,9 @@ fn reply(r: Reply) {
 fn broker(args: &[&str], secret: Option<&str>, line: &mut dyn FnMut(&str, &str)) -> Result<(), String> {
     let program = std::env::var_os(LAUNCHER_ENV).ok_or("Start the game from the Mors launcher for this.")?;
     let mut command = Command::new(program);
+    if let Some(dir) = std::env::var_os(::mors::core::share::SHARED_ENV) {
+        command.env("MORS_LAUNCHER_HOME", dir);
+    }
     command.arg("broker").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
