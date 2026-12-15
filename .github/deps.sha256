@@ -1,2 +1,6 @@
 03783b022b444e2323cdeddd13fab3055d20d81baa25316c7d7478210768397b  mixins-tool-e59da9094f0c-52eaeef7cac1-linux-x64.tar.gz
 f25b4f98673f85eeafafa593f58dac44c39d416980987f8f2d690cfc1bbb6afc  mixins-tool-e59da9094f0c-52eaeef7cac1-windows-x64.tar.gz
+be502f7812ee89a62e0038d53c2f93a1da47f95d6f60b6aa0f1c430c665dfbf7  mixins-tool-e59da9094f0c-52eaeef7cac1-macos-arm64.tar.gz
+cf136969548259768427a4dee61d413520908bfb8af184c6833efced0589726b  base-3ef578d-linux-x64.tar.gz
+2a0891165903fced27fcfda538dd52e2c83fee6e1c5e4a6c7572c054711dea5c  base-3ef578d-macos-arm64.tar.gz
+a3e717387cf764f3bb660c240604b42105f9fc3f8c52bc68b8bb47331f0ac19c  base-3ef578d-windows-x64.tar.gz
