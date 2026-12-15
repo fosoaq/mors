@@ -4,14 +4,18 @@
   mods_feed.py plan [REPO]          prints, one JSON object a line, the releases newer than the feed
                                     (REPO: only that repository, which may be new to the feed)
   mods_feed.py apply PLAN RELEASE   downloads each planned .hmod and runs `mors-release publish-mod` on it
-                                    (RELEASE: the mors-release program; it signs with MORS_SIGN_KEY)
+                                    (RELEASE: the mors-release program; it signs with MORS_SIGN_KEY). A mod id
+                                    stays with its repository; a new one needs ALLOW_NEW=1 (a run by hand)
 
 Reads GitHub with `gh` (GH_TOKEN): public repositories need nothing more than the workflow's own token."""
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
+import tomllib
+import zipfile
 from pathlib import Path
 
 INDEX = Path("mods/index.json")
@@ -57,12 +61,25 @@ def plan(only=None):
                           "published": rel["published_at"], "changelog": changelog(rel.get("body") or "")}))
 
 
-def apply(plan_file, release):
+def hmod_id(path):
+    with zipfile.ZipFile(path) as z:
+        return tomllib.loads(z.read("horizon-mod.toml").decode())["id"]
+
+
+def apply(plan_file, release, allow_new):
+    """Each mod id stays with the repository that brought it: a release whose .hmod names another repository's id is
+    refused, and a new id goes in only when allowed (a run by hand for that one repository)."""
+    feed = {m["id"]: m["repo"] for m in json.loads(INDEX.read_text())["mods"]}
     done = []
     for line in Path(plan_file).read_text().splitlines():
         p = json.loads(line)
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.check_call(["gh", "release", "download", p["tag"], "-R", p["repo"], "-p", p["file"], "-D", tmp])
+            mid = hmod_id(Path(tmp) / p["file"])
+            if mid in feed and feed[mid] != p["repo"]:
+                sys.exit(f"{p['repo']} {p['tag']}: its .hmod is '{mid}', which belongs to {feed[mid]} in the feed: refused")
+            if mid not in feed and not allow_new:
+                sys.exit(f"{p['repo']} {p['tag']}: '{mid}' is not in the feed; add it with a run by hand for that repository")
             cmd = [release, "publish-mod", "--hmod", str(Path(tmp) / p["file"]), "--repo", p["repo"], "--tag", p["tag"],
                    "--mods-dir", "mods", "--published", p["published"], "--fallback-release", "none"]
             if p["changelog"]:
@@ -76,4 +93,4 @@ if __name__ == "__main__":
     if sys.argv[1] == "plan":
         plan(sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None)
     else:
-        apply(sys.argv[2], sys.argv[3])
+        apply(sys.argv[2], sys.argv[3], allow_new=os.environ.get("ALLOW_NEW") == "1")

@@ -51,6 +51,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY }}
           MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
+          # A mod new to the feed only through a run by hand that names its repository.
+          ALLOW_NEW: ${{ github.event_name == 'workflow_dispatch' && inputs.repo != '' && '1' || '0' }}
         run: |
           done=$(python3 .github/scripts/mods_feed.py apply "$RUNNER_TEMP/plan.jsonl" launcher/target/release/mors-release | tail -1)
           echo "done=$done" >> "$GITHUB_OUTPUT"
