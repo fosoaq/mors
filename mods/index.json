@@ -3,17 +3,16 @@
     {
       "id": "emi",
       "name": "EMI",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "repo": "fosoaq/emi-horizon",
-      "tag": "v0.4.0",
-      "file": "emi-0.4.0.hmod",
-      "size": 107155,
-      "sha256": "6b4723ac5d6dd9c8db50d897e5e0a3bfc91292aaa7cce410a486921bdd83dfa3",
-      "fallback_release": "mors-v0.17.4",
-      "published": "2026-12-09T15:36:44Z",
+      "tag": "v0.4.1",
+      "file": "emi-0.4.1.hmod",
+      "size": 107380,
+      "sha256": "5d4980dd450675a87932c38ce4c1e37043fb008aaacd633ccb1c1a96d68958e7",
+      "published": "2026-12-15T16:32:37Z",
       "summary": "Item and recipe viewer for Horizon: crafting trees, favourites, recipe fill, loot tables and fluid recipes.",
       "description": "EMI for Horizon brings a fast item, tag and recipe browser tailored for Mors and Horizon 26.3.\n\n- Interactive Recipe Tree (BoM) with batch snapping and alternative recipe resolution\n- Left-hand Favourites sidebar and searchable Creative Mode item panel\n- One-click ingredient transfer (+) for Crafting, Furnace, Smoker, Blast Furnace, Stonecutter, Smithing and Brewing\n- Fluids, fuel burn times, composter chances, block/mob/chest loot tables and item tags\n- Rebindable keys under Options > Controls > EMI and 12 built-in translations",
-      "changelog": "Interactive Recipe Tree (BoM), dedicated Favourites sidebar, Creative Mode searchable item panel, workstation + fill transfer, fluids/fuels/loot tables, rebindable keys and 12 languages.",
+      "changelog": "",
       "authors": [
         "fosoaq"
       ],
@@ -27,22 +26,21 @@
         "utility",
         "gui"
       ],
-      "horizon": "2ccfb9f21f9bc99dadbb2e2ef96bb737ba22f2bd"
+      "horizon": "05803432d913ecc4ead1e34253d981c9b0663db6"
     },
     {
       "id": "horizonmatica",
       "name": "Horizonmatica",
-      "version": "0.7.3",
+      "version": "0.7.4",
       "repo": "fosoaq/horizonmatica-horizon",
-      "tag": "v0.7.3",
-      "file": "horizonmatica-0.7.3.hmod",
-      "size": 246955,
-      "sha256": "3b3a9ab3ff4ae6557844c44a76ab635756c4139f43862dd2d689a7a4368db15c",
-      "fallback_release": "mors-v0.17.4",
-      "published": "2026-12-06T17:50:00Z",
+      "tag": "v0.7.4",
+      "file": "horizonmatica-0.7.4.hmod",
+      "size": 247151,
+      "sha256": "4ed9374f073442a881569b9aff51bdb964df88d2de845cac18635a39ea4a1415",
+      "published": "2026-12-15T16:33:03Z",
       "summary": "Litematica for Horizon: load .litematic schematics, render ghost blocks, verify builds, list materials and print block by block.",
       "description": "Horizonmatica brings Litematica-style schematic workflows to Mors on Horizon 26.3.\n\n- Load and position .litematic schematics with layer-by-layer ghost-block rendering\n- Live build verifier highlighting missing, wrong-state and extra blocks\n- Complete material list and HUD progress overlay\n- Block-by-block survival printer tuned for Mors' Horizon fork",
-      "changelog": "Updated for Mors' 2ccfb9f Horizon build with refined schematic overlay, material list and printer placement.",
+      "changelog": "",
       "authors": [
         "fosoaq",
         "keksi2k"
@@ -57,7 +55,7 @@
         "utility",
         "building"
       ],
-      "horizon": "2ccfb9f21f9bc99dadbb2e2ef96bb737ba22f2bd"
+      "horizon": "05803432d913ecc4ead1e34253d981c9b0663db6"
     }
   ]
 }
