@@ -14,8 +14,9 @@ fn mors_dial(host: &str, port: u16, timeout: Duration) -> ::core::ops::ControlFl
     if proxy::is_local(host) {
         return Continue(());
     }
-    // Both the `_minecraft._tcp` SRV lookup and the target's name resolution go through the proxy,
-    // so this computer's DNS never sees where it connects.
+    // The `_minecraft._tcp` SRV lookup goes through the proxy, and the target's name is resolved by
+    // it. Only when the proxy forbids port 53 is the SRV record asked of public resolvers directly:
+    // they see this computer's address and the server's name, the server sees nothing of it.
     let (target, target_port) = match chosen.redirect(host, port, timeout) {
         Ok(found) => found,
         Err(e) => return Break(Some(Err(e))),

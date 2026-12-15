@@ -162,12 +162,11 @@ impl Proxy {
         let Some(ask) = srv_query(host) else { return Ok(same()) };
         let budget = timeout.min(Duration::from_secs(3));
         match self.connect(dns_host, dns_port, budget) {
-            Ok(mut s) => {
-                if let Some(found) = srv_over(&mut s, &ask, budget) {
-                    return Ok(found.unwrap_or_else(same));
-                }
-            }
+            // Asked through the proxy: its answer stands, even a failing one (the proxy was
+            // not bypassed, so nothing is asked of anyone else).
+            Ok(mut s) => return Ok(srv_over(&mut s, &ask, budget).flatten().unwrap_or_else(same)),
             Err(e) if proxy_itself_failed(&e) => return Err(e),
+            // Only a proxy that refused the connection to the resolver gets the fallback.
             Err(_) => {}
         }
         for resolver in direct {
