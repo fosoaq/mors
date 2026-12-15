@@ -427,7 +427,7 @@ impl ClickGui {
 
         // Profile, Edit HUD, Reset layout.
         let who = if self.profile.is_empty() { "Profile".to_owned() } else { kit::elide(&self.profile, 150.0, medium(15), ui.cx.width) };
-        let buttons: [(&str, &'static str, Hit); 3] = [(who.as_str(), "user", Hit::Profile), ("Edit HUD", "pencil", Hit::EditHud), ("Reset layout", "undo-2", Hit::ResetLayout)];
+        let buttons: [(&str, &'static str, Hit); 3] = [(who.as_str(), "sliders-horizontal", Hit::Profile), ("Edit HUD", "layout-dashboard", Hit::EditHud), ("Reset layout", "rotate-ccw", Hit::ResetLayout)];
         let widths: Vec<f32> = buttons.iter().map(|(t, i, _)| ui.button_width(t, Some(i))).collect();
         let total = widths.iter().sum::<f32>() + 6.0 * 2.0 + 12.0;
         let g = at(self, Part::Group, [total, 48.0]);

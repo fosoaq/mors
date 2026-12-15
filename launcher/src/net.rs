@@ -102,7 +102,10 @@ pub fn connect(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, St
         return direct(host, port, timeout);
     }
     match in_use()? {
-        Some(p) => p.connect(host, port, timeout),
+        Some(p) => {
+            let (target, target_port) = p.redirect(host, port, timeout)?;
+            p.connect(&target, target_port, timeout)
+        }
         None => direct(host, port, timeout),
     }
 }

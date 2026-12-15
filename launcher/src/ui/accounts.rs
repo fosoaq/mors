@@ -43,7 +43,7 @@ impl Filter {
 
     fn label(self) -> &'static str {
         match self {
-            Filter::All => "All",
+            Filter::All => "All|accounts",
             Filter::Microsoft => "Microsoft",
             Filter::Tokens => "Tokens",
             Filter::Offline => "Offline",

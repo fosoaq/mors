@@ -84,7 +84,7 @@ fn origin(p: &Profile) -> SharedString {
     } else if p.from_mors {
         "From Mors"
     } else {
-        "Yours"
+        "Yours|profile"
     })
 }
 
@@ -252,7 +252,7 @@ impl Launcher {
             .child(div().flex_1())
             .child(icon_text_button("prof-folder", "folder-open", t("Open folder")).on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.open_with_system(&net::shared().profiles_dir()))))
             .child(icon_text_button("prof-import", "download", t("Import")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.profiles_import(cx))))
-            .child(pages::main_button("prof-new", t("New")).child(icon("plus", 15., ON_ACCENT)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .child(pages::main_button("prof-new", t("New|profile")).child(icon("plus", 15., ON_ACCENT)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.prof_new(cx);
                 cx.notify();
             })));

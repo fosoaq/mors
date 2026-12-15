@@ -144,6 +144,41 @@ impl Proxy {
         Ok(stream)
     }
 
+    /// Where a Minecraft server address leads (`_minecraft._tcp.<host>` SRV on port 25565), asked
+    /// over TCP through this proxy so this computer's DNS never sees the server's name. If the
+    /// proxy itself cannot be reached or refuses the sign-in, returns `Err`. If the proxy blocks
+    /// port 53 or the name has no SRV record, leaves `(host, port)` as given.
+    pub fn redirect(&self, host: &str, port: u16, timeout: Duration) -> Result<(String, u16), String> {
+        self.redirect_at(host, port, "1.1.1.1", 53, timeout)
+    }
+
+    fn redirect_at(&self, host: &str, port: u16, dns_host: &str, dns_port: u16, timeout: Duration) -> Result<(String, u16), String> {
+        let same = || (host.to_owned(), port);
+        if port != 25565 || is_local(host) || host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok() {
+            return Ok(same());
+        }
+        let Some(ask) = srv_query(host) else { return Ok(same()) };
+        let budget = timeout.min(Duration::from_secs(3));
+        let mut s = match self.connect(dns_host, dns_port, budget) {
+            Ok(s) => s,
+            Err(e) if proxy_itself_failed(&e) => return Err(e),
+            Err(_) => return Ok(same()),
+        };
+        let found = (|| -> Option<(String, u16)> {
+            s.set_write_timeout(Some(budget)).ok()?;
+            s.set_read_timeout(Some(budget)).ok()?;
+            send(&mut s, &ask).ok()?;
+            let len = usize::from(u16::from_be_bytes(read::<2>(&mut s).ok()?));
+            if !(12..=4096).contains(&len) {
+                return None;
+            }
+            let mut buf = vec![0; len];
+            s.read_exact(&mut buf).ok()?;
+            srv_answer(&buf)
+        })();
+        Ok(found.unwrap_or_else(same))
+    }
+
     fn reach(&self, timeout: Duration) -> Result<TcpStream, String> {
         let mut last = "the name has no address".to_string();
         for address in (self.host.as_str(), self.port).to_socket_addrs().map_err(|e| format!("unknown host: {e}"))? {
@@ -291,6 +326,95 @@ fn base64(data: &[u8]) -> String {
         }
     }
     out
+}
+
+fn proxy_itself_failed(err: &str) -> bool {
+    ["unknown host:", "not reached:", "the name has no address", "the name or password was refused", "it wants a sign-in it was not given", "not a SOCKS5 proxy", "not a SOCKS4 proxy", "not an HTTP proxy"]
+        .iter()
+        .any(| needle| err.contains(needle))
+}
+
+fn srv_query(host: &str) -> Option<Vec<u8>> {
+    let clean = host.trim_end_matches('.');
+    if clean.is_empty() {
+        return None;
+    }
+    let mut msg = vec![0x4d, 0x53, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    for label in ["_minecraft", "_tcp"].into_iter().chain(clean.split('.')) {
+        if label.is_empty() || label.len() > 63 {
+            return None;
+        }
+        msg.push(label.len() as u8);
+        msg.extend_from_slice(label.as_bytes());
+    }
+    msg.extend_from_slice(&[0x00, 0x00, 0x21, 0x00, 0x01]);
+    let len = u16::try_from(msg.len()).ok()?;
+    let mut framed = Vec::with_capacity(2 + msg.len());
+    framed.extend_from_slice(&len.to_be_bytes());
+    framed.extend_from_slice(&msg);
+    Some(framed)
+}
+
+fn dns_name(buf: &[u8], mut pos: usize) -> Option<(String, usize)> {
+    let mut labels = Vec::new();
+    let mut after = None;
+    for _ in 0..64 {
+        let &b = buf.get(pos)?;
+        if b == 0 {
+            return Some((labels.join("."), after.unwrap_or(pos + 1)));
+        }
+        if b & 0xc0 == 0xc0 {
+            let &lo = buf.get(pos + 1)?;
+            after.get_or_insert(pos + 2);
+            pos = (usize::from(b & 0x3f) << 8) | usize::from(lo);
+            continue;
+        }
+        if b & 0xc0 != 0 {
+            return None;
+        }
+        let len = usize::from(b);
+        let slice = buf.get(pos + 1..pos + 1 + len)?;
+        labels.push(std::str::from_utf8(slice).ok()?);
+        pos += 1 + len;
+    }
+    None
+}
+
+fn srv_answer(buf: &[u8]) -> Option<(String, u16)> {
+    if buf.len() < 12 || buf[0..2] != [0x4d, 0x53] || buf[2] & 0x80 == 0 || buf[3] & 0x0f != 0 {
+        return None;
+    }
+    let qd = u16::from_be_bytes([buf[4], buf[5]]);
+    let an = u16::from_be_bytes([buf[6], buf[7]]);
+    let mut pos = 12;
+    for _ in 0..qd {
+        pos = dns_name(buf, pos)?.1.checked_add(4)?;
+        if pos > buf.len() {
+            return None;
+        }
+    }
+    let mut best: Option<(u16, u16, String, u16)> = None;
+    for _ in 0..an {
+        pos = dns_name(buf, pos)?.1;
+        let head = buf.get(pos..pos + 10)?;
+        let rtype = u16::from_be_bytes([head[0], head[1]]);
+        let rclass = u16::from_be_bytes([head[2], head[3]]);
+        let rdlen = usize::from(u16::from_be_bytes([head[8], head[9]]));
+        pos += 10;
+        let rdata = buf.get(pos..pos + rdlen)?;
+        if rtype == 33 && rclass == 1 && rdlen >= 7 {
+            let prio = u16::from_be_bytes([rdata[0], rdata[1]]);
+            let weight = u16::from_be_bytes([rdata[2], rdata[3]]);
+            let port = u16::from_be_bytes([rdata[4], rdata[5]]);
+            if let Some((target, _)) = dns_name(buf, pos + 6) {
+                if !target.is_empty() && port != 0 && best.as_ref().is_none_or(|b| (prio, std::cmp::Reverse(weight)) < (b.0, std::cmp::Reverse(b.1))) {
+                    best = Some((prio, weight, target, port));
+                }
+            }
+        }
+        pos += rdlen;
+    }
+    best.map(|(_, _, host, port)| (host, port))
 }
 
 /// This machine or its own network: reached directly, a proxy could not get there.
@@ -563,5 +687,34 @@ mod tests {
         let started = Instant::now();
         assert_eq!(check(&proxy(Kind::Http, "127.0.0.1", port, "", ""), Duration::from_millis(300)).0, Checked::NoAnswer);
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn srv_redirect_asks_dns_over_tcp_through_the_proxy() {
+        let ask_connect = b"CONNECT 1.1.1.1:53 HTTP/1.1\r\nHost: 1.1.1.1:53\r\n\r\n".to_vec();
+        let ask_dns = srv_query("play.example.org").unwrap();
+        let mut msg = vec![
+            0x4d, 0x53, 0x81, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        ];
+        msg.extend_from_slice(&ask_dns[2 + 12..]);
+        let rdata = b"\x00\x0a\x00\x05\x63\xe2\x04node\x07example\x03org\x00";
+        msg.extend_from_slice(&[0xc0, 0x0c, 0x00, 0x21, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c]);
+        msg.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+        msg.extend_from_slice(rdata);
+        let mut framed = (msg.len() as u16).to_be_bytes().to_vec();
+        framed.extend_from_slice(&msg);
+        let port = fake(vec![(ask_connect, b"HTTP/1.1 200 OK\r\n\r\n".to_vec()), (ask_dns, framed)]);
+        let p = proxy(Kind::Http, "127.0.0.1", port, "", "");
+        assert_eq!(p.redirect("play.example.org", 25565, Duration::from_secs(3)).unwrap(), ("node.example.org".into(), 25570));
+        // Non-default ports and local addresses skip SRV completely.
+        assert_eq!(p.redirect("play.example.org", 25566, Duration::from_secs(1)).unwrap(), ("play.example.org".into(), 25566));
+        assert_eq!(p.redirect("127.0.0.1", 25565, Duration::from_secs(1)).unwrap(), ("127.0.0.1".into(), 25565));
+        // A proxy that blocks port 53 keeps the original address without leaking to local DNS.
+        let blocked = fake(vec![(b"CONNECT 1.1.1.1:53 HTTP/1.1\r\nHost: 1.1.1.1:53\r\n\r\n".to_vec(), b"HTTP/1.1 403 Forbidden\r\n\r\n".to_vec())]);
+        let p2 = proxy(Kind::Http, "127.0.0.1", blocked, "", "");
+        assert_eq!(p2.redirect("play.example.org", 25565, Duration::from_secs(3)).unwrap(), ("play.example.org".into(), 25565));
+        // A dead proxy fails immediately.
+        let dead = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert!(proxy(Kind::Socks5, "127.0.0.1", dead, "", "").redirect("play.example.org", 25565, Duration::from_secs(1)).is_err());
     }
 }

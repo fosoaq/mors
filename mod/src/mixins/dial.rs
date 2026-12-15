@@ -14,8 +14,12 @@ fn mors_dial(host: &str, port: u16, timeout: Duration) -> ::core::ops::ControlFl
     if proxy::is_local(host) {
         return Continue(());
     }
-    // The SRV record is looked up as vanilla does it; the name it gives is resolved by the proxy.
-    let (target, target_port) = horizon_protocol::server_redirect(host, port);
+    // Both the `_minecraft._tcp` SRV lookup and the target's name resolution go through the proxy,
+    // so this computer's DNS never sees where it connects.
+    let (target, target_port) = match chosen.redirect(host, port, timeout) {
+        Ok(found) => found,
+        Err(e) => return Break(Some(Err(e))),
+    };
     log::info!("Mors: connecting to {target}:{target_port} through the {} proxy {}", chosen.kind.name(), chosen.address());
     Break(Some(chosen.connect(&target, target_port, timeout).and_then(|stream| {
         let connection = Connection::from_stream(stream).map_err(|e| e.to_string())?;

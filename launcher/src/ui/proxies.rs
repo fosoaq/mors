@@ -68,7 +68,7 @@ fn answer(c: Option<Checked>, checking: bool) -> gpui::Div {
         return words(tr("Checking…").into_owned(), DIM);
     }
     match c {
-        Some(Checked::Answers { ms }) => words(format!("{ms} ms"), if ms < 60 { GOOD } else if ms < 130 { INK } else { WARN }),
+        Some(Checked::Answers { ms }) => words(trf("{ms} ms", &[("ms", &ms.to_string())]), if ms < 60 { GOOD } else if ms < 130 { INK } else { WARN }),
         Some(Checked::NoAnswer) => words(tr("No answer").into_owned(), BAD),
         None => words(String::new(), DIM),
     }
