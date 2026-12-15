@@ -135,11 +135,8 @@ impl Session {
     }
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(15))
-        .user_agent(&format!("mors-launcher/{}", env!("CARGO_PKG_VERSION")))
-        .build()
+fn agent() -> Result<ureq::Agent, String> {
+    crate::net::agent(ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent(&format!("mors-launcher/{}", env!("CARGO_PKG_VERSION"))))
 }
 
 /// Why a request failed, in plain words.
@@ -156,7 +153,7 @@ fn refusal(status: u16, code: &str) -> String {
 
 fn call(method: &str, path: &str, session: Option<&Session>, body: Option<Value>) -> Result<Value, String> {
     let url = format!("{API}{path}");
-    let mut request = agent().request(method, &url).set("Accept", "application/json");
+    let mut request = agent()?.request(method, &url).set("Accept", "application/json");
     if let Some(s) = session {
         if !s.live() {
             return Err(refusal(401, ""));
@@ -200,7 +197,7 @@ pub fn sign_in(name: &str, uuid: &str, access_token: &str) -> Result<Session, St
     }
     let start: Start = parse(call("POST", "/v1/auth/start", None, Some(json!({})))?)?;
     let profile: String = uuid.chars().filter(|c| *c != '-').collect();
-    let joined = agent()
+    let joined = agent()?
         .post(&format!("{SESSION_SERVER}/session/minecraft/join"))
         .send_json(json!({ "accessToken": access_token, "selectedProfile": profile, "serverId": start.server_id }));
     match joined {
@@ -243,7 +240,7 @@ pub fn item(cache: &std::path::Path, e: &Entry) -> Result<horizon_cosmetics::Ite
     if let Some(item) = std::fs::read(&file).ok().and_then(|b| horizon_cosmetics::Item::parse(&b).ok()) {
         return Ok(item);
     }
-    let r = agent()
+    let r = agent()?
         .get(&format!("{API}/v1/items/{}?hash={}", e.id, e.hash))
         .call()
         .map_err(|_| "Could not reach Horizon's cosmetics service. Check your internet connection.".to_owned())?;

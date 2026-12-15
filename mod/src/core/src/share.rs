@@ -6,10 +6,38 @@
 //! reads half a file or undoes the other's change. Both watch `Shared::stamp` and read again when
 //! it moves.
 //!
-//! Tokens and proxy passwords are kept apart from the lists, in files only the player can read.
+//! Tokens, proxy passwords and the passwords typed into modules are kept apart from the lists and
+//! the profiles, in files only the player can read (`private/`, made so from the start). Not in the
+//! system's keychain: the launcher is not signed by Apple, so the keychain would ask for the
+//! player's password again after every update. Any program of the player's own can read them.
+//!
+//! ```text
+//! accounts.list  proxies.list  friends.list  profiles.list   `# mors <list> 1`, then a line each
+//! private/       the secrets of the first two, and of the profiles
+//! profiles/      <Name>.mors, .versions/<Name>/ (earlier ones), .mors/ (as they came from Mors)
+//! hud.txt        the HUD's layout, for every profile without its own
+//! .lock          held while anything here is written
+//! ```
+//!
+//! Lines a newer Mors added to a list are kept as they are.
 
-use crate::proxy::Proxy;
-use std::path::{Path, PathBuf};
+mod files;
+mod migrate;
+mod profiles;
+mod sha256;
+#[cfg(test)]
+mod tests;
+
+pub use files::Lock;
+pub(crate) use files::BUSY;
+pub use profiles::{clean_name, mors_name, valid_name, Content, Saved, State, DEFAULT_PROFILE};
+
+use crate::{proxy::{Kind, Proxy}, registry::Friend};
+use files::{option, unoption, unword, word, How, BRIEF, WAIT};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 /// Names the shared folder to the game.
 pub const SHARED_ENV: &str = "MORS_SHARED";
@@ -100,107 +128,442 @@ pub struct Shared {
 }
 
 impl Shared {
-    /// The folder the environment names, else `data_dir`.
+    /// The folder the environment names, else `data_dir`; what older versions kept in `data_dir`
+    /// is taken over the first time.
     pub fn open(data_dir: &Path) -> Shared {
         let named = std::env::var_os(SHARED_ENV).map(PathBuf::from).filter(|p| p.is_absolute());
-        Shared { dir: named.unwrap_or_else(|| data_dir.to_owned()) }
+        let shared = Shared { dir: named.unwrap_or_else(|| data_dir.to_owned()) };
+        shared.migrate_once(data_dir);
+        shared
     }
 
+    /// The folder as it is. A launcher calls `migrate` before it relies on it.
     pub fn at(dir: impl Into<PathBuf>) -> Shared {
         Shared { dir: dir.into() }
     }
 
+    fn list(&self, name: &str) -> PathBuf {
+        self.dir.join(format!("{name}.list"))
+    }
+
+    fn private(&self, name: &str) -> PathBuf {
+        self.dir.join("private").join(format!("{name}.list"))
+    }
+
     /// Another value whenever a list or a profile changed, whoever changed it. Cheap.
     pub fn stamp(&self) -> u64 {
-        0
+        // FNV-1a over each file's name, size, time and (a file put in place is a new one) number:
+        // two changes within one tick of the disk's clock still differ.
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut add = |bytes: &[u8]| {
+            for b in bytes {
+                hash = (hash ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3);
+            }
+        };
+        let mut files: Vec<PathBuf> = ["accounts", "proxies", "friends", "profiles"].map(|n| self.list(n)).into();
+        files.extend(["accounts", "proxies", "settings"].map(|n| self.private(n)));
+        files.push(self.dir.join("hud.txt"));
+        files.extend(self.profile_files().into_iter().map(|(_, path)| path));
+        for path in files {
+            let Ok(meta) = std::fs::metadata(&path) else { continue };
+            add(path.as_os_str().as_encoded_bytes());
+            add(&meta.len().to_le_bytes());
+            let time = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+            add(&time.map_or(0, |t| t.as_nanos()).to_le_bytes());
+            #[cfg(unix)]
+            add(&std::os::unix::fs::MetadataExt::ino(&meta).to_le_bytes());
+        }
+        hash
     }
+
+    // ---- accounts
 
     pub fn accounts(&self) -> Result<Accounts, String> {
-        Err("Not built yet.".into())
+        Ok(self.read_accounts()?.0)
     }
 
-    /// Changes the accounts under the lock: read fresh, given to `f`, written.
-    pub fn edit_accounts<R>(&self, _f: impl FnOnce(&mut Accounts) -> R) -> Result<R, String> {
-        Err("Not built yet.".into())
+    /// Changes the accounts under the lock: read fresh, given to `f`, written if they differ.
+    /// What is taken off the list loses its token. `f` must not ask the folder for anything.
+    pub fn edit_accounts<R>(&self, f: impl FnOnce(&mut Accounts) -> R) -> Result<R, String> {
+        let _lock = self.lock(WAIT)?;
+        self.change_accounts(f)
     }
 
-    /// An account's token, if it has one here.
-    pub fn token(&self, _id: &str) -> Result<Option<String>, String> {
-        Err("Not built yet.".into())
+    fn change_accounts<R>(&self, f: impl FnOnce(&mut Accounts) -> R) -> Result<R, String> {
+        let path = self.list("accounts");
+        let (before, unknown) = match self.read_accounts() {
+            Err(fault) if fault.damaged => files::aside(&path).map(|()| Default::default())?,
+            other => other?,
+        };
+        let mut now = before.clone();
+        let out = f(&mut now);
+        let mut seen = HashSet::new();
+        now.list.retain(|a| seen.insert(a.id.clone()));
+        if now.current.as_ref().is_some_and(|c| !seen.contains(c)) {
+            now.current = None;
+        }
+        if now == before {
+            return Ok(out);
+        }
+        files::put(&path, &accounts_text(&now, &unknown), How::Safe)?;
+        let gone: Vec<&String> = before.list.iter().map(|a| &a.id).filter(|id| !seen.contains(*id)).collect();
+        if !gone.is_empty() {
+            let path = self.private("accounts");
+            let mut secrets = files::secrets_to_change(&path, 1)?;
+            let all = secrets.len();
+            secrets.retain(|(name, _)| !gone.iter().any(|id| name[0] == **id || name[0] == session_key(id)));
+            if secrets.len() != all {
+                files::put_secrets(&path, &secrets)?;
+            }
+        }
+        Ok(out)
+    }
+
+    fn read_accounts(&self) -> Result<(Accounts, Vec<String>), files::Fault> {
+        let mut accounts = Accounts::default();
+        let mut unknown = Vec::new();
+        for line in files::read_list(&self.list("accounts"), "accounts")? {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            match words[..] {
+                ["current", id] => accounts.current = unword(id),
+                ["last-app", app] => accounts.last_app = unword(app),
+                ["account", ..] => match account(&words) {
+                    Some(a) => accounts.list.push(a),
+                    None => unknown.push(line),
+                },
+                _ => unknown.push(line),
+            }
+        }
+        Ok((accounts, unknown))
+    }
+
+    /// Adds an account, or takes the place of the one with its id, its token kept with it.
+    pub fn add_account(&self, account: Account, token: Option<&str>) -> Result<(), String> {
+        let _lock = self.lock(WAIT)?;
+        // The token first: an account on the list has one.
+        self.change_token(&account.id, token)?;
+        self.change_token(&session_key(&account.id), None)?;
+        self.change_accounts(|all| match all.list.iter_mut().find(|a| a.id == account.id) {
+            Some(a) => *a = account,
+            None => all.list.push(account),
+        })
+    }
+
+    /// An account's token, if it has one here: the Minecraft token of an `Access` one, the
+    /// Microsoft refresh token of a `Refresh` one.
+    pub fn token(&self, id: &str) -> Result<Option<String>, String> {
+        let secrets = files::read_secrets(&self.private("accounts"), 1)?;
+        Ok(secrets.into_iter().find(|(name, _)| name[0] == id).map(|(_, token)| token))
     }
 
     /// Keeps (or with none forgets) an account's token.
-    pub fn set_token(&self, _id: &str, _token: Option<&str>) -> Result<(), String> {
-        Err("Not built yet.".into())
+    pub fn set_token(&self, id: &str, token: Option<&str>) -> Result<(), String> {
+        let _lock = self.lock(WAIT)?;
+        self.change_token(id, token)
     }
+
+    fn change_token(&self, id: &str, token: Option<&str>) -> Result<(), String> {
+        let path = self.private("accounts");
+        let mut secrets = files::secrets_to_change(&path, 1)?;
+        if token.is_none() && !secrets.iter().any(|(name, _)| name[0] == id) {
+            return Ok(());
+        }
+        secrets.retain(|(name, _)| name[0] != id);
+        secrets.extend(token.map(|t| (vec![id.to_owned()], t.to_owned())));
+        files::put_secrets(&path, &secrets)
+    }
+
+    // ---- proxies
 
     pub fn proxies(&self) -> Result<Proxies, String> {
-        Err("Not built yet.".into())
+        let _lock = self.read_lock(WAIT)?;
+        Ok(self.read_proxies()?.0)
     }
 
-    pub fn edit_proxies<R>(&self, _f: impl FnOnce(&mut Proxies) -> R) -> Result<R, String> {
-        Err("Not built yet.".into())
+    /// As `edit_accounts`. A list that could not be read starts anew switched on with none
+    /// chosen, so nothing connects until the player says how.
+    pub fn edit_proxies<R>(&self, f: impl FnOnce(&mut Proxies) -> R) -> Result<R, String> {
+        let _lock = self.lock(WAIT)?;
+        self.change_proxies(f)
+    }
+
+    fn change_proxies<R>(&self, f: impl FnOnce(&mut Proxies) -> R) -> Result<R, String> {
+        let (path, private) = (self.list("proxies"), self.private("proxies"));
+        let mut fresh = false;
+        let (before, kept) = match self.read_proxies() {
+            Err(fault) if fault.damaged => {
+                // Either of the two: with the passwords unreadable the list is still whole.
+                if files::read_secrets(&private, 1).is_err_and(|f| f.damaged) {
+                    files::aside(&private)?;
+                }
+                match self.read_proxies() {
+                    Err(fault) if fault.damaged => {
+                        files::aside(&path)?;
+                        fresh = true;
+                        (Proxies { on: true, ..Default::default() }, Kept::default())
+                    }
+                    other => other?,
+                }
+            }
+            other => other?,
+        };
+        let mut now = before.clone();
+        let out = f(&mut now);
+        let mut seen = HashSet::new();
+        now.list.retain(|p| seen.insert(p.id.clone()));
+        if now == before && !fresh {
+            return Ok(out);
+        }
+        // A password that went missing stays missed until the player types it again.
+        let lost: Vec<&str> = now
+            .list
+            .iter()
+            .filter(|p| p.proxy.password.is_empty() && kept.lost.contains(&p.id) && before.list.iter().any(|b| b.id == p.id && b.proxy == p.proxy))
+            .map(|p| p.id.as_str())
+            .collect();
+        // The passwords first: the list never names one that is not there.
+        let secrets: files::Secrets =
+            now.list.iter().filter(|p| !p.proxy.password.is_empty()).map(|p| (vec![p.id.clone()], p.proxy.password.clone())).collect();
+        files::put_secrets(&private, &secrets)?;
+        files::put(&path, &proxies_text(&now, &lost, &kept.unknown), How::Safe)?;
+        Ok(out)
+    }
+
+    fn read_proxies(&self) -> Result<(Proxies, Kept), files::Fault> {
+        let path = self.list("proxies");
+        let mut proxies = Proxies::default();
+        let mut kept = Kept::default();
+        let lines = files::read_list(&path, "proxies")?;
+        let secrets = files::read_secrets(&self.private("proxies"), 1)?;
+        for line in lines {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            match words[..] {
+                ["on", on] => proxies.on = on != "no",
+                // One that does not read is still a choice: it must fail, not vanish.
+                ["current", id] => proxies.current = Some(unword(id).unwrap_or_default()),
+                ["proxy", ..] => match proxy_entry(&words) {
+                    Some((mut entry, signs)) => {
+                        match secrets.iter().find(|(name, _)| name[0] == entry.id) {
+                            Some((_, password)) if signs => entry.proxy.password = password.clone(),
+                            None if signs => {
+                                kept.lost.insert(entry.id.clone());
+                            }
+                            _ => {}
+                        }
+                        proxies.list.push(entry);
+                    }
+                    None => kept.unknown.push(line),
+                },
+                _ => kept.unknown.push(line),
+            }
+        }
+        Ok((proxies, kept))
     }
 
     /// The proxy everything goes through now; none when it is off. An error must fail the
     /// connection that asked: it never goes out directly instead.
     pub fn proxy_in_use(&self) -> Result<Option<Proxy>, String> {
-        Err("Not built yet.".into())
+        self.migrate_again()?;
+        let _lock = self.read_lock(WAIT)?;
+        let (proxies, kept) = self.read_proxies()?;
+        if !proxies.on {
+            return Ok(None);
+        }
+        let current = proxies.current.ok_or("The proxy is on, but none is chosen. Choose one or turn it off.")?;
+        let entry = proxies.list.into_iter().find(|p| p.id == current).ok_or("The chosen proxy is gone from the list. Choose another or turn it off.")?;
+        if kept.lost.contains(&entry.id) {
+            return Err(format!("The password of proxy {} is missing. Type it again.", entry.proxy.address()));
+        }
+        Ok(Some(entry.proxy))
     }
 
-    /// Every profile, the ones from Mors first.
-    pub fn profiles(&self) -> Result<Vec<Profile>, String> {
-        Err("Not built yet.".into())
+    // ---- friends, one list for every profile
+
+    pub fn friends(&self) -> Result<Vec<Friend>, String> {
+        Ok(self.read_friends()?.0)
     }
 
-    /// Makes a profile the current one; the open game takes it up by itself.
-    pub fn use_profile(&self, _name: &str) -> Result<(), String> {
-        Err("Not built yet.".into())
+    pub fn edit_friends<R>(&self, f: impl FnOnce(&mut Vec<Friend>) -> R) -> Result<R, String> {
+        let _lock = self.lock(WAIT)?;
+        self.change_friends(f)
     }
 
-    /// Writes a profile, the text it had before kept among its earlier versions.
-    pub fn write_profile(&self, _name: &str, _text: &str) -> Result<(), String> {
-        Err("Not built yet.".into())
+    /// Adds and takes out what changed here since `base`, over what the other program did: the
+    /// list as it is then. For the tick (it does not wait long).
+    pub(crate) fn merge_friends(&self, base: &[Friend], now: &[Friend]) -> Result<Vec<Friend>, String> {
+        let _lock = self.lock(BRIEF)?;
+        self.change_friends(|all| {
+            all.retain(|f| now.iter().any(|n| same_friend(n, f)) || !base.iter().any(|b| same_friend(b, f)));
+            for f in now.iter().filter(|f| !base.iter().any(|b| same_friend(b, f))) {
+                if !all.iter().any(|a| same_friend(a, f)) {
+                    all.push(f.clone());
+                }
+            }
+            all.clone()
+        })
     }
 
-    /// A new profile copied from another, under a free name near `name`: its name.
-    pub fn copy_profile(&self, _from: &str, _name: &str) -> Result<String, String> {
-        Err("Not built yet.".into())
+    fn change_friends<R>(&self, f: impl FnOnce(&mut Vec<Friend>) -> R) -> Result<R, String> {
+        let path = self.list("friends");
+        let (before, unknown) = match self.read_friends() {
+            Err(fault) if fault.damaged => files::aside(&path).map(|()| Default::default())?,
+            other => other?,
+        };
+        let mut now = before.clone();
+        let out = f(&mut now);
+        if now != before {
+            let mut text = files::head("friends");
+            for f in &now {
+                text.push_str(&format!("friend {} {}\n", word(&f.name), option(f.uuid.as_deref())));
+            }
+            keep(&mut text, &unknown);
+            files::put(&path, &text, How::Safe)?;
+        }
+        Ok(out)
     }
 
-    pub fn rename_profile(&self, _from: &str, _to: &str) -> Result<(), String> {
-        Err("Not built yet.".into())
+    fn read_friends(&self) -> Result<(Vec<Friend>, Vec<String>), files::Fault> {
+        let (mut friends, mut unknown) = (Vec::new(), Vec::new());
+        for line in files::read_list(&self.list("friends"), "friends")? {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let read = match words[..] {
+                ["friend", name, uuid] => unword(name).filter(|n| !n.is_empty()).zip(unoption(uuid)),
+                _ => None,
+            };
+            match read {
+                Some((name, uuid)) => friends.push(Friend { name, uuid }),
+                None => unknown.push(line),
+            }
+        }
+        Ok((friends, unknown))
     }
+}
 
-    pub fn delete_profile(&self, _name: &str) -> Result<(), String> {
-        Err("Not built yet.".into())
+impl Proxies {
+    /// Adds a proxy, unless it is there already: its id.
+    pub fn add(&mut self, proxy: Proxy) -> String {
+        if let Some(there) = self.list.iter().find(|p| p.proxy == proxy) {
+            return there.id.clone();
+        }
+        let base = format!("{}-{}", proxy.kind.name().to_lowercase(), proxy.address());
+        let id = (1..)
+            .map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
+            .find(|id| self.current.as_ref() != Some(id) && !self.list.iter().any(|p| p.id == *id))
+            .unwrap_or(base.clone());
+        self.list.push(ProxyEntry { id: id.clone(), proxy, country: None, checked: None });
+        id
     }
+}
 
-    pub fn set_profile_servers(&self, _name: &str, _servers: &[String]) -> Result<(), String> {
-        Err("Not built yet.".into())
-    }
+/// The name a `Refresh` account's Minecraft token is kept under (`Shared::token`), as
+/// `<when it expires> <token>`: asked for again only when it runs out.
+pub fn session_key(id: &str) -> String {
+    format!("{id}#session")
+}
 
-    pub fn set_profile_hud(&self, _name: &str, _own: bool) -> Result<(), String> {
-        Err("Not built yet.".into())
-    }
+/// What is read with the proxies and written back.
+#[derive(Default)]
+struct Kept {
+    unknown: Vec<String>,
+    /// Proxies with a password that is not in the private file.
+    lost: HashSet<String>,
+}
 
-    /// Takes in a profile file the player picked or dropped: its name.
-    pub fn import_profile(&self, _file: &Path) -> Result<String, String> {
-        Err("Not built yet.".into())
-    }
+fn same_friend(a: &Friend, b: &Friend) -> bool {
+    a.name.eq_ignore_ascii_case(&b.name) || (a.uuid.is_some() && a.uuid == b.uuid)
+}
 
-    /// A profile as a file to send: no passwords, keys shared with others, or friends in it.
-    pub fn export_profile(&self, _name: &str) -> Result<String, String> {
-        Err("Not built yet.".into())
+fn keep(text: &mut String, unknown: &[String]) {
+    for line in unknown {
+        text.push_str(line);
+        text.push('\n');
     }
+}
 
-    /// When a profile's earlier versions were written (Unix seconds), newest first.
-    pub fn profile_versions(&self, _name: &str) -> Vec<u64> {
-        Vec::new()
-    }
+/// `account <id> <kind> <uuid> <expires> <ready or ended> <name>`.
+fn account(words: &[&str]) -> Option<Account> {
+    let [_, id, kind, uuid, expires, state, name] = *words else { return None };
+    let kind = match kind.split_once(':') {
+        Some(("refresh", app)) => AccountKind::Refresh { app: unword(app)? },
+        None => match kind {
+            "microsoft" => AccountKind::Microsoft,
+            "access" => AccountKind::Access,
+            "offline" => AccountKind::Offline,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let expires = match expires {
+        "-" => None,
+        n => Some(n.parse().ok()?),
+    };
+    Some(Account { id: unword(id)?, name: unword(name)?, uuid: unoption(uuid)?, kind, expires, ended: state == "ended" })
+}
 
-    /// Brings an earlier version back (the present one becomes an earlier version).
-    pub fn restore_profile(&self, _name: &str, _version: u64) -> Result<(), String> {
-        Err("Not built yet.".into())
+fn accounts_text(all: &Accounts, unknown: &[String]) -> String {
+    let mut text = files::head("accounts");
+    if let Some(id) = &all.current {
+        text.push_str(&format!("current {}\n", word(id)));
     }
+    if let Some(app) = &all.last_app {
+        text.push_str(&format!("last-app {}\n", word(app)));
+    }
+    for a in &all.list {
+        let kind = match &a.kind {
+            AccountKind::Microsoft => "microsoft".to_owned(),
+            AccountKind::Access => "access".to_owned(),
+            AccountKind::Refresh { app } => format!("refresh:{}", word(app)),
+            AccountKind::Offline => "offline".to_owned(),
+        };
+        let expires = a.expires.map_or_else(|| "-".into(), |t| t.to_string());
+        let state = if a.ended { "ended" } else { "ready" };
+        text.push_str(&format!("account {} {kind} {} {expires} {state} {}\n", word(&a.id), option(a.uuid.as_deref()), word(&a.name)));
+    }
+    keep(&mut text, unknown);
+    text
+}
+
+/// `proxy <id> <kind> <host> <port> <user> <password or open> <country> <checked>`, and whether
+/// it has a password.
+fn proxy_entry(words: &[&str]) -> Option<(ProxyEntry, bool)> {
+    let [_, id, kind, host, port, user, signs, country, checked] = *words else { return None };
+    let kind = match kind {
+        "socks5" => Kind::Socks5,
+        "socks4" => Kind::Socks4,
+        "http" => Kind::Http,
+        _ => return None,
+    };
+    let signs = match signs {
+        "password" => true,
+        "open" => false,
+        _ => return None,
+    };
+    let checked = match checked {
+        "-" => None,
+        "none" => Some(Checked::NoAnswer),
+        ms => Some(Checked::Answers { ms: ms.parse().ok()? }),
+    };
+    let proxy = Proxy { kind, host: unword(host)?, port: port.parse().ok()?, user: unoption(user)?.unwrap_or_default(), password: String::new() };
+    Some((ProxyEntry { id: unword(id)?, proxy, country: unoption(country)?, checked }, signs))
+}
+
+fn proxies_text(all: &Proxies, lost: &[&str], unknown: &[String]) -> String {
+    let mut text = files::head("proxies");
+    text.push_str(if all.on { "on yes\n" } else { "on no\n" });
+    if let Some(id) = &all.current {
+        text.push_str(&format!("current {}\n", word(id)));
+    }
+    for ProxyEntry { id, proxy: p, country, checked } in &all.list {
+        let kind = p.kind.name().to_lowercase();
+        let user = option((!p.user.is_empty()).then_some(p.user.as_str()));
+        let signs = if p.password.is_empty() && !lost.contains(&id.as_str()) { "open" } else { "password" };
+        let checked = match checked {
+            None => "-".to_owned(),
+            Some(Checked::NoAnswer) => "none".to_owned(),
+            Some(Checked::Answers { ms }) => ms.to_string(),
+        };
+        text.push_str(&format!("proxy {} {kind} {} {} {user} {signs} {} {checked}\n", word(id), word(&p.host), p.port, option(country.as_deref())));
+    }
+    keep(&mut text, unknown);
+    text
 }

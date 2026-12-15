@@ -17,15 +17,16 @@ const API: &str = "https://api.modrinth.com/v2";
 /// The Minecraft version Horizon plays (Modrinth's `versions:` facet).
 pub const GAME: &str = "26.3";
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(15))
-        .user_agent(&format!("mors-launcher/{} (Mors, a Horizon client)", env!("CARGO_PKG_VERSION")))
-        .build()
+fn agent() -> Result<ureq::Agent, String> {
+    crate::net::agent(
+        ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(15))
+            .user_agent(&format!("mors-launcher/{} (Mors, a Horizon client)", env!("CARGO_PKG_VERSION"))),
+    )
 }
 
 fn get(url: &str) -> Result<Value, String> {
-    match agent().get(url).call() {
+    match agent()?.get(url).call() {
         Ok(r) => r.into_json().map_err(|e| format!("Modrinth's answer did not read: {e}")),
         Err(ureq::Error::Status(code, _)) => Err(format!("Modrinth answered {code}. Try again later.")),
         Err(_) => Err("Could not reach Modrinth. Check your internet connection.".into()),
@@ -292,7 +293,7 @@ pub fn picture(cache: &Path, url: &str) -> Option<Vec<u8>> {
         return Some(bytes);
     }
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(agent().get(url).call().ok()?.into_reader(), 8 << 20), &mut bytes).ok()?;
+    std::io::Read::read_to_end(&mut std::io::Read::take(agent().ok()?.get(url).call().ok()?.into_reader(), 8 << 20), &mut bytes).ok()?;
     let _ = fs::create_dir_all(cache);
     let _ = fs::write(&file, &bytes);
     Some(bytes)

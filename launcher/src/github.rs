@@ -1,6 +1,7 @@
 //! Mors' releases and repository files on GitHub, read without any token: the API only for the
 //! release lists, files through their public download addresses.
 
+use crate::net;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -67,18 +68,10 @@ impl Release {
 
 /// One for the whole run: its connections stay open, so only the first request to a host pays
 /// for the handshake.
-fn agent() -> ureq::Agent {
-    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+fn agent() -> Result<ureq::Agent, String> {
+    static AGENT: net::Kept = net::Kept::new();
     // Redirects are followed by hand (`follow_redirect`), one hop to the storage host.
-    AGENT
-        .get_or_init(|| {
-            ureq::AgentBuilder::new()
-                .redirects(0)
-                .timeout_connect(Duration::from_secs(20))
-                .timeout_read(Duration::from_secs(120))
-                .build()
-        })
-        .clone()
+    AGENT.agent(|| ureq::AgentBuilder::new().redirects(0).timeout_connect(Duration::from_secs(20)).timeout_read(Duration::from_secs(120)))
 }
 
 fn api(agent: &ureq::Agent, url: &str) -> ureq::Request {
@@ -107,7 +100,7 @@ fn call(request: ureq::Request) -> Result<ureq::Response, String> {
 }
 
 pub fn latest() -> Result<Release, String> {
-    let agent = agent();
+    let agent = agent()?;
     let response = call(api(&agent, &format!("https://api.github.com/repos/{REPO}/releases/latest")))?;
     response
         .into_json()
@@ -116,7 +109,7 @@ pub fn latest() -> Result<Release, String> {
 
 /// Mors' releases, newest first (drafts, prereleases and other tags such as `deps` left out).
 pub fn releases() -> Result<Vec<Release>, String> {
-    let agent = agent();
+    let agent = agent()?;
     let response = call(api(&agent, &format!("https://api.github.com/repos/{REPO}/releases?per_page=50")))?;
     let all: Vec<Release> = response.into_json().map_err(|e| format!("GitHub's release list did not read: {e}"))?;
     let mut list: Vec<Release> = all.into_iter().filter(|r| !r.draft && !r.prerelease && r.version().is_some()).collect();
@@ -141,7 +134,7 @@ pub fn release_by_tag_in(repo: &str, tag: &str) -> Result<Release, String> {
     if !plain_repo(repo) || tag.is_empty() || !tag.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)) {
         return Err(format!("There is no release {tag}."));
     }
-    let agent = agent();
+    let agent = agent()?;
     let url = format!("https://api.github.com/repos/{repo}/releases/tags/{tag}");
     let response = call(api(&agent, &url)).map_err(|_| format!("There is no release {tag} in {repo}."))?;
     response.into_json().map_err(|e| format!("GitHub's release did not read: {e}"))
@@ -158,7 +151,7 @@ pub fn raw(path: &str) -> Result<Vec<u8>, String> {
         return Err(format!("Bad repository path {path:?}."));
     }
     let url = format!("https://raw.githubusercontent.com/{REPO}/main/{path}");
-    match agent().get(&url).set("User-Agent", UA).call() {
+    match agent()?.get(&url).set("User-Agent", UA).call() {
         Ok(response) => {
             let mut bytes = Vec::new();
             response.into_reader().take(1 << 20).read_to_end(&mut bytes).map_err(|e| format!("{path}: {e}"))?;
@@ -174,7 +167,7 @@ fn open(asset: &Asset) -> Result<ureq::Response, String> {
     if !asset.browser_download_url.starts_with("https://github.com/") {
         return Err(format!("{} has no download address on GitHub.", asset.name));
     }
-    let agent = agent();
+    let agent = agent()?;
     let first = call(agent.get(&asset.browser_download_url).set("User-Agent", UA))?;
     follow_redirect(&agent, first)
 }
@@ -218,7 +211,7 @@ pub fn download_public(
     dest: &Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<String, String> {
-    let agent = agent();
+    let agent = agent()?;
     let first = call(agent.get(url).set("User-Agent", UA))?;
     let response = follow_redirect(&agent, first)?;
     stream_to_file(response, name, expected_size, dest, progress)

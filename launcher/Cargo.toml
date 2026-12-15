@@ -26,6 +26,8 @@ name = "mors-release"
 path = "src/bin/mors-release.rs"
 
 [dependencies]
+# What the launcher and the game share: accounts, proxies and profiles, one code for both.
+mors-core = { path = "../mod/src/core" }
 # GPUI Fast, the UI toolkit Horizon's own launcher uses.
 gpui = { package = "gpui-fast", version = "0.1.15", optional = true }
 # font-kit: on macOS GPUI has no text system without it. wayland, x11: on Linux it has no window without
@@ -36,7 +38,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Horizon's reviewed registry entries (TOML).
 toml = { version = "0.8", default-features = false, features = ["parse"] }
-ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+# socks-proxy: every request goes through the player's proxy (net.rs), most of which are SOCKS5.
+ureq = { version = "2", default-features = false, features = ["tls", "json", "socks-proxy"] }
 sha2 = "0.10"
 tar = { version = "0.4", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate"] }

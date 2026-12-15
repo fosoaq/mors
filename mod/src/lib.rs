@@ -13,6 +13,48 @@ pub const VERSION: &str = mors_core::runtime::VERSION;
 
 mod wings_layer;
 
+/// The folder shared with the launcher: accounts, proxies, profiles.
+pub fn shared() -> &'static core::share::Shared {
+    static SHARED: std::sync::OnceLock<core::share::Shared> = std::sync::OnceLock::new();
+    SHARED.get_or_init(|| {
+        let data = std::env::current_dir().unwrap_or_default().join("horizon-mods").join(".horizon-mod-data").join(ID);
+        core::share::Shared::open(&data)
+    })
+}
+
+/// The chosen font's file name.
+pub fn font(r: &core::Registry) -> &'static str {
+    use core::modules::title_screen;
+    let Some(i) = r.index(title_screen::ID) else { return "onest" };
+    let Some(j) = r.info(i).index_of("font") else { return "onest" };
+    core::kit::font_file(&r.info(i).settings[j].show(&r.state(i).values[j]))
+}
+
+/// What the game's own screens look like: the font, and whether they have Mors' look at all.
+pub fn look() -> (String, bool) {
+    core::runtime::with(|rt| {
+        let r = &rt.registry;
+        (font(r).to_owned(), !r.panicked() && r.bool(core::modules::title_screen::ID, "screens"))
+    })
+}
+
+/// Skins waiting to become textures: the name, 64 × 64 RGBA pixels.
+static UPLOADS: std::sync::Mutex<Vec<(String, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
+
+/// Makes a texture of a skin with the next frame (only a mod's own hook may).
+pub fn upload(name: String, rgba: Vec<u8>) {
+    UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).push((name, rgba));
+}
+
+fn make_textures(host: &mut dyn mod_api::ClientHost) {
+    for (name, rgba) in std::mem::take(&mut *UPLOADS.lock().unwrap_or_else(|e| e.into_inner())) {
+        let Ok(id) = mod_api::Identifier::parse(&name) else { continue };
+        if let Err(e) = host.create_dynamic_texture(&id, 64, 64, &rgba) {
+            eprintln!("Mors: a skin's texture was not made: {e:?}");
+        }
+    }
+}
+
 #[derive(Default)]
 struct Mod;
 
@@ -40,6 +82,7 @@ impl mod_api::Hooks for Mod {
     // The main menu's buttons, asked for by a click, done through the title (also with no world).
     fn render_frame_post(&self, host: &mut dyn mod_api::ClientHost, _event: &mut mod_api::RenderFramePostEvent) {
         window_icon(host);
+        make_textures(host);
         use mors_core::title::Choice as C;
         use mod_api::TitleRequest as R;
         let Some(Some(choice)) = mors_core::runtime::try_with(|rt| rt.modules.title_asked.take()) else { return };
@@ -57,17 +100,24 @@ impl mod_api::Hooks for Mod {
     // under the player's own. Discovery runs at startup and at each resource reload.
     fn add_pack_finders(&self, _side: mod_api::HostSide<'_>, event: &mut mod_api::AddPackFindersEvent<'_>) {
         use mod_api::{PackPosition, PackRegistration, PackType};
-        let wanted = mors_core::runtime::try_with(|rt| rt.registry.bool(mors_core::modules::title_screen::ID, "screens")) != Some(false);
-        if !wanted || event.packs.pack_type() != PackType::ClientResources {
+        if event.packs.pack_type() != PackType::ClientResources {
             return;
         }
-        let Ok(location) = mod_api::Identifier::parse("mors:assets/mors/resourcepacks/look") else { return };
-        let mut pack = PackRegistration::new(location, PackType::ClientResources, mod_api::Text::literal("Mors"));
-        pack.always_active = true;
-        pack.position = PackPosition::Bottom;
-        pack.hidden = true;
-        if let Err(e) = event.packs.add_pack_finders(pack) {
-            eprintln!("Mors: the look for the game's screens did not go on: {e}");
+        // The first discovery comes before the game's first tick: the settings must be there.
+        mors_core::runtime::with(|rt| if rt.profile().is_none() { rt.tick(shared(), 0) });
+        let (font, wanted) = look();
+        if !wanted {
+            return;
+        }
+        for name in ["look".to_owned(), format!("font_{font}")] {
+            let Ok(location) = mod_api::Identifier::parse(&format!("mors:assets/mors/resourcepacks/{name}")) else { continue };
+            let mut pack = PackRegistration::new(location, PackType::ClientResources, mod_api::Text::literal("Mors"));
+            pack.always_active = true;
+            pack.position = PackPosition::Bottom;
+            pack.hidden = true;
+            if let Err(e) = event.packs.add_pack_finders(pack) {
+                eprintln!("Mors: the look for the game's screens did not go on: {e}");
+            }
         }
     }
     // The main menu: the game's own title drawing is skipped, Mors' is drawn after it.

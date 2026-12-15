@@ -19,8 +19,7 @@ fn now_ms() -> u64 {
 /// The profile read before the first world tick (which would read it otherwise), and kept
 /// saved: the menu, and the click GUI over it, follow and change the player's own settings.
 fn early_tick() {
-    let dir = Game::mod_data_root().join(::mors::ID);
-    runtime::try_with(|rt| rt.tick(&mut runtime::FsStore::new(&dir), now_ms()));
+    runtime::try_with(|rt| rt.tick(::mors::shared(), now_ms()));
 }
 
 /// Whether Mors draws its own title (not after Panic: then the game's own shows).
@@ -211,15 +210,15 @@ pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>
             return;
         }
         Choice::Profiles => {
-            crate::game::mors_sheets::open(game, ::mors::core::sheet::Kind::Profiles);
+            crate::game::mors_windows::open(game, crate::game::mors_windows::Kind::Profiles);
             return;
         }
         Choice::Accounts => {
-            crate::game::mors_sheets::open(game, ::mors::core::sheet::Kind::Accounts);
+            crate::game::mors_windows::open(game, crate::game::mors_windows::Kind::Accounts);
             return;
         }
         Choice::Proxies => {
-            crate::game::mors_sheets::open(game, ::mors::core::sheet::Kind::Proxies);
+            crate::game::mors_windows::open(game, crate::game::mors_windows::Kind::Proxies);
             return;
         }
         _ => {}

@@ -3,7 +3,7 @@
 // reaches `Game`'s private fields and its modules' `pub(super)` methods).
 use crate::game::{Game, Screen};
 use ::mors::core::command::{typed, Typed};
-use ::mors::core::runtime::{self, FsStore};
+use ::mors::core::runtime;
 use horizon_client::chat::ChatSource;
 use horizon_client::extras_hud::Corners;
 use horizon_client::hud::HudBatch;
@@ -11,10 +11,6 @@ use horizon_client::text::Text;
 use std::ops::ControlFlow;
 
 const GRAY: u32 = 0xB8BCCB;
-
-fn store(game: &Game<'_>) -> FsStore {
-    FsStore::new(&game.native_data_dir(::mors::ID))
-}
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -54,9 +50,23 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     runtime::with(|rt| rt.modules.silent_hotbar.modules_end(selected));
 }
 
+/// A server joined or left: a profile that names its address comes on there.
+fn server_profile(game: &Game<'_>) {
+    thread_local!(static AT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) });
+    let now = game.remote.as_ref().and_then(|_| game.server_address()).map(str::to_owned);
+    if AT.with_borrow(|at| *at == now) {
+        return;
+    }
+    runtime::with(|rt| match &now {
+        Some(address) => rt.joined(address),
+        None => rt.left(),
+    });
+    AT.set(now);
+}
+
 fn modules_tick(game: &mut Game<'_>) {
-    let mut store = store(game);
-    runtime::with(|rt| rt.tick(&mut store, now_ms()));
+    runtime::with(|rt| rt.tick(::mors::shared(), now_ms()));
+    server_profile(game);
     // Also after Panic: X-Ray gives the terrain back.
     crate::game::mors_render::xray_tick(game);
     crate::game::mors_movement::physics(game);
@@ -240,8 +250,7 @@ pub(in crate::game) fn chat(game: &mut Game<'_>, message: &str) -> ControlFlow<(
                 crate::game::mors_gui::ask_editor();
                 Vec::new()
             } else {
-                let mut store = store(game);
-                runtime::with(|rt| rt.command(&mut store, line))
+                runtime::with(|rt| rt.command(::mors::shared(), line))
             };
             for text in lines {
                 say(game, &text, GRAY);

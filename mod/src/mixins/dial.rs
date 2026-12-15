@@ -1,13 +1,12 @@
-// A server reached through the proxy in use (`.proxy`, the Proxies sheet): joins and status pings
-// alike (the fork's replaceable `net::dial_server`). The list is read from the mod's data folder
-// (under the game folder, the working directory) on every connection. No proxy in use and this
+// A server reached through the proxy in use (the Proxies window, the launcher, `.proxy`): joins and status pings
+// alike (the fork's replaceable `net::dial_server`). It is read from the folder shared
+// with the launcher on every connection. No proxy in use and this
 // network's own addresses: the game's own connection. Anything wrong with the proxy: the connection
 // fails; it never goes out directly instead.
 fn mors_dial(host: &str, port: u16, timeout: Duration) -> ::core::ops::ControlFlow<Option<Result<(Connection, String, u16), String>>> {
     use ::core::ops::ControlFlow::{Break, Continue};
     use ::mors::core::proxy;
-    let dir = std::env::current_dir().unwrap_or_default().join("horizon-mods").join(".horizon-mod-data").join(::mors::ID);
-    let chosen = match proxy::in_use(&dir) {
+    let chosen = match ::mors::shared().proxy_in_use() {
         Ok(Some(chosen)) => chosen,
         Ok(None) => return Continue(()),
         Err(e) => return Break(Some(Err(e))),

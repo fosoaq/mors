@@ -69,6 +69,7 @@ icons! {
         "network",
         "package",
         "palette",
+        "pencil",
         "play",
         "plus",
         "puzzle",
@@ -87,6 +88,8 @@ icons! {
         "star",
         "sun",
         "trash-2",
+        "undo-2",
+        "upload",
         "user-plus",
         "user",
         "x",
@@ -112,6 +115,10 @@ impl gpui::AssetSource for Assets {
 
 fn main() {
     if let Some(code) = mors_launcher::rustc_wrapper() {
+        std::process::exit(code);
+    }
+    // The running game asks for a sign-in: no window.
+    if let Some(code) = mors_launcher::broker::command() {
         std::process::exit(code);
     }
     // Before anything starts: what the game gets its console from.

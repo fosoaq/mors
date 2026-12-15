@@ -1,10 +1,10 @@
 //! How many play: Horizon as a whole (its telemetry's live count) and the official Horizon SMP (the
 //! server's own status answer, as the game's Multiplayer list asks it).
 
+use crate::net;
 use serde::Deserialize;
 use std::{
     io::{Read, Write},
-    net::{TcpStream, ToSocketAddrs},
     time::Duration,
 };
 
@@ -22,7 +22,7 @@ struct Live {
 
 /// How many play Horizon right now, if the service answers.
 pub fn playing_now() -> Option<u64> {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(5)).build();
+    let agent = net::agent(ureq::AgentBuilder::new().timeout(Duration::from_secs(5))).ok()?;
     let live: Live = agent
         .get(&format!("{TELEMETRY}/v1/live"))
         .set("User-Agent", "mors-launcher")
@@ -42,25 +42,7 @@ pub struct Players {
 
 /// A server's players by the status request every Minecraft client sends for its server list.
 pub fn server_players(host: &str, port: u16, timeout: Duration) -> Option<Players> {
-    let addr = (host, port).to_socket_addrs().ok()?.next()?;
-    let mut stream = TcpStream::connect_timeout(&addr, timeout).ok()?;
-    stream.set_read_timeout(Some(timeout)).ok()?;
-    stream.set_write_timeout(Some(timeout)).ok()?;
-    stream.write_all(&handshake(host, port)).ok()?;
-    stream.write_all(&[1, 0]).ok()?;
-    let len = read_varint(&mut stream)? as usize;
-    if len > 1 << 20 {
-        return None;
-    }
-    let mut body = vec![0u8; len];
-    stream.read_exact(&mut body).ok()?;
-    let mut cursor = &body[..];
-    if read_varint(&mut cursor)? != 0 {
-        return None;
-    }
-    let text_len = read_varint(&mut cursor)? as usize;
-    let text = std::str::from_utf8(cursor.get(..text_len)?).ok()?;
-    players_of(text)
+    players_of(&status_text(host, port, timeout)?)
 }
 
 /// What a server's status answer says, as the game's Multiplayer list shows it.
@@ -137,8 +119,7 @@ fn plain_motd(v: &serde_json::Value) -> String {
 }
 
 fn status_text(host: &str, port: u16, timeout: Duration) -> Option<String> {
-    let addr = (host, port).to_socket_addrs().ok()?.next()?;
-    let mut stream = TcpStream::connect_timeout(&addr, timeout).ok()?;
+    let mut stream = net::connect(host, port, timeout).ok()?;
     stream.set_read_timeout(Some(timeout)).ok()?;
     stream.set_write_timeout(Some(timeout)).ok()?;
     stream.write_all(&handshake(host, port)).ok()?;

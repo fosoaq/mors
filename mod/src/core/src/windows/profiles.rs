@@ -104,7 +104,7 @@ fn addresses(text: &str) -> Result<Vec<String>, String> {
 /// Whether the name does as a file's name, and is free (a name differing in case is taken, too).
 fn name_problem(name: &str, taken: impl Iterator<Item = impl AsRef<str>>, own: Option<&str>) -> Option<&'static str> {
     if !profile::valid_name(name) {
-        return Some("Use letters, digits, - and _, up to 32 characters.");
+        return Some("A name can't hold / \\ : * ? < > | or a quote, or be longer than 64 letters.");
     }
     let clash = taken.into_iter().any(|t| t.as_ref().eq_ignore_ascii_case(name) && Some(t.as_ref()) != own);
     clash.then_some("There is a profile with that name already.")
@@ -457,7 +457,7 @@ impl ProfilesWindow {
     fn draw_name(&self, ui: &mut Ui<Hit>, from: &Option<String>, f: &Field, error: &Option<String>) {
         let title = if from.is_some() { "Rename profile" } else { "New profile" };
         let (text, yes) = if from.is_some() {
-            ("A name for the file: letters, digits, - and _.", "Rename")
+            ("A name can't hold / \\ : * ? < > | or a quote, or be longer than 64 letters.", "Rename")
         } else {
             ("A copy of the profile in use, under a name of its own.", "Make")
         };

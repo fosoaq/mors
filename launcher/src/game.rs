@@ -212,7 +212,7 @@ fn fetch_skin(uuid: &str) -> Option<Vec<u8>> {
         name: String,
         value: String,
     }
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build();
+    let agent = crate::net::agent(ureq::AgentBuilder::new().timeout(Duration::from_secs(8))).ok()?;
     let profile: Profile = agent
         .get(&format!("https://sessionserver.mojang.com/session/minecraft/profile/{uuid}"))
         .call()

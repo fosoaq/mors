@@ -116,6 +116,8 @@ pub struct Settings {
     pub colours: String,
     /// The access token older launchers kept was removed (`old_token::forget`), once.
     pub old_token_removed: bool,
+    /// A proxy set in Horizon's program came into the shared list (`proxies::take_over`), once.
+    pub proxy_taken: bool,
 }
 
 impl Default for Settings {
@@ -142,6 +144,7 @@ impl Default for Settings {
             title_size: TitleSize::Standard,
             colours: "graphite".into(),
             old_token_removed: false,
+            proxy_taken: false,
         }
     }
 }

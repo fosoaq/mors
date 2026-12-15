@@ -1,7 +1,7 @@
 From 4569688029268d01ba3dfa0a42e061f2718750da Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 01:14:43 +0200
-Subject: [PATCH 15/16] net, text fields: a refused custom payload and a text
+Subject: [PATCH 15/19] net, text fields: a refused custom payload and a text
  field's shown value are replaceable
 
 ---

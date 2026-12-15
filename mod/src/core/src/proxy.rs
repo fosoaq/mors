@@ -1,12 +1,6 @@
-//! Proxies for the connection to a server (SOCKS5, SOCKS4a, HTTP CONNECT): the saved list, the one
-//! in use and the handshakes. The game side hands over a server's address and takes the socket.
-//!
-//! The list is one proxy a line, the one in use marked with `*`:
-//!
-//! ```text
-//! socks5://name:password@203.0.113.7:1080
-//! * http://203.0.113.9:8080
-//! ```
+//! Proxies (SOCKS5, SOCKS4a, HTTP CONNECT): how they are written, the handshakes and the check.
+//! The list and the one in use are `share`'s. The game side hands over a server's address and
+//! takes the socket.
 //!
 //! A proxy in use is never quietly dropped: what cannot be read or reached fails the connection,
 //! because connecting directly would show the server the address the proxy was there to hide.
@@ -14,14 +8,10 @@
 use std::{
     io::{Read, Write},
     net::{IpAddr, Ipv4Addr, TcpStream, ToSocketAddrs},
-    path::Path,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use crate::profile::Store;
-
-/// The list's name in the profile store (a name no profile can have).
-pub const FILE: &str = ".proxies";
+use crate::share::Checked;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -320,9 +310,94 @@ pub fn is_local(host: &str) -> bool {
     }
 }
 
-/// The saved proxies and the one in use.
+/// Every proxy in a pasted text, one a line or several with blanks, commas or semicolons between,
+/// and the pieces that are none. A line that starts with `#` is skipped.
+pub fn parse_many(text: &str) -> (Vec<Proxy>, Vec<String>) {
+    let (mut found, mut bad) = (Vec::new(), Vec::new());
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        // Whole first: a password may have a comma in it.
+        let parts: Vec<&str> = if Proxy::parse(line).is_ok() && line.matches("://").count() < 2 && !line.contains([',', ';']) {
+            vec![line]
+        } else {
+            let apart: Vec<&str> = line.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|p| !p.is_empty()).collect();
+            if apart.iter().all(|p| Proxy::parse(p).is_ok()) || Proxy::parse(line).is_err() { apart } else { vec![line] }
+        };
+        for part in parts {
+            match Proxy::parse(part) {
+                Ok(p) if !found.contains(&p) => found.push(p),
+                Ok(_) => {}
+                Err(_) => bad.push(part.to_owned()),
+            }
+        }
+    }
+    (found, bad)
+}
+
+/// Whether a proxy works: a small page read through it, the time to it, and the country it goes
+/// out in. Never connects there directly.
+pub fn check(proxy: &Proxy, timeout: Duration) -> (Checked, Option<String>) {
+    // By its number: plain SOCKS4 knows no names.
+    check_at(proxy, "1.1.1.1", 80, timeout)
+}
+
+fn check_at(proxy: &Proxy, host: &str, port: u16, timeout: Duration) -> (Checked, Option<String>) {
+    let ask = || -> Result<(u32, String), String> {
+        let started = Instant::now();
+        let mut s = proxy.connect(host, port, timeout)?;
+        let left = || timeout.checked_sub(started.elapsed()).filter(|t| !t.is_zero()).ok_or("too slow");
+        s.set_write_timeout(Some(left()?)).map_err(|e| e.to_string())?;
+        send(&mut s, format!("GET /cdn-cgi/trace HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes())?;
+        let (mut page, mut ms, mut some) = (Vec::new(), None, [0; 1024]);
+        loop {
+            s.set_read_timeout(Some(left()?)).map_err(|e| e.to_string())?;
+            let n = s.read(&mut some).map_err(|e| e.to_string())?;
+            ms.get_or_insert_with(|| started.elapsed().as_millis() as u32);
+            page.extend_from_slice(&some[..n]);
+            if n == 0 || page.len() > 16 * 1024 {
+                return Ok((ms.unwrap_or_default().max(1), String::from_utf8_lossy(&page).into_owned()));
+            }
+            // Some proxies keep the line open after the page.
+            if page.windows(4).any(|w| w == b"loc=") && page.ends_with(b"\n") {
+                return Ok((ms.unwrap_or_default().max(1), String::from_utf8_lossy(&page).into_owned()));
+            }
+        }
+    };
+    match ask() {
+        // A page of the proxy's own ("pay first") is no answer.
+        Ok((ms, page)) if page.lines().next().is_some_and(|l| l.starts_with("HTTP/") && l.split_whitespace().nth(1) == Some("200")) && page.contains("loc=") => {
+            let code = page.lines().find_map(|l| l.trim().strip_prefix("loc="));
+            (Checked::Answers { ms }, code.and_then(country))
+        }
+        _ => (Checked::NoAnswer, None),
+    }
+}
+
+/// A country by its two letters; the letters where the table has no name.
+fn country(code: &str) -> Option<String> {
+    // XX: not known; T1: the Tor network.
+    if code.len() != 2 || !code.bytes().all(|b| b.is_ascii_uppercase()) || code == "XX" {
+        return None;
+    }
+    let at = COUNTRIES.split('|').find_map(|c| c.strip_prefix(code)?.strip_prefix(' '));
+    Some(at.unwrap_or(code).to_owned())
+}
+
+const COUNTRIES: &str = "AE United Arab Emirates|AL Albania|AM Armenia|AR Argentina|AT Austria|AU Australia|AZ Azerbaijan|\
+BA Bosnia and Herzegovina|BD Bangladesh|BE Belgium|BG Bulgaria|BH Bahrain|BO Bolivia|BR Brazil|BY Belarus|CA Canada|\
+CH Switzerland|CL Chile|CN China|CO Colombia|CR Costa Rica|CY Cyprus|CZ Czechia|DE Germany|DK Denmark|DO Dominican Republic|\
+DZ Algeria|EC Ecuador|EE Estonia|EG Egypt|ES Spain|FI Finland|FR France|GB United Kingdom|GE Georgia|GR Greece|GT Guatemala|\
+HK Hong Kong|HN Honduras|HR Croatia|HU Hungary|ID Indonesia|IE Ireland|IL Israel|IN India|IQ Iraq|IR Iran|IS Iceland|IT Italy|\
+JO Jordan|JP Japan|KE Kenya|KG Kyrgyzstan|KH Cambodia|KR South Korea|KW Kuwait|KZ Kazakhstan|LA Laos|LB Lebanon|LK Sri Lanka|\
+LT Lithuania|LU Luxembourg|LV Latvia|MA Morocco|MC Monaco|MD Moldova|ME Montenegro|MK North Macedonia|MM Myanmar|MN Mongolia|\
+MO Macao|MT Malta|MX Mexico|MY Malaysia|NG Nigeria|NL Netherlands|NO Norway|NP Nepal|NZ New Zealand|OM Oman|PA Panama|PE Peru|\
+PH Philippines|PK Pakistan|PL Poland|PR Puerto Rico|PS Palestine|PT Portugal|PY Paraguay|QA Qatar|RO Romania|RS Serbia|\
+RU Russia|SA Saudi Arabia|SC Seychelles|SE Sweden|SG Singapore|SI Slovenia|SK Slovakia|SV El Salvador|SY Syria|TH Thailand|\
+TJ Tajikistan|TM Turkmenistan|TN Tunisia|TR Turkey|TW Taiwan|UA Ukraine|US United States|UY Uruguay|UZ Uzbekistan|\
+VE Venezuela|VN Vietnam|ZA South Africa";
+
+/// The list as versions before 0.18 kept it: one a line, the one in use marked with `*`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct List {
+pub(crate) struct List {
     pub proxies: Vec<Proxy>,
     pub current: Option<usize>,
 }
@@ -336,74 +411,13 @@ impl List {
                 None => (false, line),
             };
             if let Ok(proxy) = Proxy::parse(line) {
-                if used {
+                if used && list.current.is_none() {
                     list.current = Some(list.proxies.len());
                 }
                 list.proxies.push(proxy);
             }
         }
         list
-    }
-
-    pub fn text(&self) -> String {
-        self.proxies
-            .iter()
-            .enumerate()
-            .map(|(i, p)| format!("{}{}\n", if self.current == Some(i) { "* " } else { "" }, p.url()))
-            .collect()
-    }
-
-    pub fn load(store: &dyn Store) -> List {
-        List::parse(&store.read(FILE).unwrap_or_default())
-    }
-
-    pub fn save(&self, store: &mut dyn Store) -> Result<(), String> {
-        store.write(FILE, &self.text())
-    }
-
-    /// Adds one that is not there yet; where it is in the list.
-    pub fn add(&mut self, text: &str) -> Result<usize, String> {
-        let proxy = Proxy::parse(text)?;
-        if let Some(i) = self.proxies.iter().position(|p| *p == proxy) {
-            return Ok(i);
-        }
-        self.proxies.push(proxy);
-        Ok(self.proxies.len() - 1)
-    }
-
-    pub fn remove(&mut self, index: usize) -> Option<Proxy> {
-        if index >= self.proxies.len() {
-            return None;
-        }
-        self.current = match self.current {
-            Some(c) if c == index => None,
-            Some(c) if c > index => Some(c - 1),
-            c => c,
-        };
-        Some(self.proxies.remove(index))
-    }
-
-    /// By its number in the list (from 1) or its `host:port`.
-    pub fn find(&self, what: &str) -> Option<usize> {
-        match what.parse::<usize>() {
-            Ok(n) => (1..=self.proxies.len()).contains(&n).then(|| n - 1),
-            Err(_) => self.proxies.iter().position(|p| p.address().eq_ignore_ascii_case(what)),
-        }
-    }
-}
-
-/// The proxy in use, read from the mod's data folder (`dir`): the network thread asks on every
-/// connection, so what the menu or a command chose holds from the next one.
-pub fn in_use(dir: &Path) -> Result<Option<Proxy>, String> {
-    let path = dir.join("profiles").join(format!("{FILE}.txt"));
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("The proxy list cannot be read: {e}")),
-    };
-    match text.lines().find_map(|l| l.trim().strip_prefix('*')) {
-        Some(line) => Proxy::parse(line).map(Some).map_err(|_| "The proxy in use cannot be read: choose it again.".into()),
-        None => Ok(None),
     }
 }
 
@@ -507,23 +521,47 @@ mod tests {
     }
 
     #[test]
-    fn the_list_keeps_the_one_in_use_and_never_drops_to_direct() {
-        let dir = std::env::temp_dir().join(format!("mors-proxy-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(in_use(&dir), Ok(None), "no list, no proxy");
-        let mut list = List::default();
-        list.add("1.1.1.1:1").unwrap();
-        list.add("http://2.2.2.2:2").unwrap();
-        list.add("3.3.3.3:3").unwrap();
-        list.current = list.find("3.3.3.3:3");
-        list.remove(0);
-        assert_eq!(list.current, Some(1));
-        assert_eq!(List::parse(&list.text()), list);
-        let mut store = crate::runtime::FsStore::new(&dir);
-        list.save(&mut store).unwrap();
-        assert_eq!(in_use(&dir).unwrap().unwrap().host, "3.3.3.3");
-        store.write(FILE, "* nonsense\n").unwrap();
-        assert!(in_use(&dir).is_err(), "a broken choice fails, it does not connect directly");
-        std::fs::remove_dir_all(dir).unwrap();
+    fn a_pasted_text_gives_every_proxy_in_it() {
+        let (found, bad) = parse_many("# mine\n1.1.1.1:1, http://2.2.2.2:2 ; nonsense\n\n3.3.3.3:3:bob:p,w\r\n1.1.1.1:1\n");
+        assert_eq!(found.iter().map(Proxy::address).collect::<Vec<_>>(), ["1.1.1.1:1", "2.2.2.2:2", "3.3.3.3:3"]);
+        assert_eq!(found[2].password, "p,w");
+        assert_eq!(bad, ["nonsense"]);
+    }
+
+    fn page(answer: &[u8]) -> Proxy {
+        let ask = b"CONNECT 1.1.1.1:80 HTTP/1.1\r\nHost: 1.1.1.1:80\r\n\r\n".to_vec();
+        let get = b"GET /cdn-cgi/trace HTTP/1.0\r\nHost: 1.1.1.1\r\nConnection: close\r\n\r\n".to_vec();
+        let port = fake(vec![(ask, b"HTTP/1.1 200 OK\r\n\r\n".to_vec()), (get, answer.to_vec())]);
+        proxy(Kind::Http, "127.0.0.1", port, "", "")
+    }
+
+    #[test]
+    fn a_check_finds_the_country_and_only_a_real_answer_counts() {
+        let soon = Duration::from_secs(5);
+        let (checked, country) = check(&page(b"HTTP/1.1 200 OK\r\n\r\nfl=1\nloc=NL\ntls=off\n"), soon);
+        assert!(matches!(checked, Checked::Answers { ms } if ms > 0));
+        assert_eq!(country.as_deref(), Some("Netherlands"));
+        assert_eq!(check(&page(b"HTTP/1.1 200 OK\r\n\r\nloc=ZZ\n"), soon).1.as_deref(), Some("ZZ"));
+        for bad in [&b"HTTP/1.1 403 No\r\n\r\nloc=NL\n"[..], b"HTTP/1.1 200 OK\r\n\r\nPay first\n"] {
+            assert_eq!(check(&page(bad), soon), (Checked::NoAnswer, None));
+        }
+        let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert_eq!(check(&proxy(Kind::Socks5, "127.0.0.1", gone, "", ""), soon), (Checked::NoAnswer, None));
+    }
+
+    #[test]
+    fn a_proxy_that_drips_is_given_up_in_time() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+            while s.write_all(b"x").is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let started = Instant::now();
+        assert_eq!(check(&proxy(Kind::Http, "127.0.0.1", port, "", ""), Duration::from_millis(300)).0, Checked::NoAnswer);
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 }

@@ -13,7 +13,7 @@ capabilities = ["registries"]
 # commit (fosoaq/mors-horizon, branch mors-hooks/ae632ed).
 [native]
 game = "26.3"
-horizon = "3ef578dbee4ee3f2119f79f10b384e38abd295c1"
+horizon = "05803432d913ecc4ead1e34253d981c9b0663db6"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
 # ---- The event bus: one row per game hook; the core dispatches inside the crate.
@@ -1134,8 +1134,8 @@ source = "src/game/chat_game.rs"
 [[native.module]]
 id = "sheets"
 file = "crates/horizon-client/src/game.rs"
-name = "mors_sheets"
-source = "src/game/sheets.rs"
+name = "mors_windows"
+source = "src/game/windows.rs"
 
 # ---- Spear Kill: a charged spear's lunge.
 [[native.module]]

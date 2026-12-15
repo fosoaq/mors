@@ -117,7 +117,7 @@ pub fn refresh(home: &Path) -> Result<Vec<Entry>, String> {
 }
 
 fn read() -> Result<Vec<Entry>, String> {
-    let index = agent()
+    let index = agent()?
         .get(INDEX)
         .call()
         .map_err(|_| "Could not reach Horizon's registry. Check your internet connection.".to_owned())?
@@ -187,8 +187,8 @@ fn parse(index: impl std::io::Read) -> Result<Vec<Entry>, String> {
     Ok(out)
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).user_agent("mors-launcher").build()
+fn agent() -> Result<ureq::Agent, String> {
+    crate::net::agent(ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).user_agent("mors-launcher"))
 }
 
 /// The entries of the kinds a tab lists, matching `text`.
@@ -221,7 +221,7 @@ pub fn verify_native(entry: &Entry) -> Result<(), String> {
     if !crate::mods::plain_id(&entry.id) {
         return Err("Its id is not one the launcher takes.".into());
     }
-    let text = agent()
+    let text = agent()?
         .get(&format!("{RAW}/mods/{}.toml", entry.id))
         .call()
         .map_err(|_| "A native mod is installed only when the registry's own entry confirms its checksum, and that entry could not be read. Try again later.".to_owned())?
@@ -252,11 +252,8 @@ pub fn download(entry: &Entry, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -
     if !read()?.iter().any(|now| agrees(entry, now)) {
         return Err("Horizon's registry no longer offers this version. Open Discover again for the current one.".into());
     }
-    let r = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(20))
-        .timeout_read(Duration::from_secs(60))
-        .user_agent("mors-launcher")
-        .build()
+    let slow = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(20)).timeout_read(Duration::from_secs(60)).user_agent("mors-launcher");
+    let r = crate::net::agent(slow)?
         .get(&entry.download)
         .call()
         .map_err(|_| "The file did not download.".to_owned())?;

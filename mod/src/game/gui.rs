@@ -3,7 +3,8 @@
 // menu blur behind the menu; the HUD's components drawn while playing. Added as `game::mors_gui`.
 use crate::game::Game;
 use ::mors::core::gui::{Draw, Outcome};
-use ::mors::core::modules::{click_gui, hud};
+use ::mors::core::hud_layout::{Layout, Mode};
+use ::mors::core::modules::{click_gui, hud, title_screen};
 use ::mors::core::runtime;
 use horizon_client::hud::HudBatch;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -32,17 +33,33 @@ pub(in crate::game) fn ours(game: &Game<'_>) -> bool {
     game.mod_screen() == Some(::mors::ID)
 }
 
+thread_local! {
+    /// The HUD editor was opened by itself (the title's button, `.hud`), not from the menu: closed,
+    /// it goes back where it came from.
+    static EDITOR_ALONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What the open window asked for, done by the next frame.
+    static ACTS: std::cell::RefCell<Vec<::mors::core::windows::Act>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// The menu (or the HUD editor) set up to show: its places read, the HUD's layout loaded.
 pub(in crate::game) fn prepare(game: &Game<'_>, editing: bool) {
     let places = std::fs::read_to_string(data_file(game, "gui.txt")).ok();
-    crate::game::mors_hud::ensure_layout(game);
+    let blocks = game.block_names();
+    crate::game::mors_hud::ensure_layout();
+    EDITOR_ALONE.set(editing);
+    let profiles = ::mors::shared().profiles().unwrap_or_default();
     runtime::with(|rt| {
         rt.modules.hud_editor.reset();
+        let on = rt.profile().unwrap_or_default().to_owned();
+        let gui = &mut rt.modules.gui;
         if let Some(text) = places {
-            rt.modules.gui.load(&text);
+            gui.load(&text);
         }
-        rt.modules.gui.opened_now();
-        rt.modules.gui.editing = editing;
+        gui.known_blocks = blocks;
+        gui.profiles = profiles.into_iter().map(|p| p.name).collect();
+        gui.profile = on;
+        gui.opened_now();
+        gui.editing = editing;
     });
 }
 
@@ -51,25 +68,22 @@ fn open(game: &mut Game<'_>, editing: bool) {
     game.mod_screen_open(::mors::ID);
 }
 
-/// The menu hosted by the title screen (the game opens no mod screen over the title).
+/// The menu, the editor or a window hosted by the title screen (the game opens no mod screen
+/// over the title).
 pub(in crate::game) fn title_overlay(game: &Game<'_>) -> bool {
     game.title.is_some() && game.mod_screen().is_none() && runtime::try_with(|rt| rt.modules.title.overlay.is_some()) == Some(true)
 }
 
-/// Whether one of the list sheets is open over the title.
-pub(in crate::game) fn sheet_open(game: &Game<'_>) -> bool {
-    title_overlay(game) && runtime::try_with(|rt| rt.modules.sheet.is_some()) == Some(true)
+/// Whether the Accounts, Proxies or Profiles window is open.
+fn window_open(game: &Game<'_>) -> bool {
+    title_overlay(game) && runtime::try_with(|rt| rt.modules.window.is_some()) == Some(true)
 }
 
-/// The title's menu closed: its places saved.
+/// What the title hosted closed: the menu's places saved.
 pub(in crate::game) fn close_overlay(game: &Game<'_>) {
-    close_title_overlay(game);
-}
-
-fn close_title_overlay(game: &Game<'_>) {
     let text = runtime::with(|rt| {
         rt.modules.title.overlay = None;
-        rt.modules.sheet = None;
+        rt.modules.window = None;
         rt.modules.gui.editing = false;
         std::mem::take(&mut rt.modules.gui.moved).then(|| rt.modules.gui.save())
     });
@@ -105,17 +119,47 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
 }
 
-/// Each frame: the menu's bind pressed again closes it; `.hud` opens the editor once the chat has
-/// gone; the HUD's layout saved after an edit.
+/// Each frame, on the title too: the menu's bind pressed again closes it; `.hud` opens the editor
+/// once the chat has gone; what windows asked for is done; a profile picked in the menu comes on;
+/// the HUD's layout is saved after an edit; a new font goes to the game's own screens.
 pub(in crate::game) fn frame(game: &mut Game<'_>) {
-    if runtime::with(|rt| std::mem::take(&mut rt.modules.gui.close_asked)) && ours(game) {
-        game.mod_screen_close(::mors::ID);
+    // The game's text has no shadow where Mors' look is behind it.
+    let plain = game.title.is_some() && runtime::with(|rt| !rt.registry.panicked() && rt.registry.bool(title_screen::ID, "screens"));
+    horizon_client::hud::set_text_shadows(!plain);
+    if runtime::with(|rt| std::mem::take(&mut rt.modules.gui.close_asked)) {
+        if ours(game) {
+            game.mod_screen_close(::mors::ID);
+        } else if title_overlay(game) {
+            close_overlay(game);
+        }
     }
     if runtime::with(|rt| rt.modules.open_editor) && game.playing() {
         runtime::with(|rt| rt.modules.open_editor = false);
         open(game, true);
     }
-    crate::game::mors_hud::save(game);
+    let acts = ACTS.take();
+    if !acts.is_empty() {
+        crate::game::mors_windows::act(game, acts);
+    }
+    crate::game::mors_windows::frame();
+    if let Some(name) = runtime::with(|rt| rt.modules.gui.profile_asked.take())
+        && ::mors::shared().use_profile(&name).is_ok()
+    {
+        runtime::with(|rt| rt.modules.gui.profile = name);
+    }
+    crate::game::mors_hud::save();
+    font(game);
+}
+
+/// The font or the look of the game's own screens changed: the built-in packs go on anew with a
+/// resource reload.
+fn font(game: &mut Game<'_>) {
+    thread_local!(static LAST: std::cell::RefCell<Option<(String, bool)>> = const { std::cell::RefCell::new(None) });
+    let now = ::mors::look();
+    let changed = LAST.with_borrow_mut(|last| last.replace(now.clone()).is_some_and(|l| l != now));
+    if changed {
+        game.pending_pack_reload = true;
+    }
 }
 
 /// `.hud`: the editor, once the chat screen it was typed in has closed.
@@ -160,22 +204,28 @@ fn item(game: &Game<'_>, batch: &mut HudBatch, stack: &horizon_client::items::It
     }
 }
 
-/// The sizes Onest comes in (`assets/mors/font/onest_*.json`), in screen pixels: at one of them
+/// The sizes the fonts come in (`assets/mors/font/*.json`), in screen pixels: at one of them
 /// a glyph's pixels are the screen's own, so text is as sharp as it can be at any GUI scale.
 const FACES: std::ops::RangeInclusive<u32> = 10..=40;
 
-/// `text` in Onest's face for `px` screen pixels, and the face's size.
+thread_local! {
+    /// The chosen font's file name, read once a frame.
+    static FONT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("onest") };
+}
+
+/// `text` in the chosen font's face for `px` screen pixels, and the face's size.
 fn face(text: &str, px: f32, weight: ::mors::core::kit::Weight) -> (horizon_client::text::Text, f32) {
     use horizon_client::text::{Style, Text};
     let px = (px.round().max(1.0) as u32).clamp(*FACES.start(), *FACES.end());
+    let font = FONT.get();
     let kind = match weight {
         ::mors::core::kit::Weight::Medium => "medium",
         ::mors::core::kit::Weight::Bold => "bold",
     };
-    (Text::styled(text, Style { font: Some(format!("mors:onest_{kind}_{px}")), ..Style::default() }), px as f32)
+    (Text::styled(text, Style { font: Some(format!("mors:{font}_{kind}_{px}")), ..Style::default() }), px as f32)
 }
 
-/// A line of Onest, `size` GUI pixels high, from its line's top left.
+/// A line of it, `size` GUI pixels high, from its line's top left.
 #[allow(clippy::too_many_arguments)]
 fn onest(game: &Game<'_>, batch: &mut HudBatch, text: &str, at: [f32; 2], size: f32, weight: ::mors::core::kit::Weight, color: u32, shadow: bool) {
     if color >> 24 == 0 || text.is_empty() {
@@ -187,8 +237,14 @@ fn onest(game: &Game<'_>, batch: &mut HudBatch, text: &str, at: [f32; 2], size: 
     // On the screen's own pixels, or the glyphs blur.
     let [x, y] = at.map(|v| (v * scale).round() / scale);
     let start = batch.vertices.len();
-    // The game puts a line's baseline 7 pixels under its top; Onest's is 0.97 of its size under its.
-    batch.text_styled(&game.gui.atlas, &t, x, y, horizon_client::hud::rgba(r, g, b, a), shadow);
+    // The shadow is ours: one screen pixel, not the game's own (a whole GUI pixel, and off on
+    // the title).
+    if shadow {
+        let d = px / 16.0;
+        batch.text_styled(&game.gui.atlas, &t, x + d, y + d, horizon_client::hud::rgba(0, 0, 0, (u32::from(a) * 3 / 5) as u8), false);
+    }
+    // The game puts a line's baseline 7 pixels under its top; the menus' is 0.97 of the size under.
+    batch.text_styled(&game.gui.atlas, &t, x, y, horizon_client::hud::rgba(r, g, b, a), false);
     let k = size / px;
     batch.scale_since(start, x, y, k, k);
     batch.translate_since(start, 0.0, ((size * 0.97 - 7.0 * k) * scale).round() / scale);
@@ -205,7 +261,9 @@ pub(in crate::game) fn with_kit(game: &Game<'_>, batch: &mut HudBatch, mouse: [f
         let (t, px) = face(text, size * fit.k * scale, font.weight);
         game.gui.atlas.font.width_text(&t) * size / px
     };
-    let accent = runtime::with(|rt| ::mors::core::kit::argb(rt.registry.color(hud::ID, "accent"))) | 0xFF00_0000;
+    let (accent, font) = runtime::with(|rt| (::mors::core::kit::argb(rt.registry.color(hud::ID, "accent")), ::mors::font(&rt.registry)));
+    let accent = accent | 0xFF00_0000;
+    FONT.set(font);
     let cx = Ctx { size: fit.size, mouse: mouse.map(|v| v / fit.k), now_ms: now_ms(), accent, width: &width };
     let draws = f(&cx, 1.0 / fit.k);
     draw_all(game, batch, draws.into_iter().map(|d| d.scaled(fit.k)).collect());
@@ -255,8 +313,8 @@ pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Ve
                 }
             }
             Draw::Stack { id, at, size } => item(game, batch, &horizon_client::items::ItemStack::new(&id, 1), at, size / 16.0),
-            // Drawn by the windows that show players (`mors_sheets`).
-            Draw::Head { .. } | Draw::Skin { .. } => {}
+            Draw::Head { who, at, size } => crate::game::mors_windows::head(game, batch, &who, at, size),
+            Draw::Skin { who, r, yaw, pitch } => crate::game::mors_windows::figure(game, batch, &who, r, yaw, pitch),
             Draw::Picture { name, quad, uv, tint } => picture(&game.gui.atlas, batch, name, quad, uv, tint),
             Draw::Triangle { points, colors } => {
                 let abgr = colors.map(|c| {
@@ -296,93 +354,133 @@ pub(in crate::game) fn picture(atlas: &horizon_client::hud::HudAtlas, batch: &mu
     batch.blend_since(at, blend);
 }
 
-/// The screen has drawn itself: the menu or the HUD editor over it.
+/// The screen has drawn itself: what Mors has over it.
 pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mod_api::ScreenView<'_>) {
     crate::game::remote::mors_inventory::scroller_hover(game, batch, screen.mouse);
     if crate::game::mors_title::on_title(screen.id) {
         crate::game::mors_title::render(game, batch, screen);
-        return;
+    } else if game.title.is_some() {
+        if screen.id == SERVERS && !runtime::with(|rt| rt.registry.panicked()) {
+            let facts = crate::game::mors_windows::status();
+            let mouse = if title_overlay(game) { [-1.0, -1.0] } else { screen.mouse };
+            with_kit(game, batch, mouse, |cx, _| runtime::with(|rt| rt.modules.status.frame(cx, &facts)));
+        }
+        if title_overlay(game) {
+            let size = [batch.width, batch.height];
+            game.native_fill(batch, [0.0, 0.0, size[0], size[1]], 0xA000_0000);
+            menu(game, batch, screen.mouse);
+        }
+    } else if ours(game) {
+        menu(game, batch, screen.mouse);
+    } else if screen.id == "chat" && crate::game::mors_hud::in_chat(game) {
+        crate::game::mors_hud::edit(game, batch, screen.mouse, Mode::Chat);
     }
-    if !ours(game) {
-        return;
-    }
-    menu(game, batch, screen.mouse);
 }
 
-/// The menu, or the HUD editor, over whatever was drawn.
+/// The title's server list.
+const SERVERS: &str = "multiplayer";
+
+/// A window, the menu or the HUD editor, over whatever was drawn.
 pub(in crate::game) fn menu(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2]) {
-    let size = [batch.width, batch.height];
-    SIZE.set(size);
-    if runtime::with(|rt| rt.modules.sheet.is_some()) {
-        let measure = |s: &str| game.native_text_width(batch, s);
-        let draws = runtime::with(|rt| {
-            let accent = rt.registry.color(hud::ID, "accent").rotate_right(8) | 0xFF00_0000;
-            rt.modules.sheet.as_mut().map(|s| s.frame(size, mouse, accent, &measure)).unwrap_or_default()
+    if window_open(game) {
+        with_kit(game, batch, mouse, |cx, _| {
+            runtime::with(|rt| {
+                let Some(w) = rt.modules.window.as_mut() else { return Vec::new() };
+                w.set_now(cx.now_ms / 1000);
+                w.frame(cx)
+            })
         });
-        draw_all(game, batch, draws);
-        return;
-    }
-    let editing = runtime::with(|rt| rt.modules.gui.editing);
-    let draws = if editing {
-        let drawn = components(game, batch);
-        let measure = |s: &str| game.native_text_width(batch, s);
-        runtime::with(|rt| {
-            let accent = rt.registry.color(hud::ID, "accent");
-            let layout = rt.modules.hud_layout.clone().unwrap_or_default();
-            rt.modules.hud_editor.frame(&layout, drawn, size, mouse, accent, &measure)
-        })
+    } else if runtime::with(|rt| rt.modules.gui.editing) {
+        crate::game::mors_hud::edit(game, batch, mouse, Mode::Full);
     } else {
-        let measure = |s: &str| game.native_text_width(batch, s);
-        runtime::with(|rt| {
-            let accent = rt.registry.color(hud::ID, "accent");
-            let (registry, gui) = (&rt.registry, &mut rt.modules.gui);
-            gui.frame(registry, size, mouse, accent, now_ms(), &measure)
-        })
-    };
-    draw_all(game, batch, draws);
+        with_kit(game, batch, mouse, |cx, _| runtime::with(|rt| rt.modules.gui.frame(&rt.registry, cx)));
+    }
 }
 
+/// Runs an input on the menu or the editor, and what its outcome asks for.
 fn act(game: &Game<'_>, canceled: &mut bool, f: impl FnOnce(&mut runtime::Runtime) -> Outcome) {
     if !active(game) {
         return;
     }
-    let out = runtime::with(f);
-    if title_overlay(game) {
-        // Over the title everything is the menu's; Esc (or the menu's bind) closes it.
-        *canceled = true;
-        if out.close || runtime::with(|rt| std::mem::take(&mut rt.modules.gui.close_asked)) {
-            close_title_overlay(game);
+    let was = runtime::with(|rt| rt.modules.gui.editing);
+    let mut out = runtime::with(f);
+    let done = runtime::with(|rt| {
+        if !was && rt.modules.gui.editing {
+            // "Edit HUD" in the menu.
+            EDITOR_ALONE.set(false);
+            rt.modules.hud_editor.reset();
         }
-        return;
+        std::mem::take(&mut rt.modules.hud_editor.done)
+    });
+    if was && (out.close || done) {
+        if EDITOR_ALONE.get() {
+            // The whole screen goes; on Mors' own one the game's Esc does it.
+            if done {
+                runtime::with(|rt| rt.modules.gui.close_asked = true);
+            }
+            out.close = !done;
+        } else {
+            runtime::with(|rt| rt.modules.gui.editing = false);
+            out = Outcome { used: true, close: false };
+        }
     }
-    // Closing (Esc) is left to the game: not cancelled, its Esc closes the screen.
-    if out.used && !out.close {
+    if title_overlay(game) {
+        // Over the title everything is the menu's.
+        *canceled = true;
+        if out.close {
+            close_overlay(game);
+        }
+    } else if out.used && !out.close {
+        // Closing (Esc) is left to the game: not cancelled, its Esc closes the screen.
         *canceled = true;
     }
 }
 
-thread_local! {
-    /// The GUI's size at the last frame drawn, for the input hooks (which get no batch).
-    static SIZE: std::cell::Cell<[f32; 2]> = const { std::cell::Cell::new([0.0, 0.0]) };
+/// Runs an input on the open window; what it asks for waits for the next frame.
+fn in_window(canceled: &mut bool, f: impl FnOnce(&mut ::mors::core::windows::Window) -> Vec<::mors::core::windows::Act>) {
+    *canceled = true;
+    let acts = runtime::with(|rt| rt.modules.window.as_mut().map(f).unwrap_or_default());
+    ACTS.with_borrow_mut(|a| a.extend(acts));
 }
 
-fn size(_game: &Game<'_>) -> [f32; 2] {
-    SIZE.get()
+/// The HUD's editor over the chat: the input is the chat's unless the editor used it.
+fn in_chat(canceled: &mut bool, f: impl FnOnce(&mut ::mors::core::hud_layout::Editor, &mut Layout) -> Outcome) {
+    *canceled |= runtime::with(|rt| {
+        let Some(layout) = rt.modules.hud_layout.as_mut() else { return false };
+        f(&mut rt.modules.hud_editor, layout).used
+    });
+}
+
+/// The pointer in design pixels.
+fn kit_mouse(screen: &mod_api::ScreenView<'_>) -> [f32; 2] {
+    screen.mouse.map(|v| v / kit_k())
 }
 
 pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, button: i32, canceled: &mut bool) {
-    if crate::game::mors_title::on_title(screen.id) && !title_overlay(game) {
-        crate::game::mors_title::pressed(game, screen, button, canceled);
+    let at = kit_mouse(screen);
+    let which = button.clamp(0, 255) as u8;
+    if window_open(game) {
+        in_window(canceled, |w| w.press(at, which));
         return;
     }
-    if sheet_open(game) {
-        *canceled = true;
-        if button == 0 {
-            let act = runtime::with(|rt| rt.modules.sheet.as_mut().map(|s| s.press(screen.mouse)));
-            if let Some(act) = act {
-                crate::game::mors_sheets::act(game, act);
-            }
+    if !title_overlay(game) {
+        if crate::game::mors_title::on_title(screen.id) {
+            crate::game::mors_title::pressed(game, screen, button, canceled);
+            return;
         }
+        if game.title.is_some() {
+            let asked = (screen.id == SERVERS && button == 0).then(|| runtime::with(|rt| rt.modules.status.press(at))).flatten();
+            if let Some(choice) = asked {
+                use ::mors::core::status::Choice;
+                use crate::game::mors_windows::Kind;
+                *canceled = true;
+                crate::game::mors_windows::open(game, if choice == Choice::Accounts { Kind::Accounts } else { Kind::Proxies });
+            }
+            return;
+        }
+    }
+    if crate::game::mors_hud::in_chat(game) {
+        in_chat(canceled, |ed, layout| ed.press(layout, at, which));
         return;
     }
     crate::game::remote::mors_inventory::middle_click(game, button);
@@ -391,21 +489,28 @@ pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>
         // The slot pressed on is the sweep's first (the game's own shift-click moves it).
         crate::game::remote::mors_inventory::scroller_drag(game, screen.mouse, 0);
     }
-    let button = button.clamp(0, 255) as u8;
-    let screen_size = size(game);
+    let shift = game.modifiers.shift_key();
     act(game, canceled, |rt| {
         if rt.modules.gui.editing {
             let layout = rt.modules.hud_layout.get_or_insert_with(Layout::default);
-            rt.modules.hud_editor.press(layout, screen_size, screen.mouse, button)
+            rt.modules.hud_editor.press(layout, at, which)
         } else {
-            rt.modules.gui.press(&mut rt.registry, screen.mouse, button)
+            rt.modules.gui.shift = shift;
+            rt.modules.gui.press(&mut rt.registry, at, which)
         }
     });
 }
 
 pub(in crate::game) fn released(game: &Game<'_>, canceled: &mut bool) {
-    if sheet_open(game) {
-        *canceled = true;
+    if window_open(game) {
+        in_window(canceled, |w| {
+            w.release();
+            Vec::new()
+        });
+        return;
+    }
+    if crate::game::mors_hud::in_chat(game) {
+        in_chat(canceled, |ed, _| ed.release());
         return;
     }
     runtime::with(|rt| rt.modules.item_scroller.release());
@@ -413,102 +518,138 @@ pub(in crate::game) fn released(game: &Game<'_>, canceled: &mut bool) {
 }
 
 pub(in crate::game) fn dragged(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, modifiers: u32, canceled: &mut bool) {
-    if sheet_open(game) {
-        *canceled = true;
+    let at = kit_mouse(screen);
+    // Shift (bit 1) drags without snapping.
+    let free = modifiers & 1 != 0;
+    if window_open(game) {
+        in_window(canceled, |w| {
+            w.drag(at);
+            Vec::new()
+        });
+        return;
+    }
+    if crate::game::mors_hud::in_chat(game) {
+        in_chat(canceled, |ed, layout| ed.drag(layout, at, free));
         return;
     }
     crate::game::remote::mors_inventory::scroller_drag(game, screen.mouse, modifiers);
-    let screen_size = size(game);
     act(game, canceled, |rt| {
         if rt.modules.gui.editing {
             let layout = rt.modules.hud_layout.get_or_insert_with(Layout::default);
-            // Shift (bit 1) drags without snapping.
-            rt.modules.hud_editor.drag(layout, screen_size, screen.mouse, modifiers & 1 != 0)
+            rt.modules.hud_editor.drag(layout, at, free)
         } else {
-            rt.modules.gui.drag(&mut rt.registry, screen.mouse)
+            rt.modules.gui.shift = free;
+            rt.modules.gui.drag(&mut rt.registry, at)
         }
     });
 }
 
 pub(in crate::game) fn scrolled(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, scroll: [f64; 2], canceled: &mut bool) {
-    if sheet_open(game) {
-        *canceled = true;
-        runtime::with(|rt| rt.modules.sheet.as_mut().map(|s| s.scroll(scroll[1] as f32)));
+    let (at, notches) = (kit_mouse(screen), scroll[1] as f32);
+    if window_open(game) {
+        in_window(canceled, |w| {
+            w.scroll(at, notches);
+            Vec::new()
+        });
         return;
     }
+    let shift = game.modifiers.shift_key();
     act(game, canceled, |rt| {
         if rt.modules.gui.editing {
             return Outcome::default();
         }
-        rt.modules.gui.scroll(&mut rt.registry, screen.mouse, scroll[1] as f32)
+        rt.modules.gui.shift = shift;
+        rt.modules.gui.scroll(&mut rt.registry, at, notches)
     });
 }
 
 pub(in crate::game) fn key(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, key: &str, repeat: bool, canceled: &mut bool) {
-    if crate::game::mors_title::is_title(screen.id) && !title_overlay(game) {
-        crate::game::mors_title::key(key, canceled);
-        return;
-    }
-    if sheet_open(game) {
-        *canceled = true;
-        // Proxies are pasted more often than typed.
-        if key == "key.keyboard.v" && (game.modifiers.control_key() || game.modifiers.super_key()) {
-            let text = game.clipboard.text();
-            runtime::with(|rt| rt.modules.sheet.as_mut().map(|s| s.paste(&text)));
+    if !title_overlay(game) {
+        if crate::game::mors_title::is_title(screen.id) {
+            crate::game::mors_title::key(key, canceled);
             return;
         }
-        if !repeat || key == "key.keyboard.backspace" {
-            let act = runtime::with(|rt| rt.modules.sheet.as_mut().map(|s| s.key(key)));
-            if let Some(act) = act {
-                crate::game::mors_sheets::act(game, act);
-            }
+        if game.title.is_some() {
+            return;
+        }
+    }
+    let shift = game.modifiers.shift_key();
+    let command = game.modifiers.control_key() || game.modifiers.super_key();
+    let paste = command && key == "key.keyboard.v";
+    // Held Backspace and arrows repeat; other keys act once.
+    let repeats = ["backspace", "left", "right", "up", "down"].iter().any(|k| key.strip_prefix("key.keyboard.") == Some(*k));
+    if window_open(game) {
+        if paste {
+            let text = game.clipboard.text();
+            in_window(canceled, |w| {
+                w.paste(&text);
+                Vec::new()
+            });
+        } else if !repeat || repeats {
+            in_window(canceled, |w| w.key(key, shift, command));
+        } else {
+            *canceled = true;
         }
         return;
     }
-    // Held Backspace repeats; other keys act once.
-    if repeat && key != "key.keyboard.backspace" {
+    if crate::game::mors_hud::in_chat(game) {
+        // Only an open menu of the editor takes Esc; everything else is typed into the chat.
+        in_chat(canceled, |ed, layout| ed.key(layout, key, shift));
+        return;
+    }
+    if repeat && !repeats {
         if active(game) {
             *canceled = true;
         }
         return;
     }
+    if paste && active(game) {
+        let text = game.clipboard.text();
+        act(game, canceled, |rt| if rt.modules.gui.editing { Outcome { used: true, close: false } } else { rt.modules.gui.paste(&text) });
+        return;
+    }
     act(game, canceled, |rt| {
         if rt.modules.gui.editing {
-            // Esc leaves the editor for the menu; the menu's bind closes both.
-            if key == "key.keyboard.escape" {
-                rt.modules.gui.editing = false;
-                return Outcome { used: true, close: false };
-            }
             let bound = rt.registry.index(click_gui::ID).and_then(|c| rt.registry.state(c).bind.key.clone());
             if bound.as_deref() == Some(key) {
                 rt.modules.gui.close_asked = true;
+                return Outcome { used: true, close: false };
             }
-            return Outcome { used: true, close: false };
+            let layout = rt.modules.hud_layout.get_or_insert_with(Layout::default);
+            let out = rt.modules.hud_editor.key(layout, key, shift);
+            Outcome { used: true, ..out }
+        } else {
+            rt.modules.gui.shift = shift;
+            rt.modules.gui.key(&mut rt.registry, key)
         }
-        rt.modules.gui.key(&mut rt.registry, key)
     });
 }
 
 pub(in crate::game) fn typed(game: &Game<'_>, c: char, canceled: &mut bool) {
-    if sheet_open(game) {
-        *canceled = true;
-        // A shortcut's letter is no text (Cmd+V would paste and then type a "v"); AltGr is Ctrl+Alt and types.
-        if !(game.modifiers.super_key() || game.modifiers.control_key() && !game.modifiers.alt_key()) {
-            runtime::with(|rt| rt.modules.sheet.as_mut().map(|s| s.char(c)));
-        }
+    // A shortcut's letter is no text (Cmd+V would paste and then type a "v"); AltGr is Ctrl+Alt and types.
+    let shortcut = game.modifiers.super_key() || game.modifiers.control_key() && !game.modifiers.alt_key();
+    if window_open(game) {
+        in_window(canceled, |w| {
+            if !shortcut {
+                w.char(c);
+            }
+            Vec::new()
+        });
         return;
     }
-    act(game, canceled, |rt| if rt.modules.gui.editing { Outcome { used: true, close: false } } else { rt.modules.gui.char(c) });
+    act(game, canceled, |rt| if rt.modules.gui.editing || shortcut { Outcome { used: true, close: false } } else { rt.modules.gui.char(c) });
 }
 
 /// The game's menu blur behind the menu (not behind the HUD editor, which shows the game as it is).
 pub(in crate::game) fn blur(game: &Game<'_>, radius: &mut Option<f32>) {
+    use ::mors::core::modules::blur as bl;
     if !ours(game) {
         screens_blur(game, radius);
         return;
     }
     let ask = runtime::with(|rt| {
-        (!rt.modules.gui.editing && rt.registry.bool(click_gui::ID, "blur")).then(|| rt.registry.float(click_gui::ID, "blur_radius") as f32)
+        let r = &rt.registry;
+        (!rt.modules.gui.editing && r.is_on(bl::ID) && r.bool(bl::ID, "menu")).then(|| r.float(bl::ID, "radius") as f32)
     });
     if let Some(r) = ask {
         *radius = Some(r.clamp(1.0, 64.0));

@@ -1,6 +1,7 @@
 //! Horizon's own launcher program, run on the launcher's data in Mors' home only.
 
 use crate::home::Home;
+use mors_core::share::{LAUNCHER_ENV, SHARED_ENV};
 use serde::Deserialize;
 use std::{
     io::{BufRead, BufReader},
@@ -111,7 +112,7 @@ impl Cli {
             log(format!("Left out: {why}"));
         }
         let stage_arg = stage.to_string_lossy().into_owned();
-        let mut command = self.command(&["native-build", &stage_arg, "--instance", INSTANCE, "--version", base, "--trust-native-code"]);
+        let mut command = self.command(&["native-build", &stage_arg, "--instance", INSTANCE, "--version", base, "--trust-native-code"])?;
         command.env("HORIZON_LAUNCHER_DEVELOPER_SDK", sdk);
         #[cfg(windows)]
         if let Ok(exe) = std::env::current_exe() {
@@ -154,7 +155,14 @@ impl Cli {
         result
     }
 
-    fn command(&self, args: &[&str]) -> Command {
+    /// The program, ready to run `args` through the proxy in use (`proxies`). Without knowing that
+    /// proxy only what stays on this computer runs.
+    fn command(&self, args: &[&str]) -> Result<Command, String> {
+        match crate::net::shared().proxy_in_use() {
+            Ok(proxy) => crate::proxies::hand_over(&self.launcher, proxy.as_ref())?,
+            Err(e) if !stays_here(args) => return Err(e),
+            Err(_) => {}
+        }
         let mut command = Command::new(&self.program);
         crate::quiet(&mut command)
             .args(args)
@@ -165,7 +173,7 @@ impl Cli {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        command
+        Ok(command)
     }
 
     /// Starts `args`, handing each printed line to `each` until the program ends.
@@ -181,7 +189,7 @@ impl Cli {
         pid: &mut dyn FnMut(u32),
     ) -> Result<(String, String, bool), String> {
         let mut child = self
-            .command(args)
+            .command(args)?
             .spawn()
             .map_err(|e| format!("Horizon's launcher program did not start: {e}"))?;
         pid(child.id());
@@ -336,11 +344,6 @@ impl Cli {
         self.run(&["game-args", args], &mut |_| {}).map(drop)
     }
 
-    /// A desktop shortcut that plays Mors' instance.
-    pub fn shortcut(&self) -> Result<(), String> {
-        self.run(&["instance", "shortcut", INSTANCE], &mut |_| {}).map(drop)
-    }
-
     /// Uploads the instance's latest.log to mclo.gs (names and paths taken out): its link.
     pub fn share_log(&self) -> Result<String, String> {
         let out = self.run(&["share-log", "--instance", INSTANCE], &mut |_| {})?;
@@ -367,7 +370,12 @@ impl Cli {
     /// anonymous "I'm playing" ping. The program and the game run in a process group of their own,
     /// so [`stop`] ends both.
     pub fn play(&self, tx: mpsc::Sender<Line>, ping: bool, extra: &[String]) -> Result<Child, String> {
-        let mut command = self.command(&["play", "--instance", INSTANCE]);
+        let mut command = self.command(&["play", "--instance", INSTANCE])?;
+        // The lists the game shares with the launcher, and the program that signs in for it.
+        command.env(SHARED_ENV, &crate::net::shared().dir);
+        if let Ok(me) = std::env::current_exe() {
+            command.env(LAUNCHER_ENV, me);
+        }
         for a in extra {
             // `--arg` takes one word each; after the player's own game arguments, so these win.
             command.arg(format!("--arg={a}"));
@@ -394,6 +402,16 @@ impl Cli {
             }
         });
         Ok(child)
+    }
+}
+
+/// Whether a command of the program's works on this computer alone.
+fn stays_here(args: &[&str]) -> bool {
+    match args {
+        ["instance" | "settings" | "game-args" | "data" | "screenshots" | "worlds" | "multiplayer", ..] => true,
+        ["account", "list" | "select", ..] => true,
+        ["mods" | "packs", "list" | "enable" | "disable" | "on" | "off" | "remove", ..] => true,
+        _ => false,
     }
 }
 
@@ -453,6 +471,15 @@ mod tests {
             Some(("https://www.microsoft.com/link".into(), "ABCD1234".into()))
         );
         assert_eq!(device_code("Signed in as fosoaq."), None);
+    }
+
+    #[test]
+    fn only_what_stays_here_runs_without_knowing_the_proxy() {
+        assert!(stays_here(&["account", "list", "--json"]));
+        assert!(stays_here(&["packs", "off", "x"]));
+        for out in [&["account", "sign-in"][..], &["account", "session", "u"], &["prepare", "--version", "x"], &["play"], &["mods", "install", "x"], &["share-log"], &[]] {
+            assert!(!stays_here(out), "{out:?}");
+        }
     }
 
     #[test]

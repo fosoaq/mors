@@ -1,0 +1,433 @@
+use super::*;
+use crate::kit::tests::fixed;
+use crate::setting::Setting;
+
+const ACCENT: kit::Argb = 0xFFFF_9A4D;
+
+fn gui_and_registry() -> (ClickGui, Registry) {
+    (ClickGui::new(), Registry::new(crate::modules::all()))
+}
+
+fn frame_at(g: &mut ClickGui, r: &Registry, size: [f32; 2], mouse: [f32; 2], now: u64) -> Vec<Draw> {
+    let cx = Ctx { size, mouse, now_ms: now, accent: ACCENT, width: &fixed };
+    g.frame(r, &cx)
+}
+
+/// A frame 60 ms after the last, the pointer nowhere.
+fn frame(g: &mut ClickGui, r: &Registry) -> Vec<Draw> {
+    let now = g.last_ms.map_or(0, |l| l + 60);
+    frame_at(g, r, [1920.0, 1080.0], [-5.0, -5.0], now)
+}
+
+fn centre(rect: Rect) -> [f32; 2] {
+    [rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0]
+}
+
+fn spot(g: &ClickGui, want: &Hit) -> [f32; 2] {
+    centre(g.hits.iter().find(|(_, h)| h == want).unwrap_or_else(|| panic!("{want:?} not drawn")).0)
+}
+
+fn panel_of(r: &Registry, i: usize) -> usize {
+    Category::ALL.iter().position(|&c| c == r.info(i).category).unwrap()
+}
+
+/// Unfolds module `i`, scrolls its panel until `want` is drawn, and says where.
+fn reveal(g: &mut ClickGui, r: &Registry, i: usize, want: &Hit) -> [f32; 2] {
+    g.expanded.insert(i);
+    let p = panel_of(r, i);
+    for _ in 0..600 {
+        frame(g, r);
+        if let Some((rect, _)) = g.hits.iter().find(|(_, h)| h == want) {
+            return centre(*rect);
+        }
+        g.panels[p].scroll.at += 24.0;
+    }
+    panic!("{want:?} never drawn");
+}
+
+fn find_setting(r: &Registry, want: impl Fn(&Setting) -> bool) -> (usize, usize) {
+    r.infos().find_map(|(i, info)| info.settings.iter().position(|s| s.group.is_empty() && want(s)).map(|j| (i, j))).expect("such a setting")
+}
+
+fn texts(d: &[Draw]) -> Vec<(&str, kit::Argb)> {
+    d.iter().filter_map(|d| if let Draw::Type { text, color, .. } = d { Some((text.as_str(), *color)) } else { None }).collect()
+}
+
+#[test]
+fn left_click_toggles_right_click_unfolds_and_a_bind_is_taken_from_a_key() {
+    let (mut g, mut r) = gui_and_registry();
+    frame(&mut g, &r);
+    let i = r.infos().map(|(i, _)| i).find(|i| g.hits.iter().any(|(_, h)| *h == Hit::Module(*i)) && r.info(*i).settings.len() > 1).unwrap();
+    let was = r.state(i).on;
+    let at = spot(&g, &Hit::Module(i));
+    g.press(&mut r, at, 0);
+    assert_ne!(r.state(i).on, was, "left click toggles");
+    g.press(&mut r, at, 1);
+    assert!(g.expanded.contains(&i), "right click unfolds");
+    let bind = reveal(&mut g, &r, i, &Hit::Bind(i));
+    g.press(&mut r, bind, 0);
+    assert!(g.capturing());
+    g.key(&mut r, "key.keyboard.g");
+    assert_eq!(r.state(i).bind.key.as_deref(), Some("key.keyboard.g"));
+    g.press(&mut r, bind, 0);
+    g.key(&mut r, kit::ESCAPE);
+    assert_eq!(r.state(i).bind.key, None, "Esc clears the bind, not closes");
+    g.press(&mut r, bind, 1);
+    assert_eq!(r.state(i).bind.mode, BindMode::Hold, "right click switches hold and toggle");
+}
+
+#[test]
+fn an_enabled_module_has_accent_text_and_no_background() {
+    let (mut g, mut r) = gui_and_registry();
+    frame(&mut g, &r);
+    let i = r.infos().map(|(i, _)| i).find(|i| !r.state(*i).on && g.hits.iter().any(|(_, h)| *h == Hit::Module(*i))).unwrap();
+    let name = r.info(i).name;
+    let row = g.hits.iter().find(|(_, h)| *h == Hit::Module(i)).unwrap().0;
+    assert!(texts(&frame(&mut g, &r)).contains(&(name, kit::SOFT)), "off: soft ink");
+    r.toggle(i);
+    let d = frame(&mut g, &r);
+    assert!(texts(&d).contains(&(name, ACCENT)), "on: accent text");
+    assert!(!d.iter().any(|d| matches!(d, Draw::Rect { r, .. } if *r == row)), "the row has no plate while the pointer is elsewhere");
+    // Pointed at, a faint plate shows, whatever the state.
+    let d = frame_at(&mut g, &r, [1920.0, 1080.0], centre(row), 5000);
+    assert!(d.iter().any(|d| matches!(d, Draw::Rect { r, color, .. } if *r == row && *color == kit::HOVER)));
+}
+
+#[test]
+fn a_press_that_moves_less_than_four_pixels_is_a_click() {
+    let (mut g, mut r) = gui_and_registry();
+    frame(&mut g, &r);
+    let at = spot(&g, &Hit::EditHud);
+    g.press(&mut r, at, 0);
+    g.drag(&mut r, [at[0] + 2.0, at[1] + 1.0]);
+    g.release();
+    assert!(g.editing, "a small move is a click");
+    assert!(g.tools[2].is_none());
+
+    g.editing = false;
+    g.press(&mut r, at, 0);
+    g.drag(&mut r, [at[0] - 120.0, at[1] + 200.0]);
+    g.release();
+    assert!(!g.editing, "no click after a drag");
+    assert!(g.tools[2].is_some() && g.moved, "the group was moved");
+}
+
+#[test]
+fn parts_snap_to_the_screen_and_to_each_other_and_shift_moves_freely() {
+    let (mut g, mut r) = gui_and_registry();
+    frame(&mut g, &r);
+    let head = spot(&g, &Hit::Drag(Part::Panel(1)));
+    let panel = g.rect_of(Part::Panel(1)).unwrap();
+    // Left edge 14 px from the screen's: pulled to the gap of 10.
+    let grab = [head[0] - panel[0], head[1] - panel[1]];
+    g.press(&mut r, head, 0);
+    g.drag(&mut r, [14.0 + grab[0], 300.0 + grab[1]]);
+    assert!(g.guides[0].is_some(), "a guide shows while pulled");
+    g.release();
+    assert!(g.guides == [None; 2], "and goes with the button");
+    frame(&mut g, &r);
+    assert_eq!(g.rect_of(Part::Panel(1)).unwrap()[0], 10.0);
+
+    // Shift: where it was put.
+    g.shift = true;
+    let head = spot(&g, &Hit::Drag(Part::Panel(1)));
+    g.press(&mut r, head, 0);
+    g.drag(&mut r, [head[0] + 4.0, head[1] + 5.0]);
+    g.release();
+    frame(&mut g, &r);
+    assert_eq!(g.rect_of(Part::Panel(1)).unwrap()[0], 14.0);
+    g.shift = false;
+
+    // Next to another panel: a gap of 10 between them.
+    let other = g.rect_of(Part::Panel(2)).unwrap();
+    let head = spot(&g, &Hit::Drag(Part::Panel(1)));
+    let me = g.rect_of(Part::Panel(1)).unwrap();
+    let want_x = other[0] + other[2] + 13.0;
+    g.press(&mut r, head, 0);
+    g.drag(&mut r, [head[0] + want_x - me[0], head[1] + (other[1] - me[1])]);
+    g.release();
+    frame(&mut g, &r);
+    assert_eq!(g.rect_of(Part::Panel(1)).unwrap()[0], other[0] + other[2] + places::GAP);
+}
+
+#[test]
+fn tools_keep_their_corner_when_the_window_changes() {
+    let (mut g, mut r) = gui_and_registry();
+    frame_at(&mut g, &r, [1920.0, 1080.0], [-5.0; 2], 0);
+    let logo = spot(&g, &Hit::Drag(Part::Logo));
+    let rect = g.rect_of(Part::Logo).unwrap();
+    g.press(&mut r, logo, 0);
+    // Dropped in the lower right corner, 30 px from each edge.
+    g.drag(&mut r, [1920.0 - 30.0 - rect[2] + (logo[0] - rect[0]), 1080.0 - 30.0 - rect[3] + (logo[1] - rect[1])]);
+    g.release();
+    frame_at(&mut g, &r, [1920.0, 1080.0], [-5.0; 2], 100);
+    let a = g.rect_of(Part::Logo).unwrap();
+    frame_at(&mut g, &r, [1280.0, 720.0], [-5.0; 2], 200);
+    let b = g.rect_of(Part::Logo).unwrap();
+    assert!((1920.0 - (a[0] + a[2]) - (1280.0 - (b[0] + b[2]))).abs() < 1.0, "the same distance from the right: {a:?} {b:?}");
+    assert!((1080.0 - (a[1] + a[3]) - (720.0 - (b[1] + b[3]))).abs() < 1.0, "and from the bottom");
+}
+
+#[test]
+fn reset_layout_puts_everything_back() {
+    let (mut g, mut r) = gui_and_registry();
+    frame(&mut g, &r);
+    let before = g.rect_of(Part::Panel(0)).unwrap();
+    let head = spot(&g, &Hit::Drag(Part::Panel(0)));
+    g.press(&mut r, head, 0);
+    g.drag(&mut r, [head[0] + 300.0, head[1] + 90.0]);
+    g.release();
+    frame(&mut g, &r);
+    assert_ne!(g.rect_of(Part::Panel(0)).unwrap(), before);
+    let at = spot(&g, &Hit::ResetLayout);
+    g.press(&mut r, at, 0);
+    g.release();
+    frame(&mut g, &r);
+    assert_eq!(g.rect_of(Part::Panel(0)).unwrap(), before);
+    assert!(g.panels.iter().all(|p| p.place.is_none()));
+}
+
+#[test]
+fn places_are_saved_and_the_old_format_is_dropped() {
+    let (mut g, mut r) = gui_and_registry();
+    frame(&mut g, &r);
+    let head = spot(&g, &Hit::Drag(Part::Panel(3)));
+    g.press(&mut r, head, 0);
+    g.drag(&mut r, [head[0] + 120.0, head[1] + 60.0]);
+    g.release();
+    let fold = spot(&g, &Hit::Fold(2));
+    g.press(&mut r, fold, 0);
+    frame(&mut g, &r);
+    let text = g.save();
+    let mut h = ClickGui::new();
+    h.load(&text);
+    assert_eq!(h.panels[3].place, g.panels[3].place);
+    assert!(h.panels[3].place.is_some() && !h.panels[2].open);
+    let mut old = ClickGui::new();
+    old.load("# mors-gui 1\npanel Combat 8 142 1\n");
+    old.load("panel Combat 8 142 1\n");
+    assert!(old.panels.iter().all(|p| p.place.is_none() && p.open), "places in the old units are not used");
+}
+
+#[test]
+fn a_setting_that_differs_resets_to_its_default() {
+    let (mut g, mut r) = gui_and_registry();
+    let (i, j) = find_setting(&r, |s| matches!(s.kind, Kind::Float { .. }));
+    let Kind::Float { min, max, .. } = r.info(i).settings[j].kind else { unreachable!() };
+    let default = r.info(i).settings[j].default.clone();
+    g.expanded.insert(i);
+    let p = panel_of(&r, i);
+    let slider = |h: &Hit| matches!(h, Hit::Slider { i: a, j: b, part: 0, .. } if (*a, *b) == (i, j));
+    let mut found = None;
+    for _ in 0..600 {
+        frame(&mut g, &r);
+        if let Some((rect, h)) = g.hits.iter().find(|(_, h)| slider(h)) {
+            found = Some((*rect, h.clone()));
+            break;
+        }
+        g.panels[p].scroll.at += 24.0;
+    }
+    let (rect, _) = found.expect("a slider drawn");
+    assert!(!g.hits.iter().any(|(_, h)| *h == Hit::Reset(i, j)), "no reset icon at the default");
+    g.press(&mut r, [rect[0] + rect[2] - 1.0, rect[1] + 8.0], 0);
+    g.drag(&mut r, [rect[0] + rect[2] + 60.0, rect[1] + 8.0]);
+    assert_eq!(r.state(i).values[j], Value::Float(max), "dragged past the end: the most");
+    assert!(g.release().used);
+    frame(&mut g, &r);
+    let at = spot(&g, &Hit::Reset(i, j));
+    g.press(&mut r, at, 0);
+    assert_eq!(r.state(i).values[j], default);
+    let _ = min;
+}
+
+#[test]
+fn a_choice_opens_a_dropdown_and_picks() {
+    let (mut g, mut r) = gui_and_registry();
+    let (i, j) = find_setting(&r, |s| matches!(&s.kind, Kind::Choice(o) if o.len() > 1));
+    let now = r.state(i).values[j].clone();
+    let at = reveal(&mut g, &r, i, &Hit::Setting(i, j));
+    g.press(&mut r, at, 0);
+    assert!(matches!(g.popup, Some(Popup::Choice { .. })));
+    frame(&mut g, &r);
+    let other = if now == Value::Choice(0) { 1 } else { 0 };
+    let pick = spot(&g, &Hit::Option { i, j, k: other });
+    g.press(&mut r, pick, 0);
+    assert_eq!(r.state(i).values[j], Value::Choice(other));
+    assert!(g.popup.is_none(), "it closes after a pick");
+    // A click elsewhere only closes it.
+    g.press(&mut r, at, 0);
+    frame(&mut g, &r);
+    g.press(&mut r, [1.0, 1.0], 0);
+    assert!(g.popup.is_none());
+    assert_eq!(r.state(i).values[j], Value::Choice(other));
+}
+
+#[test]
+fn a_list_opens_a_window_with_search_tabs_and_a_typed_id() {
+    let (mut g, mut r) = gui_and_registry();
+    let (i, j) = find_setting(&r, |s| matches!(s.kind, Kind::List) && matches!(&s.default, Value::List(v) if v.len() > 1));
+    let Value::List(default) = r.info(i).settings[j].default.clone() else { unreachable!() };
+    let at = reveal(&mut g, &r, i, &Hit::Setting(i, j));
+    g.press(&mut r, at, 0);
+    assert!(g.window.is_some());
+    frame(&mut g, &r);
+    // An entry's switch takes it out; again puts it back.
+    let entry = Hit::Win(window::Hit::Entry(default[0].clone()));
+    let at = spot(&g, &entry);
+    g.press(&mut r, at, 0);
+    let has = |r: &Registry| matches!(&r.state(i).values[j], Value::List(v) if v.iter().any(|c| window::plain(c) == window::plain(&default[0])));
+    assert!(!has(&r));
+    frame(&mut g, &r);
+    g.press(&mut r, at, 0);
+    assert!(has(&r));
+    // The Chosen tab shows only what is chosen.
+    frame(&mut g, &r);
+    let tab = spot(&g, &Hit::Win(window::Hit::Tab(true)));
+    g.press(&mut r, tab, 0);
+    // A typed id nothing matches can be added.
+    for c in "zz_made_up".chars() {
+        g.char(c);
+    }
+    frame(&mut g, &r);
+    let typed = spot(&g, &Hit::Win(window::Hit::Typed("zz_made_up".into())));
+    g.press(&mut r, typed, 0);
+    assert!(matches!(&r.state(i).values[j], Value::List(v) if v.contains(&"zz_made_up".to_owned())));
+    // Reset restores the defaults.
+    frame(&mut g, &r);
+    let reset = spot(&g, &Hit::Win(window::Hit::Reset));
+    g.press(&mut r, reset, 0);
+    assert_eq!(r.state(i).values[j], Value::List(default));
+}
+
+#[test]
+fn the_games_known_blocks_are_offered_in_lists_of_blocks() {
+    let (mut g, mut r) = gui_and_registry();
+    let (i, j) = find_setting(&r, |s| s.id.contains("block") && matches!(s.kind, Kind::List));
+    g.known_blocks = vec!["minecraft:zz_known_block".into()];
+    let at = reveal(&mut g, &r, i, &Hit::Setting(i, j));
+    g.press(&mut r, at, 0);
+    frame(&mut g, &r);
+    let entry = spot(&g, &Hit::Win(window::Hit::Entry("minecraft:zz_known_block".into())));
+    g.press(&mut r, entry, 0);
+    assert!(matches!(&r.state(i).values[j], Value::List(v) if v.iter().any(|s| s == "zz_known_block")));
+}
+
+#[test]
+fn escape_closes_the_top_thing_first_and_then_the_menu() {
+    let (mut g, mut r) = gui_and_registry();
+    let (i, j) = find_setting(&r, |s| matches!(&s.kind, Kind::Choice(o) if o.len() > 1));
+    let at = reveal(&mut g, &r, i, &Hit::Setting(i, j));
+    g.press(&mut r, at, 0);
+    assert!(g.popup.is_some());
+    assert_eq!(g.key(&mut r, kit::ESCAPE), USED);
+    assert!(g.popup.is_none(), "the dropdown first");
+    g.window = Some(Window::new(i, j));
+    assert_eq!(g.key(&mut r, kit::ESCAPE), USED);
+    assert!(g.window.is_none(), "then the window");
+    g.char('x');
+    assert_eq!(g.key(&mut r, kit::ESCAPE), USED);
+    assert!(g.search.text.is_empty(), "then the search");
+    assert_eq!(g.key(&mut r, kit::ESCAPE), Outcome { used: true, close: true }, "then the menu");
+    // A text field being typed takes the first Esc.
+    let (ti, tj) = find_setting(&r, |s| matches!(s.kind, Kind::Text { .. }));
+    let at = reveal(&mut g, &r, ti, &Hit::Setting(ti, tj));
+    g.press(&mut r, at, 0);
+    assert!(g.capturing());
+    g.key(&mut r, kit::ESCAPE);
+    assert!(!g.capturing());
+}
+
+#[test]
+fn a_text_setting_is_typed_pasted_and_committed() {
+    let (mut g, mut r) = gui_and_registry();
+    let (i, j) = find_setting(&r, |s| matches!(s.kind, Kind::Text { max } if max >= 8));
+    let at = reveal(&mut g, &r, i, &Hit::Setting(i, j));
+    g.press(&mut r, at, 0);
+    g.char('a');
+    g.paste("bc\n");
+    g.key(&mut r, kit::ENTER);
+    assert_eq!(r.state(i).values[j], Value::Text("abc".into()), "the first typed key replaces the selected old text");
+}
+
+#[test]
+fn search_matches_settings_and_hides_empty_panels() {
+    let (mut g, mut r) = gui_and_registry();
+    for c in "zzq".chars() {
+        g.char(c);
+    }
+    frame(&mut g, &r);
+    assert!(!g.hits.iter().any(|(_, h)| matches!(h, Hit::Module(_))), "nothing matches zzq");
+    assert!(g.rects.iter().all(|(p, ..)| !matches!(p, Part::Panel(_))), "no empty panel is shown");
+    assert_eq!(g.key(&mut r, kit::ESCAPE), USED, "Esc clears the search first");
+    g.paste("range");
+    frame(&mut g, &r);
+    let shown = g.hits.iter().filter(|(_, h)| matches!(h, Hit::Module(_))).count();
+    assert!(shown > 0, "a setting's name finds its module");
+    assert_eq!(g.key(&mut r, "key.keyboard.right.shift"), USED);
+    assert!(g.close_asked, "the menu's bind closes it");
+}
+
+#[test]
+fn a_description_shows_after_a_short_wait_beside_the_panel() {
+    let (mut g, r) = gui_and_registry();
+    frame(&mut g, &r);
+    let i = r.infos().map(|(i, _)| i).find(|i| g.hits.iter().any(|(_, h)| *h == Hit::Module(*i)) && !r.info(*i).help.is_empty()).unwrap();
+    let at = spot(&g, &Hit::Module(i));
+    let first_word = r.info(i).help.split_whitespace().next().unwrap().to_owned();
+    let has = |d: &[Draw]| texts(d).iter().any(|(t, _)| t.contains(first_word.as_str()) && *t != r.info(i).name);
+    assert!(!has(&frame_at(&mut g, &r, [1920.0, 1080.0], at, 1000)), "not at once");
+    assert!(has(&frame_at(&mut g, &r, [1920.0, 1080.0], at, 1600)), "after the wait");
+    let d = frame_at(&mut g, &r, [1920.0, 1080.0], [-5.0; 2], 1700);
+    assert!(!has(&d), "and gone when the pointer leaves");
+}
+
+#[test]
+fn a_profile_is_picked_from_a_menu() {
+    let (mut g, mut r) = gui_and_registry();
+    g.profiles = vec!["default".into(), "pvp".into()];
+    g.profile = "default".into();
+    frame(&mut g, &r);
+    let at = spot(&g, &Hit::Profile);
+    g.press(&mut r, at, 0);
+    g.release();
+    assert!(matches!(g.popup, Some(Popup::Profiles(_))));
+    frame(&mut g, &r);
+    let pick = spot(&g, &Hit::Pick(1));
+    g.press(&mut r, pick, 0);
+    assert_eq!(g.profile_asked.as_deref(), Some("pvp"));
+}
+
+#[test]
+fn a_panel_fits_about_38_rows_at_1080_lines() {
+    let (mut g, r) = gui_and_registry();
+    frame(&mut g, &r);
+    let rows = |p: usize| {
+        let rect = g.rect_of(Part::Panel(p)).unwrap();
+        ((rect[3] - HEADER - PAD) / ROW).floor() as usize
+    };
+    assert!((0..7).any(|p| rows(p) >= 38), "the tallest panel shows {} rows", (0..7).map(rows).max().unwrap());
+}
+
+#[test]
+fn colours_round_trip() {
+    for c in [0xff3b_3bff_u32, 0x40c8_ffff, 0x7f7f_7f80, 0x0000_0000] {
+        assert_eq!(rows::rgba(rows::hsv(c)), c);
+    }
+}
+
+#[test]
+fn panels_wrap_to_a_second_row_only_when_the_screen_is_narrow_and_never_overlap() {
+    let (mut g, r) = gui_and_registry();
+    frame_at(&mut g, &r, [1920.0, 1080.0], [-5.0; 2], 0);
+    let ys: Vec<f32> = (0..7).map(|p| g.rect_of(Part::Panel(p)).unwrap()[1]).collect();
+    assert!(ys.iter().all(|y| *y == TOP), "one row on a wide screen");
+    frame_at(&mut g, &r, [900.0, 700.0], [-5.0; 2], 100);
+    let rects: Vec<Rect> = (0..7).map(|p| g.rect_of(Part::Panel(p)).unwrap()).collect();
+    assert!(rects.iter().any(|rr| rr[1] > TOP), "wrapped");
+    for (a, ra) in rects.iter().enumerate() {
+        for rb in &rects[a + 1..] {
+            assert!(!places::overlap(*ra, *rb), "{ra:?} and {rb:?} overlap");
+        }
+        assert!(ra[1] + ra[3] <= 700.0, "{ra:?} runs off the screen");
+    }
+}

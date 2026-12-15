@@ -11,6 +11,5 @@ pub fn info() -> Info {
     Info::new(ID, "Click GUI", Category::Client, "The menu: every module and its settings. Right Shift opens it.")
         .safe()
         .bind("rshift")
-        .setting(Setting::bool("blur", "Blur", true).help("The game's menu blur behind the menu."))
-        .setting(Setting::float("blur_radius", "Blur radius", 6.0, 1.0, 16.0, 1.0))
+        .setting(Setting::int("size", "Size", 100, 70, 150).step(5.0).unit("%").help("How large the menu, the HUD editor and the other Mors screens are drawn."))
 }

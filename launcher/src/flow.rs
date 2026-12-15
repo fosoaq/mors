@@ -2,11 +2,12 @@
 //! `Event`s; the window only shows them.
 
 use crate::{
+    accounts, broker,
     cli::{self, Cli},
     disk, github,
     home::{ClientInstalled, CliInstalled, Home, State},
     i18n::{tr, trf},
-    manifest, update,
+    manifest, net, update,
 };
 use std::{fs, path::Path};
 
@@ -20,7 +21,7 @@ pub enum Event {
     Progress(String, u64, u64),
     /// Sign in at `link` with `code`.
     Code(String, String),
-    /// The account that plays, if any.
+    /// The Microsoft account the game starts with, if any.
     Account(Option<String>),
     /// The newest release's Mors version, and whether it is on the computer.
     Release { version: String, installed: bool },
@@ -72,20 +73,19 @@ pub fn look(home: &Home, tx: &Tx) {
     say(tx, Event::Done(Ok(())));
 }
 
+/// Said where the game can't start for want of an account.
+pub const NEEDS_MICROSOFT: &str = "The game starts only with a Microsoft account that owns Minecraft. Sign in with one first.";
+
 fn account(cli: &Cli, tx: &Tx) {
     match cli.accounts() {
-        Ok(accounts) => {
-            say(
-                tx,
-                Event::Account(
-                    accounts
-                        .iter()
-                        .find(|a| a.selected)
-                        .or(accounts.first())
-                        .map(|a| a.name.clone()),
-                ),
-            );
-            say(tx, Event::Accounts(accounts));
+        Ok(list) => {
+            let shared = net::shared();
+            if let Err(e) = broker::merge_microsoft(shared, &list) {
+                say(tx, Event::Log(e));
+            }
+            let start = accounts::for_start(&list, &shared.accounts().unwrap_or_default()).map(|a| a.name.clone());
+            say(tx, Event::Account(start));
+            say(tx, Event::Accounts(list));
         }
         Err(e) => say(tx, Event::Log(e)),
     }
@@ -102,19 +102,54 @@ pub fn accounts(home: &Home, tx: &Tx) {
     say(tx, Event::Done(Ok(())));
 }
 
-/// Runs one account command, then lists the accounts again.
-pub fn account_do(home: &Home, tx: &Tx, what: &str, uuid: &str) {
+/// Makes an account of the shared list the current one; a Microsoft one is what Horizon's program
+/// starts the game with from now on too.
+pub fn use_account(home: &Home, tx: &Tx, id: &str) {
     let result = (|| {
-        let cli = cli(home).ok_or("Install Mors first.")?;
-        match what {
-            "select" => cli.select_account(uuid)?,
-            "sign-out" => cli.sign_out(uuid)?,
-            "refresh" => cli.refresh(uuid)?,
-            _ => return Err(format!("Unknown account command {what}.")),
+        make_current(id)?;
+        if let Some(cli) = cli(home) {
+            if id.starts_with("ms:") {
+                accounts::select_for_start(&cli, net::shared())?;
+            }
+            account(&cli, tx);
         }
-        account(&cli, tx);
         Ok(())
     })();
+    say(tx, Event::Done(result));
+}
+
+fn make_current(id: &str) -> Result<(), String> {
+    net::shared().edit_accounts(|all| {
+        if all.list.iter().any(|a| a.id == id) {
+            all.current = Some(id.to_owned());
+        }
+    })
+}
+
+/// Asks whether the account's sign-in still works; its row says what came out.
+pub fn check_account(home: &Home, tx: &Tx, id: &str) {
+    let result = broker::check(home, id);
+    if let Some(cli) = cli(home) {
+        account(&cli, tx);
+    }
+    say(tx, Event::Done(result));
+}
+
+/// Signs the account out and forgets it; if it was the current one, another takes its place.
+pub fn remove_account(home: &Home, tx: &Tx, id: &str) {
+    let result = broker::remove(home, id).and_then(|()| {
+        if let Some(cli) = cli(home) {
+            account(&cli, tx);
+        }
+        let shared = net::shared();
+        let all = shared.accounts()?;
+        if all.current.as_ref().is_none_or(|c| !all.list.iter().any(|a| a.id == *c)) {
+            if let Some(next) = all.list.iter().find(|a| !a.ended) {
+                make_current(&next.id)?;
+            }
+        }
+        Ok(())
+    });
     say(tx, Event::Done(result));
 }
 
@@ -426,6 +461,10 @@ pub fn sign_in(home: &Home, tx: &Tx) {
             &mut |pid| say(tx, Event::SignInPid(Some(pid))),
         )?;
         account(&cli, tx);
+        // The one that just signed in (the program selects it) is the one wanted now.
+        if let Some(new) = cli.accounts()?.iter().find(|a| a.selected) {
+            make_current(&accounts::microsoft_id(&new.uuid))?;
+        }
         Ok(())
     })();
     say(tx, Event::Done(result));
@@ -435,6 +474,7 @@ pub fn sign_in(home: &Home, tx: &Tx) {
 fn ready(home: &Home, tx: &Tx) -> Result<Cli, String> {
     let cli = cli(home).ok_or("Install Mors first.")?;
     let client = home.reconcile().client.ok_or("Install Mors first.")?;
+    accounts::select_for_start(&cli, net::shared())?;
     let log = &mut |l: String| say(tx, Event::Log(l));
     if !client.prepared(home) {
         say(tx, Event::Status("Preparing Minecraft's files (once)…".into()));
@@ -534,4 +574,28 @@ pub fn play(home: &Home, tx: &Tx, extra: &[String]) {
         Err(trf(what, &[("why", &why)]))
     })();
     say(tx, Event::Done(result));
+}
+
+/// `mors-launcher play` (the desktop shortcut): plays without the launcher's window, until the
+/// game ends.
+pub fn play_alone(home: &Home) -> Result<(), String> {
+    use crate::settings::{GameWindow, Settings};
+    let settings = Settings::load(home);
+    let extra = match (settings.game_window, settings.game_size) {
+        (GameWindow::Fullscreen, _) => vec!["--fullscreen".to_owned()],
+        (GameWindow::Window, Some([w, h])) => vec!["--width".into(), w.to_string(), "--height".into(), h.to_string()],
+        // The sizes taken from the screen need the window's toolkit: the game's own default then.
+        _ => Vec::new(),
+    };
+    let (tx, rx) = async_channel::unbounded();
+    std::thread::scope(|s| {
+        s.spawn(move || play(home, &tx, &extra));
+        let mut result = Err("The game stopped without an answer.".to_owned());
+        while let Ok(event) = rx.recv_blocking() {
+            if let Event::Done(r) = event {
+                result = r;
+            }
+        }
+        result
+    })
 }

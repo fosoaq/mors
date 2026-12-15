@@ -134,7 +134,7 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch) {
     if editing || !runtime::with(shown) {
         return;
     }
-    ensure_layout(game);
+    ensure_layout();
     let facts = facts(game);
     crate::game::mors_gui::with_kit(game, batch, [-1.0, -1.0], |cx, _| components(&facts, cx).into_iter().flat_map(|(_, _, d)| d).collect());
     let arrows = arrows(game, [batch.width / 2.0, batch.height / 2.0]);
@@ -144,7 +144,7 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch) {
 /// The editor: the whole one with the components it moves, or, over the chat, only what it adds
 /// to the HUD already drawn.
 pub(in crate::game) fn edit(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2], mode: Mode) {
-    ensure_layout(game);
+    ensure_layout();
     let facts = facts(game);
     crate::game::mors_gui::with_kit(game, batch, mouse, |cx, _| {
         let drawn = components(&facts, cx);
@@ -171,27 +171,45 @@ pub(in crate::game) fn in_chat(game: &Game<'_>) -> bool {
     now
 }
 
-/// The HUD's layout, read from `hud.txt` the first time.
-pub(in crate::game) fn ensure_layout(game: &Game<'_>) {
-    if runtime::with(|rt| rt.modules.hud_layout.is_some()) {
+/// The HUD's layout: the profile's own when it has one, else the one all profiles share. Read
+/// again when another profile comes on.
+pub(in crate::game) fn ensure_layout() {
+    thread_local!(static OF: std::cell::RefCell<Option<(String, u64)>> = const { std::cell::RefCell::new(None) });
+    let profile = runtime::with(|rt| rt.profile().unwrap_or_default().to_owned());
+    let here = runtime::with(|rt| rt.modules.hud_layout.is_some() && (rt.modules.hud_editor.dragging() || rt.modules.hud_editor.dirty));
+    if here {
         return;
     }
-    let file = crate::game::mors_gui::data_file(game, "hud.txt");
-    let layout = std::fs::read_to_string(file).map_or_else(|_| Layout::default(), |t| Layout::load(&t));
-    runtime::with(|rt| rt.modules.hud_layout = Some(layout));
+    let now = crate::game::mors_gui::now_ms();
+    let due = OF.with_borrow(|of| of.as_ref().is_none_or(|(p, at)| *p != profile || now.saturating_sub(*at) > 1000));
+    if !due {
+        return;
+    }
+    OF.set(Some((profile.clone(), now)));
+    let text = ::mors::shared().hud(&profile).ok().flatten();
+    let layout = text.as_deref().map(Layout::load).unwrap_or_default();
+    runtime::with(|rt| {
+        if rt.modules.hud_layout.as_ref().is_none_or(|l| l.placed != layout.placed) {
+            rt.modules.hud_layout = Some(layout);
+        }
+    });
 }
 
 /// Keeps the layout once a change is done.
-pub(in crate::game) fn save(game: &Game<'_>) {
+pub(in crate::game) fn save() {
     let text = runtime::with(|rt| {
         let ed = &mut rt.modules.hud_editor;
-        (ed.dirty && !ed.dragging()).then(|| {
-            ed.dirty = false;
-            rt.modules.hud_layout.as_ref().map(Layout::save)
-        })
+        if !ed.dirty || ed.dragging() {
+            return None;
+        }
+        ed.dirty = false;
+        let name = rt.profile().unwrap_or_default().to_owned();
+        rt.modules.hud_layout.as_ref().map(|l| (name, l.save()))
     });
-    if let Some(Some(text)) = text {
-        crate::game::mors_gui::write(game, "hud.txt", &text);
+    if let Some((profile, text)) = text
+        && let Err(e) = ::mors::shared().save_hud(&profile, &text)
+    {
+        log::warn!("Mors: the HUD's layout was not saved: {e}");
     }
 }
 

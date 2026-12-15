@@ -486,7 +486,7 @@ fn a_new_profile_asks_for_a_valid_free_name() {
     let Window::Profiles(p) = &mut w else { unreachable!() };
     let Some(ProfDialog::Name { field, error, .. }) = &mut p.dialog else { panic!("closed") };
     assert!(error.is_some());
-    field.text = "bad name!".into();
+    field.text = "bad/name".into();
     assert!(press(&mut w, Hit::DialogOk).is_empty(), "not a file's name");
     let Window::Profiles(p) = &mut w else { unreachable!() };
     let Some(ProfDialog::Name { field, .. }) = &mut p.dialog else { panic!("closed") };

@@ -1,8 +1,8 @@
 From 3ef578dbee4ee3f2119f79f10b384e38abd295c1 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 22:23:57 +0200
-Subject: [PATCH] net: joins, status pings and server pack downloads can go
- through a mod's proxy
+Subject: [PATCH 18/19] net: joins, status pings and server pack downloads can
+ go through a mod's proxy
 
 ---
  crates/horizon-client-lib/Cargo.toml          |  5 ++-

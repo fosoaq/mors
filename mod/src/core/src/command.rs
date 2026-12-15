@@ -3,10 +3,11 @@
 use crate::{
     bind::{self, Bind, BindMode},
     module::Category,
-    profile::{self, Store},
-    proxy,
+    profile,
+    proxy::Proxy,
     registry::Registry,
     setting::Kind,
+    share::{self, Shared},
 };
 
 /// What a line typed in chat is.
@@ -71,8 +72,10 @@ const HELP: &[(&str, &str)] = &[
     ("..text", "send .text to chat"),
 ];
 
-/// Runs `line` (without its dot); the lines to show the player.
-pub fn run(r: &mut Registry, store: &mut dyn Store, line: &str) -> Vec<String> {
+/// Runs `line` (without its dot); the lines to show the player. `lines` is what the profile in use
+/// says: what `.profile save` keeps of another version's modules. A profile chosen here is taken up
+/// by the runtime.
+pub fn run(r: &mut Registry, shared: &Shared, lines: &str, line: &str) -> Vec<String> {
     let mut words = line.split_whitespace();
     let verb = words.next().unwrap_or("").to_ascii_lowercase();
     let rest: Vec<&str> = words.collect();
@@ -102,8 +105,8 @@ pub fn run(r: &mut Registry, store: &mut dyn Store, line: &str) -> Vec<String> {
             vec![format!("{} {}.", r.info(i).name, if verb == "hide" { "is hidden from the menu" } else { "is in the menu again" })]
         }),
         "friend" | "f" | "friends" => friend(r, &rest),
-        "profile" | "p" | "profiles" => profile_cmd(r, store, &rest),
-        "proxy" | "proxies" => proxy_cmd(store, &rest),
+        "profile" | "p" | "profiles" => profile_cmd(r, shared, lines, &rest),
+        "proxy" | "proxies" => proxy_cmd(shared, &rest),
         "panic" => {
             r.panic();
             Ok(vec![])
@@ -231,88 +234,111 @@ fn friend(r: &mut Registry, rest: &[&str]) -> Result<Vec<String>, String> {
     }
 }
 
-fn profile_cmd(r: &mut Registry, store: &mut dyn Store, rest: &[&str]) -> Result<Vec<String>, String> {
-    let name = rest.get(1).copied();
-    let named = |n: Option<&str>| -> Result<String, String> {
-        let n = n.ok_or("Name the profile.")?;
-        if profile::valid_name(n) {
-            Ok(n.to_owned())
-        } else {
-            Err("A profile's name is letters, digits, - and _ (32 at most).".into())
+fn profile_cmd(r: &Registry, shared: &Shared, lines: &str, rest: &[&str]) -> Result<Vec<String>, String> {
+    // A name may have spaces in it.
+    let asked = rest.get(1..).unwrap_or_default().join(" ");
+    let find = || -> Result<Option<String>, String> {
+        if asked.is_empty() {
+            return Err("Name the profile.".into());
         }
+        let all = shared.profiles()?;
+        let found = all.iter().find(|p| p.name == asked).or_else(|| all.iter().find(|p| p.name.to_lowercase() == asked.to_lowercase()));
+        Ok(found.map(|p| p.name.clone()))
     };
+    let named = || find()?.ok_or_else(|| format!("No profile {asked}."));
     match rest.first().map(|s| s.to_ascii_lowercase()).as_deref() {
         Some("save") => {
-            let n = named(name)?;
-            store.write(&n, &profile::save(r))?;
-            crate::runtime::set_current(store, &n);
-            Ok(vec![format!("Saved profile {n}; changes now go to it.")])
+            let name = find()?.unwrap_or_else(|| asked.clone());
+            if !share::valid_name(&name) {
+                return Err("A profile's name can't have / \\ : * ? \" < > | in it, start or end with a dot, or be longer than 64 letters.".into());
+            }
+            shared.save_as(&name, &share::Content { lines: profile::save_over(r, lines), secrets: profile::secrets(r) })?;
+            Ok(vec![format!("Saved profile {name}; changes now go to it.")])
         }
-        Some("load") => {
-            let n = named(name)?;
-            let text = store.read(&n).ok_or_else(|| format!("No profile {n}."))?;
-            let mut out = vec![format!("Loaded profile {n}; changes now go to it.")];
-            out.extend(profile::load(r, &text));
-            crate::runtime::set_current(store, &n);
-            Ok(out)
+        Some("load" | "use") => {
+            let name = named()?;
+            shared.use_profile(&name)?;
+            Ok(vec![format!("Loaded profile {name}; changes now go to it.")])
         }
         Some("delete" | "del") => {
-            let n = named(name)?;
-            store.delete(&n)?;
-            Ok(vec![format!("Deleted profile {n}.")])
+            let name = named()?;
+            shared.delete_profile(&name)?;
+            Ok(vec![format!("Deleted profile {name}.")])
         }
         Some("list") | None => {
-            let all = store.list();
-            Ok(vec![if all.is_empty() { "No profiles yet: .profile save <name>".into() } else { all.join(", ") }])
+            let all = shared.profiles()?;
+            Ok(vec![all.iter().map(|p| if p.current { format!("{} (current)", p.name) } else { p.name.clone() }).collect::<Vec<_>>().join(", ")])
         }
         _ => Err("Use .profile save|load|list|delete [name]".into()),
     }
 }
 
-fn proxy_cmd(store: &mut dyn Store, rest: &[&str]) -> Result<Vec<String>, String> {
+fn proxy_cmd(shared: &Shared, rest: &[&str]) -> Result<Vec<String>, String> {
     const USE: &str = "Use .proxy add|use|off|remove|list [address or number]";
-    let mut list = proxy::List::load(store);
-    let named = |list: &proxy::List| -> Result<usize, String> {
-        let what = rest.get(1).ok_or(USE)?;
-        list.find(what).ok_or_else(|| format!("No proxy {what}: see .proxy list."))
-    };
+    /// By its number in the list (from 1) or its `host:port`.
+    fn find(all: &share::Proxies, what: &str) -> Result<usize, String> {
+        match what.parse::<usize>() {
+            Ok(n) => (1..=all.list.len()).contains(&n).then(|| n - 1),
+            Err(_) => all.list.iter().position(|p| p.proxy.address().eq_ignore_ascii_case(what)),
+        }
+        .ok_or_else(|| format!("No proxy {what}: see .proxy list."))
+    }
+    let what = rest.get(1).copied().ok_or(USE);
     let said = match rest.first().map(|s| s.to_ascii_lowercase()).as_deref() {
         None | Some("list") => {
-            if list.proxies.is_empty() {
+            let all = shared.proxies()?;
+            if all.list.is_empty() && !all.on {
                 return Ok(vec!["No proxies yet: .proxy add host:port".into()]);
             }
-            let mut out: Vec<String> = list
-                .proxies
+            let used = |p: &share::ProxyEntry| all.on && all.current.as_ref() == Some(&p.id);
+            let mut out: Vec<String> = all
+                .list
                 .iter()
                 .enumerate()
-                .map(|(i, p)| format!("{}. {} {}{}", i + 1, p.address(), p.kind.name(), if list.current == Some(i) { " (in use)" } else { "" }))
+                .map(|(i, p)| format!("{}. {} {}{}", i + 1, p.proxy.address(), p.proxy.kind.name(), if used(p) { " (in use)" } else { "" }))
                 .collect();
-            if list.current.is_none() {
+            if !all.on {
                 out.push("In use: none, the connection is direct.".into());
+            } else if !all.list.iter().any(used) {
+                out.push("The proxy is on, but none is chosen: nothing connects. Use .proxy use or .proxy off.".into());
             }
             return Ok(out);
         }
         Some("add") => {
-            let i = list.add(rest.get(1).ok_or(USE)?)?;
-            format!("Added {}: .proxy use {} to join through it.", list.proxies[i].address(), i + 1)
+            let proxy = Proxy::parse(what?)?;
+            let address = proxy.address();
+            let n = shared.edit_proxies(|all| {
+                let id = all.add(proxy);
+                all.list.iter().position(|p| p.id == id).map_or(0, |i| i + 1)
+            })?;
+            format!("Added {address}: .proxy use {n} to join through it.")
         }
         Some("use") => {
-            let i = named(&list)?;
-            list.current = Some(i);
-            format!("Servers are joined through {} from the next join.", list.proxies[i].address())
+            let what = what?;
+            let address = shared.edit_proxies(|all| {
+                let i = find(all, what)?;
+                all.current = Some(all.list[i].id.clone());
+                all.on = true;
+                Ok::<_, String>(all.list[i].proxy.address())
+            })??;
+            format!("Everything connects through {address} from now on.")
         }
         Some("off") => {
-            list.current = None;
-            "Direct connection from the next join.".into()
+            shared.edit_proxies(|all| all.on = false)?;
+            "Direct connection from now on.".into()
         }
         Some("remove" | "del") => {
-            let i = named(&list)?;
-            let gone = list.remove(i).ok_or(USE)?;
-            format!("Removed {}.", gone.address())
+            let what = what?;
+            shared.edit_proxies(|all| {
+                let i = find(all, what)?;
+                let gone = all.list.remove(i);
+                let used = all.on && all.current.as_ref() == Some(&gone.id);
+                let more = if used { " It was in use: choose another, or .proxy off to connect directly." } else { "" };
+                Ok::<_, String>(format!("Removed {}.{more}", gone.proxy.address()))
+            })??
         }
         _ => return Err(USE.into()),
     };
-    list.save(store)?;
     Ok(vec![said])
 }
 
@@ -320,25 +346,26 @@ fn proxy_cmd(store: &mut dyn Store, rest: &[&str]) -> Result<Vec<String>, String
 mod tests {
     use super::*;
     use crate::registry::tests::sample;
-    use std::collections::BTreeMap;
 
-    #[derive(Default)]
-    struct Memory(BTreeMap<String, String>);
+    /// A folder of its own for each test, gone with it.
+    struct Folder(Shared);
 
-    impl Store for Memory {
-        fn read(&self, name: &str) -> Option<String> {
-            self.0.get(name).cloned()
+    impl Folder {
+        fn new(name: &str) -> Folder {
+            let dir = std::env::temp_dir().join(format!("mors-command-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            Folder(Shared::at(dir))
         }
-        fn write(&mut self, name: &str, text: &str) -> Result<(), String> {
-            self.0.insert(name.into(), text.into());
-            Ok(())
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0.dir);
         }
-        fn delete(&mut self, name: &str) -> Result<(), String> {
-            self.0.remove(name).map(drop).ok_or_else(|| format!("No profile {name}."))
-        }
-        fn list(&self) -> Vec<String> {
-            self.0.keys().filter(|k| !k.starts_with('.')).cloned().collect()
-        }
+    }
+
+    fn run(r: &mut Registry, s: &mut Folder, line: &str) -> Vec<String> {
+        super::run(r, &s.0, "", line)
     }
 
     #[test]
@@ -353,7 +380,7 @@ mod tests {
     #[test]
     fn commands_change_the_registry() {
         let mut r = sample();
-        let mut s = Memory::default();
+        let mut s = Folder::new("change");
         assert_eq!(run(&mut r, &mut s, "t ka"), vec!["Kill Aura on"]);
         assert_eq!(run(&mut r, &mut s, "set ka range 4"), vec!["Kill Aura Range = 4.0"]);
         assert_eq!(run(&mut r, &mut s, "set ka mode multi"), vec!["Kill Aura Mode = Multi"]);
@@ -369,37 +396,37 @@ mod tests {
     #[test]
     fn proxies_through_commands() {
         let mut r = sample();
-        let mut s = Memory::default();
+        let mut s = Folder::new("proxies");
         assert!(run(&mut r, &mut s, "proxy add 1.2.3.4:1080:bob:secret")[0].starts_with("Added 1.2.3.4:1080:"));
         assert!(run(&mut r, &mut s, "proxy use 1")[0].contains("through 1.2.3.4:1080"));
         assert_eq!(run(&mut r, &mut s, "proxy list"), vec!["1. 1.2.3.4:1080 SOCKS5 (in use)"], "the password is never shown");
-        assert_eq!(s.read(".proxies").unwrap(), "* socks5://bob:secret@1.2.3.4:1080\n");
+        assert_eq!(s.0.proxy_in_use().unwrap().unwrap().password, "secret");
         run(&mut r, &mut s, "proxy off");
         assert!(run(&mut r, &mut s, "proxy")[1].contains("direct"));
         assert!(run(&mut r, &mut s, "proxy remove 2")[0].starts_with("No proxy 2"));
+        run(&mut r, &mut s, "proxy use 1.2.3.4:1080");
+        assert!(run(&mut r, &mut s, "proxy remove 1")[0].contains("It was in use"));
+        assert!(s.0.proxy_in_use().is_err(), "taken off the list, it does not become a direct connection");
     }
 
     #[test]
     fn profiles_and_friends_through_commands() {
         let mut r = sample();
-        let mut s = Memory::default();
+        let mut s = Folder::new("profiles");
         run(&mut r, &mut s, "t ka");
-        run(&mut r, &mut s, "friend add Notch");
-        assert_eq!(run(&mut r, &mut s, "profile save pvp"), vec!["Saved profile pvp; changes now go to it."]);
-        run(&mut r, &mut s, "t ka");
-        run(&mut r, &mut s, "friend remove notch");
-        assert!(!r.is_on("kill_aura"));
-        assert_eq!(run(&mut r, &mut s, "profile load pvp"), vec!["Loaded profile pvp; changes now go to it."]);
-        assert!(r.is_on("kill_aura"));
-        assert!(r.is_friend("Notch", None));
-        assert_eq!(run(&mut r, &mut s, "profile list"), vec!["pvp"]);
-        assert!(run(&mut r, &mut s, "profile save ../x")[0].contains("letters"));
+        assert_eq!(run(&mut r, &mut s, "friend add Notch"), vec!["Notch is a friend."]);
+        assert_eq!(run(&mut r, &mut s, "profile save My PvP"), vec!["Saved profile My PvP; changes now go to it."]);
+        assert_eq!(run(&mut r, &mut s, "profile list"), vec!["My PvP (current)"]);
+        assert_eq!(run(&mut r, &mut s, "profile load my pvp"), vec!["Loaded profile My PvP; changes now go to it."]);
+        assert!(run(&mut r, &mut s, "profile load other")[0].contains("No profile"));
+        assert!(run(&mut r, &mut s, "profile save ../x")[0].contains("can't"));
+        assert!(run(&mut r, &mut s, "profile delete My PvP")[0].starts_with("Deleted"));
     }
 
     #[test]
     fn panic_from_chat() {
         let mut r = sample();
-        let mut s = Memory::default();
+        let mut s = Folder::new("panic");
         run(&mut r, &mut s, "t ka");
         run(&mut r, &mut s, "panic");
         assert!(r.panicked() && !r.is_on("kill_aura"));

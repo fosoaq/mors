@@ -7,8 +7,10 @@
 //! native build with Mors and Baritone in it) and puts it in the CLI's own data folder inside
 //! Mors' home.
 
+pub mod accounts;
 pub mod archive;
 pub mod brand;
+pub mod broker;
 pub mod cli;
 #[cfg(windows)]
 pub mod console;
@@ -24,11 +26,14 @@ pub mod i18n;
 pub mod manifest;
 pub mod mods;
 pub mod native;
+pub mod net;
 pub mod old_token;
 pub mod profiles;
+pub mod proxies;
 pub mod registry;
 pub mod selfupdate;
 pub mod settings;
+pub mod shortcut;
 pub mod stats;
 pub mod update;
 

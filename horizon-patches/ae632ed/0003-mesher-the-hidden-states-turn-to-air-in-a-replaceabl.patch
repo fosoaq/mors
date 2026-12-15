@@ -1,7 +1,7 @@
 From 2fa1f3fc3fe398d12fd6ead242676a33dbd0690c Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:02:00 +0200
-Subject: [PATCH 03/11] mesher: the hidden states turn to air in a replaceable
+Subject: [PATCH 03/19] mesher: the hidden states turn to air in a replaceable
  `Mesher::hide_states`
 
 So a native mod can hide by position too, such as ores no air touches.

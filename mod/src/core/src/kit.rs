@@ -37,7 +37,27 @@ pub enum Weight {
     Bold,
 }
 
-/// A size of Onest, in design pixels.
+/// The fonts to choose from: as shown, and as their files are named (`assets/mors/font`,
+/// `resourcepacks/font_*`).
+pub const FONTS: [(&str, &str); 8] = [
+    ("Onest", "onest"),
+    ("Manrope", "manrope"),
+    ("Golos Text", "golostext"),
+    ("Geologica", "geologica"),
+    ("Rubik", "rubik"),
+    ("Unbounded", "unbounded"),
+    ("Exo 2", "exo2"),
+    ("Montserrat", "montserrat"),
+];
+/// `FONTS`' shown names, for the setting.
+pub const FONT_NAMES: &[&str] = &["Onest", "Manrope", "Golos Text", "Geologica", "Rubik", "Unbounded", "Exo 2", "Montserrat"];
+
+/// The file name of the font shown as `name`.
+pub fn font_file(name: &str) -> &'static str {
+    FONTS.iter().find(|(shown, _)| *shown == name).map_or("onest", |(_, file)| file)
+}
+
+/// A size of the menus' font, in design pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Font {
     pub size: u8,
@@ -650,6 +670,18 @@ pub mod tests {
         assert_eq!(elide("abcdef", 30.0, medium(10), &fixed), "abcdef");
         assert_eq!(elide("abcdefgh", 30.0, medium(10), &fixed), "abcde…");
         assert_eq!(wrap("one two three", 40.0, medium(10), &fixed), ["one two", "three"]);
+    }
+
+    #[test]
+    fn every_font_shown_has_its_files() {
+        assert_eq!(FONTS.map(|f| f.0).as_slice(), FONT_NAMES);
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/mors");
+        for (name, file) in FONTS {
+            assert_eq!(font_file(name), file);
+            for f in [format!("font/{file}_medium_10.json"), format!("font/{file}_bold_40.json"), format!("resourcepacks/font_{file}/pack.mcmeta")] {
+                assert!(std::path::Path::new(assets).join(&f).exists(), "{f}");
+            }
+        }
     }
 
     #[test]
