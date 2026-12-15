@@ -1,0 +1,16 @@
+name: Idea
+description: A new module, an option, or a change to the launcher
+labels: [idea]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What it does
+      description: What the player gets from it, and where it matters (a kind of server, a game mode).
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: How it should behave, settings it needs, how another client does it.

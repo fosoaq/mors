@@ -1,0 +1,37 @@
+name: Bug
+description: Something in Mors or its launcher doesn't work as it should
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Mors version
+      description: The launcher shows it on Play; the game on the title screen.
+      placeholder: "0.17.4"
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [macOS, Windows, Linux]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Name the module and its settings.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: Single player, or a server (which one, if you can say).
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: For a crash or an error, the end of the log (launcher, Play → Log).
+      render: text

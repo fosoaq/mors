@@ -1,7 +1,7 @@
 # Mors
 
 A utility client for [Horizon](https://playhorizon.dev), the Rust rewrite of Minecraft: Java Edition 26.3, with more
-than 200 modules and its own launcher.
+than 250 modules and its own launcher.
 
 ![The Mors launcher: the Play page with the installed version, play time and screenshots from the game](docs/images/launcher.png)
 
@@ -10,6 +10,17 @@ Space Flight Center / J. Schnittman and B. Powell ([SVS 14576](https://svs.gsfc.
 
 Mors is not made by or affiliated with the Horizon project, Mojang or Microsoft. Many servers ban clients like this
 one: use it only where it is allowed.
+
+## What's inside
+
+- **Modules** in seven groups: Combat, Movement, Player, Render, World, Server and Client. **Right Shift** opens the
+  menu: search, a short description of each module, every setting in place, binds.
+- **HUD** with an editor: components snap to the screen's edges and to each other, and are added or removed freely.
+- **Profiles**, **accounts** (offline nicks too) and **proxies** (SOCKS5, SOCKS4a, HTTP) from the title screen.
+- **[Baritone](https://github.com/fosoaq/baritone-mors)** built in: `/b goto`, `mine`, `build`, `farm`, `elytra` and the rest.
+- **The launcher**: installs and updates Mors, signs in with Microsoft through Horizon's own program, and finds mods,
+  resource packs and shaders. Optional first-party mods in Discover: [EMI](https://github.com/fosoaq/emi-horizon)
+  (items and recipes) and [Horizonmatica](https://github.com/fosoaq/horizonmatica-horizon) (schematics).
 
 ## Download
 
@@ -113,12 +124,30 @@ export MORS_DMGBUILD="$PWD/dmg-venv/bin/dmgbuild"
 
 The window's background is drawn by `launcher/packaging/macos/background.py` (needs Pillow).
 
-### Commits
+### Releases
 
-English, lowercase conventional prefixes with the area as scope: `feat(aura): ...`, `fix(esp): ...`, `perf:`,
-`refactor:`, `docs:`, `build:`, `chore:`. The subject says what changed for the player.
+- **Mors**: the macOS set is built and packed on a Mac, then the workflow **Release** (`.github/workflows/release.yml`)
+  builds Linux, Windows and the launcher, signs every manifest and publishes the release.
+- **Mods**: each mod repository publishes a release when a tag `vX.Y.Z` is pushed; the workflow **Mods feed** here
+  then adds it to the signed list the launcher's Discover reads (`mods/index.json`).
+
+### Repositories
+
+| Repository | What it is |
+| --- | --- |
+| [`fosoaq/mors`](https://github.com/fosoaq/mors) | the client and the launcher (this one) |
+| [`fosoaq/mors-horizon`](https://github.com/fosoaq/mors-horizon) | the Horizon fork with Mors' hooks |
+| [`fosoaq/baritone-mors`](https://github.com/fosoaq/baritone-mors) | Baritone, built into Mors (submodule `mods/baritone`) |
+| [`fosoaq/emi-horizon`](https://github.com/fosoaq/emi-horizon) | EMI, an optional mod |
+| [`fosoaq/horizonmatica-horizon`](https://github.com/fosoaq/horizonmatica-horizon) | Horizonmatica, an optional mod |
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome: see [`CONTRIBUTING.md`](CONTRIBUTING.md). Security problems go
+through a private report, see [`SECURITY.md`](SECURITY.md).
 
 ## Licence
 
 Mors is GPL-3.0-or-later (`LICENSE`). The Horizon patches are LGPL-3.0-or-later, as Horizon is. What Mors takes
-from other projects, and under which licence, is listed in `CREDITS.md`.
+from other projects, and under which licence, is listed in [`CREDITS.md`](CREDITS.md); the licences of the libraries
+the launcher is built with are in [`launcher/THIRD-PARTY-LICENSES.md`](launcher/THIRD-PARTY-LICENSES.md).
