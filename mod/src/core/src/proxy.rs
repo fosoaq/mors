@@ -126,6 +126,10 @@ impl Proxy {
     /// A socket to `host:port` through this proxy. The name is resolved by the proxy.
     pub fn connect(&self, host: &str, port: u16, timeout: Duration) -> Result<TcpStream, String> {
         let fail = |why: String| format!("Proxy {}: {why}", self.address());
+        // A name goes into a CONNECT line and a SOCKS request: nothing but a host's own characters.
+        if !is_host_name(host) {
+            return Err(fail("the server's name is not a valid host name".into()));
+        }
         let mut stream = self.reach(timeout).map_err(fail)?;
         stream
             .set_read_timeout(Some(timeout))
@@ -380,6 +384,12 @@ fn dns_name(buf: &[u8], mut pos: usize) -> Option<(String, usize)> {
     None
 }
 
+/// A host name or an address as written in a CONNECT line: letters, digits, `-`, `_`, `.`, and
+/// `:` with brackets for IPv6; at most 253 characters.
+fn is_host_name(host: &str) -> bool {
+    !host.is_empty() && host.len() <= 253 && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '[' | ']'))
+}
+
 /// One SRV question over a TCP stream: `None` if it was not answered, `Some(None)` if the name
 /// has no SRV record, else where the record leads.
 fn srv_over(s: &mut TcpStream, ask: &[u8], budget: Duration) -> Option<Option<(String, u16)>> {
@@ -423,7 +433,7 @@ fn srv_answer(buf: &[u8]) -> Option<Option<(String, u16)>> {
             let weight = u16::from_be_bytes([rdata[2], rdata[3]]);
             let port = u16::from_be_bytes([rdata[4], rdata[5]]);
             if let Some((target, _)) = dns_name(buf, pos + 6) {
-                if !target.is_empty() && port != 0 && best.as_ref().is_none_or(|b| (prio, std::cmp::Reverse(weight)) < (b.0, std::cmp::Reverse(b.1))) {
+                if is_host_name(&target) && port != 0 && best.as_ref().is_none_or(|b| (prio, std::cmp::Reverse(weight)) < (b.0, std::cmp::Reverse(b.1))) {
                     best = Some((prio, weight, target, port));
                 }
             }
@@ -688,6 +698,15 @@ mod tests {
         }
         let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         assert_eq!(check(&proxy(Kind::Socks5, "127.0.0.1", gone, "", ""), soon), (Checked::NoAnswer, None));
+    }
+
+    #[test]
+    fn a_name_that_is_not_a_host_never_reaches_a_handshake() {
+        let p = proxy(Kind::Http, "127.0.0.1", 9, "", "");
+        for bad in ["a\r\nHost: x", "a b", "", "a/b", "x\0"] {
+            assert!(p.connect(bad, 25565, Duration::from_millis(100)).unwrap_err().contains("not a valid host name"), "{bad:?}");
+        }
+        assert!(!is_host_name(&"a".repeat(254)) && is_host_name("play.example.org") && is_host_name("[::1]"));
     }
 
     #[test]
