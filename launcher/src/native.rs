@@ -85,9 +85,15 @@ pub fn read(file: &Path) -> Result<Package, String> {
 /// For what Mors signs (the mods feed): the archive must read the same to any zip reader. Third-party `.hmod`s the
 /// player installs are not held to it.
 pub fn strict(file: &Path) -> Result<(), String> {
-    let names = central_names(file)?;
+    let mut names = central_names(file)?;
     let zip = zip::ZipArchive::new(fs::File::open(file).map_err(|e| e.to_string())?).map_err(|e| format!("not a .hmod: {e}"))?;
-    if names.len() != zip.len() {
+    let mut read: Vec<String> = Vec::with_capacity(zip.len());
+    for name in zip.file_names() {
+        read.push(name.map_err(|e| format!("not a .hmod: {e}"))?.into_owned());
+    }
+    names.sort();
+    read.sort();
+    if names != read {
         return Err("not a .hmod: its zip reader sees another set of files".into());
     }
     Ok(())
@@ -128,7 +134,11 @@ pub fn central_names(file: &Path) -> Result<Vec<String>, String> {
             return Err(bad("a broken directory entry"));
         }
         let name = String::from_utf8(b[at + 46..at + 46 + n].to_vec()).map_err(|_| bad("a name that is not UTF-8"))?;
-        if !seen.insert(name.clone()) {
+        if !canonical(&name) {
+            return Err(bad(&format!("the name {name:?} is not a plain relative path")));
+        }
+        // One file per name, whatever a file system makes of case: `a.rs` and `A.rs` are the same here.
+        if !seen.insert(name.trim_end_matches('/').to_lowercase()) {
             return Err(format!("it holds {name} twice"));
         }
         names.push(name);
@@ -137,7 +147,22 @@ pub fn central_names(file: &Path) -> Result<Vec<String>, String> {
     if names.len() != count {
         return Err(bad("its directory holds another number of entries than it says"));
     }
+    // A file may not also be a folder (`a` and `a/b`).
+    for name in names.iter().filter(|n| !n.ends_with('/')) {
+        let folder = format!("{}/", name.to_lowercase());
+        if seen.iter().any(|other| other.starts_with(&folder)) {
+            return Err(bad(&format!("{name} is both a file and a folder")));
+        }
+    }
     Ok(names)
+}
+
+/// A plain relative path inside the archive: `/`-separated, no empty, `.` or `..` part, no backslash, colon or NUL.
+fn canonical(name: &str) -> bool {
+    let body = name.strip_suffix('/').unwrap_or(name);
+    !body.is_empty()
+        && !name.contains(['\\', ':', '\0'])
+        && body.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 /// Unpacks `file` into `out`, refusing any path that leaves it.
@@ -146,7 +171,7 @@ fn unpack(file: &Path, out: &Path) -> Result<(), String> {
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
         let Some(rel) = entry.enclosed_name() else { return Err("it holds a path outside itself".into()) };
-        let to = out.join(rel);
+        let to = out.join(&rel);
         if entry.is_dir() {
             fs::create_dir_all(&to).map_err(|e| e.to_string())?;
             continue;
@@ -154,7 +179,8 @@ fn unpack(file: &Path, out: &Path) -> Result<(), String> {
         if let Some(dir) = to.parent() {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        let mut w = fs::File::create(&to).map_err(|e| e.to_string())?;
+        // Never over a file already written from this archive.
+        let mut w = fs::OpenOptions::new().write(true).create_new(true).open(&to).map_err(|e| format!("{}: {e}", rel.display()))?;
         std::io::copy(&mut (&mut entry).take(1 << 29), &mut w).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -261,6 +287,11 @@ pub fn stage(hmods: &Path, stock_mods: &Path, out: &Path, revision: &str, off: &
                 unpack(&file, &dir).map_err(|e| format!("{name}: {e}"))?;
                 let manifest = dir.join("horizon-mod.toml");
                 let text = fs::read_to_string(&manifest).map_err(|e| format!("{name}: {e}"))?;
+                // What was unpacked must be the mod that was read.
+                let unpacked: toml::Table = text.parse().map_err(|e| format!("{name}: {e}"))?;
+                if unpacked.get("id").and_then(|v| v.as_str()) != Some(p.id.as_str()) {
+                    return Err(format!("{name}: its unpacked horizon-mod.toml is not the mod {}", p.id));
+                }
                 fs::write(&manifest, repin(&text, revision)).map_err(|e| format!("{name}: {e}"))?;
             }
         }
