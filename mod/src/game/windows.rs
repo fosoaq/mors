@@ -507,15 +507,11 @@ pub(in crate::game) fn frame() {
     }
 }
 
-/// The game's own requests (session join, skins, the live ping) through the proxy in use. One
-/// that can't be used makes them fail; they never go out directly instead.
+/// The game's own requests (session join, skins, the live ping) go out directly: the proxy is for
+/// game servers and their packs (`dial`, `pack_proxy`), and game proxies commonly refuse Mojang's
+/// and Microsoft's addresses, which would leave every skin and join failing.
 fn follow_proxy() {
-    let address = match shared().proxy_in_use() {
-        Ok(None) => None,
-        Ok(Some(p)) => Some(p.url()),
-        Err(_) => Some("unreadable://".into()),
-    };
-    horizon_client::auth::set_proxy(address);
+    horizon_client::auth::set_proxy(None);
 }
 
 /// Who plays and through what, for the server list's corner.
@@ -540,35 +536,57 @@ enum Skin {
     Ready { texture: String, slim: bool },
 }
 
-thread_local!(static SKINS: std::cell::RefCell<HashMap<String, Skin>> = std::cell::RefCell::new(HashMap::new()));
+/// What is asked by: the name shown, and what the skin file is named after (an account's UUID,
+/// which has a real skin; else the name, which gets a default one).
+struct Wanted {
+    key: String,
+    skin: Skin,
+}
+
+thread_local!(static SKINS: std::cell::RefCell<HashMap<String, Wanted>> = std::cell::RefCell::new(HashMap::new()));
 
 /// Where the launcher's program keeps a skin: one byte (1: slim arms), then 64 × 64 RGBA pixels.
 fn skin_file(who: &str) -> std::path::PathBuf {
     shared().dir.join("skins").join(format!("{who}.skin"))
 }
 
+/// A name's UUID when it is one of the signed-in accounts: those have a real skin. Else the name as
+/// written: the default skin an offline name gets depends on its capitals.
+fn key_of(who: &str) -> String {
+    shared()
+        .accounts()
+        .ok()
+        .and_then(|all| all.list.into_iter().find(|a| a.name.eq_ignore_ascii_case(who)).and_then(|a| a.uuid))
+        .map(|u| u.chars().filter(char::is_ascii_hexdigit).collect::<String>().to_ascii_lowercase())
+        .filter(|u| u.len() == 32)
+        .unwrap_or_else(|| who.to_owned())
+}
+
 /// The skin's texture and whether its arms are slim, once it is there.
 fn skin(who: &str) -> Option<(String, bool)> {
-    let who: String = who.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect::<String>().to_ascii_lowercase();
+    let shown: String = who.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+    let who = shown.to_ascii_lowercase();
     if who.is_empty() {
         return None;
     }
     SKINS.with_borrow_mut(|all| {
-        match all.get(&who) {
-            Some(Skin::Ready { texture, slim }) => return Some((texture.clone(), *slim)),
-            Some(Skin::Asked(at)) if at.elapsed() < Duration::from_millis(400) => return None,
-            Some(_) => {}
+        let key = match all.get(&who) {
+            Some(Wanted { skin: Skin::Ready { texture, slim }, .. }) => return Some((texture.clone(), *slim)),
+            Some(Wanted { skin: Skin::Asked(at), .. }) if at.elapsed() < Duration::from_millis(400) => return None,
+            Some(w) => w.key.clone(),
             None => {
-                let who = who.clone();
-                spawn(move || drop(broker(&["skin", &who], None, &mut |_, _| {})));
+                let key = key_of(&shown);
+                let asked = key.clone();
+                spawn(move || drop(broker(&["skin", &asked], None, &mut |_, _| {})));
+                key
             }
-        }
-        if let Ok(bytes) = std::fs::read(skin_file(&who)) && bytes.len() == 1 + 64 * 64 * 4 {
-            let texture = format!("mors:skin/{who}");
+        };
+        if let Ok(bytes) = std::fs::read(skin_file(&key.to_ascii_lowercase())) && bytes.len() == 1 + 64 * 64 * 4 {
+            let texture = format!("mors:skin/{}", key.to_ascii_lowercase());
             ::mors::upload(texture.clone(), bytes[1..].to_vec());
-            all.insert(who, Skin::Ready { texture, slim: bytes[0] == 1 });
+            all.insert(who, Wanted { key, skin: Skin::Ready { texture, slim: bytes[0] == 1 } });
         } else {
-            all.insert(who, Skin::Asked(Instant::now()));
+            all.insert(who, Wanted { key, skin: Skin::Asked(Instant::now()) });
         }
         None
     })

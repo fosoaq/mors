@@ -1023,7 +1023,7 @@ impl Launcher {
                 self.load_heads(list.iter().map(|a| a.uuid.clone()).collect(), cx);
                 self.accounts = list;
                 // The Wardrobe gets ready in the background, so its page opens at once.
-                let uuid = self.current_account().map(|a| a.uuid.clone());
+                let uuid = self.wardrobe_account().map(|a| a.uuid.clone());
                 if uuid.is_some() && self.wardrobe.for_uuid != uuid && !self.wardrobe.loading {
                     self.wardrobe_load(cx);
                 }

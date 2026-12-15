@@ -223,10 +223,10 @@ struct Minecraft {
 }
 
 impl Broker<'_> {
-    /// Through the proxy in use, or not at all. No redirect is followed: there is a token in it.
+    /// Directly: Microsoft is no game server, and game proxies commonly refuse it. No redirect is followed: there is a token in it.
     fn agent(&self) -> Result<ureq::Agent, Fail> {
         let builder = ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(20)).user_agent(concat!("mors-launcher/", env!("CARGO_PKG_VERSION")));
-        Ok(net::through(builder, self.shared.proxy_in_use()?.as_ref())?)
+        Ok(net::through(builder, None)?)
     }
 
     /// The answer's status and JSON. What fails is said without what was sent.

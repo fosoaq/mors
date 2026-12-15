@@ -10,7 +10,9 @@ use mors_launcher::{
     cosmetics::{self, Catalogue, Entry, Me, Session},
     game,
     i18n::{self, tr},
+    skins,
 };
+use mors_core::share::AccountKind;
 use std::{collections::HashMap, sync::Arc};
 
 /// The player's view, in points.
@@ -94,16 +96,65 @@ fn lang() -> &'static str {
 }
 
 impl Launcher {
+    /// The Microsoft account the Wardrobe is for: the current one of the shared list when it is
+    /// Microsoft, else none (a name or a token has no cosmetics); with no list, the program's choice.
+    pub fn wardrobe_account(&self) -> Option<mors_launcher::cli::Account> {
+        match self.shared_current() {
+            Some(a) if a.kind != AccountKind::Microsoft => None,
+            Some(a) => mors_launcher::accounts::in_program(&self.accounts, a).cloned().or_else(|| self.current_account().cloned()),
+            None => self.current_account().cloned(),
+        }
+    }
+
+    /// The current account when it is no Microsoft one: its name and skin are shown, no cosmetics.
+    fn wardrobe_other(&self) -> Option<mors_core::share::Account> {
+        self.shared_current().filter(|a| a.kind != AccountKind::Microsoft).cloned()
+    }
+
+    /// Brings the skin of an account without cosmetics: its own, else the game's default one.
+    fn wardrobe_load_other(&mut self, a: &mors_core::share::Account, cx: &mut Context<Self>) {
+        let key = format!("other:{}", a.id);
+        if self.wardrobe.for_uuid.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        let w = &mut self.wardrobe;
+        (w.for_uuid, w.skin, w.me, w.session, w.picture, w.drawn, w.skin_done, w.error) = (Some(key.clone()), None, None, None, None, None, false, None);
+        let who = a.uuid.as_ref().map(|u| mors_launcher::accounts::plain(u)).filter(|u| u.len() == 32).unwrap_or_else(|| a.name.clone());
+        let home = self.home.clone();
+        cx.spawn(async move |this, cx| {
+            let skin = cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = skins::who(&who).map(|_| skins::content(&home, &who)).ok()?;
+                    (bytes.len() == 1 + skins::SIZE).then(|| (Arc::new(horizon_cosmetics::Texture { width: 64, height: 64, rgba: bytes[1..].to_vec() }), bytes[0] == 1))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.wardrobe.for_uuid.as_deref() == Some(key.as_str()) {
+                    this.wardrobe.skin = skin;
+                    this.wardrobe.skin_done = true;
+                    this.wardrobe.drawn = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Signs in to Horizon's cosmetics service and brings the catalogue, the skin and the worn
     /// items' models. Starts as soon as the account is known (not when the page first opens): the
     /// account's game session alone takes Horizon's program some 3-4 s. The catalogue and the skin
     /// come meanwhile, on threads of their own.
     pub fn wardrobe_load(&mut self, cx: &mut Context<Self>) {
-        let Some(account) = self.current_account().cloned() else { return };
+        let Some(account) = self.wardrobe_account() else { return };
         let Some(c) = self.home.load().cli.filter(|c| c.present()) else { return };
         let cli = Cli::new(c.program, &self.home);
         let cache = self.home.root.join("heads");
         let models = self.home.root.join("cosmetics");
+        if self.wardrobe.for_uuid.as_deref() != Some(account.uuid.as_str()) {
+            let w = &mut self.wardrobe;
+            (w.skin, w.me, w.session, w.picture, w.drawn) = (None, None, None, None, None);
+        }
         self.wardrobe.for_uuid = Some(account.uuid.clone());
         self.wardrobe.loading = true;
         self.wardrobe.skin_done = false;
@@ -290,13 +341,16 @@ impl Launcher {
     }
 
     pub fn wardrobe_page(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let uuid = self.current_account().map(|a| a.uuid.clone());
+        let other = self.wardrobe_other();
+        let uuid = self.wardrobe_account().map(|a| a.uuid.clone());
         // Loaded at start; again for another account, or once the service's session has run out.
         let stale = self.wardrobe.session.as_ref().is_some_and(|s| !s.live());
-        if uuid.is_some() && (self.wardrobe.for_uuid != uuid || stale) && !self.wardrobe.loading {
+        if let Some(a) = &other {
+            self.wardrobe_load_other(a, cx);
+        } else if uuid.is_some() && (self.wardrobe.for_uuid != uuid || stale) && !self.wardrobe.loading {
             self.wardrobe_load(cx);
         }
-        let name = self.current_account().map(|a| a.name.clone()).unwrap_or_default();
+        let name = other.as_ref().map(|a| a.name.clone()).or_else(|| self.wardrobe_account().map(|a| a.name.clone())).unwrap_or_default();
         let visible = self.wardrobe.me.as_ref().map(|m| m.visible).unwrap_or(true);
         let picture = self.wardrobe_picture(window, cx);
         let dragging = self.wardrobe.drag.is_some();
@@ -438,7 +492,14 @@ impl Launcher {
     /// the middle (as the Library's empty worlds and servers).
     fn wardrobe_blocked(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let big = |el: gpui::Div| div().size_full().min_h(px(420.)).flex().items_center().justify_center().child(el).into_any_element();
-        if self.current_account().is_none() {
+        if let Some(a) = self.wardrobe_other() {
+            return Some(big(super::mods::empty_state(
+                "user",
+                t("Cosmetics need a Microsoft account"),
+                i18n::trf("{name} plays without one. Choose a Microsoft account to wear cosmetics.", &[("name", &a.name)]).into(),
+            )));
+        }
+        if self.wardrobe_account().is_none() {
             return Some(big(super::mods::empty_state("user", t("Sign in first"), t("Cosmetics belong to your Microsoft account: add it from the account menu at the top right."))));
         }
         if self.wardrobe.loading {

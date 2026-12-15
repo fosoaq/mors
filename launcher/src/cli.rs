@@ -155,14 +155,10 @@ impl Cli {
         result
     }
 
-    /// The program, ready to run `args` through the proxy in use (`proxies`). Without knowing that
-    /// proxy only what stays on this computer runs.
+    /// The program, ready to run `args`. It signs in and downloads directly: the proxy in use is for
+    /// game servers, and one set in the program by an older launcher is put back (`proxies`).
     fn command(&self, args: &[&str]) -> Result<Command, String> {
-        match crate::net::shared().proxy_in_use() {
-            Ok(proxy) => crate::proxies::hand_over(&self.launcher, proxy.as_ref())?,
-            Err(e) if !stays_here(args) => return Err(e),
-            Err(_) => {}
-        }
+        crate::proxies::hand_over(&self.launcher, None)?;
         let mut command = Command::new(&self.program);
         crate::quiet(&mut command)
             .args(args)
@@ -405,16 +401,6 @@ impl Cli {
     }
 }
 
-/// Whether a command of the program's works on this computer alone.
-fn stays_here(args: &[&str]) -> bool {
-    match args {
-        ["instance" | "settings" | "game-args" | "data" | "screenshots" | "worlds" | "multiplayer", ..] => true,
-        ["account", "list" | "select", ..] => true,
-        ["mods" | "packs", "list" | "enable" | "disable" | "on" | "off" | "remove", ..] => true,
-        _ => false,
-    }
-}
-
 /// Ends a game [`Cli::play`] started (its whole process group).
 pub fn stop(pid: u32) {
     #[cfg(unix)]
@@ -471,15 +457,6 @@ mod tests {
             Some(("https://www.microsoft.com/link".into(), "ABCD1234".into()))
         );
         assert_eq!(device_code("Signed in as fosoaq."), None);
-    }
-
-    #[test]
-    fn only_what_stays_here_runs_without_knowing_the_proxy() {
-        assert!(stays_here(&["account", "list", "--json"]));
-        assert!(stays_here(&["packs", "off", "x"]));
-        for out in [&["account", "sign-in"][..], &["account", "session", "u"], &["prepare", "--version", "x"], &["play"], &["mods", "install", "x"], &["share-log"], &[]] {
-            assert!(!stays_here(out), "{out:?}");
-        }
     }
 
     #[test]

@@ -1,9 +1,11 @@
-//! The one way out for every request the launcher itself makes: through the proxy in use
-//! (`mors_core::share`), or not at all. A proxy that can't be read or reached fails the request,
-//! because going out directly would show the address it is there to hide. This computer and its own
-//! network are reached directly: a proxy could not get there.
+//! The one way out for what the launcher reaches: game servers (their pings) go through the proxy
+//! in use (`mors_core::share`), or not at all. A proxy that can't be read or reached fails that
+//! connection, because going out directly would show the server the address the proxy is there to
+//! hide. This computer and its own network are reached directly: a proxy could not get there.
 //!
-//! Horizon's program makes its own requests: `cli` hands it the same proxy before each run.
+//! Everything else (Microsoft sign-in, skins, the registry, downloads, Horizon's program) goes out
+//! directly: no game server sees it, and proxies sold for games commonly refuse Microsoft's and
+//! Mojang's addresses, which would end every sign-in.
 
 use crate::{broker, home::Home, proxies};
 use mors_core::{
@@ -34,9 +36,9 @@ fn in_use() -> Result<Option<Proxy>, String> {
     shared().proxy_in_use()
 }
 
-/// `builder` as an agent whose requests go through the proxy in use.
+/// `builder` as an agent for the services (not game servers): directly.
 pub fn agent(builder: ureq::AgentBuilder) -> Result<ureq::Agent, String> {
-    through(builder, in_use()?.as_ref())
+    through(builder, None)
 }
 
 /// The name an agent knows its proxy by. ureq reads a proxy from one line of text, where an IPv6
@@ -73,7 +75,7 @@ impl Kept {
     }
 
     pub fn agent(&self, builder: impl FnOnce() -> ureq::AgentBuilder) -> Result<ureq::Agent, String> {
-        self.agent_for(in_use()?, builder)
+        self.agent_for(None, builder)
     }
 
     fn agent_for(&self, now: Option<Proxy>, builder: impl FnOnce() -> ureq::AgentBuilder) -> Result<ureq::Agent, String> {

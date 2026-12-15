@@ -252,9 +252,15 @@ fn onest(game: &Game<'_>, batch: &mut HudBatch, text: &str, at: [f32; 2], size: 
 
 /// Lays a screen out in the kit's design pixels (`f` gets the outside of the frame) and draws it.
 pub(in crate::game) fn with_kit(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2], f: impl FnOnce(&::mors::core::kit::Ctx<'_>, f32) -> Vec<Draw>) {
+    with_kit_sized(game, batch, mouse, false, f);
+}
+
+/// `with_kit`; `by_gui`: the screen follows the game's GUI scale, as the game's own screens do
+/// (the main menu), not the 1080 lines.
+pub(in crate::game) fn with_kit_sized(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2], by_gui: bool, f: impl FnOnce(&::mors::core::kit::Ctx<'_>, f32) -> Vec<Draw>) {
     use ::mors::core::kit::{Ctx, Font};
     let scale = batch.scale.max(1.0);
-    let fit = kit_fit([batch.width, batch.height], scale);
+    let fit = kit_fit([batch.width, batch.height], scale, by_gui);
     KIT_K.set(fit.k);
     let width = |text: &str, font: Font| {
         let size = f32::from(font.size);
@@ -280,12 +286,13 @@ pub(in crate::game) fn kit_k() -> f32 {
 }
 
 /// How design pixels lie on this screen, by the player's size setting.
-pub(in crate::game) fn kit_fit(gui: [f32; 2], scale: f32) -> ::mors::core::kit::Fit {
+pub(in crate::game) fn kit_fit(gui: [f32; 2], scale: f32, by_gui: bool) -> ::mors::core::kit::Fit {
     let percent = runtime::with(|rt| {
         let r = &rt.registry;
         r.index(click_gui::ID).and_then(|i| r.info(i).index_of("size")).map_or(100.0, |_| r.float(click_gui::ID, "size") as f32)
     });
-    ::mors::core::kit::fit(gui, scale, if percent > 0.0 { percent } else { 100.0 })
+    let percent = if percent > 0.0 { percent } else { 100.0 };
+    if by_gui { ::mors::core::kit::fit_by_gui(gui, scale, percent) } else { ::mors::core::kit::fit(gui, scale, percent) }
 }
 
 /// The core's draws, in order.

@@ -181,10 +181,10 @@ fn sub(a: &Account) -> gpui::Div {
     }
 }
 
-/// The 3D player's pixels as a texture, from a name's plain figure.
-fn figure_texture(name: &str) -> (Arc<horizon_cosmetics::Texture>, bool) {
-    let (rgba, slim) = skins::figure(name);
-    (Arc::new(horizon_cosmetics::Texture { width: 64, height: 64, rgba }), slim)
+/// The 3D player's pixels as a texture, from a name: the game's default skin for it.
+fn figure_texture(home: &mors_launcher::home::Home, name: &str) -> (Arc<horizon_cosmetics::Texture>, bool) {
+    let bytes = skins::content(home, name);
+    (Arc::new(horizon_cosmetics::Texture { width: 64, height: 64, rgba: bytes[1..].to_vec() }), bytes[0] == 1)
 }
 
 impl Launcher {
@@ -201,7 +201,7 @@ impl Launcher {
         self.acc.skin_done = false;
         self.acc.drawn = None;
         let Some(uuid) = a.uuid.clone() else {
-            self.acc.skin = Some(figure_texture(&a.name));
+            self.acc.skin = Some(figure_texture(&self.home, &a.name));
             self.acc.skin_done = true;
             return;
         };

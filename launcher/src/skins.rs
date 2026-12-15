@@ -1,6 +1,7 @@
 //! The skin file the game's helper writes for its windows: `skins/<who>.skin` in the shared folder,
 //! one byte (1 = slim arms, 0 = wide), then 64 × 64 RGBA pixels. A real skin when there is one, else
-//! a plain figure drawn here from the name (no Mojang texture), so an offline account has a face too.
+//! the game's default one (Steve, Alex, ...) that the same UUID gets in the game, from the textures
+//! of an installed game version; a plain figure drawn here only where there is no version yet.
 
 use crate::{cosmetics, game, home::Home};
 use std::{
@@ -83,6 +84,50 @@ pub fn figure(name: &str) -> (Vec<u8>, bool) {
     (p, h >> 20 & 1 == 1)
 }
 
+/// The UUID the game gives a name without an account (a name-based UUID of `OfflinePlayer:<name>`).
+fn offline_uuid(name: &str) -> [u8; 16] {
+    use md5::{Digest, Md5};
+    let mut b: [u8; 16] = Md5::digest(format!("OfflinePlayer:{name}").as_bytes()).into();
+    b[6] = b[6] & 0x0f | 0x30;
+    b[8] = b[8] & 0x3f | 0x80;
+    b
+}
+
+/// Java's `UUID.hashCode`.
+fn java_hash(b: [u8; 16]) -> i32 {
+    let half = |s: &[u8]| i64::from_be_bytes(s.try_into().unwrap_or_default());
+    let h = half(&b[..8]) ^ half(&b[8..]);
+    (h >> 32) as i32 ^ h as i32
+}
+
+const DEFAULTS: [&str; 9] = ["alex", "ari", "efe", "kai", "makena", "noor", "steve", "sunny", "zuri"];
+
+/// The game's default skin for a name or a UUID, from the textures of an installed version.
+fn default_skin(home: &Home, who: &str) -> Option<(Vec<u8>, bool)> {
+    let uuid = if is_uuid(who) {
+        let mut b = [0u8; 16];
+        for (i, byte) in b.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&who[i * 2..i * 2 + 2], 16).ok()?;
+        }
+        b
+    } else {
+        offline_uuid(who)
+    };
+    let pick = java_hash(uuid).rem_euclid(18) as usize;
+    let (name, slim) = (DEFAULTS[pick % 9], pick < 9);
+    let kind = if slim { "slim" } else { "wide" };
+    for version in fs::read_dir(home.launcher().join("versions")).ok()?.flatten() {
+        let Ok(clients) = fs::read_dir(version.path().join(".local/horizon-client")) else { continue };
+        for client in clients.flatten() {
+            let file = client.path().join(format!("assets/minecraft/textures/entity/player/{kind}/{name}.png"));
+            if let Some(texture) = fs::read(file).ok().and_then(|png| cosmetics::skin_texture(&png)) {
+                return Some((texture.rgba, slim));
+            }
+        }
+    }
+    None
+}
+
 /// The account's own skin, 64 × 64, with whether its arms are slim: from Mojang through the proxy in
 /// use, at most once an hour (what is kept answers meanwhile).
 fn real(home: &Home, uuid: &str) -> Option<(Vec<u8>, bool)> {
@@ -101,7 +146,8 @@ fn real(home: &Home, uuid: &str) -> Option<(Vec<u8>, bool)> {
 
 /// The file's content for `who`.
 pub fn content(home: &Home, who: &str) -> Vec<u8> {
-    let (pixels, slim) = if is_uuid(who) { real(home, who).unwrap_or_else(|| figure(who)) } else { figure(who) };
+    let own = if is_uuid(who) { real(home, who) } else { None };
+    let (pixels, slim) = own.or_else(|| default_skin(home, who)).unwrap_or_else(|| figure(who));
     let mut out = Vec::with_capacity(1 + SIZE);
     out.push(u8::from(slim));
     out.extend_from_slice(&pixels);
@@ -109,13 +155,13 @@ pub fn content(home: &Home, who: &str) -> Vec<u8> {
 }
 
 /// Writes `skins/<who>.skin` in the shared folder, whole or not at all.
-pub fn write(home: &Home, shared_dir: &Path, who: &str) -> Result<(), String> {
-    let who = self::who(who)?;
+pub fn write(home: &Home, shared_dir: &Path, written: &str) -> Result<(), String> {
+    let who = self::who(written)?;
     let dir = shared_dir.join("skins");
     fs::create_dir_all(&dir).map_err(|e| format!("The skins folder was not made: {e}"))?;
     let tmp = dir.join(format!(".{who}.skin.{}", std::process::id()));
     let file = dir.join(format!("{who}.skin"));
-    fs::write(&tmp, content(home, &who)).and_then(|()| fs::rename(&tmp, &file)).map_err(|e| {
+    fs::write(&tmp, content(home, written)).and_then(|()| fs::rename(&tmp, &file)).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("The skin was not written: {e}")
     })
@@ -132,6 +178,15 @@ mod tests {
         assert_eq!(a, figure("steve_1").0, "the case of a name does not matter");
         assert_ne!(a, figure("Alex_2").0);
         assert_eq!(a[(12 * 64 + 8) * 4 + 3], 255, "the face is opaque");
+    }
+
+    #[test]
+    fn a_name_without_an_account_gets_the_uuid_java_would() {
+        // Known: the UUID of the offline player "Notch" is b50ad385-829d-3141-a216-7e7d7539ba7f.
+        let u = offline_uuid("Notch");
+        assert_eq!(u[..4], [0xb5, 0x0a, 0xd3, 0x85]);
+        assert_eq!(u[6] >> 4, 3);
+        assert_eq!(java_hash([0; 16]), 0);
     }
 
     #[test]

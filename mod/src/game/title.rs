@@ -147,7 +147,7 @@ pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mo
     // Under the menu the page doesn't follow the pointer.
     let mouse = if overlay { [-1.0, -1.0] } else { screen.mouse };
     if !ours() {
-        crate::game::mors_gui::with_kit(game, batch, mouse, |cx, gui| runtime::with(|rt| rt.modules.title.original(cx, gui)));
+        crate::game::mors_gui::with_kit_sized(game, batch, mouse, true, |cx, gui| runtime::with(|rt| rt.modules.title.original(cx, gui)));
         over(game, batch, screen, overlay);
         return;
     }
@@ -159,7 +159,7 @@ pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mo
         russian: horizon_client_core::lang::code().starts_with("ru"),
     };
     let mut sound = false;
-    crate::game::mors_gui::with_kit(game, batch, mouse, |cx, _| {
+    crate::game::mors_gui::with_kit_sized(game, batch, mouse, true, |cx, _| {
         runtime::with(|rt| {
             let draws = rt.modules.title.frame(cx, &facts);
             sound = std::mem::take(&mut rt.modules.title.sound_due) && rt.registry.bool(title_screen::ID, "morse");

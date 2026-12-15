@@ -145,38 +145,39 @@ impl Proxy {
     }
 
     /// Where a Minecraft server address leads (`_minecraft._tcp.<host>` SRV on port 25565), asked
-    /// over TCP through this proxy so this computer's DNS never sees the server's name. If the
-    /// proxy itself cannot be reached or refuses the sign-in, returns `Err`. If the proxy blocks
-    /// port 53 or the name has no SRV record, leaves `(host, port)` as given.
+    /// over TCP through this proxy so this computer's DNS never sees the server's name. A proxy that
+    /// forbids port 53 cannot be asked, and guessing port 25565 would reach another server on the
+    /// same address: then the public resolvers are asked directly, which shows them the name and
+    /// never shows the server anything. If the proxy itself cannot be reached or refuses the
+    /// sign-in, returns `Err`; a name with no SRV record stays `(host, port)`.
     pub fn redirect(&self, host: &str, port: u16, timeout: Duration) -> Result<(String, u16), String> {
-        self.redirect_at(host, port, "1.1.1.1", 53, timeout)
+        self.redirect_at(host, port, "1.1.1.1", 53, &["1.1.1.1:53", "8.8.8.8:53"], timeout)
     }
 
-    fn redirect_at(&self, host: &str, port: u16, dns_host: &str, dns_port: u16, timeout: Duration) -> Result<(String, u16), String> {
+    fn redirect_at(&self, host: &str, port: u16, dns_host: &str, dns_port: u16, direct: &[&str], timeout: Duration) -> Result<(String, u16), String> {
         let same = || (host.to_owned(), port);
         if port != 25565 || is_local(host) || host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok() {
             return Ok(same());
         }
         let Some(ask) = srv_query(host) else { return Ok(same()) };
         let budget = timeout.min(Duration::from_secs(3));
-        let mut s = match self.connect(dns_host, dns_port, budget) {
-            Ok(s) => s,
-            Err(e) if proxy_itself_failed(&e) => return Err(e),
-            Err(_) => return Ok(same()),
-        };
-        let found = (|| -> Option<(String, u16)> {
-            s.set_write_timeout(Some(budget)).ok()?;
-            s.set_read_timeout(Some(budget)).ok()?;
-            send(&mut s, &ask).ok()?;
-            let len = usize::from(u16::from_be_bytes(read::<2>(&mut s).ok()?));
-            if !(12..=4096).contains(&len) {
-                return None;
+        match self.connect(dns_host, dns_port, budget) {
+            Ok(mut s) => {
+                if let Some(found) = srv_over(&mut s, &ask, budget) {
+                    return Ok(found.unwrap_or_else(same));
+                }
             }
-            let mut buf = vec![0; len];
-            s.read_exact(&mut buf).ok()?;
-            srv_answer(&buf)
-        })();
-        Ok(found.unwrap_or_else(same))
+            Err(e) if proxy_itself_failed(&e) => return Err(e),
+            Err(_) => {}
+        }
+        for resolver in direct {
+            let Some(address) = resolver.to_socket_addrs().ok().and_then(|mut a| a.next()) else { continue };
+            let Ok(mut s) = TcpStream::connect_timeout(&address, budget) else { continue };
+            if let Some(found) = srv_over(&mut s, &ask, budget) {
+                return Ok(found.unwrap_or_else(same));
+            }
+        }
+        Ok(same())
     }
 
     fn reach(&self, timeout: Duration) -> Result<TcpStream, String> {
@@ -380,8 +381,24 @@ fn dns_name(buf: &[u8], mut pos: usize) -> Option<(String, usize)> {
     None
 }
 
-fn srv_answer(buf: &[u8]) -> Option<(String, u16)> {
-    if buf.len() < 12 || buf[0..2] != [0x4d, 0x53] || buf[2] & 0x80 == 0 || buf[3] & 0x0f != 0 {
+/// One SRV question over a TCP stream: `None` if it was not answered, `Some(None)` if the name
+/// has no SRV record, else where the record leads.
+fn srv_over(s: &mut TcpStream, ask: &[u8], budget: Duration) -> Option<Option<(String, u16)>> {
+    s.set_write_timeout(Some(budget)).ok()?;
+    s.set_read_timeout(Some(budget)).ok()?;
+    send(s, ask).ok()?;
+    let len = usize::from(u16::from_be_bytes(read::<2>(s).ok()?));
+    if !(12..=4096).contains(&len) {
+        return None;
+    }
+    let mut buf = vec![0; len];
+    s.read_exact(&mut buf).ok()?;
+    srv_answer(&buf)
+}
+
+fn srv_answer(buf: &[u8]) -> Option<Option<(String, u16)>> {
+    // NOERROR and NXDOMAIN are answers; anything else (SERVFAIL, REFUSED) is not.
+    if buf.len() < 12 || buf[0..2] != [0x4d, 0x53] || buf[2] & 0x80 == 0 || !matches!(buf[3] & 0x0f, 0 | 3) {
         return None;
     }
     let qd = u16::from_be_bytes([buf[4], buf[5]]);
@@ -414,7 +431,7 @@ fn srv_answer(buf: &[u8]) -> Option<(String, u16)> {
         }
         pos += rdlen;
     }
-    best.map(|(_, _, host, port)| (host, port))
+    Some(best.map(|(_, _, host, port)| (host, port)))
 }
 
 /// This machine or its own network: reached directly, a proxy could not get there.
@@ -460,7 +477,8 @@ pub fn parse_many(text: &str) -> (Vec<Proxy>, Vec<String>) {
 /// Whether a proxy works: a small page read through it, the time to it, and the country it goes
 /// out in. Never connects there directly.
 pub fn check(proxy: &Proxy, timeout: Duration) -> (Checked, Option<String>) {
-    // By its number: plain SOCKS4 knows no names.
+    // By its number: plain SOCKS4 knows no names. The address answers `/cdn-cgi/trace` only for a
+    // Cloudflare name in Host (for its own number it answers 301).
     check_at(proxy, "1.1.1.1", 80, timeout)
 }
 
@@ -470,7 +488,7 @@ fn check_at(proxy: &Proxy, host: &str, port: u16, timeout: Duration) -> (Checked
         let mut s = proxy.connect(host, port, timeout)?;
         let left = || timeout.checked_sub(started.elapsed()).filter(|t| !t.is_zero()).ok_or("too slow");
         s.set_write_timeout(Some(left()?)).map_err(|e| e.to_string())?;
-        send(&mut s, format!("GET /cdn-cgi/trace HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes())?;
+        send(&mut s, format!("GET /cdn-cgi/trace HTTP/1.0\r\nHost: cloudflare.com\r\nConnection: close\r\n\r\n").as_bytes())?;
         let (mut page, mut ms, mut some) = (Vec::new(), None, [0; 1024]);
         loop {
             s.set_read_timeout(Some(left()?)).map_err(|e| e.to_string())?;
@@ -654,7 +672,7 @@ mod tests {
 
     fn page(answer: &[u8]) -> Proxy {
         let ask = b"CONNECT 1.1.1.1:80 HTTP/1.1\r\nHost: 1.1.1.1:80\r\n\r\n".to_vec();
-        let get = b"GET /cdn-cgi/trace HTTP/1.0\r\nHost: 1.1.1.1\r\nConnection: close\r\n\r\n".to_vec();
+        let get = b"GET /cdn-cgi/trace HTTP/1.0\r\nHost: cloudflare.com\r\nConnection: close\r\n\r\n".to_vec();
         let port = fake(vec![(ask, b"HTTP/1.1 200 OK\r\n\r\n".to_vec()), (get, answer.to_vec())]);
         proxy(Kind::Http, "127.0.0.1", port, "", "")
     }
@@ -705,14 +723,14 @@ mod tests {
         framed.extend_from_slice(&msg);
         let port = fake(vec![(ask_connect, b"HTTP/1.1 200 OK\r\n\r\n".to_vec()), (ask_dns, framed)]);
         let p = proxy(Kind::Http, "127.0.0.1", port, "", "");
-        assert_eq!(p.redirect("play.example.org", 25565, Duration::from_secs(3)).unwrap(), ("node.example.org".into(), 25570));
+        assert_eq!(p.redirect_at("play.example.org", 25565, "1.1.1.1", 53, &[], Duration::from_secs(3)).unwrap(), ("node.example.org".into(), 25570));
         // Non-default ports and local addresses skip SRV completely.
         assert_eq!(p.redirect("play.example.org", 25566, Duration::from_secs(1)).unwrap(), ("play.example.org".into(), 25566));
         assert_eq!(p.redirect("127.0.0.1", 25565, Duration::from_secs(1)).unwrap(), ("127.0.0.1".into(), 25565));
-        // A proxy that blocks port 53 keeps the original address without leaking to local DNS.
+        // A proxy that blocks port 53 and no resolver to fall back on keeps the original address.
         let blocked = fake(vec![(b"CONNECT 1.1.1.1:53 HTTP/1.1\r\nHost: 1.1.1.1:53\r\n\r\n".to_vec(), b"HTTP/1.1 403 Forbidden\r\n\r\n".to_vec())]);
         let p2 = proxy(Kind::Http, "127.0.0.1", blocked, "", "");
-        assert_eq!(p2.redirect("play.example.org", 25565, Duration::from_secs(3)).unwrap(), ("play.example.org".into(), 25565));
+        assert_eq!(p2.redirect_at("play.example.org", 25565, "1.1.1.1", 53, &[], Duration::from_secs(3)).unwrap(), ("play.example.org".into(), 25565));
         // A dead proxy fails immediately.
         let dead = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         assert!(proxy(Kind::Socks5, "127.0.0.1", dead, "", "").redirect("play.example.org", 25565, Duration::from_secs(1)).is_err());

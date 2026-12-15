@@ -1,6 +1,7 @@
-//! Horizon's program and the proxy in use. The program downloads, signs in and renews sessions by
-//! itself, through the `proxy` of its own `settings.json`: the launcher writes the proxy in use there
-//! before each run (`cli`), and puts back what was there once no proxy is on. Written into the file
+//! Horizon's program and the proxy. The program downloads, signs in and renews sessions by itself,
+//! through the `proxy` of its own `settings.json`. The proxy in use is for game servers, and game
+//! proxies commonly refuse Microsoft's addresses: so before each run (`cli`) the launcher puts
+//! back what was there before a proxy of Mors' was written there by an earlier version. Written into the file
 //! and not given as `settings proxy …`: a command line shows its password to every program.
 
 use crate::{home::Home, settings::Settings};

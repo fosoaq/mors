@@ -13,6 +13,8 @@ use crate::{
 
 /// How near it snaps.
 const SNAP: f32 = 9.0;
+/// How near a component must be, across, to be lined up with at all.
+const ABREAST: f32 = 90.0;
 /// How far the pointer goes before a press becomes a drag.
 const SLACK: f32 = 4.0;
 const HOVERED: Argb = 0x8CFF_FFFF;
@@ -334,7 +336,14 @@ impl Editor {
             let raw = (all[i] + by[i]).clamp(0.0, room);
             at[i] = raw;
             if !free {
-                let others = self.seen.iter().filter(|s| !start.iter().any(|(k, _)| *k == s.kind)).filter(|s| !(s.empty && self.mode == Mode::Chat));
+                // Only what is beside it: lining up with a box on the far side of the screen pulls for nothing.
+                let (lo, hi) = (all[1 - i] + by[1 - i] - ABREAST, all[1 - i] + by[1 - i] + all[3 - i] + ABREAST);
+                let others = self
+                    .seen
+                    .iter()
+                    .filter(|s| !start.iter().any(|(k, _)| *k == s.kind))
+                    .filter(|s| !(s.empty && self.mode == Mode::Chat))
+                    .filter(|s| s.r[1 - i] < hi && s.r[1 - i] + s.r[3 - i] > lo);
                 if let Some((to, guide)) = snap(raw, all[i + 2], self.size[i], others.map(|s| (s.r[i], s.r[i + 2]))).filter(|(to, _)| (0.0..=room).contains(to)) {
                     at[i] = to;
                     self.guides[i] = Some(guide);

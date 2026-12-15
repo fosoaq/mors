@@ -588,6 +588,8 @@
   "The shader leaves the game. You can install it again from Discover.": "Шейдер уйдёт из игры. Установить его снова можно в «Обзоре».",
   "The pack leaves the game. You can install it again from Discover.": "Пак уйдёт из игры. Установить его снова можно в «Обзоре».",
   "Sign in first": "Сначала войдите",
+  "Cosmetics need a Microsoft account": "Косметике нужен аккаунт Microsoft",
+  "{name} plays without one. Choose a Microsoft account to wear cosmetics.": "{name} играет без него. Выберите аккаунт Microsoft, чтобы носить косметику.",
   "Signing in to Horizon's cosmetics with your Microsoft account. It takes a few seconds.": "Входим в косметику Horizon через ваш аккаунт Microsoft. Это занимает несколько секунд.",
   "Size of the Mors title": "Размер надписи Mors",
   "Something went wrong.": "Что-то пошло не так.",

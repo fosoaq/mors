@@ -223,28 +223,23 @@ fn another_apps_token_needs_its_app() {
 }
 
 #[test]
-fn nothing_goes_out_past_the_proxy() {
+fn sign_in_never_goes_through_the_proxy() {
+    // Proxies sold for games commonly refuse Microsoft's addresses: a dead one in use changes nothing.
     let h = Here::new("proxy");
     h.know().tokens.push("t".into());
     h.broker().add_access("t").unwrap();
     let id = h.only().id;
-    h.know().paths.clear();
     let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    for proxy in [format!("127.0.0.1:{gone}:bob:secret"), format!("http://bob:secret@127.0.0.1:{gone}")] {
-        h.shared
-            .edit_proxies(|all| {
-                let id = all.add(Proxy::parse(&proxy).unwrap());
-                (all.current, all.on) = (Some(id), true);
-            })
-            .unwrap();
-        let said = say(h.broker().check(&id).err().unwrap());
-        assert!(!said.contains("secret"), "{said}");
-    }
-    h.shared.edit_proxies(|all| all.current = None).unwrap();
-    assert!(say(h.broker().check(&id).err().unwrap()).contains("proxy"));
-    assert!(h.broker().add_refresh("app-1", "first").is_err());
-    assert!(h.know().paths.is_empty(), "{:?}", h.know().paths);
-    assert!(!h.only().ended, "not reached is not over");
+    h.shared
+        .edit_proxies(|all| {
+            let id = all.add(Proxy::parse(&format!("127.0.0.1:{gone}:bob:secret")).unwrap());
+            (all.current, all.on) = (Some(id), true);
+        })
+        .unwrap();
+    h.know().paths.clear();
+    h.broker().check(&id).unwrap();
+    assert!(!h.know().paths.is_empty(), "the check was asked of the endpoints");
+    assert!(!h.only().ended);
 }
 
 fn ms(name: &str, uuid: &str, selected: bool, state: &str) -> cli::Account {

@@ -8,6 +8,8 @@ use crate::kit::Rect;
 pub const GAP: f32 = 10.0;
 /// How near an edge has to be to pull.
 const NEAR: f32 = 9.0;
+/// How near another part must be, across, to be lined up with.
+const ABREAST: f32 = 90.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -90,7 +92,7 @@ pub fn snap(r: Rect, cut: bool, others: &[Rect], screen: [f32; 2]) -> ([f32; 2],
         meet(GAP, 0.0);
         meet(screen[a] - GAP, 1.0);
         meet(screen[a] / 2.0, 0.5);
-        for o in others {
+        for o in others.iter().filter(|o| o[1 - a] < r[1 - a] + r[3 - a] + ABREAST && o[1 - a] + o[3 - a] > r[1 - a] - ABREAST) {
             let (from, to) = (o[a], o[a] + o[a + 2]);
             meet(from, 0.0);
             meet(to, 1.0);

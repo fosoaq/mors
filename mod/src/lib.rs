@@ -243,6 +243,14 @@ impl mod_api::Hooks for Mod {
             *event.shake = mod_api::Shake { pitch: 0.0, yaw: 0.0, roll: 0.0, offset: [0.0; 3] };
         }
     }
+    // Better Tab: the column for the ping is as wide as "999ms" (it was the icon's 13 pixels, which
+    // cut the number off), when the module is on.
+    fn tab_list_latency_width(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::TabListLatencyWidthEvent) {
+        use mors_core::modules::better_tab as bt;
+        if mors_core::runtime::with(|rt| rt.registry.is_on(bt::ID) && rt.registry.bool(bt::ID, "ping")) {
+            event.width = event.width.max(36);
+        }
+    }
     // Better Tab: the ping as a number.
     fn tab_list_latency_draw(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::TabListLatencyDrawEvent<'_>) -> mod_api::Flow {
         use mors_core::modules::better_tab as bt;

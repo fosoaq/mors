@@ -3463,6 +3463,7 @@ dependencies = [
  "gpui-fast-platform",
  "horizon-cosmetics",
  "image",
+ "md-5",
  "minisign",
  "minisign-verify",
  "mors-core",

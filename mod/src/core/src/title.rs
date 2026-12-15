@@ -276,8 +276,11 @@ impl State {
     fn button(&mut self, page: &mut Page<'_>, r: kit::Rect, (choice, icon, label): (Choice, &'static str, &str), p: f32, step_ms: f32) {
         let lit = self.lit(choice, page.hover(r), step_ms);
         page.rect(r, 12.0, tone(kit::mix(FILL, FILL_HOVER, lit), p));
-        page.icon(icon, [r[0] + 20.0, r[1] + (r[3] - 21.0) / 2.0], 21.0, tone(kit::mix(kit::DIM, page.cx.accent, lit), p));
-        page.line([r[0] + 55.0, r[1], r[2] - 67.0, r[3]], label, medium(18), tone(kit::mix(TEXT, BRIGHT, lit), p), Align::Left);
+        // The icon and the label as one group, in the middle of the button.
+        let tw = page.width(label, medium(18));
+        let left = r[0] + ((r[2] - (21.0 + 14.0 + tw)) / 2.0).max(8.0).round();
+        page.icon(icon, [left, r[1] + (r[3] - 21.0) / 2.0], 21.0, tone(kit::mix(kit::DIM, page.cx.accent, lit), p));
+        page.line([left + 35.0, r[1], tw + 2.0, r[3]], label, medium(18), tone(kit::mix(TEXT, BRIGHT, lit), p), Align::Left);
         page.hit(r, choice);
     }
 
