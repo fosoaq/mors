@@ -16,10 +16,6 @@ on:
         description: "Release to attach the macOS build to (mors-vX.Y.Z); empty for a trial build"
         required: false
         default: ""
-      sign:
-        description: "Sign the manifest (needs the MORS_SIGN_KEY and MORS_SIGN_PASSWORD secrets)"
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -149,6 +145,7 @@ jobs:
         run: |
           cd "$W"
           gh release download deps -R "$GITHUB_REPOSITORY" -p "$BASE_ASSET"
+          "$GITHUB_WORKSPACE/.github/scripts/kept.sh" "$BASE_ASSET"
           tar -xzf "$BASE_ASSET" && rm "${W:?}/${BASE_ASSET:?}"
           ls -la bin sdk
 
@@ -179,6 +176,7 @@ jobs:
           "$GITHUB_WORKSPACE/launcher/packaging/macos/check_program.sh" "$PROMISED" "$W"/bin/horizon-{client,ctl,prepare,server}
           cd "$W" && tar --no-xattrs -czf "$BASE_ASSET" bin sdk
           ls -la "$BASE_ASSET"
+          echo "for .github/deps.sha256: $(shasum -a 256 "$BASE_ASSET")"
 
       - name: Keep the base for the next runs at this pin
         if: steps.deps.outputs.cached != 'true'
@@ -221,6 +219,7 @@ jobs:
           mkdir -p "$dir"
           if grep -Fxq "$asset" "$W/deps/assets.txt"; then
             gh release download deps -R "$GITHUB_REPOSITORY" -p "$asset" -D "$W"
+            "$GITHUB_WORKSPACE/.github/scripts/kept.sh" "$W/$asset"
             tar -xzf "$W/$asset" -C "$dir"
             echo "cached=true" >> "$GITHUB_OUTPUT"
             ls -la "$dir/bin"
@@ -238,6 +237,7 @@ jobs:
           (cd "$W/horizon" && cargo run --locked -q -p xtask -- mixins-tool patch "$W/horizon-mixins")
           cargo install --locked --path "$W/horizon-mixins/crates/horizon-mixins-cli" --root "$dir"
           tar --no-xattrs -czf "$W/$asset" -C "$dir" bin
+          echo "for .github/deps.sha256: $(shasum -a 256 "$W/$asset")"
           ls -la "$dir/bin"
 
       - name: The horizon-mixins tool, kept for the next runs
@@ -275,23 +275,16 @@ jobs:
           launcher/packaging/macos/check_program.sh "$PROMISED" "${files[@]}"
           codesign --verify "${files[@]}"
 
+      # Unsigned: the key is only where nothing is built (release.yml).
       - name: The package
-        env:
-          MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY }}
-          MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
-          SIGN: ${{ inputs.sign }}
         run: |
           mkdir -p "$W/dist"
-          sign=(--no-sign yes)
-          if [ "$SIGN" = true ]; then sign=(); fi
-          rel="$W/target-launcher/release/mors-release"
-          "$rel" package --versions "$VERSIONS" --build "$BUILD" \
+          "$W/target-launcher/release/mors-release" package --versions "$VERSIONS" --build "$BUILD" \
             --base-name "nightly-2026-11-24-${{ steps.pin.outputs.ushort }}" \
             --cli-app "$W/deps/horizon-launcher/Horizon.app" --cli-version "$LAUNCHER" \
             --version "${{ steps.pin.outputs.version }}" --out "$W/dist" \
-            --sdk "$W/sdk" --developer "$VERSIONS/$BASE" --mixins "${{ steps.mixins.outputs.dir }}" ${sign[@]+"${sign[@]}"}
+            --sdk "$W/sdk" --developer "$VERSIONS/$BASE" --mixins "${{ steps.mixins.outputs.dir }}" --no-sign yes
           ls -la "$W/dist"
-          if [ "$SIGN" = true ]; then "$rel" verify "$W/dist"; fi
 
       - name: Attach to the release
         if: ${{ inputs.tag != '' }}
@@ -300,14 +293,11 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$W"/dist/*
 
-      # Without a signature: only a release carries one.
       - name: Keep a trial build for a day
         if: ${{ inputs.tag == '' }}
         uses: actions/upload-artifact@v4
         with:
           name: mors-macos-arm64
-          path: |
-            /Users/runner/w/dist/*
-            !/Users/runner/w/dist/*.minisig
+          path: /Users/runner/w/dist/
           retention-days: 1
           compression-level: 0

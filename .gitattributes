@@ -5,3 +5,5 @@ horizon-patches/** -text
 mods/index.json -text
 profiles/index.json -text
 profiles/*.txt -text
+*.sh text eol=lf
+.github/deps.sha256 text eol=lf

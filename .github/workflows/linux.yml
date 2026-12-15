@@ -18,10 +18,6 @@ on:
         description: "Release to attach the Linux build to (mors-vX.Y.Z); empty for a trial build"
         required: false
         default: ""
-      sign:
-        description: "Sign the manifest (needs the MORS_SIGN_KEY and MORS_SIGN_PASSWORD secrets)"
-        type: boolean
-        default: false
       sdk_only:
         description: "Only add the mod tools (SDK) to the already published release `tag`, signed again"
         type: boolean
@@ -147,6 +143,7 @@ jobs:
         run: |
           cd "$W"
           gh release download deps -R "$GITHUB_REPOSITORY" -p "${{ steps.pin.outputs.base_asset }}"
+          "$GITHUB_WORKSPACE/.github/scripts/kept.sh" "${{ steps.pin.outputs.base_asset }}"
           tar -xzf "${{ steps.pin.outputs.base_asset }}" && rm "${{ steps.pin.outputs.base_asset }}"
           ls -la bin sdk
 
@@ -178,6 +175,7 @@ jobs:
           rm -rf "$CARGO_TARGET_DIR"
           cd "$W" && tar -czf "${{ steps.pin.outputs.base_asset }}" bin sdk
           ls -la "${{ steps.pin.outputs.base_asset }}"
+          echo "for .github/deps.sha256: $(sha256sum "${{ steps.pin.outputs.base_asset }}")"
 
       - name: Keep the base for the next runs at this pin
         if: steps.deps.outputs.cached != 'true'
@@ -227,6 +225,7 @@ jobs:
           mkdir -p "$dir"
           if gh release view deps -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$asset"; then
             gh release download deps -R "$GITHUB_REPOSITORY" -p "$asset" -D "$W"
+            "$GITHUB_WORKSPACE/.github/scripts/kept.sh" "$W/$asset"
             tar -xzf "$W/$asset" -C "$dir" && rm "$W/$asset"
             echo "cached=true" >> "$GITHUB_OUTPUT"
             ls -la "$dir/bin"
@@ -244,6 +243,7 @@ jobs:
           (cd "$W/horizon" && cargo run --locked -q -p xtask -- mixins-tool patch "$W/horizon-mixins")
           cargo install --locked --path "$W/horizon-mixins/crates/horizon-mixins-cli" --root "$dir"
           tar -czf "$W/$asset" -C "$dir" bin
+          echo "for .github/deps.sha256: $(sha256sum "$W/$asset")"
           ls -la "$dir/bin"
 
       - name: The horizon-mixins tool, kept for the next runs
@@ -298,19 +298,15 @@ jobs:
           echo "BUILD=$build" >> "$GITHUB_ENV"
           echo "VERSIONS=$versions" >> "$GITHUB_ENV"
 
+      # Unsigned: the key is only where nothing is built (release.yml).
       - name: The package
         if: ${{ !inputs.sdk_only }}
-        env:
-          MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY }}
-          MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
-          SIGN: ${{ inputs.sign }}
         run: |
           mkdir -p "$W/dist"
-          sign=$([ "$SIGN" = "true" ] || echo "--no-sign yes")
           "$W/target-launcher/release/mors-release" package --versions "$VERSIONS" --build "$BUILD" \
             --base-name "nightly-2026-11-24-${{ steps.pin.outputs.ushort }}" \
             --cli-app "$W/deps/horizon-launcher" --cli-version "$LAUNCHER" \
-            --version "${{ steps.pin.outputs.version }}" --out "$W/dist" $sign \
+            --version "${{ steps.pin.outputs.version }}" --out "$W/dist" --no-sign yes \
             --sdk "$W/sdk" --developer "$VERSIONS/$BASE" --mixins "${{ steps.mixins.outputs.dir }}"
           ls -la "$W/dist"
 
