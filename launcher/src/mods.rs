@@ -649,7 +649,7 @@ mod tests {
         fs::create_dir_all(versions.join("b1")).unwrap();
         fs::write(
             versions.join("b1/native-mods.json"),
-            r#"{"mods":[{"id":"mors","version":"0.17.5"},{"id":"baritone","version":"0.3.3"},{"id":"orphan","version":"1.0.0"}]}"#,
+            r#"{"mods":[{"id":"mors","version":"0.18.0"},{"id":"baritone","version":"0.3.3"},{"id":"orphan","version":"1.0.0"}]}"#,
         )
         .unwrap();
         let off: std::collections::HashSet<String> = ["baritone".to_owned()].into();
