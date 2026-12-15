@@ -1,9 +1,10 @@
 //! Plugin Scan: the server's plugins from the commands it lets the client see (the command tree
 //! sent on joining): their namespaces (`essentials:home`) and commands only a plugin adds.
-//! Anticheats and staff tools are named apart. With Active (Autism's plugin probe, GPL-3.0) it
-//! also asks the server to complete `/version `, `/plugins `, `/help ` and every letter, as
-//! typing would: Bukkit completes `/version` with the plugins' names even when the tree hides
-//! their commands.
+//! Anticheats and staff tools are named apart. With Active it also asks the server to complete
+//! `/version `, `/plugins `, `/help ` and every letter, as typing would: Bukkit completes
+//! `/version` with the plugins' names even when the tree hides their commands.
+//!
+//! The active probe is ported from Autism Client (GPL-3.0); see CREDITS.md.
 
 use crate::module::{Category, Info};
 use crate::setting::Setting;
@@ -117,7 +118,7 @@ pub enum Asks {
     Commands,
 }
 
-/// Autism's probes: plugin lists and versions, help, and each first letter.
+/// The probes: plugin lists and versions, help, and each first letter.
 pub fn probes() -> Vec<(String, Asks)> {
     let mut out: Vec<(String, Asks)> = [
         "/version ", "/ver ", "/about ", "/icanhasbukkit ", "/bukkit:version ", "/bukkit:ver ", "/plugins ", "/pl ",

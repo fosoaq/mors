@@ -1,7 +1,8 @@
 //! Anticheat Detect: names the server's anticheat from what it sends every player after joining:
 //! the ids of its first pings (transactions), of its keep-alives, and the plugin channels it
-//! registers, each piece of evidence with a certainty of its own. Ported from LiquidBounce's
-//! AntiCheatDetect and its `AntiCheat` table (GPL-3.0, CCBlueX): the same patterns and numbers.
+//! registers, each piece of evidence with a certainty of its own.
+//!
+//! The detection table is ported from LiquidBounce (GPL-3.0); see CREDITS.md.
 
 use crate::module::{Category, Info};
 
@@ -97,7 +98,7 @@ enum Evidence {
     KeepAlives(u32, fn(&[i64]) -> bool),
 }
 
-/// (name, evidence) in LiquidBounce's order (a tie goes to the first).
+/// (name, evidence) in the table's order (a tie goes to the first).
 fn table() -> Vec<(&'static str, Vec<Evidence>)> {
     use Evidence::*;
     vec![
@@ -151,9 +152,9 @@ fn table() -> Vec<(&'static str, Vec<Evidence>)> {
     ]
 }
 
-/// The most certain anticheat for these observations (LiquidBounce's `AntiCheat.guess`): each
-/// piece that holds leaves less room for all being wrong; channels are ignored when several
-/// anticheats claim them (test servers register all).
+/// The most certain anticheat for these observations: each piece that holds leaves less room for
+/// all being wrong; channels are ignored when several anticheats claim them (test servers register
+/// all).
 pub fn guess(channels: &[String], transactions: Option<&[i32]>, keep_alives: &[i64]) -> Option<(&'static str, u32)> {
     let t = table();
     let claiming = t.iter().filter(|(_, ev)| ev.iter().any(|e| matches!(e, Evidence::Channel(ns, _) if channels.iter().any(|c| c == ns)))).count();

@@ -1,10 +1,12 @@
 //! Anti Vanish: who is in spectator mode (the player list names everyone's game mode), told when
 //! they go in and out, and who left the player list without a leave message, as a vanish plugin
 //! (EssentialsX `/vanish`) takes a player off it: the player list compared each look
-//! (`Tracker::look`), and the server's messages that name who left (`Tracker::said`). Its sensors are ported from Autism's AntiVanish (GPL-3.0):
+//! (`Tracker::look`), and the server's messages that name who left (`Tracker::said`). Its sensors:
 //! the Tab probe (a player the server completes in `/msg` but leaves off the list is hidden), and
 //! suspicious sounds (a chest, a door, a lever heard where nobody can be seen), plus invisible
 //! players near.
+//!
+//! The sensors are ported from Autism Client (GPL-3.0); see CREDITS.md.
 
 use crate::{module::{Category, Info}, setting::Setting};
 use std::collections::BTreeMap;
@@ -27,7 +29,7 @@ pub fn info() -> Info {
         .setting(Setting::int("range", "Range", 64, 8, 160).unit(" m").group("Sensors"))
 }
 
-/// Autism's suspicious sounds: containers, doors, gates, buttons, levers (by sound id).
+/// Suspicious sounds: containers, doors, gates, buttons, levers (by sound id).
 pub fn suspicious_sound(id: &str) -> bool {
     let path = id.rsplit(':').next().unwrap_or(id);
     [
