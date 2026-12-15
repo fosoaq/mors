@@ -134,7 +134,7 @@ jobs:
         run: |
           git init -q /d/w/horizon
           cd /d/w/horizon
-          git fetch -q --depth 1 https://github.com/rdbtCVS/horizon "${{ steps.pin.outputs.upstream }}"
+          git fetch -q --depth 1 https://github.com/horizon-rust/horizon "${{ steps.pin.outputs.upstream }}"
           git checkout -q FETCH_HEAD
           # The hook commits, unsigned and dated as in the fork, come out with the fork's own hashes.
           from=$(sed -n 's/^From: \(.*\) <\(.*\)>$/\1|\2/p' "$GITHUB_WORKSPACE/${{ steps.pin.outputs.patches }}"0001-*.patch | head -1)

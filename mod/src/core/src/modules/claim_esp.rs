@@ -1,7 +1,7 @@
 //! Claim ESP: draws the borders of the land claims on HorizonSMP, which the server never sends to the
 //! client: the module asks `/claims map` now and then, reads the 11 by 11 chunks the answer shows
 //! (`O` where you stand, `#` yours, `+` an owner who trusts you, `X` someone else's, `-` free) and draws
-//! a wall where the land changes hands. The server's mod is native/smp (rdbtCVS/horizon-mods).
+//! a wall where the land changes hands. The server's mod is native/smp (horizon-rust/horizon-mods).
 
 use crate::{
     module::{Category, Info},

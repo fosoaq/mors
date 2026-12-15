@@ -29,7 +29,7 @@ behaviour, settings, modes and default lists). They are named here in case any o
   the fork [`fosoaq/mors-horizon`](https://github.com/fosoaq/mors-horizon), LGPL-3.0-or-later like Horizon.
 - `launcher/vendor/`: two of Horizon's crates, copied unchanged (LGPL-3.0-or-later; see `launcher/vendor/README.md`).
 - Releases carry the game built from that fork and Horizon's own launcher program, unchanged. Their source: the fork
-  above and Horizon's repository ([mirror](https://github.com/rdbtCVS/horizon)).
+  above and [Horizon's repository](https://github.com/horizon-rust/horizon).
 
 ## Bundled mods
 
