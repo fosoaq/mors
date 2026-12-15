@@ -34,7 +34,7 @@ gpui_platform = { package = "gpui-fast-platform", version = "0.1.15", features =
 async-channel = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Horizon's registry entries (TOML) from its mirror.
+# Horizon's reviewed registry entries (TOML).
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 sha2 = "0.10"

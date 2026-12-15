@@ -1,13 +1,9 @@
-//! Horizon's own mod registry, read from its mirror while the original is down.
+//! Horizon's own mod registry.
 //!
-//! The registry is a repository of entries (`mods/<id>.toml`: what a project is, who made it,
-//! where its source is, each version's file and SHA-256), published by Horizon as `index.json`
-//! on the GitHub Pages of horizon-rust, whose GitHub organisation is flagged: the index and the
-//! files (release assets there) answer 404 for everyone, playhorizon.dev/mods included. The
-//! entries live on in the mirror rdbtCVS/horizon-mods. So the catalogue reads the entries from the
-//! mirror, and an install takes the file from its author's own GitHub: a native mod through Horizon's
-//! program (`mods add-github`, which builds it from its source), a pack or data pack from the
-//! author's release whose file the entry names, checked against the entry's SHA-256.
+//! The registry is a repository of reviewed entries, horizon-rust/horizon-mods on GitHub (`mods/<id>.toml`),
+//! published as one `index.json`: what each project is, who made it, every version's file (a release of that
+//! repository) with its SHA-256, and what was taken down. The catalogue reads the index; an install takes the
+//! file from the registry's release and checks it against the entry's SHA-256.
 
 use crate::github;
 use serde::{Deserialize, Serialize};
@@ -18,13 +14,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-pub const MIRROR: &str = "rdbtCVS/horizon-mods";
-/// Horizon's temporary download mirror (announced on their Discord): an `index.html` holding the
-/// catalogue and every file under `files/`, each with its SHA-256. It is read first while it
-/// stands. Set this to `None` once Horizon's own registry is back: the catalogue then reads the
-/// entries from `MIRROR` and files come from their authors, as before.
-pub const DL_MIRROR: Option<&str> = Some("https://dl.playhorizon.dev/mods");
-const RAW: &str = "https://raw.githubusercontent.com/rdbtCVS/horizon-mods/main";
+const INDEX: &str = "https://horizon-rust.github.io/horizon-mods/index.json";
+/// Where every file of the registry is: a release of its repository.
+const FILES: &str = "https://github.com/horizon-rust/horizon-mods/releases/download/";
+const RAW: &str = "https://raw.githubusercontent.com/horizon-rust/horizon-mods/main";
 /// How long the read entries are used before they are read again.
 const FRESH: Duration = Duration::from_secs(3600);
 
@@ -68,41 +61,28 @@ pub struct Entry {
     pub tags: Vec<String>,
     #[serde(default)]
     pub versions: Vec<Version>,
-    /// Where the latest version's file is downloaded from, when the download mirror gave the entry.
+    /// Where the latest version's file is downloaded from.
     #[serde(default)]
     pub download: String,
 }
 
 impl Entry {
     pub fn icon_url(&self) -> Option<String> {
-        (!self.icon.is_empty() && !self.icon.contains("..")).then(|| format!("{RAW}/{}", self.icon))
+        self.icon.starts_with("https://").then(|| self.icon.clone())
     }
 
-    /// The newest version made for Horizon's game.
+    /// The newest version made for Horizon's game (of two from one day, the first: the registry's rule).
     pub fn latest(&self) -> Option<&Version> {
-        self.versions.iter().filter(|v| v.game.is_empty() || v.game == crate::content::GAME).max_by(|a, b| a.published.cmp(&b.published))
+        self.versions.iter().rev().filter(|v| v.game.is_empty() || v.game == crate::content::GAME).max_by(|a, b| a.published.cmp(&b.published))
     }
 
     pub fn native(&self) -> bool {
         self.kind == "native-mod"
     }
 
-    /// The author's GitHub repository (`OWNER/REPO`), from the source address.
-    pub fn repo(&self) -> Option<String> {
-        let rest = self.source.strip_prefix("https://github.com/")?;
-        let mut parts = rest.split('/');
-        let (owner, repo) = (parts.next()?, parts.next()?);
-        let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-        (ok(owner) && ok(repo)).then(|| format!("{owner}/{repo}"))
-    }
-
-    /// Whether the launcher can install it now (the original files are gone): a native mod with
-    /// its source on GitHub, or a file in its author's GitHub releases.
+    /// Whether the registry gives a file and its checksum for this game.
     pub fn installable(&self) -> bool {
-        if !self.download.is_empty() {
-            return self.latest().is_some_and(|v| !v.file.is_empty() && v.sha256.len() == 64);
-        }
-        self.repo().is_some() && (self.native() || self.latest().is_some_and(|v| !v.file.is_empty() && v.sha256.len() == 64))
+        self.download.starts_with(FILES) && self.latest().is_some_and(|v| !v.file.is_empty() && v.sha256.len() == 64)
     }
 }
 
@@ -113,144 +93,94 @@ struct Cached {
 }
 
 /// The entries read last time, however old, and whether they are still fresh (read within the
-/// hour): the catalogue shows them at once and reads the mirror again behind them when stale.
+/// hour): the catalogue shows them at once and reads the index again behind them when stale.
 pub fn cached(home: &Path) -> Option<(Vec<Entry>, bool)> {
     let c: Cached = serde_json::from_slice(&fs::read(home.join("horizon-registry.json")).ok()?).ok()?;
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    (!c.entries.is_empty()).then(|| (c.entries, now.saturating_sub(c.at) < FRESH.as_secs()))
+    // A list an older launcher kept names no file in the registry's releases: read it anew.
+    c.entries.iter().any(Entry::installable).then(|| (c.entries, now.saturating_sub(c.at) < FRESH.as_secs()))
 }
 
-/// Reads every entry from the mirror and keeps them (`progress(done, all)` while it reads).
-pub fn refresh(home: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String> {
+/// Reads the registry's index and keeps its entries.
+pub fn refresh(home: &Path) -> Result<Vec<Entry>, String> {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let from_dl = DL_MIRROR.and_then(|base| fetch_dl(base).ok());
-    // The download mirror's one page first; else the list from the API and one raw file each.
-    let entries = match from_dl {
-        Some(e) => e,
-        None => fetch(progress)?,
-    };
+    let text = agent()
+        .get(INDEX)
+        .call()
+        .map_err(|_| "Could not reach Horizon's registry. Check your internet connection.".to_owned())?
+        .into_reader();
+    let entries = parse(std::io::Read::take(text, 64 << 20))?;
     let _ = fs::write(home.join("horizon-registry.json"), serde_json::to_vec(&Cached { at: now, entries: entries.clone() }).unwrap_or_default());
     Ok(entries)
 }
 
-/// The download mirror's catalogue: the `ITEMS` array in its `index.html`.
-fn fetch_dl(base: &str) -> Result<Vec<Entry>, String> {
-    let page = agent()
-        .get(&format!("{base}/index.html"))
-        .call()
-        .map_err(|_| "The download mirror could not be reached.".to_owned())?
-        .into_string()
-        .map_err(|e| e.to_string())?;
-    parse_dl(&page, base)
-}
-
-fn parse_dl(page: &str, base: &str) -> Result<Vec<Entry>, String> {
+/// The index's projects as entries, without what the registry took down.
+fn parse(index: impl std::io::Read) -> Result<Vec<Entry>, String> {
     #[derive(Deserialize)]
-    struct Item {
+    struct Index {
+        projects: Vec<serde_json::Value>,
+        #[serde(default)]
+        revoked: Vec<Revoked>,
+    }
+    /// A project (no `sha256`), or one file of it.
+    #[derive(Deserialize)]
+    struct Revoked {
         id: String,
         #[serde(default)]
-        kind: String,
-        #[serde(default)]
-        name: String,
-        #[serde(default)]
-        summary: String,
-        #[serde(default)]
-        authors: Vec<String>,
-        #[serde(default)]
-        license: String,
-        #[serde(default)]
-        categories: Vec<String>,
-        #[serde(default)]
-        tags: Vec<String>,
-        #[serde(default)]
+        sha256: String,
+    }
+    #[derive(Deserialize)]
+    struct Project {
+        #[serde(flatten)]
+        entry: Entry,
+        #[serde(rename = "versions", default)]
+        releases: Vec<Release>,
+    }
+    #[derive(Deserialize)]
+    struct Release {
         version: String,
         #[serde(default)]
         published: String,
         #[serde(default)]
         game: String,
         #[serde(default)]
-        file: String,
-        #[serde(default)]
+        changelog: String,
+        file: File,
+    }
+    #[derive(Deserialize)]
+    struct File {
+        name: String,
+        url: String,
         sha256: String,
     }
-    const MARK: &str = "const ITEMS = ";
-    let start = page.find(MARK).ok_or("The mirror's page has no catalogue.")? + MARK.len();
-    let items: Vec<Item> = serde_json::Deserializer::from_str(&page[start..])
-        .into_iter::<Vec<Item>>()
-        .next()
-        .ok_or("The mirror's catalogue is empty.")?
-        .map_err(|e| format!("The mirror's catalogue did not read: {e}"))?;
-    let mut out: Vec<Entry> = items
-        .into_iter()
-        .filter(|i| !i.id.is_empty() && !i.file.is_empty())
-        .map(|i| Entry {
-            download: format!("{base}/files/{}", i.file),
-            versions: vec![Version { version: i.version, published: i.published, game: i.game, file: i.file, sha256: i.sha256, changelog: String::new() }],
-            id: i.id,
-            kind: i.kind,
-            name: i.name,
-            summary: i.summary,
-            authors: i.authors,
-            license: i.license,
-            categories: i.categories,
-            tags: i.tags,
-            ..Entry::default()
-        })
-        .collect();
+    let index: Index = serde_json::from_reader(std::io::BufReader::new(index)).map_err(|e| format!("The registry's list did not read: {e}"))?;
+    let gone = |id: &str, sha: &str| index.revoked.iter().any(|r| r.id == id && (r.sha256.is_empty() || r.sha256.eq_ignore_ascii_case(sha)));
+    let mut out = Vec::new();
+    // One project that does not read (a field of a later schema) leaves the others.
+    for p in index.projects.into_iter().filter_map(|v| serde_json::from_value::<Project>(v).ok()) {
+        let Project { mut entry, releases } = p;
+        let mut urls = std::collections::HashMap::new();
+        for r in releases {
+            if gone(&entry.id, &r.file.sha256) || !r.file.url.starts_with(FILES) || r.file.url.contains("..") {
+                continue;
+            }
+            urls.insert(r.file.sha256.clone(), r.file.url);
+            entry.versions.push(Version { version: r.version, published: r.published, game: r.game, changelog: r.changelog, file: r.file.name, sha256: r.file.sha256 });
+        }
+        entry.download = entry.latest().and_then(|v| urls.remove(&v.sha256)).unwrap_or_default();
+        if crate::mods::plain_id(&entry.id) && entry.installable() {
+            out.push(entry);
+        }
+    }
     if out.is_empty() {
-        return Err("The mirror gave no entries.".into());
+        return Err("Horizon's registry gave no entries.".into());
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(out)
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent("mors-launcher").build()
-}
-
-fn fetch(progress: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String> {
-    #[derive(Deserialize)]
-    struct Item {
-        name: String,
-    }
-    let req = agent().get(&format!("https://api.github.com/repos/{MIRROR}/contents/mods")).set("Accept", "application/vnd.github+json");
-    let list: Vec<Item> = req
-        .call()
-        .map_err(|_| "Could not reach the mirror of Horizon's registry. Check your internet connection.".to_owned())?
-        .into_json()
-        .map_err(|e| format!("The registry's list did not read: {e}"))?;
-    let names: Vec<String> = list.into_iter().map(|i| i.name).filter(|n| n.ends_with(".toml") && !n.contains('/') && !n.contains("..")).collect();
-    let all = names.len();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let chunks: Vec<Vec<String>> = names.chunks(all.div_ceil(8).max(1)).map(<[String]>::to_vec).collect();
-    for chunk in chunks {
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            let agent = agent();
-            for n in chunk {
-                let entry = agent
-                    .get(&format!("{RAW}/mods/{n}"))
-                    .call()
-                    .ok()
-                    .and_then(|r| r.into_string().ok())
-                    .and_then(|text| toml::from_str::<Entry>(&text).ok());
-                let _ = tx.send(entry);
-            }
-        });
-    }
-    drop(tx);
-    let mut out = Vec::new();
-    for (done, e) in rx.into_iter().enumerate() {
-        if let Some(e) = e {
-            out.push(e);
-        }
-        progress(done + 1, all);
-    }
-    if out.is_empty() {
-        return Err("The mirror of Horizon's registry gave no entries.".into());
-    }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    Ok(out)
+    ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).user_agent("mors-launcher").build()
 }
 
 /// The entries of the kinds a tab lists, matching `text`.
@@ -265,43 +195,18 @@ pub fn search<'a>(all: &'a [Entry], kinds: &[&str], text: &str) -> Vec<&'a Entry
         .collect()
 }
 
-/// The address of `file` in its author's GitHub releases.
-fn author_file_url(entry: &Entry, file: &str) -> Result<String, String> {
-    let repo = entry.repo().ok_or("Its source is not on GitHub, so the launcher can't fetch it.")?;
-    #[derive(Deserialize)]
-    struct Rel {
-        assets: Vec<Asset>,
-    }
-    #[derive(Deserialize)]
-    struct Asset {
-        name: String,
-        browser_download_url: String,
-    }
-    let req = agent().get(&format!("https://api.github.com/repos/{repo}/releases?per_page=50")).set("Accept", "application/vnd.github+json");
-    let releases: Vec<Rel> = req.call().map_err(|_| "Its author's GitHub releases could not be read.".to_owned())?.into_json().map_err(|e| e.to_string())?;
-    releases
-        .iter()
-        .flat_map(|r| &r.assets)
-        .find(|a| a.name == file)
-        .map(|a| a.browser_download_url.clone())
-        .ok_or_else(|| "Its author's GitHub releases don't hold its file: the launcher can't install it while Horizon's registry is down.".to_owned())
-}
-
-/// Whether the registry's own entry names the same file with the same SHA-256 as the download
-/// mirror's: two sources that don't share a host, so a file swapped on one is caught by the other.
-fn agrees(mirror: &Entry, registry: &Entry) -> bool {
-    let (Some(a), Some(b)) = (mirror.latest(), registry.versions.iter().find(|v| v.version == mirror.latest().map(|m| m.version.clone()).unwrap_or_default())) else {
+/// Whether the reviewed entry names the same file with the same SHA-256 as the published index:
+/// the two don't share a host, so a file swapped in one is caught by the other.
+fn agrees(index: &Entry, reviewed: &Entry) -> bool {
+    let (Some(a), Some(b)) = (index.latest(), reviewed.versions.iter().find(|v| v.version == index.latest().map(|m| m.version.clone()).unwrap_or_default())) else {
         return false;
     };
     a.sha256.len() == 64 && a.file == b.file && a.sha256.eq_ignore_ascii_case(&b.sha256)
 }
 
-/// A native mod runs with full access, so the download mirror's checksum alone is not enough for it:
-/// the registry's entry (read from `MIRROR` on GitHub, another host) must give the same one.
+/// A native mod runs with full access, so the index's checksum alone is not enough for it: the
+/// reviewed entry in the registry's repository (another host) must give the same one.
 pub fn verify_native(entry: &Entry) -> Result<(), String> {
-    if entry.download.is_empty() {
-        return Ok(());
-    }
     if !crate::mods::plain_id(&entry.id) {
         return Err("Its id is not one the launcher takes.".into());
     }
@@ -319,24 +224,25 @@ pub fn verify_native(entry: &Entry) -> Result<(), String> {
     }
 }
 
-/// Downloads an entry's file from the download mirror, else from its author's GitHub release, checked against the entry's SHA-256:
-/// where it now is.
+/// Downloads an entry's file from the registry's release, checked against the entry's SHA-256: where it now is.
 pub fn download(entry: &Entry, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, String> {
     let v = entry.latest().ok_or("It has no version for this game.")?;
     if v.file.is_empty() || v.file.contains('/') || v.file.contains('\\') || v.file.contains("..") || v.file.starts_with('.') {
         return Err("Its file's name is not one the launcher takes.".into());
     }
-    // The registry's checksum is what makes a file from an author's GitHub the one it reviewed.
+    // The checksum is what makes the file the one the registry reviewed.
     if v.sha256.len() != 64 {
         return Err("The registry gives no checksum for its file, so the launcher won't install it.".into());
     }
-    let url = if entry.download.is_empty() { author_file_url(entry, &v.file)? } else { entry.download.clone() };
+    if !entry.download.starts_with(FILES) {
+        return Err("The registry gives no file for it.".into());
+    }
     let r = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(60))
         .user_agent("mors-launcher")
         .build()
-        .get(&url)
+        .get(&entry.download)
         .call()
         .map_err(|_| "The file did not download.".to_owned())?;
     let total: u64 = r.header("Content-Length").and_then(|l| l.parse().ok()).unwrap_or(0);
@@ -364,27 +270,37 @@ pub fn download(entry: &Entry, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -
 mod tests {
     use super::*;
 
+    const INDEX_TEXT: &str = r#"{"schema":1,"projects":[
+        {"id":"x","kind":"native-mod","name":"X","summary":"s","authors":["a"],"icon":"https://horizon-rust.github.io/horizon-mods/icons/x.png?v=1",
+         "source":"https://github.com/a/x","downloads":5,"versions":[
+            {"version":"0.2.1","published":"2026-11-23","game":"26.3","api":"n","file":{"name":"x.hmod","size":1,"sha256":"SHA2","url":"URL/x-0.2.1/x.hmod"}},
+            {"version":"0.2.0","published":"2026-11-23","game":"26.3","api":"n","file":{"name":"x.hmod","size":1,"sha256":"SHA1","url":"URL/x-0.2.0/x.hmod"}}]},
+        {"id":"gone","kind":"mod","name":"Gone","versions":[{"version":"1","game":"26.3","file":{"name":"g.hmod","sha256":"SHA1","url":"URL/g-1/g.hmod"}}]},
+        {"id":"elsewhere","kind":"mod","name":"E","versions":[{"version":"1","game":"26.3","file":{"name":"e.hmod","sha256":"SHA1","url":"https://example.com/e.hmod"}}]},
+        {"id":"odd","versions":7}],
+        "revoked":[{"id":"gone","reason":"r"}]}"#;
+
+    fn index(revoke: &str) -> String {
+        INDEX_TEXT
+            .replace("URL/", FILES)
+            .replace("SHA1", &"1".repeat(64))
+            .replace("SHA2", &"2".repeat(64))
+            .replace("\"revoked\":[", &format!("\"revoked\":[{revoke}"))
+    }
+
     #[test]
-    fn an_entry_reads_from_its_toml() {
-        let e: Entry = toml::from_str(
-            r#"id = "x"
-kind = "native-mod"
-name = "X"
-source = "https://github.com/Owner/repo/tree/main/native/x"
-icon = "icons/x.png"
-[[versions]]
-version = "0.1.0"
-published = "2026-11-20"
-game = "26.3"
-file = "x-0.1.0.hmod"
-sha256 = "ab"
-"#,
-        )
-        .unwrap();
-        assert_eq!(e.repo().as_deref(), Some("Owner/repo"));
-        assert!(e.installable());
-        assert_eq!(e.latest().unwrap().version, "0.1.0");
-        assert!(e.icon_url().unwrap().ends_with("/icons/x.png"));
+    fn the_index_reads_into_entries_without_what_was_taken_down() {
+        let all = parse(index("").as_bytes()).unwrap();
+        assert_eq!(all.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["x"]);
+        assert!(all[0].native() && all[0].installable() && all[0].icon_url().is_some());
+        // Two versions of one day: the first is the newest.
+        assert_eq!(all[0].latest().unwrap().version, "0.2.1");
+        assert_eq!(all[0].download, format!("{FILES}x-0.2.1/x.hmod"));
+        // One revoked file leaves the version before it.
+        let all = parse(index(&format!(r#"{{"id":"x","sha256":"{}"}},"#, "2".repeat(64))).as_bytes()).unwrap();
+        assert_eq!(all[0].latest().unwrap().version, "0.2.0");
+        assert!(all[0].download.ends_with("x-0.2.0/x.hmod"));
+        assert!(parse("nothing".as_bytes()).is_err());
     }
 
     #[test]
@@ -400,35 +316,21 @@ sha256 = "ab"
         assert!(!agrees(&mirror, &other) && !agrees(&mirror, &renamed) && !agrees(&mirror, &none));
     }
 
-    #[test]
-    fn the_download_mirrors_page_reads_into_entries() {
-        let page = r#"<script>const ITEMS = [{"id":"skins_3d","name":"3D Skins","kind":"native-mod","summary":"s","authors":["a"],"categories":[],"tags":[],"license":"MIT","version":"2.0.1","published":"2026-11-20","game":"26.3","file":"skins_3d-2.0.1.hmod","sha256":"a0248c381a0e5f803aa5f4e85152ed8813a7e049699b066506a569e93db1b695","runtime":"native","size":1}];
-let x = 1;</script>"#;
-        let e = parse_dl(page, "https://dl.example/mods").unwrap();
-        assert_eq!(e.len(), 1);
-        assert_eq!(e[0].download, "https://dl.example/mods/files/skins_3d-2.0.1.hmod");
-        assert!(e[0].native() && e[0].installable());
-        assert_eq!(e[0].latest().unwrap().version, "2.0.1");
-        assert!(parse_dl("nothing", "x").is_err());
-    }
-
-    /// Needs the network: `cargo test -- --ignored live_mirror`.
+    /// Needs the network: the published index, and its native entries against the reviewed ones.
     #[test]
     #[ignore]
-    fn live_mirror_reads() {
-        let all = fetch_dl(DL_MIRROR.unwrap()).unwrap();
+    fn live_registry() {
+        let home = std::env::temp_dir().join(format!("mors-registry-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        let all = refresh(&home).unwrap();
         assert!(all.len() > 100, "{}", all.len());
-        assert!(all.iter().all(|e| e.installable()));
-    }
-
-    /// Needs the network: the download mirror's native entries against the registry's own.
-    #[test]
-    #[ignore]
-    fn live_native_entries_agree() {
-        let all = fetch_dl(DL_MIRROR.unwrap()).unwrap();
+        assert!(cached(&home).is_some_and(|(kept, fresh)| fresh && kept.len() == all.len()));
         let natives: Vec<&Entry> = all.iter().filter(|e| e.native()).take(12).collect();
         let ok = natives.iter().filter(|e| verify_native(e).is_ok()).count();
-        println!("{ok} of {} agree", natives.len());
+        println!("{} entries; {ok} of {} native ones agree", all.len(), natives.len());
         assert!(ok * 2 >= natives.len());
+        let file = download(natives[0], &home, &mut |_, _| ()).unwrap();
+        assert!(file.is_file());
+        let _ = fs::remove_dir_all(&home);
     }
 }

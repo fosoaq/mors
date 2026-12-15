@@ -132,14 +132,9 @@ pub struct ModsState {
     pub servers_loaded: bool,
     pub statuses: HashMap<String, Option<Status>>,
     pub adding_server: bool,
-    /// Horizon's registry entries, once read, and how far the reading is.
+    /// Horizon's registry entries, once read.
     pub registry: Option<Vec<registry::Entry>>,
-    pub registry_progress: Option<(usize, usize)>,
     pub registry_reading: bool,
-    /// Discover's Horizon list shows also what can't be installed now (native mods, lost files).
-    pub show_blocked: bool,
-    /// How many of this tab's registry entries are hidden as not installable.
-    pub blocked_hidden: usize,
     /// Mors' signed first-party optional mods (`EMI`, `Horizonmatica`, …), pinned at the top of Discover → Mods.
     pub first_party: mors_launcher::first_party::Index,
 }
@@ -187,10 +182,7 @@ impl Default for ModsState {
             statuses: HashMap::new(),
             adding_server: false,
             registry: None,
-            registry_progress: None,
             registry_reading: false,
-            show_blocked: false,
-            blocked_hidden: 0,
             first_party: mors_launcher::first_party::embedded(),
         }
     }
@@ -327,7 +319,7 @@ impl Launcher {
         .detach();
     }
 
-    /// Fills the catalogue's page: Horizon's registry (its mirror, read once an hour) or Modrinth.
+    /// Fills the catalogue's page: Horizon's registry (read once an hour) or Modrinth.
     pub fn mods_search(&mut self, cx: &mut Context<Self>) {
         let Some(kind) = self.mods.tab.kind() else { return };
         let (q, sort, category, everything, page, per, horizon) = (
@@ -386,7 +378,7 @@ impl Launcher {
         .detach();
     }
 
-    /// Horizon's registry for Discover: the entries kept from last time at once, then the mirror
+    /// Horizon's registry for Discover: the entries kept from last time at once, then its index
     /// read again behind them when they are over an hour old (at the launcher's start, so the page
     /// is ready when it opens). One reading at a time.
     pub fn registry_load(&mut self, cx: &mut Context<Self>) {
@@ -406,28 +398,12 @@ impl Launcher {
             return;
         }
         self.mods.registry_reading = true;
-        let (tx, rx) = async_channel::unbounded::<(usize, usize)>();
-        cx.spawn(async move |this, cx| {
-            while let Ok((done, all)) = rx.recv().await {
-                if this
-                    .update(cx, |this, cx| {
-                        this.mods.registry_progress = Some((done, all));
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
-                .spawn(async move { registry::refresh(&home, &mut |d, a| { let _ = tx.send_blocking((d, a)); }) })
+                .spawn(async move { registry::refresh(&home) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.mods.registry_progress = None;
                 this.mods.registry_reading = false;
                 match r {
                     Ok(all) => {
@@ -463,11 +439,6 @@ impl Launcher {
             CKind::Datapack => &["datapack"],
         };
         let mut found: Vec<&registry::Entry> = registry::search(all, kinds, q);
-        let before = found.len();
-        if !self.mods.show_blocked {
-            found.retain(|e| e.installable() && (!e.native() || !e.download.is_empty()));
-        }
-        self.mods.blocked_hidden = before - found.len();
         match self.mods.sort {
             Sort::Newest | Sort::Updated => found.sort_by(|a, b| {
                 let d = |e: &registry::Entry| e.versions.iter().map(|v| v.published.clone()).max().unwrap_or_default();
@@ -633,11 +604,8 @@ impl Launcher {
         if no_world {
             return Some(t("Make a world in the game first: a data pack goes into a world."));
         }
-        if entry.is_some_and(|e| e.native() && e.download.is_empty()) {
-            return Some(t(NATIVE_BLOCKED));
-        }
         if entry.is_some_and(|e| !e.installable()) {
-            return Some(t("Its file isn't anywhere the launcher can reach while Horizon's registry is down."));
+            return Some(t("Horizon's registry has no file for it."));
         }
         if self.mods.support.get(&h.slug).is_some_and(|s| s == "Doesn't run") {
             return Some(t("Everything it does is Java code, which Horizon doesn't run."));
@@ -1811,8 +1779,6 @@ impl Launcher {
                         .child(text(12., DIM).child(t("You have no worlds yet: make one in the game (Singleplayer), then install data packs into it."))),
                 )
         });
-        // Horizon's registry is down: what can and can't be installed from it, said once on top.
-        let (hidden, shown_blocked) = (self.mods.blocked_hidden, self.mods.show_blocked);
         let java_note = (!horizon && kind == CKind::Mod).then(|| {
             div()
                 .p(px(14.))
@@ -1833,52 +1799,6 @@ impl Launcher {
                         .child(div().w_full().child(text(12., DIM).line_height(px(17.)).child(t(
                             "Horizon carries over what is data in them: blocks, items, recipes, world generation, textures. A mod that is only Java code doesn't run, and the install says so. Horizon's own mods are on the Horizon tab.",
                         )))),
-                )
-        });
-        let registry_note = horizon.then(|| {
-            let words = match kind {
-                CKind::Mod => "Its list comes from a mirror. Horizon mods (content and WebAssembly) install from their authors' GitHub when the file is kept there. Native mods are compiled into the game, so they can't join Mors' ready-made game yet.",
-                _ => "Its list comes from a mirror. Files install from their authors' GitHub when they are kept there, checked against the registry; the rest wait for the registry to come back. Modrinth works as usual.",
-            };
-            div()
-                .p(px(14.))
-                .rounded(px(12.))
-                .bg(dim_rgba(WARN, 0x14))
-                .flex()
-                .items_start()
-                .gap(px(12.))
-                .child(icon("info", 17., WARN))
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.))
-                        .min_w(px(0.))
-                        .child(text(13., INK).font_weight(FontWeight::MEDIUM).child(t("Horizon's registry is down for now")))
-                        .child(div().w_full().child(text(12., DIM).line_height(px(17.)).child(t(words))))
-                        .when(hidden > 0 || shown_blocked, |d| {
-                            d.child(
-                                div().flex().pt(px(4.)).child(
-                                    link(
-                                        "show-blocked",
-                                        if shown_blocked {
-                                            t("Show only what installs")
-                                        } else {
-                                            trf("Show {count} more that can't be installed now", &[("count", &hidden.to_string())]).into()
-                                        },
-                                    )
-                                    .px(px(0.))
-                                    .text_color(rgb(ACCENT))
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.mods.show_blocked = !this.mods.show_blocked;
-                                        this.mods.page = 0;
-                                        this.mods_search(cx);
-                                        cx.notify();
-                                    })),
-                                ),
-                            )
-                        }),
                 )
         });
         let mut hits = self.mods.results.clone();
@@ -1908,10 +1828,7 @@ impl Launcher {
             rows = rows.child(self.hit_row(ph, inst, horizon, no_world, cx));
         }
         if self.mods.searching {
-            let words = match self.mods.registry_progress {
-                Some((d, a)) => trf("Reading Horizon's registry… {done} of {all}", &[("done", &d.to_string()), ("all", &a.to_string())]),
-                None => tr("Searching…").into_owned(),
-            };
+            let words = if horizon { t("Reading Horizon's registry…") } else { t("Searching…") };
             rows = rows.child(text(12.5, DIM).px(px(12.)).py(px(8.)).child(words));
         } else if let Some(e) = self.mods.error.clone() {
             rows = rows.child(
@@ -1952,7 +1869,6 @@ impl Launcher {
             .gap(px(14.))
             .child(toolbar)
             .children(notice)
-            .children(registry_note)
             .children(java_note)
             .when(self.mods.total > 0 && !self.mods.searching, |d| {
                 d.child(text(12., FAINT).px(px(2.)).child(trf("{count} found", &[("count", &stats::thousands(self.mods.total))])))
@@ -2047,7 +1963,6 @@ impl Launcher {
             horizon.then(|| self.mods.registry.as_ref().and_then(|r| r.iter().find(|e| e.id == h.id).cloned())).flatten()
         };
         let native = first_party.is_some() || entry.as_ref().is_some_and(|e| e.native());
-        let native_fetchable = first_party.is_some() || entry.as_ref().is_some_and(|e| !e.download.is_empty());
         let fp_version = first_party.as_ref().map(|e| e.version.clone());
         let is_pinned = first_party.is_some();
         let control = self.install_control(&h, horizon, installed, no_world, false, cx);
@@ -2076,7 +1991,7 @@ impl Launcher {
                                 d.child(accent_pill(t("Mors")))
                                     .child(pill(t("Optimized for Mors")))
                             })
-                            .when(native, |d| d.child(tip(div().id(gpui::ElementId::Name(format!("nat-{}", h.id).into())).child(pill("Native")), t(if native_fetchable { NATIVE_BUILD } else { NATIVE_BLOCKED }))))
+                            .when(native, |d| d.child(tip(div().id(gpui::ElementId::Name(format!("nat-{}", h.id).into())).child(pill("Native")), t(NATIVE_BUILD))))
                             .when_some(support, |d, s| d.child(text(12., if s == "Works" { GOOD } else { WARN }).child(t(&s)))),
                     )
                     .child(text(12.5, DIM).line_clamp(2).child(h.summary.clone()))
@@ -2674,10 +2589,8 @@ impl Launcher {
     }
 }
 
-/// Why a native mod from the registry can't be installed with Mors.
+/// What installing a native mod means.
 const NATIVE_BUILD: &str = "A native mod is compiled into the game. Install puts it in the native mods folder; Build on the Mods page then makes it part of the game.";
-const NATIVE_BLOCKED: &str = "A native mod is compiled into the game itself. Mors comes as a ready game built on its own Horizon, so it can't take native mods yet.";
-
 
 /// A big quiet note in the middle of an empty list.
 pub fn empty_state(name: &'static str, title: SharedString, note: SharedString) -> gpui::Div {

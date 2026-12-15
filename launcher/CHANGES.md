@@ -3,6 +3,7 @@
 - No access token any more: Mors' releases, profiles and mods come from the public repository. A token an older launcher kept is removed at the first start.
 - Release files download through GitHub's public links, so frequent update checks no longer run into GitHub's request limit.
 - Settings → About opens the licences of the libraries the launcher is built with.
+- Discover reads Horizon's own registry, which is back online: its mods, packs and shaders install again, native mods included.
 
 ## 0.8.0
 
