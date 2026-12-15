@@ -1066,15 +1066,10 @@ impl Launcher {
             .child(menu_item("more-shortcut").child(icon("monitor", 15., DIM)).child(two_lines(t("Desktop shortcut"), Some(t("Plays Mors in one click")))).on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.menu = Menu::None;
-                    let home = this.home.clone();
                     cx.spawn(async move |this, cx| {
                         let r = cx
                             .background_executor()
-                            .spawn(async move {
-                                let state = home.load();
-                                let c = state.cli.filter(|c| c.present()).ok_or("Install Mors first.")?;
-                                cli::Cli::new(c.program, &home).shortcut()
-                            })
+                            .spawn(async move { mors_launcher::shortcut::make().map(drop) })
                             .await;
                         let _ = this.update(cx, |this, cx| {
                             this.toast(match r {

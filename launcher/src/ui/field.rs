@@ -116,3 +116,38 @@ fn caret(id: &'static str) -> impl IntoElement {
         |d, t| d.opacity(if t < 0.55 { 1. } else { 0. }),
     )
 }
+
+impl super::Launcher {
+    /// A field wired to the window: a click puts the caret in, typing calls `changed`, Enter `enter`.
+    pub fn input(
+        &mut self,
+        id: &'static str,
+        which: fn(&mut super::Launcher) -> &mut Field,
+        icon_name: Option<&'static str>,
+        changed: fn(&mut super::Launcher, &mut gpui::Context<super::Launcher>),
+        enter: fn(&mut super::Launcher, &mut gpui::Context<super::Launcher>),
+        window: &mut Window,
+        cx: &mut gpui::Context<super::Launcher>,
+    ) -> Stateful<Div> {
+        which(self)
+            .view(id, window, icon_name)
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                window.focus(&which(this).focus, cx);
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
+                match which(this).key(ev, cx) {
+                    Key::Enter => {
+                        enter(this, cx);
+                        cx.stop_propagation();
+                    }
+                    Key::Changed => {
+                        changed(this, cx);
+                        cx.stop_propagation();
+                    }
+                    Key::Ignored => {}
+                }
+                cx.notify();
+            }))
+    }
+}

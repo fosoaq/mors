@@ -3,12 +3,15 @@
 //! (`flow`) and report `Event`s; quiet checks (counts, new releases) run on timers while the window
 //! is open, so a new Mors shows without a restart.
 
+mod accounts;
 mod build;
 mod field;
 mod launcher_update;
 mod mods;
+mod pages;
 mod play;
 mod profiles;
+mod proxies;
 mod settings;
 pub mod shot;
 mod theme;
@@ -58,12 +61,15 @@ pub enum Page {
     Library,
     Discover,
     Profiles,
+    Accounts,
+    Proxies,
     Wardrobe,
     Versions,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [Page::Play, Page::Library, Page::Discover, Page::Profiles, Page::Wardrobe, Page::Versions];
+    pub const ALL: [Page; 8] =
+        [Page::Play, Page::Library, Page::Discover, Page::Profiles, Page::Accounts, Page::Proxies, Page::Wardrobe, Page::Versions];
 
     fn label(self) -> &'static str {
         match self {
@@ -71,6 +77,8 @@ impl Page {
             Page::Library => "Library",
             Page::Discover => "Discover",
             Page::Profiles => "Profiles",
+            Page::Accounts => "Accounts",
+            Page::Proxies => "Proxies",
             Page::Wardrobe => "Wardrobe",
             Page::Versions => "Versions",
         }
@@ -81,7 +89,9 @@ impl Page {
             Page::Play => "play",
             Page::Library => "package",
             Page::Discover => "compass",
-            Page::Profiles => "layers",
+            Page::Profiles => "sliders-horizontal",
+            Page::Accounts => "user",
+            Page::Proxies => "network",
             Page::Wardrobe => "shirt",
             Page::Versions => "history",
         }
@@ -122,7 +132,6 @@ pub struct Launcher {
     pub settings_section: usize,
     pub settings_search: Field,
     pub game_args: Field,
-    pub proxy: Field,
     pub wrapper: Field,
     pub env_vars: Field,
     pub pre_launch: Field,
@@ -148,6 +157,8 @@ pub struct Launcher {
     pub account: Option<String>,
     pub accounts: Vec<Account>,
     pub heads: HashMap<String, Arc<Image>>,
+    /// Heads already asked for (once each; the cache answers the rest).
+    pub heads_asked: std::collections::HashSet<String>,
     pub installed: Option<String>,
     pub newest: Option<(String, bool)>,
     pub releases: Vec<github::Release>,
@@ -227,9 +238,24 @@ pub struct Launcher {
     pub server_address: Field,
     pub wardrobe: wardrobe::WardrobeState,
     pub profiles: profiles::ProfilesState,
+    /// The shared folder as it was last read, and the stamp it had (the window reads it again on a change).
+    pub sh: SharedCache,
+    pub acc: accounts::AccountsState,
+    pub prox: proxies::ProxiesState,
     /// A question over everything (deleting a world, removing a mod…): Cancel or the action.
     pub ask: Option<Ask>,
 }
+
+/// What the shared folder held when it was last read.
+#[derive(Default)]
+pub struct SharedCache {
+    pub accounts: mors_core::share::Accounts,
+    pub proxies: mors_core::share::Proxies,
+    pub stamp: u64,
+}
+
+/// How often the shared folder is looked at for a change made by the game or another window.
+const WATCH_EVERY: Duration = Duration::from_millis(500);
 
 /// The download of a newer release: how far it is.
 pub struct Updating {
@@ -335,7 +361,6 @@ impl Launcher {
             settings_section: 0,
             settings_search: Field::new(cx, "Find a setting", false),
             game_args: Field::new(cx, "For example --server-thread", false),
-            proxy: Field::new(cx, "None", false),
             wrapper: Field::new(cx, "None", false),
             env_vars: Field::new(cx, "None", false),
             pre_launch: Field::new(cx, "None", false),
@@ -358,6 +383,7 @@ impl Launcher {
             account: None,
             accounts: Vec::new(),
             heads: HashMap::new(),
+            heads_asked: Default::default(),
             installed: None,
             newest: None,
             releases: Vec::new(),
@@ -411,7 +437,10 @@ impl Launcher {
             server_name: Field::new(cx, "Name", false),
             server_address: Field::new(cx, "Address, as in the game", false),
             wardrobe: Default::default(),
-            profiles: Default::default(),
+            profiles: profiles::ProfilesState::new(cx),
+            sh: Default::default(),
+            acc: accounts::AccountsState::new(cx),
+            prox: proxies::ProxiesState::new(cx),
             ask: None,
         };
         mors_launcher::selfupdate::clean_up(&this.home);
@@ -476,6 +505,12 @@ impl Launcher {
             }
             "viewer" => self.viewer = Some(0),
             "profiles" => self.page = Page::Profiles,
+            "accounts" => self.page = Page::Accounts,
+            "accounts-add" => {
+                self.page = Page::Accounts;
+                self.acc.add = Some(accounts::AddKind::Access);
+            }
+            "proxies" => self.page = Page::Proxies,
             "wardrobe" => self.page = Page::Wardrobe,
             "shop" => {
                 self.page = Page::Wardrobe;
@@ -483,7 +518,7 @@ impl Launcher {
             }
             "versions" => self.page = Page::Versions,
             "log" => self.play_tab = PlayTab::Log,
-            "account" => self.menu = Menu::Account,
+            "account-menu" => self.menu = Menu::Account,
             "more" => self.menu = Menu::More,
             "version-menu" => self.menu = Menu::Version,
             s if s.starts_with("settings") => {
@@ -494,8 +529,40 @@ impl Launcher {
         }
     }
 
+    /// Reads accounts, proxies and profiles again from the shared folder (a change by the game, the
+    /// broker or another window, or one made here).
+    pub fn reload_shared(&mut self, cx: &mut Context<Self>) {
+        let shared = mors_launcher::net::shared();
+        self.sh.stamp = shared.stamp();
+        if let Ok(all) = shared.accounts() {
+            let uuids = all.list.iter().filter_map(|a| a.uuid.clone()).collect();
+            self.sh.accounts = all;
+            self.load_heads(uuids, cx);
+        }
+        if let Ok(all) = shared.proxies() {
+            self.sh.proxies = all;
+        }
+        self.profiles_reload();
+        cx.notify();
+    }
+
     /// The quiet checks while the window is open: counts every minute, a new Mors every five.
     fn timers(&mut self, cx: &mut Context<Self>) {
+        // The shared folder, twice a second, off this thread: only a change brings the window to read it.
+        cx.spawn(async move |this, cx| {
+            let mut seen = None;
+            loop {
+                let now = cx.background_executor().spawn(async { mors_launcher::net::shared().stamp() }).await;
+                if seen != Some(now) {
+                    seen = Some(now);
+                    if this.update(cx, |this, cx| this.reload_shared(cx)).is_err() {
+                        break;
+                    }
+                }
+                cx.background_executor().timer(WATCH_EVERY).await;
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| loop {
             let (now, smp) = cx
                 .background_executor()
@@ -943,6 +1010,8 @@ impl Launcher {
             Event::Code(link, code) => {
                 // What came down for the sign-in is down: no bar left standing.
                 self.progress = None;
+                // The browser opens at once, with the code in the page where the page takes one.
+                cx.open_url(&mors_launcher::broker::with_code(&link, &code));
                 self.code = Some((link, code));
             }
             Event::SignInPid(pid) => self.signing = pid,
@@ -951,7 +1020,7 @@ impl Launcher {
                 self.code = None;
             }
             Event::Accounts(list) => {
-                self.load_heads(&list, cx);
+                self.load_heads(list.iter().map(|a| a.uuid.clone()).collect(), cx);
                 self.accounts = list;
                 // The Wardrobe gets ready in the background, so its page opens at once.
                 let uuid = self.current_account().map(|a| a.uuid.clone());
@@ -1050,13 +1119,14 @@ impl Launcher {
         });
     }
 
-    fn load_heads(&mut self, list: &[Account], cx: &mut Context<Self>) {
+    fn load_heads(&mut self, uuids: Vec<String>, cx: &mut Context<Self>) {
         let cache = self.home.root.join("heads");
-        for a in list {
-            if self.heads.contains_key(&a.uuid) {
+        for uuid in uuids {
+            let uuid = mors_launcher::accounts::plain(&uuid);
+            if self.heads.contains_key(&uuid) || !self.heads_asked.insert(uuid.clone()) {
                 continue;
             }
-            let (uuid, cache) = (a.uuid.clone(), cache.clone());
+            let cache = cache.clone();
             cx.spawn(async move |this, cx| {
                 let bytes = cx.background_executor().spawn({
                     let uuid = uuid.clone();
@@ -1105,10 +1175,16 @@ impl Launcher {
             self.cancel_sign_in();
         } else if self.mods.detail.is_some() {
             self.mods.detail = None;
-        } else if self.profiles.menu.is_some() {
-            self.profiles.menu = None;
-        } else if self.profiles.viewing.is_some() {
-            self.profiles.viewing = None;
+        } else if self.acc.add.is_some() {
+            self.acc.add = None;
+        } else if self.profiles.versions.is_some() {
+            self.profiles.versions = None;
+        } else if self.profiles.menu || self.acc.menu || self.prox.menu.is_some() {
+            self.profiles.menu = false;
+            self.acc.menu = false;
+            self.prox.menu = None;
+        } else if self.profiles.renaming {
+            self.profiles.renaming = false;
         } else if self.settings_menu.is_some() {
             self.settings_menu = None;
         } else if self.mods.menu.is_some() || self.mods.drop.is_some() || self.mods.mors_menu {
@@ -1134,8 +1210,8 @@ impl Launcher {
             "The launcher signs it out and forgets it. Your cosmetics and the game's worlds stay; sign in again any time.",
             "Remove",
             move |this, cx| {
-                let u = uuid.clone();
-                this.quiet(cx, move |h, tx| flow::account_do(h, tx, "sign-out", &u));
+                let id = uuid.clone();
+                this.quiet(cx, move |h, tx| flow::remove_account(h, tx, &id));
             },
         ));
     }
@@ -1185,7 +1261,7 @@ impl Launcher {
     }
 
     pub fn head(&self, uuid: &str, size: f32) -> gpui::AnyElement {
-        match self.heads.get(uuid) {
+        match self.heads.get(&mors_launcher::accounts::plain(uuid)) {
             Some(image) => img(image.clone()).size(px(size)).rounded(px(size * 0.22)).flex_none().into_any_element(),
             None => div().size(px(size)).rounded(px(size * 0.22)).bg(rgb(S3())).flex_none().into_any_element(),
         }
@@ -1214,7 +1290,7 @@ impl Launcher {
                 self.play_tab = PlayTab::Log;
                 cx.notify();
             }
-            n if cmd && n.len() == 1 && ("1"..="6").contains(&n) => {
+            n if cmd && n.len() == 1 && ("1"..="8").contains(&n) => {
                 let i = n.parse::<usize>().unwrap() - 1;
                 self.set_page(Page::ALL[i]);
                 cx.notify();
@@ -1249,7 +1325,7 @@ impl Launcher {
     /// The window's own bar: the window buttons, then the account and Settings on the right. Dragging
     /// it moves the window.
     fn title_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let account = self.current_account().cloned();
+        let account = self.shared_current().cloned();
         let chip = div()
             .id("account-chip")
             .flex()
@@ -1264,21 +1340,26 @@ impl Launcher {
             .hover(|s| s.bg(rgb(S2())))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.menu = if this.menu == Menu::Account { Menu::None } else { Menu::Account };
+                if this.sh.accounts.list.is_empty() {
+                    this.settings_open = false;
+                    this.set_page(Page::Accounts);
+                } else {
+                    this.menu = if this.menu == Menu::Account { Menu::None } else { Menu::Account };
+                }
                 cx.notify();
             }));
         let chip = match &account {
             Some(a) => chip
-                .child(self.head(&a.uuid, 24.))
+                .child(self.head(a.uuid.as_deref().unwrap_or_default(), 24.))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .child(text(12.5, INK).font_weight(FontWeight::MEDIUM).line_height(px(15.)).child(a.name.clone()))
-                        .child(text(10.5, if a.expired() { ACCENT } else { DIM }).line_height(px(13.)).child(if a.expired() {
+                        .child(text(10.5, if a.ended { ACCENT } else { DIM }).line_height(px(13.)).child(if a.ended {
                             t("Sign in again")
                         } else {
-                            "Microsoft".into()
+                            accounts::kind_name(&a.kind)
                         })),
                 )
                 .child(icon("chevron-down", 11., FAINT)),
@@ -1428,73 +1509,46 @@ impl Launcher {
     }
 
     fn account_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = self.accounts.clone().into_iter().map(|a| {
-            let (uuid, out, name) = (a.uuid.clone(), a.uuid.clone(), a.name.clone());
-            let expired = a.expired();
-            menu_item(format!("acc-{}", a.uuid))
-                .when(a.selected, |d| d.bg(rgb(S2())))
-                .child(self.head(&a.uuid, 30.))
-                .child(two_lines(
-                    a.name.clone(),
-                    Some(if expired { t("Microsoft · session ended") } else { "Microsoft".into() }),
-                ))
-                .child(div().flex_1())
-                .when(a.selected && !expired, |d| d.child(icon("check", 15., ACCENT)))
-                .when(expired, |d| d.child(text(12., ACCENT).child(t("Sign in"))))
-                .child(
-                    tip(
-                        div()
-                            .id(gpui::ElementId::Name(format!("acc-out-{}", a.uuid).into()))
-                            .size(px(26.))
-                            .rounded(px(7.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .hover(|s| s.bg(rgb(S3())))
-                            .child(icon("log-out", 14., FAINT))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.menu = Menu::None;
-                                this.ask_sign_out(out.clone(), &name);
-                                cx.notify();
-                            })),
-                        t("Remove the account"),
-                    ),
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    let uuid = uuid.clone();
+        let current = self.sh.accounts.current.clone();
+        let rows = self
+            .sh
+            .accounts
+            .list
+            .clone()
+            .into_iter()
+            .filter(|a| !a.ended)
+            .map(|a| {
+                let id = a.id.clone();
+                let on = current.as_deref() == Some(a.id.as_str());
+                menu_item(format!("acc-{}", a.id))
+                    .when(on, |d| d.bg(rgb(S2())))
+                    .child(self.head(a.uuid.as_deref().unwrap_or_default(), 30.))
+                    .child(two_lines(a.name.clone(), Some(accounts::kind_name(&a.kind))))
+                    .child(div().flex_1())
+                    .when(on, |d| d.child(icon("check", 15., ACCENT)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        let id = id.clone();
+                        this.menu = Menu::None;
+                        this.quiet(cx, move |h, tx| flow::use_account(h, tx, &id));
+                    }))
+            })
+            .collect::<Vec<_>>();
+        menu(310.).children(rows).when(!self.sh.accounts.list.is_empty(), |d| d.child(div().h(px(4.)))).child(
+            menu_item("acc-manage").text_color(rgb(DIM)).child(div().size(px(30.)).flex().items_center().justify_center().child(icon("user", 15., DIM))).child(t("All accounts")).on_click(
+                cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.menu = Menu::None;
-                    if expired {
-                        this.start(cx, move |h, tx| flow::account_do(h, tx, "refresh", &uuid));
-                    } else {
-                        this.quiet(cx, move |h, tx| flow::account_do(h, tx, "select", &uuid));
-                    }
-                }))
-        }).collect::<Vec<_>>();
-        menu(310.)
-            .children(rows)
-            .when(!self.accounts.is_empty(), |d| d.child(div().h(px(4.))))
-            .child(
-                menu_item("acc-add")
-                    .child(div().size(px(30.)).rounded(px(7.)).bg(rgb(S2())).flex().items_center().justify_center().child(icon("plus", 15., INK)))
-                    .child(t("Add an account"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.menu = Menu::None;
-                        this.sign_in(cx);
-                    })),
-            )
-            .child(
-                menu_item("acc-manage")
-                    .text_color(rgb(DIM))
-                    .child(div().size(px(30.)).flex().items_center().justify_center().child(icon("gear", 15., DIM)))
-                    .child(t("Manage accounts"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.menu = Menu::None;
-                        this.settings_open = true;
-                        this.settings_section = settings::ACCOUNTS;
-                        cx.notify();
-                    })),
-            )
+                    this.settings_open = false;
+                    this.set_page(Page::Accounts);
+                    cx.notify();
+                }),
+            ),
+        )
+    }
+
+    /// The account the game and the launcher use, from the shared list.
+    pub fn shared_current(&self) -> Option<&mors_core::share::Account> {
+        let all = &self.sh.accounts;
+        all.current.as_ref().and_then(|id| all.list.iter().find(|a| a.id == *id)).or(all.list.first())
     }
 
     /// Signs a Microsoft account in, from whichever button: with nothing installed yet, the program
@@ -1517,11 +1571,11 @@ impl Launcher {
         self.stopping = true;
     }
 
-    /// The Microsoft code while a sign-in waits.
+    /// The Microsoft sign-in while it waits: the browser is open already; the code is the fallback.
     fn sign_in_sheet(&mut self, link: String, code: String, cx: &mut Context<Self>) -> impl IntoElement {
-        let open = link.clone();
+        let open = mors_launcher::broker::with_code(&link, &code);
         let copy = code.clone();
-        sheet(420.)
+        sheet(460.)
             .relative()
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1536,37 +1590,27 @@ impl Launcher {
                     })),
             )
             .child(text(17., INK).font_weight(FontWeight::SEMIBOLD).child(t("Sign in with Microsoft")))
-            .child(text(13., DIM).child(i18n::trf(
-                "Open {link} and enter this code. This closes by itself once you're in.",
-                &[("link", &link)],
-            )))
+            .child(text(13., DIM).child(t("Finish in the browser. This window closes by itself.")))
             .child(
                 div()
-                    .py(px(16.))
-                    .rounded(px(10.))
-                    .bg(rgb(BG()))
                     .flex()
-                    .justify_center()
-                    .font_family(MONO)
-                    .text_size(px(30.))
-                    .text_color(rgb(INK))
-                    .child(code),
+                    .items_center()
+                    .gap(px(8.))
+                    .child(text(13., DIM).child(t("If the page asks for a code:")))
+                    .child(div().font_family(MONO).text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(INK)).child(code))
+                    .child(div().flex_1())
+                    .child(tip(icon_button("sign-copy", "copy", 28.), t("Copy the code")).on_click(move |_: &ClickEvent, _, cx: &mut App| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
+                    })),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(
-                        primary("open-link", t("Copy and open"))
-                            .h(px(38.))
-                            .min_w(px(0.))
-                            .text_size(px(13.))
-                            .on_click(move |_: &ClickEvent, _, cx: &mut App| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
-                                cx.open_url(&open);
-                            }),
-                    )
+                    .child(primary("open-link", t("Open the page again")).h(px(38.)).min_w(px(0.)).text_size(px(13.)).on_click(move |_: &ClickEvent, _, cx: &mut App| {
+                        cx.open_url(&open);
+                    }))
                     .child(button("sign-cancel", t("Cancel")).h(px(38.)).py(px(0.)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.cancel_sign_in();
                         cx.notify();
@@ -1721,6 +1765,8 @@ impl Render for Launcher {
                 Page::Versions => column(self.versions_page(cx).into_any_element()),
                 Page::Library | Page::Discover => column(self.mods_page(window, cx).into_any_element()),
                 Page::Profiles => column(self.profiles_page(window, cx).into_any_element()),
+                Page::Accounts => column(self.accounts_page(window, cx).into_any_element()),
+                Page::Proxies => column(self.proxies_page(window, cx).into_any_element()),
                 Page::Wardrobe => column(self.wardrobe_page(window, cx).into_any_element()),
             });
         let mut root = root.bg(rgb(CHROME())).child(self.side_bar(cx)).child(page).child(self.title_bar(window, cx));
@@ -1742,11 +1788,14 @@ impl Render for Launcher {
         if self.mods.detail.is_some() {
             root = root.child(scrim("detail-scrim", true, cx)).child(self.detail_sheet(window, cx));
         }
-        if self.profiles.viewing.is_some() {
-            root = root.child(scrim("profile-scrim", true, cx)).child(self.profile_sheet(window, cx));
+        if self.acc.add.is_some() {
+            root = root.child(scrim("add-scrim", true, cx)).child(self.add_account_sheet(window, cx));
+        }
+        if self.profiles.versions.is_some() {
+            root = root.child(scrim("versions-scrim", true, cx)).child(self.profile_versions_sheet(cx));
         }
         // Menus inside a page (they draw above everything): a click beside one closes it.
-        if self.mods.menu.is_some() || self.mods.drop.is_some() || self.mods.mors_menu || self.settings_menu.is_some() || self.profiles.menu.is_some() {
+        if self.mods.menu.is_some() || self.mods.drop.is_some() || self.mods.mors_menu || self.settings_menu.is_some() || self.profiles.menu || self.acc.menu || self.prox.menu.is_some() {
             root = root.child(scrim("popup-scrim", false, cx));
         }
         if self.viewer.is_some() {

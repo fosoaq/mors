@@ -12,18 +12,15 @@ use mors_launcher::{
 };
 use serde_json::Value;
 
-pub const SECTIONS: [(&str, &str); 9] = [
+pub const SECTIONS: [(&str, &str); 7] = [
     ("General", "sliders-horizontal"),
     ("Appearance", "palette"),
-    ("Accounts", "user"),
     ("Updates", "refresh-cw"),
     ("Game", "gamepad-2"),
-    ("Network", "globe"),
     ("Storage", "hard-drive"),
     ("Data & privacy", "shield"),
     ("About", "info"),
 ];
-pub const ACCOUNTS: usize = 2;
 
 /// What Horizon's program keeps, read when Settings opens.
 #[derive(Default)]
@@ -38,7 +35,6 @@ pub struct CliSettings {
 enum Row {
     Language,
     WhilePlaying,
-    Accounts,
     AutoInstall,
     LauncherAuto,
     Launcher,
@@ -53,7 +49,6 @@ enum Row {
     PreLaunch,
     PostExit,
     Shortcut,
-    Proxy,
     Disk,
     CacheLimit,
     Folder,
@@ -70,10 +65,9 @@ enum Row {
 }
 
 impl Row {
-    const ALL: [Row; 31] = [
+    const ALL: [Row; 29] = [
         Row::Language,
         Row::WhilePlaying,
-        Row::Accounts,
         Row::AutoInstall,
         Row::LauncherAuto,
         Row::ProfilesAuto,
@@ -90,7 +84,6 @@ impl Row {
         Row::PreLaunch,
         Row::PostExit,
         Row::Shortcut,
-        Row::Proxy,
         Row::Disk,
         Row::CacheLimit,
         Row::Folder,
@@ -108,13 +101,11 @@ impl Row {
         match self {
             Row::Language | Row::WhilePlaying => 0,
             Row::HoleLayout | Row::HoleArt | Row::WholePage | Row::TitleSize | Row::Palette => 1,
-            Row::Accounts => 2,
-            Row::AutoInstall | Row::LauncherAuto | Row::Launcher | Row::ProfilesAuto | Row::KeepVersions | Row::Prune | Row::CheckNow => 3,
-            Row::GameWindow | Row::GameSize | Row::GameArgs | Row::Architecture | Row::Wrapper | Row::Env | Row::PreLaunch | Row::PostExit | Row::Shortcut => 4,
-            Row::Proxy => 5,
-            Row::Disk | Row::CacheLimit | Row::Folder => 6,
-            Row::Ping | Row::Collection => 7,
-            Row::About => 8,
+            Row::AutoInstall | Row::LauncherAuto | Row::Launcher | Row::ProfilesAuto | Row::KeepVersions | Row::Prune | Row::CheckNow => 2,
+            Row::GameWindow | Row::GameSize | Row::GameArgs | Row::Architecture | Row::Wrapper | Row::Env | Row::PreLaunch | Row::PostExit | Row::Shortcut => 3,
+            Row::Disk | Row::CacheLimit | Row::Folder => 4,
+            Row::Ping | Row::Collection => 5,
+            Row::About => 6,
         }
     }
 
@@ -122,7 +113,6 @@ impl Row {
         match self {
             Row::Language => ("Language", "The launcher's; the game has its own"),
             Row::WhilePlaying => ("While the game runs", "What the launcher's window does"),
-            Row::Accounts => ("Microsoft accounts", "The one that plays, the others, adding and signing out"),
             Row::AutoInstall => ("Install new versions of Mors by themselves", "While the launcher is open: downloaded beside the game, installed once it is closed"),
             Row::LauncherAuto => ("Update the launcher by itself", "Downloaded in the background, installed when you close the launcher"),
             Row::Launcher => ("Launcher version", "A newer launcher: its download, installing it, what changed"),
@@ -137,7 +127,6 @@ impl Row {
             Row::PreLaunch => ("Before the game starts", "A shell command; the game starts only if it succeeds; Enter saves"),
             Row::PostExit => ("After the game exits", "A shell command; Enter saves"),
             Row::Shortcut => ("Desktop shortcut", "An app on the desktop that plays Mors in one click"),
-            Row::Proxy => ("Proxy", "http://host:port or socks5://host:port for the launcher's downloads; empty for none; Enter saves"),
             Row::Disk => ("Disk space", "What Mors keeps on this computer"),
             Row::CacheLimit => ("Cache limit", "Older caches go once they take more than this"),
             Row::Folder => ("Data folder", "Mors' builds, Minecraft's files, downloads and the game's worlds"),
@@ -206,9 +195,6 @@ impl Launcher {
                 let get = |v: &Option<Value>, k: &str| v.as_ref().and_then(|v| v[k].as_str()).unwrap_or_default().to_owned();
                 if this.game_args.text.is_empty() {
                     this.game_args.text = get(&this.cli_settings.settings, "game_args");
-                }
-                if this.proxy.text.is_empty() {
-                    this.proxy.text = get(&this.cli_settings.settings, "proxy");
                 }
                 if this.wrapper.text.is_empty() {
                     this.wrapper.text = get(&this.cli_settings.launch, "wrapper");
@@ -511,7 +497,6 @@ impl Launcher {
                     .collect();
                 line(self.setting_choice(row, label(cur), choices, cx))
             }
-            Row::Accounts => self.accounts_rows(cx),
             Row::AutoInstall => line(
                 switch("s-auto", self.settings.auto_install)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -624,15 +609,14 @@ impl Launcher {
             Row::Shortcut => line(
                 icon_text_button("s-shortcut", "monitor", t("Make it"))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.cli_set(vec!["instance".into(), "shortcut".into(), cli::INSTANCE.into()], "The shortcut is on the desktop.", cx);
+                        this.toast(match mors_launcher::shortcut::make() {
+                            Ok(_) => tr("The shortcut is on the desktop.").into_owned(),
+                            Err(e) => e,
+                        });
+                        cx.notify();
                     }))
                     .into_any_element(),
             ),
-            Row::Proxy => line(self.setting_field("s-proxy", |l| &mut l.proxy, |this, cx| {
-                let v = this.proxy.text.trim().to_owned();
-                let v = if v.is_empty() { "default".to_owned() } else { v };
-                this.cli_set(vec!["settings".into(), "proxy".into(), v], "Saved.", cx);
-            }, window, cx)),
             Row::Disk => self.disk_rows(cx),
             Row::CacheLimit => {
                 let cur = self.cli_settings.settings.as_ref().and_then(|s| s["cache_limit_gib"].as_u64()).unwrap_or(25);
@@ -1071,56 +1055,6 @@ impl Launcher {
                             cx.open_with_system(&file);
                         }
                     })),
-            )
-            .into_any_element()
-    }
-
-    fn accounts_rows(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let rows = self.accounts.clone().into_iter().map(|a| {
-            let (u1, u2, u3) = (a.uuid.clone(), a.uuid.clone(), a.uuid.clone());
-            let acc_name = a.name.clone();
-            let note = if a.expired() {
-                t("Microsoft · session ended")
-            } else if a.selected {
-                t("Microsoft · plays")
-            } else {
-                "Microsoft".into()
-            };
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .py(px(8.))
-                .child(self.head(&a.uuid, 34.))
-                .child(div().flex_1().child(two_lines(a.name.clone(), Some(note))))
-                .when(!a.selected && !a.expired(), |d| {
-                    d.child(link(format!("s-use-{u1}"), t("Play as this one")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let u = u1.clone();
-                        this.quiet(cx, move |h, tx| flow::account_do(h, tx, "select", &u));
-                    })))
-                })
-                .when(a.expired(), |d| {
-                    d.child(button(format!("s-ref-{u2}"), t("Sign in again")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let u = u2.clone();
-                        this.start(cx, move |h, tx| flow::account_do(h, tx, "refresh", &u));
-                    })))
-                })
-                .child(
-                    icon_text_button(format!("s-out-{u3}"), "log-out", t("Remove")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.ask_sign_out(u3.clone(), &acc_name);
-                        cx.notify();
-                    })),
-                )
-        }).collect::<Vec<_>>();
-        div()
-            .flex()
-            .flex_col()
-            .children(rows)
-            .child(
-                div().pt(px(8.)).flex().child(icon_text_button("s-add", "plus", t("Add an account")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.settings_open = false;
-                    this.sign_in(cx);
-                }))),
             )
             .into_any_element()
     }

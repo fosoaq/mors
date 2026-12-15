@@ -1,70 +1,116 @@
-//! The Profiles page: a card per profile, the one the game starts with chosen like a radio button.
-//! A card says what the profile is for and what it holds in a few words; its modules open in a
-//! sheet of their own. The profiles from Mors come from GitHub; the player's own are theirs.
+//! The Profiles page: the list at the left, the chosen profile at the right (its keys, what is
+//! always on, the server it turns on at, its own HUD layout). The files are the shared ones
+//! (`mors_core::share`), so choosing a profile here changes the open game too. The profiles from Mors
+//! come from GitHub (signed); a profile the player changed is never overwritten.
 
-use super::{t, theme::*, Ask, Launcher};
-use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, MouseButton, PathPromptOptions, SharedString, Window};
+use super::{
+    field::Field,
+    pages::{self, section},
+    t,
+    theme::*,
+    Ask, Launcher, Page,
+};
+use gpui::{div, prelude::*, px, rgb, App, ClickEvent, Context, ExternalPaths, FontWeight, MouseButton, PathPromptOptions, SharedString, Window};
+use mors_core::share::Profile;
 use mors_launcher::{
     i18n::{tr, trf},
-    profiles::{self, Profile},
+    net,
+    profiles::{self, key_words},
 };
-use std::time::Instant;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
-#[derive(Default)]
 pub struct ProfilesState {
     pub list: Vec<Profile>,
-    pub current: String,
+    pub sel: Option<String>,
     pub synced: Option<Instant>,
     pub syncing: bool,
     pub error: Option<String>,
-    /// The card whose "···" menu is open.
-    pub menu: Option<String>,
-    /// The profile whose modules are shown in a sheet.
-    pub viewing: Option<String>,
+    /// The "···" menu of the chosen profile.
+    pub menu: bool,
+    /// The profile whose earlier versions are listed in a sheet.
+    pub versions: Option<String>,
+    pub renaming: bool,
+    pub rename: Field,
+    pub server: Field,
+    server_for: Option<String>,
 }
 
-/// What a profile holds, counted.
+impl ProfilesState {
+    pub fn new(cx: &mut App) -> Self {
+        ProfilesState {
+            list: Vec::new(),
+            sel: None,
+            synced: None,
+            syncing: false,
+            error: None,
+            menu: false,
+            versions: None,
+            renaming: false,
+            rename: Field::new(cx, "Name", false),
+            server: Field::new(cx, "Server address", false),
+            server_for: None,
+        }
+    }
+}
+
+/// What a profile holds: the modules on from the start and those on keys (name, key, hold).
 struct Summary {
-    always: usize,
+    always: Vec<String>,
     keys: Vec<(String, String, bool)>,
-    changed: usize,
 }
 
 fn summary(p: &Profile) -> Summary {
     let mods = profiles::modules();
     let states = profiles::states(&p.text);
+    let shown = |i: usize| !mods[i].hidden && mods[i].id != "click_gui";
     let mut keys: Vec<(String, String, bool)> = states
         .iter()
         .enumerate()
-        .filter(|(i, s)| !s.on && !mods[*i].hidden && mods[*i].id != "click_gui" && s.bind.is_some())
-        .filter_map(|(i, s)| s.bind.as_ref().map(|(k, hold)| (mods[i].name.clone(), profiles::key_words(k), *hold)))
+        .filter(|(i, s)| !s.on && shown(*i))
+        .filter_map(|(i, s)| s.bind.as_ref().map(|(k, hold)| (mods[i].name.clone(), key_words(k), *hold)))
         .collect();
     keys.sort();
-    Summary {
-        always: states.iter().enumerate().filter(|(i, s)| s.on && !mods[*i].hidden).count(),
-        keys,
-        changed: states.iter().map(|s| s.changed.len()).sum(),
-    }
+    let mut always: Vec<String> = states.iter().enumerate().filter(|(i, s)| s.on && shown(*i)).map(|(i, _)| mods[i].name.clone()).collect();
+    always.sort();
+    Summary { always, keys }
+}
+
+fn origin(p: &Profile) -> SharedString {
+    t(if p.from_mors && p.changed {
+        "From Mors, changed by you"
+    } else if p.from_mors {
+        "From Mors"
+    } else {
+        "Yours"
+    })
+}
+
+fn desktop(fallback: &std::path::Path) -> PathBuf {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|h| PathBuf::from(h).join("Desktop")).filter(|d| d.is_dir()).unwrap_or_else(|| fallback.to_owned())
 }
 
 impl Launcher {
     pub fn profiles_reload(&mut self) {
-        if let Some(i) = &self.instance {
-            let (list, current) = profiles::local(&i.home);
-            self.profiles.list = list;
-            self.profiles.current = current;
+        match net::shared().profiles() {
+            Ok(list) => {
+                self.profiles.list = list;
+                self.profiles.error = None;
+            }
+            Err(e) => self.profiles.error = Some(e),
         }
     }
 
     /// Profiles from Mors, fresh from GitHub (on start, every check, and on request).
     pub fn profiles_sync(&mut self, cx: &mut Context<Self>) {
-        let Some(i) = self.instance.clone() else { return };
         if self.profiles.syncing || !self.settings.profiles_auto && self.profiles.synced.is_some() {
             return;
         }
         self.profiles.syncing = true;
         cx.spawn(async move |this, cx| {
-            let r = cx.background_executor().spawn(async move { profiles::sync(&i.home) }).await;
+            let r = cx.background_executor().spawn(async { profiles::sync(net::shared()) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.profiles.syncing = false;
                 match r {
@@ -77,440 +123,412 @@ impl Launcher {
                     }
                     Err(e) => this.profiles.error = Some(e),
                 }
-                this.profiles_reload();
-                cx.notify();
+                this.reload_shared(cx);
             });
         })
         .detach();
     }
 
-    fn choose_profile(&mut self, name: &str) {
-        let Some(h) = self.instance.as_ref().map(|i| i.home.clone()) else { return };
-        match profiles::make_current(&h, name) {
-            Ok(()) => self.toast(tr("The game starts with this profile next time.").into_owned()),
-            Err(e) => self.toast(e),
+    /// The chosen profile: the one clicked, else the one in use.
+    fn prof_selected(&self) -> Option<Profile> {
+        let all = &self.profiles.list;
+        self.profiles.sel.as_ref().and_then(|n| all.iter().find(|p| p.name == *n)).or_else(|| all.iter().find(|p| p.current)).or(all.first()).cloned()
+    }
+
+    fn prof_use(&mut self, name: &str, cx: &mut Context<Self>) {
+        match net::shared().use_profile(name) {
+            Ok(()) => self.toast(trf("{name} is on, in the open game too", &[("name", name)])),
+            Err(e) => self.toast(tr(&e).into_owned()),
         }
-        self.profiles_reload();
+        self.reload_shared(cx);
     }
 
-    pub fn profiles_page(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.profiles.list.is_empty() {
-            self.profiles_reload();
-        }
-        let checked: SharedString = match (self.profiles.syncing, self.profiles.synced) {
-            (true, _) => t("Checking for new profiles from Mors…"),
-            (_, Some(at)) => trf("Profiles from Mors checked {when}", &[("when", &super::play::ago(std::time::SystemTime::now() - at.elapsed()))]).into(),
-            _ => "".into(),
-        };
-        let head = div()
-            .flex()
-            .items_start()
-            .gap(px(8.))
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(text(22., INK).font_weight(FontWeight::SEMIBOLD).child(t("Profiles")))
-                    .child(text(12.5, DIM).child(t("A profile is the set of modules, keys and settings the game starts with. Choose one."))),
-            )
-            .child(icon_text_button("prof-import", "download", t("Import")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.profiles_import(cx))))
-            .child(tip(icon_button("prof-check", "refresh-cw", 34.), t("Check for new profiles from Mors")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.profiles.synced = None;
-                this.profiles_sync(cx);
-            })));
-        let list = self.profiles.list.clone();
-        let (mors, mine): (Vec<Profile>, Vec<Profile>) = list.into_iter().partition(|p| p.from_mors);
-        let mut body = div().flex().flex_col().gap(px(26.));
-        // From Mors.
-        let mut group = div().flex().flex_col().gap(px(10.)).child(
-            div()
-                .flex()
-                .items_baseline()
-                .gap(px(10.))
-                .child(text(14., INK).font_weight(FontWeight::MEDIUM).child(t("From Mors")))
-                .child(text(12., FAINT).child(checked)),
-        );
-        if mors.is_empty() {
-            let why = self.profiles.error.clone().map(|e| tr(&e).into_owned()).unwrap_or_else(|| tr("None yet.").into_owned());
-            group = group.child(
-                div()
-                    .p(px(16.))
-                    .rounded(px(14.))
-                    .bg(rgb(S1()))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(icon("layers", 18., FAINT))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(text(13., INK).child(why))
-                            .child(text(12., DIM).child(t("Default, PvP and Build: ready-made sets for everyday play, fights and building. They come with the next check once Mors publishes them."))),
-                    ),
-            );
-        } else {
-            let cards = mors.into_iter().map(|p| self.profile_card(p, cx).into_any_element()).collect::<Vec<_>>();
-            group = group.child(div().grid().grid_cols(2).gap(px(10.)).children(cards));
-        }
-        body = body.child(group);
-        // The player's own.
-        let cards = mine.into_iter().map(|p| self.profile_card(p, cx).into_any_element()).collect::<Vec<_>>();
-        body = body.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(text(14., INK).font_weight(FontWeight::MEDIUM).child(t("Yours")))
-                .child(if cards.is_empty() {
-                    text(12.5, DIM).child(t("None yet: the game makes one the first time it starts, and Copy makes one from a profile above.")).into_any_element()
-                } else {
-                    div().grid().grid_cols(2).gap(px(10.)).children(cards).into_any_element()
-                }),
-        );
-        div()
-            .id("profiles-page")
-            .size_full()
-            .overflow_y_scroll()
-            .px(px(36.))
-            .pt(px(24.))
-            .pb(px(30.))
-            .flex()
-            .flex_col()
-            .gap(px(22.))
-            .child(head)
-            .child(body)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(text(12., FAINT).child(t("In the game the module menu opens with")))
-                    .child(keycap(t("Right Shift")))
-                    .child(text(12., FAINT).child(t("and changes the profile in use."))),
-            )
+    fn prof_error(&mut self, e: String) {
+        self.toast(tr(&e).into_owned());
     }
 
-    fn profile_card(&mut self, p: Profile, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = p.name == self.profiles.current;
-        let s = summary(&p);
-        let about = p.about();
-        let words = if about.is_empty() {
-            trf("{always} modules always on, {keys} on keys.", &[("always", &s.always.to_string()), ("keys", &s.keys.len().to_string())])
-        } else {
-            about
-        };
-        let origin = if p.from_mors && p.changed {
-            t("From Mors · changed by you")
-        } else if p.from_mors {
-            t("From Mors")
-        } else {
-            t("Yours")
-        };
-        let open_menu = self.profiles.menu.as_deref() == Some(p.name.as_str());
-        let (n1, n2, n3) = (p.name.clone(), p.name.clone(), p.name.clone());
-        let more = div()
-            .relative()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                icon_button(format!("pm-{}", p.name), "more", 30.)
-                    .when(open_menu, |d| d.bg(rgb(S3())))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.profiles.menu = if this.profiles.menu.as_deref() == Some(n2.as_str()) { None } else { Some(n2.clone()) };
-                        cx.notify();
-                    })),
-            )
-            .when(open_menu, |d| d.child(gpui::deferred(div().absolute().top(px(34.)).right_0().child(self.profile_menu(&p, cx))).with_priority(1)));
-        let keys = s.keys.iter().take(4).map(|(name, key, hold)| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(keycap(t(key)))
-                .child(text(12., DIM).child(name.clone()))
-                .when(*hold, |d| d.child(text(11., FAINT).child(t("hold"))))
-        });
-        let more_keys = s.keys.len().saturating_sub(4);
-        div()
-            .id(gpui::ElementId::Name(format!("prof-{}", p.name).into()))
-            .p(px(18.))
-            .rounded(px(14.))
-            .bg(rgb(if active { S2() } else { S1() }))
-            .cursor_pointer()
-            .hover(|st| st.bg(rgb(S2())))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.choose_profile(&n1);
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .size(px(18.))
-                            .flex_none()
-                            .rounded_full()
-                            .border_2()
-                            .border_color(rgb(if active { ACCENT } else { FAINT }))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(active, |d| d.child(div().size(px(8.)).rounded_full().bg(rgb(ACCENT)))),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .flex()
-                            .flex_col()
-                            .child(text(16., INK).font_weight(FontWeight::SEMIBOLD).child(p.title()))
-                            .child(text(11.5, if active { ACCENT } else { FAINT }).child(if active { t("The game starts with it") } else { origin })),
-                    )
-                    .child(more),
-            )
-            .child(text(12.5, DIM).line_clamp(3).child(words))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_x(px(14.))
-                    .gap_y(px(8.))
-                    .children(keys)
-                    .when(more_keys > 0, |d| d.child(text(12., FAINT).child(trf("and {n} more", &[("n", &more_keys.to_string())])))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(14.))
-                    .text_size(px(12.))
-                    .text_color(rgb(FAINT))
-                    .child(trf("{n} always on", &[("n", &s.always.to_string())]))
-                    .child(trf("{n} on keys", &[("n", &s.keys.len().to_string())]))
-                    .when(s.changed > 0, |d| d.child(trf("{n} settings changed", &[("n", &s.changed.to_string())])))
-                    .child(div().flex_1())
-                    .child(
-                        link(format!("pv-{}", p.name), t("Modules"))
-                            .child(icon("chevron-right", 13., DIM))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.profiles.viewing = Some(n3.clone());
-                                cx.notify();
-                            })),
-                    ),
-            )
-    }
-
-    fn profile_menu(&mut self, p: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
-        let home = self.instance.as_ref().map(|i| i.home.clone());
-        let (h1, h2) = (home.clone(), home);
-        let (p1, n_view, n_del) = (p.clone(), p.name.clone(), p.name.clone());
-        let export = p.text.clone();
-        let deletable = !p.from_mors && p.name != self.profiles.current;
-        menu(250.)
-            .child(menu_item("pmi-view").child(icon("layers", 15., DIM)).child(t("Modules")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.profiles.menu = None;
-                this.profiles.viewing = Some(n_view.clone());
-                cx.notify();
-            })))
-            .child(menu_item("pmi-copy").child(icon("copy", 15., DIM)).child(two_lines(t("Make a copy"), Some(t("A profile of yours to change")))).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
-                    this.profiles.menu = None;
-                    if let Some(h) = &h1 {
-                        if let Err(e) = profiles::duplicate(h, &p1) {
-                            this.toast(e);
-                        }
-                        this.profiles_reload();
-                    }
-                    cx.notify();
-                },
-            )))
-            .child(menu_item("pmi-export").child(icon("share-2", 15., DIM)).child(two_lines(t("Export"), Some(t("Copied as text, to send to a friend")))).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
-                    this.profiles.menu = None;
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(export.clone()));
-                    this.toast(tr("The profile is copied as text: paste it to a friend.").into_owned());
-                    cx.notify();
-                },
-            )))
-            .when(deletable, |d| {
-                d.child(
-                    menu_item("pmi-delete")
-                        .text_color(rgb(BAD))
-                        .child(icon("trash-2", 15., BAD))
-                        .child(t("Delete"))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.profiles.menu = None;
-                            let (h, n) = (h2.clone(), n_del.clone());
-                            this.ask = Some(Ask::new(
-                                "Delete the profile “{name}”?",
-                                &n_del,
-                                "Its modules, keys and settings go with it. Export it first if you may want it back.",
-                                "Delete",
-                                move |this, _| {
-                                    if let Some(h) = &h {
-                                        if let Err(e) = profiles::delete(h, &n) {
-                                            this.toast(e);
-                                        }
-                                    }
-                                    this.profiles_reload();
-                                },
-                            ));
-                            cx.notify();
-                        })),
-                )
-            })
-    }
-
-    /// A profile's modules over the window: always on, on keys, settings changed.
-    pub fn profile_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(p) = self.profiles.viewing.clone().and_then(|n| self.profiles.list.iter().find(|p| p.name == n).cloned()) else {
-            return div().into_any_element();
-        };
-        let mods = profiles::modules();
-        let states = profiles::states(&p.text);
-        let row = |name: String, help: String, right: gpui::AnyElement| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .py(px(8.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.))
-                        .child(text(13.5, INK).font_weight(FontWeight::MEDIUM).child(name))
-                        .child(text(12., DIM).child(help)),
-                )
-                .child(right)
-        };
-        let section = |title: SharedString, count: usize| {
-            div().pt(px(12.)).pb(px(4.)).flex().items_baseline().gap(px(8.)).child(text(14., INK).font_weight(FontWeight::SEMIBOLD).child(title)).child(text(12., FAINT).child(count.to_string()))
-        };
-        let mut always = Vec::new();
-        let mut keyed = Vec::new();
-        let mut changed = Vec::new();
-        for (i, s) in states.iter().enumerate() {
-            let m = &mods[i];
-            if m.hidden || m.id == "click_gui" {
-                continue;
+    /// A copy of the profile in use, ready to be named.
+    fn prof_new(&mut self, cx: &mut Context<Self>) {
+        let from = self.profiles.list.iter().find(|p| p.current).or(self.profiles.list.first()).map(|p| p.name.clone());
+        let Some(from) = from else { return };
+        match net::shared().copy_profile(&from, &tr("New profile")) {
+            Ok(name) => {
+                self.profiles.sel = Some(name.clone());
+                self.profiles.rename.text = name;
+                self.profiles.renaming = true;
+                self.reload_shared(cx);
             }
-            if s.on {
-                always.push(row(m.name.clone(), m.help.clone(), text(11.5, FAINT).child(t(&m.category)).into_any_element()));
-            } else if let Some((k, hold)) = &s.bind {
-                keyed.push(row(
-                    m.name.clone(),
-                    m.help.clone(),
-                    div().flex().items_center().gap(px(6.)).child(keycap(t(&profiles::key_words(k)))).when(*hold, |d| d.child(text(11., DIM).child(t("hold")))).into_any_element(),
-                ));
-            }
-            for (sid, v) in &s.changed {
-                let st = m.settings.iter().find(|x| &x.id == sid);
-                let name = st.map(|x| x.name.clone()).unwrap_or_else(|| sid.clone());
-                let default = st.map(|x| x.default.clone()).unwrap_or_default();
-                changed.push(row(
-                    format!("{} · {name}", m.name),
-                    trf("by default {v}", &[("v", &default)]),
-                    text(13., ACCENT).child(v.clone()).into_any_element(),
-                ));
+            Err(e) => self.prof_error(e),
+        }
+    }
+
+    pub fn profiles_import_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let mut last = None;
+        for file in paths {
+            match net::shared().import_profile(file) {
+                Ok(name) => {
+                    self.toast(trf("Imported {name}", &[("name", &name)]));
+                    last = Some(name);
+                }
+                Err(e) => self.prof_error(e),
             }
         }
-        let (na, nk, nc) = (always.len(), keyed.len(), changed.len());
-        let height = (f32::from(window.viewport_size().height) - 90.).min(640.);
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .id("profile-sheet")
-                    .relative()
-                    .w(px(640.))
-                    .h(px(height))
-                    .rounded(px(18.))
-                    .bg(rgb(S1()))
-                    .shadow_lg()
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .flex()
-                    .flex_col()
-                    .child(
-                        tip(icon_button("ps-close", "x", 32.), t("Close · Esc")).absolute().top(px(14.)).right(px(14.)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.profiles.viewing = None;
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        div()
-                            .px(px(26.))
-                            .pt(px(24.))
-                            .pb(px(8.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(text(20., INK).font_weight(FontWeight::SEMIBOLD).child(p.title()))
-                            .child(text(12.5, DIM).child(t("What this profile turns on, the keys it gives and the settings it changes. Change them in the game's module menu."))),
-                    )
-                    .child(
-                        div()
-                            .id("ps-body")
-                            .flex_1()
-                            .min_h(px(0.))
-                            .overflow_y_scroll()
-                            .px(px(26.))
-                            .pb(px(24.))
-                            .child(section(t("Always on"), na))
-                            .children(always)
-                            .when(na == 0, |d| d.child(text(12.5, FAINT).child(t("Nothing."))))
-                            .child(section(t("On keys"), nk))
-                            .children(keyed)
-                            .when(nk == 0, |d| d.child(text(12.5, FAINT).child(t("Nothing."))))
-                            .child(section(t("Settings changed"), nc))
-                            .children(changed)
-                            .when(nc == 0, |d| d.child(text(12.5, FAINT).child(t("Nothing.")))),
-                    ),
-            )
-            .into_any_element()
+        if let Some(name) = last {
+            self.profiles.sel = Some(name);
+            self.set_page(Page::Profiles);
+        }
+        self.reload_shared(cx);
     }
 
     fn profiles_import(&mut self, cx: &mut Context<Self>) {
-        let Some(home) = self.instance.as_ref().map(|i| i.home.clone()) else { return };
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
-                if let Some(file) = paths.first() {
-                    let r = profiles::import(&home, file);
-                    let _ = this.update(cx, |this, cx| {
-                        match r {
-                            Ok(_) => this.toast(tr("Imported.").into_owned()),
-                            Err(e) => this.toast(tr(&e).into_owned()),
-                        }
-                        this.profiles_reload();
-                        cx.notify();
-                    });
-                }
+                let _ = this.update(cx, |this, cx| {
+                    this.profiles_import_paths(&paths, cx);
+                    cx.notify();
+                });
             }
         })
         .detach();
+    }
+
+    fn prof_export(&mut self, name: String, cx: &mut Context<Self>) {
+        let text = match net::shared().export_profile(&name) {
+            Ok(t) => t,
+            Err(e) => return self.prof_error(e),
+        };
+        let rx = cx.prompt_for_new_path(&desktop(&self.home.root), Some(&format!("{name}.mors")));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = rx.await {
+                let r = cx.background_executor().spawn(async move { std::fs::write(&path, text).map(|_| path).map_err(|e| e.to_string()) }).await;
+                let _ = this.update(cx, |this, cx| {
+                    match r {
+                        Ok(path) => this.toast(trf("{file} saved. Passwords, keys and friends stay out of it", &[("file", &path.file_name().unwrap_or_default().to_string_lossy())])),
+                        Err(e) => this.toast(e),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn prof_rename(&mut self, from: &str, cx: &mut Context<Self>) {
+        let to = self.profiles.rename.text.trim().to_owned();
+        self.profiles.renaming = false;
+        if to.is_empty() || to == from {
+            return;
+        }
+        match net::shared().rename_profile(from, &to) {
+            Ok(()) => self.profiles.sel = Some(to),
+            Err(e) => self.prof_error(e),
+        }
+        self.reload_shared(cx);
+    }
+
+    fn prof_servers(&mut self, name: &str, cx: &mut Context<Self>) {
+        let list: Vec<String> = self.profiles.server.text.split([',', ' ']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
+        if let Err(e) = net::shared().set_profile_servers(name, &list) {
+            self.prof_error(e);
+        }
+        self.reload_shared(cx);
+    }
+
+    pub fn profiles_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.profiles.list.is_empty() && self.profiles.error.is_none() {
+            self.profiles_reload();
+        }
+        let chosen = self.prof_selected();
+        if let Some(p) = &chosen {
+            // The server field shows the chosen profile's; it is written back as it is typed.
+            if self.profiles.server_for.as_deref() != Some(p.name.as_str()) {
+                self.profiles.server_for = Some(p.name.clone());
+                self.profiles.server.text = p.servers.join(", ");
+                self.profiles.renaming = false;
+            }
+        }
+        let top = pages::top("Profiles")
+            .child(div().flex_1())
+            .child(icon_text_button("prof-folder", "folder-open", t("Open folder")).on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.open_with_system(&net::shared().profiles_dir()))))
+            .child(icon_text_button("prof-import", "download", t("Import")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.profiles_import(cx))))
+            .child(pages::main_button("prof-new", t("New")).child(icon("plus", 15., ON_ACCENT)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.prof_new(cx);
+                cx.notify();
+            })));
+        let items = self.profiles.list.clone().into_iter().map(|p| self.prof_row(&p, chosen.as_ref().is_some_and(|c| c.name == p.name), cx).into_any_element());
+        let list = pages::list("prof-list").w(px(330.)).flex_none().children(items).when(self.profiles.list.is_empty(), |d| {
+            let why = self.profiles.error.clone().map(|e| tr(&e).into_owned()).unwrap_or_else(|| tr("None yet.").into_owned());
+            d.child(div().p(px(16.)).child(text(13., DIM).child(why)))
+        });
+        let side = match chosen {
+            Some(p) => self.prof_side(p, window, cx).into_any_element(),
+            None => div().flex_1().into_any_element(),
+        };
+        pages::win(top, list, side).on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+            this.profiles_import_paths(paths.paths(), cx);
+            cx.notify();
+        }))
+    }
+
+    fn prof_row(&mut self, p: &Profile, selected: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let group = SharedString::from(format!("pf-{}", p.name));
+        let (n1, n2) = (p.name.clone(), p.name.clone());
+        let tail = if p.current {
+            pages::current().into_any_element()
+        } else {
+            pages::use_button(format!("pfu-{}", p.name))
+                .when(!selected, |d| d.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.profiles.sel = Some(n2.clone());
+                    this.prof_use(&n2, cx);
+                }))
+                .into_any_element()
+        };
+        pages::item(format!("pfrow-{}", p.name), selected, group)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .child(text(15.5, INK).font_weight(FontWeight::MEDIUM).overflow_hidden().whitespace_nowrap().child(p.name.clone()))
+                    .child(text(13.5, DIM).child(origin(p))),
+            )
+            .child(tail)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.profiles.sel = Some(n1.clone());
+                this.profiles.menu = false;
+                cx.notify();
+            }))
+    }
+
+    fn prof_side(&mut self, p: Profile, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let s = summary(&p);
+        let about = profiles::about(&p.text);
+        let (n_use, n_export, n_rename, n_server) = (p.name.clone(), p.name.clone(), p.name.clone(), p.name.clone());
+        let title = if self.profiles.renaming {
+            let from = n_rename.clone();
+            let f = self.input("prof-rename", |l| &mut l.profiles.rename, None, |_, _| {}, |_, _| {}, window, cx).bg(rgb(BG()));
+            div()
+                .flex_1()
+                .child(f.on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+                    if ev.keystroke.key == "enter" {
+                        this.prof_rename(&from, cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                })))
+                .into_any_element()
+        } else {
+            text(24., INK).font_weight(FontWeight::SEMIBOLD).flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(p.name.clone()).into_any_element()
+        };
+        let more = div()
+            .relative()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(tip(icon_button("prof-more", "more", 34.).bg(rgb(S2())), t("More")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.profiles.menu = !this.profiles.menu;
+                cx.notify();
+            })))
+            .when(self.profiles.menu, |d| d.child(gpui::deferred(div().absolute().top(px(38.)).right_0().child(self.prof_menu(&p, cx))).with_priority(1)));
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(title)
+            .child(if p.current {
+                pages::current().mr(px(6.)).into_any_element()
+            } else {
+                pages::main_button("prof-use", t("Use")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.prof_use(&n_use, cx))).into_any_element()
+            })
+            .child(icon_text_button("prof-export", "upload", t("Export")).bg(rgb(S2())).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.prof_export(n_export.clone(), cx))))
+            .child(more);
+        let keys = div().flex().flex_wrap().gap_x(px(22.)).gap_y(px(10.)).children(s.keys.iter().map(|(name, key, hold)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(9.))
+                .child(keycap(t(key)))
+                .child(text(14., INK).child(name.clone()))
+                .when(*hold, |d| d.child(text(12., FAINT).child(t("hold"))))
+        }));
+        let chips = div().flex().flex_wrap().gap(px(7.)).children(s.always.iter().map(|n| div().px(px(10.)).py(px(4.)).rounded(px(7.)).bg(rgb(S2())).text_size(px(14.)).child(n.clone())));
+        let server = self
+            .input("prof-server", |l| &mut l.profiles.server, None, |_, _| {}, |_, _| {}, window, cx)
+            .bg(rgb(BG()))
+            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+                // After the field's own handler: the text is what was typed by now.
+                let _ = ev;
+                let name = n_server.clone();
+                cx.defer(move |_| {});
+                this.prof_servers(&name, cx);
+            }));
+        let own_hud = p.own_hud;
+        let n_hud = p.name.clone();
+        let option = |title: &'static str, sub: &'static str, control: gpui::AnyElement| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .py(px(10.))
+                .child(div().flex_1().flex().flex_col().child(text(14., INK).child(t(title))).child(text(13., DIM).child(t(sub))))
+                .child(control)
+        };
+        let panel = div()
+            .id("prof-side")
+            .flex_1()
+            .min_w(px(0.))
+            .overflow_y_scroll()
+            .rounded(px(16.))
+            .bg(rgb(S1()))
+            .p(px(24.))
+            .flex()
+            .flex_col()
+            .child(head)
+            .when(!about.is_empty(), |d| d.child(div().pt(px(6.)).child(text(14., DIM).child(about))))
+            .child(section("On keys"))
+            .child(if s.keys.is_empty() { text(14., FAINT).child(t("Nothing.")).into_any_element() } else { keys.into_any_element() })
+            .child(section("Always on"))
+            .child(if s.always.is_empty() { text(14., FAINT).child(t("Nothing.")).into_any_element() } else { chips.into_any_element() })
+            .child(div().h(px(16.)))
+            .child(option("Turns on by itself on a server", "Back to the previous one when you leave", div().w(px(230.)).child(server).into_any_element()))
+            .child(option(
+                "Own HUD layout",
+                "Off: the HUD is the same in every profile",
+                switch("prof-hud", own_hud)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if let Err(e) = net::shared().set_profile_hud(&n_hud, !own_hud) {
+                            this.prof_error(e);
+                        }
+                        this.reload_shared(cx);
+                    }))
+                    .into_any_element(),
+            ));
+        panel
+    }
+
+    fn prof_menu(&mut self, p: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
+        let (n_rename, n_copy, n_versions, n_last) = (p.name.clone(), p.name.clone(), p.name.clone(), p.name.clone());
+        let from_mors = p.from_mors;
+        menu(250.)
+            .child(menu_item("pm-rename").child(icon("pencil", 15., DIM)).child(t("Rename")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.profiles.menu = false;
+                this.profiles.rename.text = n_rename.clone();
+                this.profiles.renaming = true;
+                cx.notify();
+            })))
+            .child(menu_item("pm-copy").child(icon("copy", 15., DIM)).child(t("Make a copy")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.profiles.menu = false;
+                match net::shared().copy_profile(&n_copy, &format!("{n_copy} copy")) {
+                    Ok(name) => this.profiles.sel = Some(name),
+                    Err(e) => this.prof_error(e),
+                }
+                this.reload_shared(cx);
+            })))
+            .child(menu_item("pm-versions").child(icon("history", 15., DIM)).child(t("Earlier versions")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.profiles.menu = false;
+                this.profiles.versions = Some(n_versions.clone());
+                cx.notify();
+            })))
+            .child(if from_mors {
+                menu_item("pm-back")
+                    .child(icon("undo-2", 15., DIM))
+                    .child(t("Back to Mors' version"))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.profiles.menu = false;
+                        let name = n_last.clone();
+                        this.ask = Some(Ask::new(
+                            "Take Mors' version of “{name}” back?",
+                            &name.clone(),
+                            "Your changes become an earlier version, so you can bring them back.",
+                            "Take it back",
+                            move |this, cx| {
+                                match net::shared().back_to_mors(&name) {
+                                    Ok(()) => this.toast(tr("Back to Mors' version").into_owned()),
+                                    Err(e) => this.prof_error(e),
+                                }
+                                this.reload_shared(cx);
+                            },
+                        ));
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            } else {
+                menu_item("pm-delete")
+                    .text_color(rgb(BAD))
+                    .child(icon("trash-2", 15., BAD))
+                    .child(t("Delete"))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.profiles.menu = false;
+                        let name = n_last.clone();
+                        this.ask = Some(Ask::new(
+                            "Delete the profile “{name}”?",
+                            &name.clone(),
+                            "Its modules, keys and settings go with it. Export it first if you may want it back.",
+                            "Delete",
+                            move |this, cx| {
+                                if let Err(e) = net::shared().delete_profile(&name) {
+                                    this.prof_error(e);
+                                }
+                                this.profiles.sel = None;
+                                this.reload_shared(cx);
+                            },
+                        ));
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+    }
+
+    /// A profile's earlier versions over the window: each can be brought back.
+    pub fn profile_versions_sheet(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = self.profiles.versions.clone().unwrap_or_default();
+        let versions = net::shared().profile_versions(&name);
+        let rows = versions.iter().map(|&at| {
+            let when = SystemTime::UNIX_EPOCH + Duration::from_secs(at);
+            let (n, ) = (name.clone(),);
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .py(px(8.))
+                .child(text(14., INK).flex_1().child(super::play::ago(when)))
+                .child(button(format!("pv-{at}"), t("Bring back")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    match net::shared().restore_profile(&n, at) {
+                        Ok(()) => this.toast(tr("Brought back. The present one is an earlier version now.").into_owned()),
+                        Err(e) => this.prof_error(e),
+                    }
+                    this.profiles.versions = None;
+                    this.reload_shared(cx);
+                })))
+        });
+        let _ = UNIX_EPOCH;
+        let sheet = super::sheet(460.)
+            .relative()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(text(20., INK).font_weight(FontWeight::SEMIBOLD).child(t("Earlier versions")))
+                    .child(div().flex_1())
+                    .child(tip(icon_button("pv-close", "x", 30.), t("Close · Esc")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.profiles.versions = None;
+                        cx.notify();
+                    }))),
+            )
+            .child(
+                div()
+                    .id("pv-list")
+                    .max_h(px(380.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .children(rows)
+                    .when(versions.is_empty(), |d| d.child(text(14., DIM).child(t("None yet. The profile keeps its earlier versions as you change it.")))),
+            );
+        div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(sheet)
     }
 }

@@ -509,6 +509,12 @@ impl Http {
         }
     }
 
+    /// The same over an agent the caller built, for one that must go through a proxy: `new` connects
+    /// directly, so the launcher never uses it.
+    pub fn with_agent(base: &str, agent: ureq::Agent) -> Self {
+        Self { agent, base: base.trim_end_matches('/').to_owned() }
+    }
+
     pub(crate) fn agent(&self) -> &ureq::Agent {
         &self.agent
     }

@@ -504,6 +504,15 @@ pub fn command() -> Option<i32> {
     }
     let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
     let home = Home::locate();
+    if let ["skin", who] = args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        return Some(match crate::skins::write(&home, &net::shared().dir, who) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        });
+    }
     Some(match run(&broker(&home), &args.iter().map(String::as_str).collect::<Vec<_>>()) {
         Ok(()) => 0,
         Err(fail) => {
@@ -581,7 +590,7 @@ fn run(b: &Broker<'_>, args: &[&str]) -> Result<(), Fail> {
         }
         ["check", id] => put(&format!("done {}", b.check(id)?)),
         ["remove", id] => put(&format!("done {}", b.remove(id)?)),
-        _ => return Err("broker accounts | session <id> | add-access | add-refresh <app id> | sign-in | check <id> | remove <id>".into()),
+        _ => return Err("broker accounts | skin <uuid or name> | session <id> | add-access | add-refresh <app id> | sign-in | check <id> | remove <id>".into()),
     }
     Ok(())
 }
