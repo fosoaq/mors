@@ -4,3 +4,5 @@
 .DS_Store
 /mod/src/core/target/
 /launcher/target/
+__pycache__/
+*.pyc
