@@ -18,6 +18,7 @@ pub mod registry;
 pub mod runtime;
 pub mod scene;
 pub mod setting;
+pub mod share;
 pub mod sheet;
 pub mod title;
 pub mod world;
