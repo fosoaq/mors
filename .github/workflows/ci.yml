@@ -1,0 +1,39 @@
+name: CI
+
+# On every push and pull request: the client's and the launcher's tests, and the workflows' own check.
+# The game, the launcher apps and releases have their own workflows, run by hand.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            mod/src/core
+            launcher
+      - name: Tests of the client's core
+        run: cargo test --locked --manifest-path mod/src/core/Cargo.toml
+      - name: Tests of the launcher (without its window)
+        run: cargo test --locked --no-default-features --manifest-path launcher/Cargo.toml
+      - name: The workflows
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          "$(go env GOPATH)/bin/actionlint" -shellcheck=
