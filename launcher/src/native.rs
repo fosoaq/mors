@@ -60,6 +60,11 @@ fn plain(id: &str) -> bool {
 pub fn read(file: &Path) -> Result<Package, String> {
     let f = fs::File::open(file).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipArchive::new(f).map_err(|e| format!("not a .hmod: {e}"))?;
+    // Two entries of one name could be read differently by different readers: never a .hmod. The zip reader keeps
+    // one entry per name, so the archive's own count (its end record) is compared with what it kept.
+    if central_count(file)? != zip.len() {
+        return Err("it holds a file twice".into());
+    }
     let mut text = String::new();
     zip.by_name("horizon-mod.toml")
         .map_err(|_| "it has no horizon-mod.toml".to_string())?
@@ -80,6 +85,21 @@ pub fn read(file: &Path) -> Result<Package, String> {
     Ok(Package { name: get("name"), version: get("version"), native: v.contains_key("native"), id, description: get("description"), icon,
         authors: v.get("authors").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default(),
         license: get("license"), homepage: get("homepage"), issues: get("issues"), credits: get("credits") })
+}
+
+/// The number of entries a zip's end-of-central-directory record names (zip64 archives are refused: a .hmod is small).
+fn central_count(file: &Path) -> Result<usize, String> {
+    let bytes = fs::read(file).map_err(|e| e.to_string())?;
+    let at = bytes
+        .windows(4)
+        .rposition(|w| w == [0x50, 0x4b, 0x05, 0x06])
+        .filter(|&i| i + 22 <= bytes.len())
+        .ok_or("not a .hmod: no end record")?;
+    let total = u16::from_le_bytes([bytes[at + 10], bytes[at + 11]]);
+    if total == u16::MAX {
+        return Err("not a .hmod: a zip64 archive".into());
+    }
+    Ok(total as usize)
 }
 
 /// Unpacks `file` into `out`, refusing any path that leaves it.

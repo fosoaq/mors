@@ -62,7 +62,11 @@ def plan(only=None):
 
 
 def hmod_id(path):
+    """A first look only: `mors-release publish-mod` checks the id it reads itself."""
     with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        if len(names) != len(set(names)):
+            sys.exit(f"{path.name} holds a file twice: refused")
         return tomllib.loads(z.read("horizon-mod.toml").decode())["id"]
 
 
@@ -84,6 +88,8 @@ def apply(plan_file, release, allow_new):
                    "--mods-dir", "mods", "--published", p["published"], "--fallback-release", "none"]
             if p["changelog"]:
                 cmd += ["--changelog", p["changelog"]]
+            if allow_new:
+                cmd += ["--allow-new", "yes"]
             subprocess.check_call(cmd)
         done.append(f"{p['repo'].split('/')[-1]} {p['tag']}")
     print(", ".join(done))

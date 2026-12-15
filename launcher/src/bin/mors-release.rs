@@ -218,7 +218,7 @@ fn hmod_horizon_pin(file: &Path) -> Option<String> {
     table.get("native")?.as_table()?.get("horizon")?.as_str().map(str::to_owned)
 }
 
-/// `publish-mod --hmod FILE --repo OWNER/REPO --tag vX.Y.Z [--mods-dir mods] [--summary …] [--changelog …] [--categories a,b] [--published ISO] [--fallback-release TAG]`
+/// `publish-mod --hmod FILE --repo OWNER/REPO --tag vX.Y.Z [--allow-new yes] [--mods-dir mods] [--summary …] [--changelog …] [--categories a,b] [--published ISO] [--fallback-release TAG]`
 /// Extracts metadata and `icon.png` from `FILE`, updates `<mods-dir>/index.json` and signs `<mods-dir>/index.json.minisig`.
 fn publish_mod(flags: &HashMap<String, String>) -> Result<(), String> {
     let hmod = PathBuf::from(need(flags, "hmod")?);
@@ -249,6 +249,16 @@ fn publish_mod(flags: &HashMap<String, String>) -> Result<(), String> {
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
     let existing = index.mods.iter().find(|e| e.id == pkg.id).cloned();
+    // A mod id stays with the repository that brought it; a new id only when asked for (`--allow-new yes`).
+    match &existing {
+        Some(e) if e.repo != repo => {
+            return Err(format!("{} names the mod '{}', which belongs to {} in the feed, not {repo}", hmod.display(), pkg.id, e.repo))
+        }
+        None if flags.get("allow-new").map(String::as_str) != Some("yes") => {
+            return Err(format!("'{}' is not in the feed yet: add it with --allow-new yes", pkg.id))
+        }
+        _ => {}
+    }
     let summary = flags
         .get("summary")
         .cloned()
