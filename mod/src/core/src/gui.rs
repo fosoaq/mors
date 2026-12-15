@@ -586,7 +586,7 @@ impl ClickGui {
             *tip = Some((i, row));
         }
         let chevron = [row[0] + W - 6.0 - 18.0, row[1] + 3.0, 18.0, 18.0];
-        let bind = state.bind.key.as_deref().map(crate::bind::short);
+        let bind = state.bind.key.as_deref().map(crate::bind::label);
         let bw = bind.as_deref().map_or(0.0, |b| ui.width(b, medium(12)));
         let name_w = W - 11.0 - 28.0 - if bw > 0.0 { bw + 8.0 } else { 0.0 };
         let ink = if state.on { accent } else if over { 0xFFFF_FFFF } else { SOFT };

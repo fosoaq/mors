@@ -30,6 +30,17 @@ impl Bind {
             },
         }
     }
+
+    /// As the menus show it: `R Shift`, `Mouse 4 (hold)`, `None`.
+    pub fn label(&self) -> String {
+        match &self.key {
+            None => "None".into(),
+            Some(key) => match self.mode {
+                BindMode::Toggle => label(key),
+                BindMode::Hold => format!("{} (hold)", label(key)),
+            },
+        }
+    }
 }
 
 /// Short names for the keys whose vanilla names are long, both ways.
@@ -102,6 +113,54 @@ pub fn key(text: &str) -> Option<String> {
     None
 }
 
+/// A key's name for people to read: `R Shift`, `Mouse 4`, `Num 5`, `F6`, `Page up`. Commands and
+/// files keep `short`'s names.
+pub fn label(full: &str) -> String {
+    let s = short(full);
+    let side = |rest: &str, name: &str| -> Option<String> {
+        s.strip_prefix(rest).filter(|k| *k == name).map(|_| format!("{} {}", rest.to_ascii_uppercase(), cap(name)))
+    };
+    for name in ["shift", "ctrl", "alt", "cmd"] {
+        if let Some(l) = side("r", name).or_else(|| side("l", name)) {
+            return l;
+        }
+    }
+    if let Some(n) = s.strip_prefix("mouse") {
+        return match n {
+            "1" => "Left click".into(),
+            "2" => "Right click".into(),
+            "3" => "Middle click".into(),
+            n => format!("Mouse {n}"),
+        };
+    }
+    if let Some(n) = s.strip_prefix("kp") {
+        return format!("Num {n}");
+    }
+    match s.as_str() {
+        "pageup" => "Page up".into(),
+        "pagedown" => "Page down".into(),
+        "capslock" => "Caps lock".into(),
+        "lbracket" => "[".into(),
+        "rbracket" => "]".into(),
+        "grave" => "`".into(),
+        "minus" => "-".into(),
+        "equal" => "=".into(),
+        "backslash" => "\\".into(),
+        "semicolon" => ";".into(),
+        "apostrophe" => "'".into(),
+        "comma" => ",".into(),
+        "period" => ".".into(),
+        "slash" => "/".into(),
+        s if s.len() == 1 || (s.starts_with('f') && s[1..].parse::<u8>().is_ok()) => s.to_ascii_uppercase(),
+        s => cap(&s.replace('.', " ")),
+    }
+}
+
+fn cap(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
 /// The name to show for a game key name.
 pub fn short(full: &str) -> String {
     if let Some((s, _)) = NAMED.iter().find(|(_, f)| *f == full) {
@@ -128,6 +187,15 @@ mod tests {
         assert_eq!(key("f99"), None);
         assert_eq!(key("nonsense"), None);
         assert_eq!(short("key.keyboard.right.shift"), "rshift");
+        assert_eq!(label("key.keyboard.right.shift"), "R Shift");
+        assert_eq!(label("key.mouse.4"), "Mouse 4");
+        assert_eq!(label("key.keyboard.keypad.5"), "Num 5");
+        assert_eq!(label("key.keyboard.f6"), "F6");
+        assert_eq!(label("key.keyboard.r"), "R");
+        assert_eq!(label("key.keyboard.space"), "Space");
+        assert_eq!(label("key.keyboard.tab"), "Tab");
+        assert_eq!(label("key.keyboard.f12"), "F12");
+        assert_eq!(label("key.keyboard.page.up"), "Page up");
         assert_eq!(short("key.keyboard.r"), "r");
         assert_eq!(short("key.mouse.4"), "mouse4");
         assert_eq!(short("key.keyboard.keypad.5"), "kp5");

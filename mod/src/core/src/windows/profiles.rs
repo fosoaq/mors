@@ -35,7 +35,7 @@ impl Summary {
         for (i, m) in r.infos() {
             let st = r.state(i);
             if st.bind.key.is_some() {
-                s.keys.push((m.name.to_owned(), st.bind.show()));
+                s.keys.push((m.name.to_owned(), st.bind.label()));
             }
             if st.on && !st.hidden {
                 s.on.push(m.name.to_owned());

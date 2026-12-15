@@ -306,7 +306,7 @@ impl ClickGui {
             Row::Bind(i) => {
                 let info = r.info(i);
                 let bind = &r.state(i).bind;
-                let text = if self.typing == Some(Typing::Bind(i)) { "press a key…".to_owned() } else { bind.show() };
+                let text = if self.typing == Some(Typing::Bind(i)) { "press a key…".to_owned() } else { bind.label() };
                 ui.hit(area, Hit::Bind(i));
                 let left = self.value_box(ui, [x, y, w], &text, over, self.typing == Some(Typing::Bind(i)));
                 ui.line([x, y, left - x - 24.0, LINE], "Key bind", medium(13), name_ink, Align::Left);

@@ -470,7 +470,7 @@ fn the_current_profile_has_no_use_button() {
 #[test]
 fn the_summary_names_keys_and_what_is_on() {
     let s = Summary::of(&profile("x", false, false).text);
-    assert!(s.keys.iter().any(|(n, k)| n == "Kill Aura" && k == "r"), "{:?}", s.keys);
+    assert!(s.keys.iter().any(|(n, k)| n == "Kill Aura" && k == "R"), "{:?}", s.keys);
     assert!(s.on.iter().any(|n| n == "Zoom"), "{:?}", s.on);
 }
 
