@@ -1,4 +1,4 @@
-//! Packs and signs a Mors release (run locally, never in CI).
+//! Packs and signs a Mors release (the release workflow, or a Mac).
 //!
 //!   mors-release keygen
 //!       A new release key: the secret in ~/.config/mors/minisign.key (never in the repository),
@@ -7,7 +7,7 @@
 //!       A launcher for a release already out: its archive, and the release's manifest (as
 //!       downloaded) naming it, signed again. Mors' own files are untouched. Any platform's:
 //!       PATH is Mors.app for a macOS manifest, else a folder holding the program CI built.
-//!       For macOS it also builds the installer (as `dmg` does), and so does `package`.
+//!       For macOS, on a Mac, it also builds the installer (as `dmg` does), and so does `package`.
 //!   mors-release sign --manifest FILE --platform P --version V --out DIR
 //!       A manifest built unsigned (`package --no-sign yes`) signed with the release key (the
 //!       release workflow does this, with the MORS_SIGN_KEY and MORS_SIGN_PASSWORD secrets).
@@ -118,8 +118,12 @@ fn set_password(password: &str) -> Result<(), String> {
         .map_err(|e| format!("The keychain did not keep the key's password: {e}"))
 }
 
+/// The key's password: MORS_SIGN_PASSWORD (a secret of the release job), else this Mac's keychain.
 #[cfg(target_os = "macos")]
 fn password() -> Result<String, minisign::PError> {
+    if let Some(given) = std::env::var("MORS_SIGN_PASSWORD").ok().filter(|p| !p.is_empty()) {
+        return Ok(given);
+    }
     security_framework::passwords::get_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
         .ok()
         .and_then(|b| String::from_utf8(b).ok())
@@ -722,7 +726,8 @@ fn add_launcher(flags: &HashMap<String, String>) -> Result<(), String> {
     let mut m: Manifest = serde_json::from_slice(&fs::read(&given).map_err(|e| format!("{}: {e}", given.display()))?)
         .map_err(|e| format!("the manifest does not read: {e}"))?;
     m.launcher = Some(pack_launcher(&app, lv, &out, &m.platform.clone())?);
-    let dmg = m.platform.starts_with("macos").then(|| make_dmg(&app, &out)).transpose()?;
+    // Only a Mac makes disk images: elsewhere the installer comes from where the app was built.
+    let dmg = (cfg!(target_os = "macos") && m.platform.starts_with("macos")).then(|| make_dmg(&app, &out)).transpose()?;
     let (manifest_path, signature_path) = write_signed(&m, &out, false)?;
     for path in [Some(&out.join(format!("mors-launcher-{lv}-{}.tar.gz", m.platform))), dmg.as_ref(), Some(&manifest_path), signature_path.as_ref()].into_iter().flatten() {
         println!("{}  {}", fs::metadata(path).map(|m| m.len()).unwrap_or(0), path.display());

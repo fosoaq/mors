@@ -1,8 +1,8 @@
 name: launcher
 
-# The Mors launcher app (the window) for Linux x64 and Windows x64, attached to a Mors release.
+# The Mors launcher app (the window) for macOS arm64, Linux x64 and Windows x64, attached to a Mors release.
 # Never a release of its own: the launcher reads `releases/latest` for Mors builds.
-# macOS: built locally on a Mac.
+# macOS gets Mors.app, signed ad hoc, and the disk image to install it from.
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ on:
         required: false
         default: ""
       only:
-        description: "One platform only (windows-x64 or linux-x64); empty for both"
+        description: "One platform only (macos-arm64, windows-x64 or linux-x64); empty for all"
         required: false
         default: ""
 
@@ -23,10 +23,10 @@ jobs:
   app:
     strategy:
       fail-fast: false
-      # Both, or the one `only` names (no runner starts for the other).
+      # All, or the one `only` names (no runner starts for the others).
       # MSVC with a static CRT on Windows, as Horizon's own launcher: no runtime DLLs to install.
       matrix:
-        include: ${{ fromJSON(inputs.only == 'windows-x64' && '[{"name":"windows-x64","os":"windows-2022","binary":"mors-launcher.exe","rustflags":"-C target-feature=+crt-static"}]' || inputs.only == 'linux-x64' && '[{"name":"linux-x64","os":"ubuntu-24.04","binary":"mors-launcher","rustflags":""}]' || '[{"name":"linux-x64","os":"ubuntu-24.04","binary":"mors-launcher","rustflags":""},{"name":"windows-x64","os":"windows-2022","binary":"mors-launcher.exe","rustflags":"-C target-feature=+crt-static"}]') }}
+        include: ${{ fromJSON(inputs.only == 'windows-x64' && '[{"name":"windows-x64","os":"windows-2022","binary":"mors-launcher.exe","rustflags":"-C target-feature=+crt-static"}]' || inputs.only == 'linux-x64' && '[{"name":"linux-x64","os":"ubuntu-24.04","binary":"mors-launcher","rustflags":""}]' || inputs.only == 'macos-arm64' && '[{"name":"macos-arm64","os":"macos-15","binary":"mors-launcher","rustflags":""}]' || '[{"name":"linux-x64","os":"ubuntu-24.04","binary":"mors-launcher","rustflags":""},{"name":"windows-x64","os":"windows-2022","binary":"mors-launcher.exe","rustflags":"-C target-feature=+crt-static"},{"name":"macos-arm64","os":"macos-15","binary":"mors-launcher","rustflags":""}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -67,12 +67,24 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           mkdir -p dist
           name="mors-launcher-$version-${{ matrix.name }}"
-          if [ "$RUNNER_OS" = Windows ]; then
+          if [ "$RUNNER_OS" = macOS ]; then
+            packaging/macos/make_app.sh target/release/mors-launcher "$version" app
+            COPYFILE_DISABLE=1 tar --no-xattrs -czf "dist/$name.tar.gz" -C app Mors.app
+            python3 -m venv dmg-venv
+            dmg-venv/bin/pip install -q -r packaging/macos/requirements.txt
+            cargo build --release --locked --bin mors-release
+            MORS_DMGBUILD="$PWD/dmg-venv/bin/dmgbuild" target/release/mors-release dmg --launcher-app app/Mors.app --out dist
+            # As a player gets it: the app in the image, its signature whole.
+            at=$(mktemp -d)
+            hdiutil attach -nobrowse -readonly -mountpoint "$at" dist/Mors-macOS-arm64.dmg > /dev/null
+            codesign --verify --strict --verbose=2 "$at/Mors.app"
+            [ "$(readlink "$at/Applications")" = /Applications ]
+            hdiutil detach "$at" > /dev/null
+          elif [ "$RUNNER_OS" = Windows ]; then
             7z a -tzip "dist/$name.zip" "./target/release/${{ matrix.binary }}" > /dev/null
           else
             tar -czf "dist/$name.tar.gz" -C target/release "${{ matrix.binary }}"
           fi
-          (cd dist && sha256sum * | tee "$name.sha256")
           ls -la dist
 
       - name: Attach to the release

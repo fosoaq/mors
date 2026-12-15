@@ -20,7 +20,7 @@ required-features = ["ui"]
 name = "mors-check"
 path = "src/bin/mors-check.rs"
 
-# Packs and signs a release (run locally; never shipped).
+# Packs and signs a release (never shipped).
 [[bin]]
 name = "mors-release"
 path = "src/bin/mors-release.rs"
