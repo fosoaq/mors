@@ -4,6 +4,7 @@
 
 pub mod bind;
 pub mod command;
+pub mod figure;
 pub mod gui;
 pub mod live;
 pub mod hud_layout;
