@@ -5,7 +5,7 @@
 # The base needs no Minecraft files and no Java: the exporters and the wasm std are platform
 # independent and come built on a Mac (`deps`), as Horizon's own CI builds them once.
 #
-# Minutes are scarce (a private repo on a free plan; Windows minutes count double), so:
+# To keep runs short:
 # - the base (SDK + the game's programs) is built once per pin and kept in `deps` as
 #   base-<short>-windows-x64.tar.gz; later runs at that pin only build Mors;
 # - everything cheap that can fail (inputs, Horizon's launcher starting, mors-release) runs first.
@@ -36,7 +36,7 @@ env:
   LAUNCHER_SHA256: "945118c82e025526c62a82b10933dd85795e497e61c32eef53cabc87b66f4a16"
   EXPORTERS_SHA256: "6f9a4cc4104204d74121c8a727ec75890af081c5339b6fdcb41b7f3680498c35"
   WASM_SHA256: "3c647d91c7c943ffb65a31ec406392de328daa7a6d2779e44e71c3561068b7dc"
-  # horizon-mixins at the pin's mixins_tool::REV, from this Mac's cargo git cache (horizon-rust 404s it).
+  # horizon-mixins at the pin's mixins_tool::REV, kept in `deps`.
   MIXINS_REV: "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
   MIXINS_DATE: "2026-11-09T16:06:37Z"
   MIXINS_SHA256: "05f5b7131b17cc1af986939b0f60da7589eb261405c12109001027f3e7447bf5"
@@ -71,8 +71,8 @@ jobs:
           [ -n "$horizon" ] && [ -n "$version" ]
           short=${horizon:0:7}
           # The fork = upstream Horizon + Mors' hook commits (horizon-patches/<upstream short>/),
-          # applied in CI so the fork itself stays private. Exporters, the wasm std and the base
-          # name follow upstream: the hooks change none of them.
+          # applied here, so a build shows what differs from Horizon. Exporters, the wasm std and the
+          # base name follow upstream: the hooks change none of them.
           patches=$(ls -d horizon-patches/*/ | head -1)
           upstream=$(cat "${patches}UPSTREAM")
           [ "$(ls -d horizon-patches/*/ | wc -l)" -eq 1 ] && [ -n "$upstream" ]
@@ -104,17 +104,8 @@ jobs:
           mkdir -p horizon-launcher
           7z x -y -ohorizon-launcher "horizon-launcher-$LAUNCHER-windows-x64.zip" > /dev/null
           horizon-launcher/horizon-launcher.exe --version
-          # Baritone is compiled into every Mors build (`mods/baritone` submodule -> fosoaq/baritone-mors;
-          # while private, falls back to `baritone-<commit12>.tar.gz` in `deps`).
-          bsha=$(git -C "$GITHUB_WORKSPACE" ls-tree HEAD mods/baritone | awk '{print $3}')
-          [ -n "$bsha" ] || { echo "::error::mods/baritone submodule missing"; exit 1; }
-          git -C "$GITHUB_WORKSPACE" submodule update --init --depth 1 mods/baritone || true
-          if [ ! -f "$GITHUB_WORKSPACE/mods/baritone/mod/horizon-mod.toml" ]; then
-            gh release download deps -R "$GITHUB_REPOSITORY" -p "baritone-${bsha:0:12}.tar.gz" -D /d/w/deps
-            mkdir -p "$GITHUB_WORKSPACE/mods/baritone/mod"
-            tar -xzf "/d/w/deps/baritone-${bsha:0:12}.tar.gz" -C "$GITHUB_WORKSPACE/mods/baritone/mod"
-            find "$GITHUB_WORKSPACE/mods/baritone/mod" -name '._*' -delete
-          fi
+          # Baritone is compiled into every Mors build (`mods/baritone` submodule -> fosoaq/baritone-mors).
+          git -C "$GITHUB_WORKSPACE" submodule update --init --depth 1 mods/baritone
           [ -f "$GITHUB_WORKSPACE/mods/baritone/mod/horizon-mod.toml" ] || { echo "::error::no Baritone source"; exit 1; }
           if gh release view deps -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "${{ steps.pin.outputs.base_asset }}"; then
             echo "cached=true" >> "$GITHUB_OUTPUT"; echo "The base at this pin is kept: no game build."
@@ -130,7 +121,7 @@ jobs:
           rustc -vV | grep -Fxq 'host: x86_64-pc-windows-gnu'
           (cd launcher && CARGO_TARGET_DIR=D:/w/target-launcher cargo build --release --locked --no-default-features --bin mors-release)
 
-      - name: Horizon at the pin (the public mirror of horizon-rust/horizon + horizon-patches)
+      - name: Horizon at the pin (horizon-rust/horizon + horizon-patches)
         run: |
           git init -q /d/w/horizon
           cd /d/w/horizon
@@ -208,7 +199,7 @@ jobs:
           echo "base=$base"
           echo "BASE=$base" >> "$GITHUB_ENV"
 
-      # What native-build would fetch from horizon-rust (404 while the org is flagged), and the mark of a
+      # What native-build would fetch from GitHub, taken from this checkout, and the mark of a
       # prepared base: no Minecraft files in CI, the mod's build never reads them, the package leaves `.local` out.
       - name: The pin's source, commit dates and the prepared mark
         run: python -I .github/scripts/native_inputs.py "$HORIZON_LAUNCHER_HOME" "$BASE" D:/w/horizon "$MIXINS_REV" "$MIXINS_DATE"

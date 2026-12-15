@@ -1,5 +1,5 @@
-"""What Horizon's launcher (`native-build`) would fetch from horizon-rust on GitHub, which 404s while
-that organization is flagged, put into its data folder from the CI's own checkout, and the mark of
+"""What Horizon's launcher (`native-build`) would fetch from GitHub, put into its data folder from the
+CI's own checkout (the pin's hook commits are not in horizon-rust/horizon), and the mark of
 a prepared base (CI has no Minecraft files; the mod's build never reads them, and mors-release
 leaves `.local` out of the package).
 
