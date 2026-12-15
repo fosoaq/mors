@@ -1,1 +1,1 @@
-{"providers":[{"type":"ttf","file":"mors:manrope_bold.ttf","size":9.5,"oversample":4,"shift":[0,0]},{"type":"reference","id":"minecraft:include/default"},{"type":"reference","id":"minecraft:include/unifont"}]}
+{"providers":[{"type":"ttf","file":"mors:manrope_bold.ttf","size":9.5,"oversample":4,"pixel_grid":true,"shift":[0,0]},{"type":"reference","id":"minecraft:include/default"},{"type":"reference","id":"minecraft:include/unifont"}]}
