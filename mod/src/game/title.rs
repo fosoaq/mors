@@ -67,11 +67,12 @@ pub(in crate::game) fn startup(batch: &mut HudBatch, atlas: &HudAtlas, spin: f32
     }
     let size = [batch.width, batch.height];
     let accent = accent();
-    let Some(draws) = runtime::try_with(|rt| rt.modules.title.splash(size, accent, now_ms(), spin)) else { return false };
+    let fit = ::mors::core::kit::fit(size, batch.scale, 100.0);
+    let Some(draws) = runtime::try_with(|rt| rt.modules.title.splash(fit.size, accent, now_ms(), spin)) else { return false };
     if boot {
         batch.fill(atlas, 0.0, 0.0, size[0], size[1], horizon_client::hud::rgba(0, 0, 0, 255));
     }
-    for d in draws {
+    for d in draws.into_iter().map(|d| d.scaled(fit.k)) {
         match d {
             Draw::Rect { r, color, .. } => {
                 let [a, red, green, blue] = color.to_be_bytes();
@@ -143,16 +144,11 @@ fn playing() -> Option<String> {
 /// corner's buttons over the game's.
 pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mod_api::ScreenView<'_>) {
     early_tick();
-    let size = [batch.width, batch.height];
     let overlay = crate::game::mors_gui::title_overlay(game);
     // Under the menu the page doesn't follow the pointer.
     let mouse = if overlay { [-1.0, -1.0] } else { screen.mouse };
     if !ours() {
-        let draws = {
-            let measure = |s: &str| game.native_text_width(batch, s);
-            runtime::with(|rt| rt.modules.title.original(size, mouse, &measure))
-        };
-        crate::game::mors_gui::draw_all(game, batch, draws);
+        crate::game::mors_gui::with_kit(game, batch, mouse, |cx, gui| runtime::with(|rt| rt.modules.title.original(cx, gui)));
         over(game, batch, screen, overlay);
         return;
     }
@@ -163,20 +159,18 @@ pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mo
         track: if wants_track { track() } else { None },
         russian: horizon_client_core::lang::code().starts_with("ru"),
     };
-    let (draws, sound) = {
-        let measure = |s: &str| game.native_text_width(batch, s);
+    let mut sound = false;
+    crate::game::mors_gui::with_kit(game, batch, mouse, |cx, _| {
         runtime::with(|rt| {
-            let accent = rt.registry.color(hud::ID, "accent").rotate_right(8) | 0xFF00_0000;
-            let draws = rt.modules.title.frame(size, mouse, accent, now_ms(), &facts, &measure);
-            let due = std::mem::take(&mut rt.modules.title.sound_due);
-            (draws, due && rt.registry.bool(title_screen::ID, "morse"))
+            let draws = rt.modules.title.frame(cx, &facts);
+            sound = std::mem::take(&mut rt.modules.title.sound_due) && rt.registry.bool(title_screen::ID, "morse");
+            draws
         })
-    };
+    });
     if sound {
         let host: &dyn mod_api::ClientHost = game;
         host.play_local_sound(&mod_api::SoundPlay::ui("mors:gui.morse"), 0);
     }
-    crate::game::mors_gui::draw_all(game, batch, draws);
     over(game, batch, screen, overlay);
 }
 
@@ -192,14 +186,15 @@ fn over(game: &Game<'_>, batch: &mut HudBatch, screen: &mod_api::ScreenView<'_>,
 /// A press anywhere. On Mors' menu the game's own buttons are under ours, unseen, so every press
 /// is ours; on the game's menu only those on Mors' corner.
 pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, button: i32, canceled: &mut bool) {
-    if !ours() && runtime::with(|rt| !rt.modules.title.covers(screen.mouse)) {
+    let at = screen.mouse.map(|v| v / crate::game::mors_gui::kit_k());
+    if !ours() && runtime::with(|rt| !rt.modules.title.covers(at)) {
         return;
     }
     *canceled = true;
     if button != 0 {
         return;
     }
-    let Some(choice) = runtime::with(|rt| rt.modules.title.press(screen.mouse)) else { return };
+    let Some(choice) = runtime::with(|rt| rt.modules.title.press(at)) else { return };
     if choice.request() {
         // Done by the title on its next frame (`lib.rs` `render_frame_post`).
         runtime::with(|rt| rt.modules.title_asked = Some(choice));
@@ -221,6 +216,10 @@ pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>
         }
         Choice::Accounts => {
             crate::game::mors_sheets::open(game, ::mors::core::sheet::Kind::Accounts);
+            return;
+        }
+        Choice::Proxies => {
+            crate::game::mors_sheets::open(game, ::mors::core::sheet::Kind::Proxies);
             return;
         }
         _ => {}

@@ -5,10 +5,10 @@
 //! draw; with Mors' menu off, `original` draws only the icon buttons, over the game's own menu.
 //! `press` answers with what the last frame had under the pointer.
 //!
-//! Minimal on purpose: quiet glass plates, no icons on the main buttons, one faint line for the
-//! track. The panorama's faces are cut from NASA's black hole flyby (SVS 14576, public domain).
+//! Minimal on purpose: quiet glass plates with a line icon, one faint line for the track. Laid out
+//! in the kit's design pixels. The panorama's faces are cut from NASA's black hole flyby (SVS 14576, public domain).
 
-use crate::gui::Draw;
+use crate::kit::{self, Align, Ctx, Draw, Ui, elide, fade as tone, medium};
 
 /// What a button asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +23,7 @@ pub enum Choice {
     Hud,
     Profiles,
     Accounts,
+    Proxies,
     Mods,
     /// Between Mors' main menu and the game's own.
     Menu,
@@ -87,47 +88,55 @@ pub const LOGO_SMALL: &str = "mors:gui/title/logo_small";
 /// The logo picture's height over its width.
 pub const LOGO_RATIO: f32 = 212.0 / 1024.0;
 
-const MAIN: [(Choice, &str); 2] = [(Choice::Singleplayer, "Singleplayer"), (Choice::Multiplayer, "Multiplayer")];
-/// The corner's buttons: what, icon, tooltip, whether it works yet. The menu's switch is last,
-/// so it keeps the very corner (its tooltip names the menu it goes to).
-const CORNER: [(Choice, &str, &str, bool); 6] = [
-    (Choice::Modules, "mors:gui/title/icon_modules", "Modules", true),
-    (Choice::Hud, "mors:gui/title/icon_hud", "HUD editor", true),
-    (Choice::Profiles, "mors:gui/title/icon_profiles", "Profiles", true),
-    (Choice::Accounts, "mors:gui/title/icon_accounts", "Accounts", true),
-    (Choice::Mods, "mors:gui/title/icon_mods", "Mods", true),
-    (Choice::Menu, "mors:gui/title/icon_menu", "Original menu", true),
+/// The main buttons: what, icon, words. The last two share a row.
+const MAIN: [(Choice, &str, &str); 4] = [
+    (Choice::Singleplayer, "user", "Singleplayer"),
+    (Choice::Multiplayer, "users", "Multiplayer"),
+    (Choice::Options, "settings", "Options"),
+    (Choice::Quit, "log-out", "Quit"),
+];
+/// The corner's buttons: what, icon, tooltip. The menu's switch is last, so it keeps the very
+/// corner (its tooltip names the menu it goes to).
+const CORNER: [(Choice, &str, &str); 7] = [
+    (Choice::Modules, "layers", "Modules"),
+    (Choice::Hud, "layout-dashboard", "HUD editor"),
+    (Choice::Profiles, "sliders-horizontal", "Profiles"),
+    (Choice::Accounts, "user", "Accounts"),
+    (Choice::Proxies, "network", "Proxies"),
+    (Choice::Mods, "puzzle", "Mods"),
+    (Choice::Menu, "undo-2", "Original menu"),
 ];
 /// The switch's tooltip over the game's menu.
 const BACK: &str = "Mors menu";
 /// Over the game's menu the row stands this far off the bottom, above the game's own line there.
-const ORIGINAL_BOTTOM: f32 = 12.0;
+const ORIGINAL_BOTTOM: f32 = 48.0;
 /// The translation fades in under the motto, and out again, in this long.
-const MOTTO_FADE_MS: f32 = 180.0;
-/// Its gap under the motto's line.
-const MOTTO_GAP: f32 = 4.0;
+const MOTTO_FADE_MS: f32 = 140.0;
 
-const MARGIN: f32 = 8.0;
-const BUTTON_H: f32 = 20.0;
-const GAP: f32 = 4.0;
-const ICON_BOX: f32 = 20.0;
-/// One part's fade-in, and how far below its place it starts.
-const INTRO_MS: f32 = 420.0;
-const RISE: f32 = 4.0;
+const MARGIN: f32 = 22.0;
+const BUTTON_W: f32 = 380.0;
+const BUTTON_H: f32 = 54.0;
+const GAP: f32 = 9.0;
+const ICON_BOX: f32 = 44.0;
+const ICON_GAP: f32 = 4.0;
+/// The page fades in this fast, all of it at once; its buttons answer from the first frame.
+const INTRO_MS: f32 = 120.0;
+/// A plate lights up under the pointer in this long.
+const HOVER_MS: f32 = 80.0;
 /// Not drawn for this long: the screen was left (Options, a world...).
 const AWAY_MS: u64 = 400;
 
 const SHADE: u32 = 0x3000_0000;
-const EDGE: u32 = 0x24FF_FFFF;
-const EDGE_HOVER: u32 = 0x44FF_FFFF;
-const FILL: u32 = 0xB80C_0C10;
-const FILL_HOVER: u32 = 0xC81C_1D24;
-const TEXT: u32 = 0xFFB8_BCC6;
+const FILL: u32 = 0xBD0E_0E12;
+const FILL_HOVER: u32 = 0xE626_262C;
+const TEXT: u32 = 0xFFD8_D6D2;
 const BRIGHT: u32 = 0xFFFF_FFFF;
-const FAINTER: u32 = 0x55FF_FFFF;
-const MOTTO_HOVER: u32 = 0xA0FF_FFFF;
+const CORNER_INK: u32 = 0xA0FF_FFFF;
+const TRACK_INK: u32 = 0x80FF_FFFF;
+const VERSION_INK: u32 = 0x66FF_FFFF;
+const MOTTO_INK: u32 = 0x9EFF_FFFF;
+const MOTTO_HOVER: u32 = 0xD8FF_FFFF;
 const MOTTO_MEANING: u32 = 0x90FF_FFFF;
-const TIP: u32 = 0xEE05_0507;
 
 #[derive(Default)]
 pub struct State {
@@ -137,7 +146,9 @@ pub struct State {
     motto: Option<&'static Motto>,
     /// How far the translation under the motto has come in, 0..1.
     motto_shown: f32,
-    hits: Vec<([f32; 4], Choice, bool)>,
+    hits: Vec<([f32; 4], Choice)>,
+    /// How lit each button is, 0..1.
+    lit: Vec<(Choice, f32)>,
     /// The opening sound is due (taken by the game side once).
     pub sound_due: bool,
     /// The click GUI over the page (`Some(true)`: the HUD editor): the game can't open Mors' own
@@ -153,36 +164,8 @@ pub struct State {
 impl Choice {
     /// Whether the title's own request does it (`ClientHost::request_title`), not the page.
     pub fn request(self) -> bool {
-        !matches!(self, Choice::Modules | Choice::Hud | Choice::Profiles | Choice::Accounts | Choice::Menu)
+        !matches!(self, Choice::Modules | Choice::Hud | Choice::Profiles | Choice::Accounts | Choice::Proxies | Choice::Menu)
     }
-}
-
-/// `color` with its alpha times `p`. Never fully clear: the game draws text of alpha 0 solid.
-fn fade(color: u32, p: f32) -> u32 {
-    let a = ((color >> 24) as f32 * p.clamp(0.0, 1.0)).round().clamp(4.0, 255.0) as u32;
-    (a << 24) | (color & 0x00FF_FFFF)
-}
-
-/// `text` cut short with "…" to fit `max` px.
-fn fit(text: &str, max: f32, measure: &dyn Fn(&str) -> f32) -> String {
-    if measure(text) <= max {
-        return text.to_owned();
-    }
-    let mut chars: Vec<char> = text.chars().collect();
-    let cut = |c: &[char]| format!("{}…", c.iter().collect::<String>().trim_end());
-    while chars.len() > 1 && measure(&cut(&chars)) > max {
-        chars.pop();
-    }
-    cut(&chars)
-}
-
-fn inside([x, y, w, h]: [f32; 4], [mx, my]: [f32; 2]) -> bool {
-    mx >= x && mx < x + w && my >= y && my < y + h
-}
-
-fn ease(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
 }
 
 /// A rectangle as a picture quad: corners clockwise from the top left, the whole picture.
@@ -274,113 +257,105 @@ pub fn panorama(size: [f32; 2], yaw_deg: f32) -> Vec<Draw> {
     out
 }
 
-struct Page<'a> {
-    out: Vec<Draw>,
-    mouse: [f32; 2],
-    hits: Vec<([f32; 4], Choice, bool)>,
-    measure: &'a dyn Fn(&str) -> f32,
-}
+type Page<'a> = Ui<'a, Choice>;
 
-impl Page<'_> {
-    fn rect(&mut self, r: [f32; 4], radius: f32, color: u32) {
-        self.out.push(Draw::Rect { r, radius, color });
+impl State {
+    /// How lit `choice`'s plate is now: towards the pointer being on it, over `HOVER_MS`.
+    fn lit(&mut self, choice: Choice, on: bool, step_ms: f32) -> f32 {
+        let n = self.lit.iter().position(|(c, _)| *c == choice).unwrap_or_else(|| {
+            self.lit.push((choice, 0.0));
+            self.lit.len() - 1
+        });
+        let step = step_ms / HOVER_MS;
+        let v = &mut self.lit[n].1;
+        *v = (*v + if on { step } else { -step }).clamp(0.0, 1.0);
+        *v
     }
 
-    fn text(&mut self, at: [f32; 2], text: &str, color: u32) {
-        self.out.push(Draw::Label { at: [at[0].round(), at[1].round()], text: text.to_string(), color, scale: 1.0, shadow: false });
+    /// A main button: a glass plate, its icon (accent under the pointer) and its words.
+    fn button(&mut self, page: &mut Page<'_>, r: kit::Rect, (choice, icon, label): (Choice, &'static str, &str), p: f32, step_ms: f32) {
+        let lit = self.lit(choice, page.hover(r), step_ms);
+        page.rect(r, 12.0, tone(kit::mix(FILL, FILL_HOVER, lit), p));
+        page.icon(icon, [r[0] + 20.0, r[1] + (r[3] - 21.0) / 2.0], 21.0, tone(kit::mix(kit::DIM, page.cx.accent, lit), p));
+        page.line([r[0] + 55.0, r[1], r[2] - 67.0, r[3]], label, medium(18), tone(kit::mix(TEXT, BRIGHT, lit), p), Align::Left);
+        page.hit(r, choice);
     }
 
-    /// A quiet glass plate: a faint edge round a dark fill.
-    fn plate(&mut self, [x, y, w, h]: [f32; 4], hovered: bool, p: f32) {
-        self.rect([x, y, w, h], 5.0, fade(if hovered { EDGE_HOVER } else { EDGE }, p));
-        self.rect([x + 1.0, y + 1.0, w - 2.0, h - 2.0], 4.0, fade(if hovered { FILL_HOVER } else { FILL }, p));
-    }
-
-    /// A main button: its plate and centred label, kept clear of `reserve` px at the right end
-    /// (cut short with "…" if it must be); `p` how far it has faded in.
-    fn button(&mut self, r: [f32; 4], label: &str, choice: Choice, p: f32, reserve: f32) -> bool {
-        let hovered = p >= 1.0 && inside(r, self.mouse);
-        self.plate(r, hovered, p);
-        let room = r[2] - 14.0 - reserve;
-        let label = fit(label, room, self.measure);
-        let tw = (self.measure)(&label);
-        let x = (r[0] + (r[2] - tw) / 2.0).min(r[0] + r[2] - 7.0 - reserve - tw).max(r[0] + 7.0);
-        self.text([x, r[1] + (r[3] - 8.0) / 2.0], &label, fade(if hovered { BRIGHT } else { TEXT }, p));
-        self.hits.push((r, choice, true));
-        hovered
-    }
-
-    /// A small tooltip whose right edge is at `right`, above `y`.
-    fn tip(&mut self, right: f32, y: f32, text: &str) {
-        let w = (self.measure)(text) + 10.0;
-        let r = [right - w, y - 16.0, w, 13.0];
-        self.rect(r, 3.0, TIP);
-        self.text([r[0] + 5.0, r[1] + 3.0], text, TEXT);
-    }
-}
-
-impl Page<'_> {
     /// The corner's icon buttons ending at `right`, `bottom`, the last in the very corner: in
     /// one row, or in rows of `columns` upwards. `mors`: Mors' own menu is the one showing.
-    fn corner(&mut self, right: f32, bottom: f32, columns: usize, p: f32, mors: bool) {
+    #[allow(clippy::too_many_arguments)]
+    fn corner(&mut self, page: &mut Page<'_>, right: f32, bottom: f32, columns: usize, p: f32, mors: bool, step_ms: f32) {
         let mut tip = None;
-        for (k, (choice, icon, label, works)) in CORNER.into_iter().rev().enumerate() {
+        for (k, (choice, icon, label)) in CORNER.into_iter().rev().enumerate() {
             let (column, row) = (k % columns, k / columns);
-            // In one row the switch stands a little apart from the client's own buttons.
-            let apart = if columns >= CORNER.len() && k > 0 { GAP } else { 0.0 };
-            let x = right - ICON_BOX - column as f32 * (ICON_BOX + GAP) - apart;
-            let y = bottom - ICON_BOX - row as f32 * (ICON_BOX + GAP) + (1.0 - p) * RISE;
-            let r = [x, y, ICON_BOX, ICON_BOX];
-            let hovered = p >= 1.0 && inside(r, self.mouse);
-            self.plate(r, hovered && works, p);
-            let ink = if !works { 0x50FF_FFFF } else if hovered { BRIGHT } else { 0xB0FF_FFFF };
-            self.out.push(picture(icon, [x + 5.0, y + 5.0, ICON_BOX - 10.0, ICON_BOX - 10.0], fade(ink, p)));
-            self.hits.push((r, choice, works));
-            if hovered {
-                let label = if choice == Choice::Menu && !mors { BACK } else { label };
-                tip = Some((r[0] + r[2], r[1], label));
+            let r = [
+                right - ICON_BOX - column as f32 * (ICON_BOX + ICON_GAP),
+                bottom - ICON_BOX - row as f32 * (ICON_BOX + ICON_GAP),
+                ICON_BOX,
+                ICON_BOX,
+            ];
+            let lit = self.lit(choice, page.hover(r), step_ms);
+            // Over the game's own menu the icons need a plate to be seen on any panorama.
+            let plate = if mors { tone(FILL_HOVER, lit) } else { kit::mix(FILL, FILL_HOVER, lit) };
+            if plate >> 24 != 0 {
+                page.rect(r, 11.0, tone(plate, p));
+            }
+            page.icon_in(r, icon, 23.0, tone(kit::mix(CORNER_INK, BRIGHT, lit), p));
+            page.hit(r, choice);
+            if page.hover(r) {
+                tip = Some((r[0] + r[2], r[1], if choice == Choice::Menu && !mors { BACK } else { label }));
             }
         }
         if let Some((right, y, label)) = tip {
-            self.tip(right, y, label);
+            let w = page.width(label, medium(14)) + 20.0;
+            let r = [right - w, y - 36.0, w, 30.0];
+            page.rect(r, 8.0, kit::POP);
+            page.line([r[0] + 10.0, r[1], r[2], r[3]], label, medium(14), kit::INK, Align::Left);
         }
     }
 }
 
-/// How many of the corner's buttons stand in a row over the game's menu of `size` GUI px, whose
-/// own buttons reach 100 px either side of the middle down to 116 under a quarter of the height:
-/// all of them, unless the row would run into those; then as few even rows as fit beside them.
-fn original_columns([w, h]: [f32; 2]) -> usize {
+/// How many of the corner's buttons stand in a row over the game's menu, whose own buttons reach
+/// 100 GUI px either side of the middle down to 116 under a quarter of the height (`gui` design
+/// pixels in a GUI pixel): all of them, unless the row would run into those; then as few even
+/// rows as fit beside them.
+fn original_columns([w, h]: [f32; 2], gui: f32) -> usize {
     let n = CORNER.len();
-    let row = n as f32 * ICON_BOX + n as f32 * GAP;
-    let left = w - MARGIN - row;
-    let top = h - ORIGINAL_BOTTOM - ICON_BOX;
-    let (buttons_right, buttons_bottom) = ((w / 2.0).floor() + 100.0, (h / 4.0).floor() + 48.0 + 116.0);
-    if left >= buttons_right + GAP || top >= buttons_bottom + GAP {
+    let step = ICON_BOX + ICON_GAP;
+    let (buttons_right, buttons_bottom) = (w / 2.0 + 101.0 * gui, h / 4.0 + (48.0 + 117.0) * gui);
+    if w - MARGIN - n as f32 * step >= buttons_right || h - ORIGINAL_BOTTOM - ICON_BOX >= buttons_bottom + ICON_GAP {
         return n;
     }
-    let room = w - MARGIN - buttons_right - GAP;
-    let fit = (((room + GAP) / (ICON_BOX + GAP)).floor().max(1.0) as usize).min(n);
+    let fit = (((w - MARGIN - buttons_right) / step).floor().max(1.0) as usize).min(n);
     n.div_ceil(n.div_ceil(fit))
 }
 
 impl State {
-    /// What the last frame's hit under `at` asks for; nothing for a button that doesn't work yet.
+    /// What the last frame's hit under `at` asks for.
     pub fn press(&self, at: [f32; 2]) -> Option<Choice> {
-        self.hits.iter().find(|(r, _, _)| inside(*r, at)).and_then(|(_, c, works)| works.then_some(*c))
+        kit::at(&self.hits, at).map(|(_, c)| c)
     }
 
-    /// Whether the last frame had a button under `at`, working or not.
+    /// Whether the last frame had a button under `at`.
     pub fn covers(&self, at: [f32; 2]) -> bool {
-        self.hits.iter().any(|(r, _, _)| inside(*r, at))
+        kit::at(&self.hits, at).is_some()
+    }
+
+    /// The time since the last frame, for what moves.
+    fn step(&mut self, now_ms: u64) -> f32 {
+        let step = self.last_ms.map_or(0, |l| now_ms.saturating_sub(l).min(100));
+        self.last_ms = Some(now_ms);
+        step as f32
     }
 
     /// The game's own menu is showing: only the corner's buttons over it, in their places at once.
-    pub fn original(&mut self, size: [f32; 2], mouse: [f32; 2], measure: &dyn Fn(&str) -> f32) -> Vec<Draw> {
-        let mut page = Page { out: Vec::new(), mouse, hits: Vec::new(), measure };
-        page.corner(size[0] - MARGIN, size[1] - ORIGINAL_BOTTOM, original_columns(size), 1.0, false);
+    /// `gui`: design pixels in one of the game's GUI pixels.
+    pub fn original(&mut self, cx: &Ctx<'_>, gui: f32) -> Vec<Draw> {
+        let step = self.step(cx.now_ms);
+        let mut page = Page::new(cx);
+        self.corner(&mut page, cx.size[0] - MARGIN, cx.size[1] - ORIGINAL_BOTTOM, original_columns(cx.size, gui), 1.0, false, step);
         self.hits = page.hits;
-        page.out
+        page.draws
     }
 
     /// The motto of this launch, picked by `seed` the first time.
@@ -398,22 +373,21 @@ impl State {
     /// The motto centred at `y`: pointed at, it brightens and its translation fades in under it
     /// (the motto stays where it is); once the pointer leaves, the translation fades out.
     /// `step_ms` since the last frame.
-    #[allow(clippy::too_many_arguments)]
-    fn motto_line(&mut self, page: &mut Page<'_>, motto: &Motto, russian: bool, [w, y]: [f32; 2], p: f32, step_ms: u64) {
+    fn motto_line(&mut self, page: &mut Page<'_>, motto: &Motto, russian: bool, y: f32, p: f32, step_ms: f32) {
+        let w = page.cx.size[0];
         let meaning = if russian { motto.russian } else { motto.english };
-        let (latin_w, meaning_w) = ((page.measure)(motto.latin), (page.measure)(meaning));
+        let (latin_w, meaning_w) = (page.width(motto.latin, medium(17)), page.width(meaning, medium(15)));
         // The pointed zone is as wide as the longer line, and takes in the translation while it
         // shows, so the pointer going down to it doesn't lose it.
-        let wide = latin_w.max(meaning_w) + 8.0;
-        let below = if self.motto_shown > 0.0 { MOTTO_GAP + 9.0 } else { 0.0 };
-        let pointed = p >= 1.0 && inside([(w - wide) / 2.0, y - 3.0, wide, 14.0 + below], page.mouse);
-        let step = step_ms as f32 / MOTTO_FADE_MS;
+        let wide = latin_w.max(meaning_w) + 24.0;
+        let below = if self.motto_shown > 0.0 { 28.0 } else { 0.0 };
+        let pointed = page.hover([(w - wide) / 2.0, y - 6.0, wide, 34.0 + below]);
+        let step = step_ms / MOTTO_FADE_MS;
         self.motto_shown = (self.motto_shown + if pointed { step } else { -step }).clamp(0.0, 1.0);
-        let color = if pointed || self.motto_shown > 0.0 { MOTTO_HOVER } else { FAINTER };
-        page.text([(w - latin_w) / 2.0, y], motto.latin, fade(color, p));
+        let shown = kit::ease(self.motto_shown);
+        page.text([((w - latin_w) / 2.0).round(), y], motto.latin, medium(17), tone(kit::mix(MOTTO_INK, MOTTO_HOVER, shown), p));
         if self.motto_shown > 0.0 {
-            let shown = ease(self.motto_shown);
-            page.text([(w - meaning_w) / 2.0, y + 9.0 + MOTTO_GAP - (1.0 - shown) * 2.0], meaning, fade(MOTTO_MEANING, p * shown));
+            page.text([((w - meaning_w) / 2.0).round(), y + 28.0], meaning, medium(15), tone(MOTTO_MEANING, p * shown));
         }
     }
 
@@ -443,9 +417,9 @@ impl State {
         out
     }
 
-    /// Lays out the page for a screen of `size` GUI px with the pointer at `mouse`; `accent` is
-    /// ARGB, `now_ms` the wall clock.
-    pub fn frame(&mut self, size: [f32; 2], mouse: [f32; 2], accent: u32, now_ms: u64, facts: &Facts, measure: &dyn Fn(&str) -> f32) -> Vec<Draw> {
+    /// Lays out the page for `cx`.
+    pub fn frame(&mut self, cx: &Ctx<'_>, facts: &Facts) -> Vec<Draw> {
+        let now_ms = cx.now_ms;
         if !self.sound_due && self.last_ms.is_none() {
             // The page's first frame this launch (after the splash, if there was one).
             self.sound_due = true;
@@ -453,60 +427,54 @@ impl State {
         }
         let first = *self.first_ms.get_or_insert(now_ms);
         // Back after a while away: no intro again, everything in place at once.
-        let away = self.last_ms.is_some_and(|l| now_ms.saturating_sub(l) > AWAY_MS);
-        if away {
+        if self.last_ms.is_some_and(|l| now_ms.saturating_sub(l) > AWAY_MS) {
             self.first_ms = Some(now_ms.saturating_sub(10_000));
             self.motto_shown = 0.0;
+            self.lit.clear();
         }
-        let step_ms = self.last_ms.map_or(0, |l| now_ms.saturating_sub(l).min(100));
-        self.last_ms = Some(now_ms);
+        let step = self.step(now_ms);
         let elapsed = now_ms.saturating_sub(self.first_ms.unwrap_or(first)) as f32;
-        let intro = |delay: f32| ease((elapsed - delay) / INTRO_MS);
+        let p = (elapsed / INTRO_MS).clamp(0.0, 1.0);
         let motto = self.motto(first, facts.russian);
 
-        let [w, h] = size;
+        let [w, h] = cx.size;
         self.turn(now_ms, facts.spin);
-        let mut page = Page { out: panorama(size, self.yaw), mouse, hits: Vec::new(), measure };
+        let mut page = Page::new(cx);
+        page.draws = panorama(cx.size, self.yaw);
         page.rect([0.0, 0.0, w, h], 0.0, SHADE);
 
         // The logo (already up after the splash), "MORS" in Morse under it, lit as the opening
         // sound plays it, and the motto.
-        let p = if self.splashed { 1.0 } else { intro(0.0) };
+        let logo = if self.splashed { 1.0 } else { p };
         let starts = morse_starts();
-        let my = head_draws(&mut page.out, size, accent, p, &|k| ease((elapsed - starts[k] * MORSE_UNIT_MS) / 90.0));
-        let pm = intro(650.0);
-        self.motto_line(&mut page, motto, facts.russian, [w, my + 8.0 + (1.0 - pm) * RISE], pm, step_ms);
+        let my = head_draws(&mut page.draws, cx.size, cx.accent, logo, &|k| kit::ease((elapsed - starts[k] * MORSE_UNIT_MS) / 90.0));
+        self.motto_line(&mut page, motto, facts.russian, my + 22.0, p, step);
 
         // The main buttons, in the black hole's shadow below the disk.
-        let bw = (w * 0.3).clamp(120.0, 170.0);
-        let bx = ((w - bw) / 2.0).round();
-        let rows = MAIN.len() as f32 + 1.0;
-        let mut by = (h * 0.55).max(my + 30.0).min(h - MARGIN - 24.0 - rows * (BUTTON_H + GAP)).round();
-        for (k, (choice, label)) in MAIN.into_iter().enumerate() {
-            let p = intro(250.0 + k as f32 * 70.0);
-            page.button([bx, by + (1.0 - p) * RISE, bw, BUTTON_H], label, choice, p, 0.0);
-            by += BUTTON_H + GAP;
+        let x = ((w - BUTTON_W) / 2.0).round();
+        let tall = 3.0 * BUTTON_H + 2.0 * GAP;
+        let y = (h * 0.605).max(my + 90.0).min(h - MARGIN - ICON_BOX - 12.0 - tall).round();
+        let half = ((BUTTON_W - GAP) / 2.0).floor();
+        for (k, main) in MAIN.into_iter().enumerate() {
+            let r = match k {
+                0 | 1 => [x, y + k as f32 * (BUTTON_H + GAP), BUTTON_W, BUTTON_H],
+                _ => [x + (k - 2) as f32 * (BUTTON_W - half), y + 2.0 * (BUTTON_H + GAP), half, BUTTON_H],
+            };
+            self.button(&mut page, r, main, p, step);
         }
-        let p = intro(250.0 + MAIN.len() as f32 * 70.0);
-        let half = ((bw - GAP) / 2.0).floor();
-        page.button([bx, by + (1.0 - p) * RISE, half, BUTTON_H], "Options", Choice::Options, p, 0.0);
-        page.button([bx + bw - half, by + (1.0 - p) * RISE, half, BUTTON_H], "Quit", Choice::Quit, p, 0.0);
 
-        // The corner's icon buttons.
-        let p = intro(600.0);
-        page.corner(w - MARGIN, h - MARGIN, CORNER.len(), p, true);
+        self.corner(&mut page, w - MARGIN, h - MARGIN, CORNER.len(), p, true, step);
 
         // The track playing, and the version.
-        let p = intro(700.0);
         if let Some(track) = &facts.track {
-            let shown = fit(track, w * 0.4, measure);
-            let tw = measure(&shown);
-            page.text([(w - tw) / 2.0, h - MARGIN - 8.0], &shown, fade(FAINTER, p));
+            let shown = elide(track, w * 0.34, medium(14), cx.width);
+            let tw = page.width(&shown, medium(14));
+            page.text([((w - tw) / 2.0).round(), h - MARGIN - 24.0], &shown, medium(14), tone(TRACK_INK, p));
         }
-        page.text([MARGIN, h - MARGIN - 8.0], &format!("Mors {}", facts.version), fade(0x44FF_FFFF, p));
+        page.text([MARGIN + 6.0, h - MARGIN - 24.0], &format!("Mors {}", facts.version), medium(14), tone(VERSION_INK, p));
 
         self.hits = page.hits;
-        page.out
+        page.draws
     }
 }
 
@@ -531,13 +499,13 @@ fn morse_starts() -> Vec<f32> {
 }
 
 /// The logo (alpha `p`) and "MORS" in Morse under it, symbol `k` lit `lit(k)` (0..1); the Morse
-/// line's y. The splash and the page draw it alike, so the page takes over in place.
+/// line's bottom. The splash and the page draw it alike, so the page takes over in place.
 fn head_draws(out: &mut Vec<Draw>, [w, h]: [f32; 2], accent: u32, p: f32, lit: &dyn Fn(usize) -> f32) -> f32 {
-    let lw = (w * 0.24).clamp(90.0, 170.0);
+    let lw = 430.0_f32.min(w * 0.6);
     let lh = lw * LOGO_RATIO;
-    let ly = (h * 0.11).round() + (1.0 - p) * RISE;
-    out.push(picture(LOGO, [((w - lw) / 2.0).round(), ly, lw, lh], fade(BRIGHT, p)));
-    let (dot, dash, gap, letter) = (2.0, 6.0, 2.0, 5.0);
+    let ly = (h * 0.2).round();
+    out.push(picture(LOGO, [((w - lw) / 2.0).round(), ly, lw, lh], tone(BRIGHT, p)));
+    let (dot, dash, gap, letter) = (5.0, 15.0, 5.0, 13.0);
     let symbols: Vec<char> = MORSE.chars().collect();
     let width: f32 = symbols
         .iter()
@@ -551,7 +519,7 @@ fn head_draws(out: &mut Vec<Draw>, [w, h]: [f32; 2], accent: u32, p: f32, lit: &
             len + if k + 1 < symbols.len() { gap } else { 0.0 }
         })
         .sum();
-    let my = (ly + lh + 7.0).round();
+    let my = (ly + lh + 22.0).round();
     let mut x = ((w - width) / 2.0).round();
     let mut k = 0;
     for &c in &symbols {
@@ -563,59 +531,71 @@ fn head_draws(out: &mut Vec<Draw>, [w, h]: [f32; 2], accent: u32, p: f32, lit: &
                 continue;
             }
         };
-        out.push(Draw::Rect { r: [x, my, len, dot], radius: 1.0, color: fade(accent | 0xFF00_0000, 0.15 + 0.85 * lit(k)) });
+        out.push(Draw::Rect { r: [x, my, len, dot], radius: 2.5, color: tone(accent | 0xFF00_0000, p * (0.15 + 0.85 * lit(k))) });
         x += len + gap;
         k += 1;
     }
-    my
+    my + dot
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn measure(s: &str) -> f32 {
-        s.chars().count() as f32 * 6.0
+    use crate::kit::tests::fixed;
+
+    fn cx(size: [f32; 2], mouse: [f32; 2], now_ms: u64) -> Ctx<'static> {
+        Ctx { size, mouse, now_ms, accent: kit::AMBER, width: &fixed }
     }
+
+    const HD: [f32; 2] = [1920.0, 1080.0];
+    const AWAY: [f32; 2] = [0.0, 0.0];
 
     fn facts() -> Facts {
         Facts { version: "0.12.0".into(), spin: 1.0, track: Some("Artist — Track".into()), russian: false }
     }
 
     fn centre(s: &State, c: Choice) -> [f32; 2] {
-        let (r, _, _) = s.hits.iter().find(|(_, h, _)| *h == c).expect("drawn");
+        let (r, _) = s.hits.iter().find(|(_, h)| *h == c).expect("drawn");
         [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0]
     }
 
     #[test]
-    fn buttons_answer_once_shown() {
+    fn buttons_answer_from_the_first_frame() {
         let mut s = State::default();
-        s.frame([640.0, 360.0], [0.0, 0.0], 0xFF9A_A8FF, 1_000, &facts(), &measure);
+        s.frame(&cx(HD, AWAY, 1_000), &facts());
         assert!(s.sound_due, "the opening sound is asked for the first time");
-        // After the intro.
-        s.frame([640.0, 360.0], [0.0, 0.0], 0xFF9A_A8FF, 3_000, &facts(), &measure);
-        for c in [Choice::Singleplayer, Choice::Multiplayer, Choice::Options, Choice::Quit, Choice::Modules, Choice::Hud, Choice::Profiles, Choice::Accounts, Choice::Mods, Choice::Menu] {
+        for c in MAIN.iter().map(|m| m.0).chain(CORNER.iter().map(|c| c.0)) {
             assert_eq!(s.press(centre(&s, c)), Some(c), "{c:?}");
         }
         assert_eq!(s.press([1.0, 1.0]), None);
     }
 
     #[test]
-    fn everything_fits_a_small_screen() {
+    fn everything_fits_any_screen() {
         let mut s = State::default();
-        for size in [[427.0, 240.0], [640.0, 360.0], [960.0, 540.0]] {
-            s.frame(size, [0.0, 0.0], 0xFF9A_A8FF, 9_000, &facts(), &measure);
-            for (r, c, _) in &s.hits {
+        for size in [[800.0, 600.0], [1280.0, 720.0], HD, [2520.0, 1080.0], [1080.0, 1080.0]] {
+            s.frame(&cx(size, AWAY, 9_000), &facts());
+            for (n, (r, c)) in s.hits.iter().enumerate() {
                 assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= size[0] && r[1] + r[3] <= size[1], "{c:?} {r:?} in {size:?}");
+                for (o, other) in &s.hits[..n] {
+                    let apart = r[0] >= o[0] + o[2] || r[0] + r[2] <= o[0] || r[1] >= o[1] + o[3] || r[1] + r[3] <= o[1];
+                    assert!(apart, "{c:?} on {other:?} in {size:?}");
+                }
             }
-            // The main buttons don't run into the corner's row.
-            let main = s.hits.iter().filter(|(_, c, _)| matches!(c, Choice::Options | Choice::Quit)).map(|(r, _, _)| r[1] + r[3]).fold(0.0, f32::max);
-            let corner = s.hits.iter().filter(|(_, c, _)| *c == Choice::Mods).map(|(r, _, _)| r[1]).fold(f32::MAX, f32::min);
-            let quit = s.hits.iter().find(|(_, c, _)| *c == Choice::Quit).unwrap().0;
-            let mods = s.hits.iter().find(|(_, c, _)| *c == Choice::Mods).unwrap().0;
-            let overlap_x = quit[0] < mods[0] + mods[2] && mods[0] < quit[0] + quit[2];
-            assert!(!overlap_x || main <= corner, "{size:?}");
         }
+    }
+
+    #[test]
+    fn a_button_lights_up_fast_under_the_pointer() {
+        let mut s = State::default();
+        s.frame(&cx(HD, AWAY, 9_000), &facts());
+        let at = centre(&s, Choice::Multiplayer);
+        s.frame(&cx(HD, at, 9_040), &facts());
+        let half = s.lit.iter().find(|l| l.0 == Choice::Multiplayer).unwrap().1;
+        assert!((half - 0.5).abs() < 0.01, "{half}");
+        s.frame(&cx(HD, at, 9_080), &facts());
+        assert!(s.lit.iter().all(|(c, v)| *v == if *c == Choice::Multiplayer { 1.0 } else { 0.0 }));
     }
 
     #[test]
@@ -661,22 +641,22 @@ mod tests {
         let mut s = State::default();
         let f = Facts { spin: 1.0, ..facts() };
         for k in 0..=100 {
-            s.frame([640.0, 360.0], [0.0, 0.0], 0, 1_000 + k * 100, &f, &measure);
+            s.frame(&cx(HD, AWAY, 1_000 + k * 100), &f);
         }
         assert!((s.yaw + 20.0).abs() < 0.01, "10 s at 2°/s: {}", s.yaw);
         // A long while away turns it no further than one short step.
-        s.frame([640.0, 360.0], [0.0, 0.0], 0, 60_000, &f, &measure);
+        s.frame(&cx(HD, AWAY, 60_000), &f);
         assert!(s.yaw > -20.6);
         let still = Facts { spin: 0.0, ..facts() };
         let y = s.yaw;
-        s.frame([640.0, 360.0], [0.0, 0.0], 0, 60_100, &still, &measure);
+        s.frame(&cx(HD, AWAY, 60_100), &still);
         assert_eq!(s.yaw, y);
     }
 
     #[test]
     fn the_splash_hands_over_in_place() {
         let mut s = State::default();
-        let size = [640.0, 360.0];
+        let size = HD;
         let splash = s.splash(size, 0xFFFF_9A4D, 1_000, 1.0);
         assert!(s.press([320.0, 200.0]).is_none() && s.hits.is_empty(), "nothing to press while loading");
         let s1 = s.splash(size, 0xFFFF_9A4D, 2_000, 1.0);
@@ -690,7 +670,7 @@ mod tests {
                 .unwrap()
         };
         let yaw = s.yaw;
-        let page = s.frame(size, [0.0, 0.0], 0xFFFF_9A4D, 2_016, &facts(), &measure);
+        let page = s.frame(&cx(size, AWAY, 2_016), &facts());
         assert_eq!(logo(&page), logo(&s1), "the logo stays where the splash had it, fully shown");
         assert!(s.yaw <= yaw && s.yaw > yaw - 1.0, "the turn goes on");
         assert!(s.sound_due, "the page's first frame asks for the opening sound");
@@ -714,7 +694,7 @@ mod tests {
     /// Whether `draws` has a line of text `text`, and its alpha.
     fn line(draws: &[Draw], text: &str) -> Option<u32> {
         draws.iter().find_map(|d| match d {
-            Draw::Label { text: t, color, .. } if t == text => Some(color >> 24),
+            Draw::Type { text: t, color, .. } if t == text => Some(color >> 24),
             _ => None,
         })
     }
@@ -724,9 +704,8 @@ mod tests {
         for russian in [false, true] {
             let mut s = State::default();
             let f = Facts { russian, ..facts() };
-            let size = [640.0, 360.0];
-            let away = [0.0, 0.0];
-            s.frame(size, away, 0, 1_000, &f, &measure);
+            let away = AWAY;
+            s.frame(&cx(HD, away, 1_000), &f);
             let m = s.motto.unwrap();
             let meaning = if russian { m.russian } else { m.english };
             let mut now = 1_000;
@@ -734,7 +713,7 @@ mod tests {
                 let mut last = Vec::new();
                 for _ in 0..ms / 16 {
                     now += 16;
-                    last = s.frame(size, mouse, 0, now, &f, &measure);
+                    last = s.frame(&cx(HD, mouse, now), &f);
                 }
                 last
             };
@@ -743,7 +722,7 @@ mod tests {
             let at = rest
                 .iter()
                 .find_map(|d| match d {
-                    Draw::Label { at, text, .. } if text == m.latin => Some([320.0, at[1] + 4.0]),
+                    Draw::Type { at, text, .. } if text == m.latin => Some([960.0, at[1] + 8.0]),
                     _ => None,
                 })
                 .unwrap();
@@ -752,7 +731,7 @@ mod tests {
             assert!(line(&pointed, m.latin).is_some(), "the motto stays where it was");
             assert_eq!(line(&pointed, meaning), Some(0x90), "the translation shows in full");
             // The pointer going down to the translation keeps it.
-            let down = [at[0], at[1] + 12.0];
+            let down = [at[0], at[1] + 30.0];
             assert!(line(&run(&mut s, down, 200), meaning).is_some());
             let left = run(&mut s, away, 400);
             assert!(line(&left, meaning).is_none(), "gone once the pointer has left");
@@ -763,39 +742,34 @@ mod tests {
     #[test]
     fn over_the_games_menu_only_the_corner_and_clear_of_its_buttons() {
         let mut s = State::default();
-        // The smallest GUI the game makes, the test window's, and larger ones.
-        for size in [[320.0, 240.0], [427.0, 240.0], [640.0, 360.0], [960.0, 540.0], [860.0, 360.0]] {
-            let draws = s.original(size, [0.0, 0.0], &measure);
-            assert!(draws.iter().all(|d| !matches!(d, Draw::Label { .. })), "no logo, motto or version");
+        // Screens in the game's GUI pixels, with its GUI scale: its smallest, and larger ones.
+        for (gui, scale) in [([320.0, 240.0], 2.0), ([427.0, 240.0], 3.0), ([640.0, 360.0], 3.0), ([480.0, 270.0], 4.0), ([860.0, 360.0], 4.0)] {
+            let fit = kit::fit(gui, scale, 100.0);
+            let [w, h] = fit.size;
+            let per = 1.0 / fit.k;
+            let draws = s.original(&cx(fit.size, AWAY, 1_000), per);
+            assert!(draws.iter().all(|d| !matches!(d, Draw::Type { .. })), "no motto or version");
             assert_eq!(s.hits.len(), CORNER.len());
-            let (w, h) = (size[0], size[1]);
-            let game = [(w / 2.0).floor() - 100.0, (h / 4.0).floor() + 48.0, 200.0, 116.0];
-            for (r, c, _) in &s.hits {
-                assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= w && r[1] + r[3] <= h - 10.0, "{c:?} {r:?} over the bottom line in {size:?}");
+            let game = [w / 2.0 - 100.0 * per, h / 4.0 + 48.0 * per, 200.0 * per, 116.0 * per];
+            for (r, c) in &s.hits {
+                assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= w && r[1] + r[3] <= h, "{c:?} {r:?} in {gui:?}");
                 let apart = r[0] >= game[0] + game[2] || r[0] + r[2] <= game[0] || r[1] >= game[1] + game[3] || r[1] + r[3] <= game[1];
-                assert!(apart, "{c:?} {r:?} on the game's buttons in {size:?}");
-                for (o, other, _) in &s.hits {
-                    let apart = r[0] >= o[0] + o[2] || r[0] + r[2] <= o[0] || r[1] >= o[1] + o[3] || r[1] + r[3] <= o[1];
-                    assert!(c == other || apart, "{c:?} on {other:?} in {size:?}");
-                }
+                assert!(apart, "{c:?} {r:?} on the game's buttons in {gui:?}");
             }
             assert_eq!(s.press(centre(&s, Choice::Modules)), Some(Choice::Modules));
-            assert!(s.covers(centre(&s, Choice::Accounts)), "a dimmed one still takes its click");
+            assert!(s.covers(centre(&s, Choice::Accounts)));
         }
     }
 
     #[test]
-    fn the_switch_keeps_the_corner_in_both_menus() {
+    fn the_switch_names_the_menu_it_goes_to() {
         let mut s = State::default();
-        let size = [640.0, 360.0];
-        s.frame(size, [0.0, 0.0], 0, 1_000, &facts(), &measure);
-        s.frame(size, [0.0, 0.0], 0, 9_000, &facts(), &measure);
-        let in_mors = centre(&s, Choice::Menu);
-        s.original(size, [0.0, 0.0], &measure);
-        assert_eq!(s.press(in_mors), Some(Choice::Menu), "a second click in place goes back");
-        let tip = |d: Vec<Draw>, want: &str| d.iter().any(|d| matches!(d, Draw::Label { text, .. } if text == want));
+        s.frame(&cx(HD, AWAY, 9_000), &facts());
+        let there = centre(&s, Choice::Menu);
+        let tip = |d: Vec<Draw>, want: &str| d.iter().any(|d| matches!(d, Draw::Type { text, .. } if text == want));
+        assert!(tip(s.frame(&cx(HD, there, 9_016), &facts()), "Original menu"));
+        s.original(&cx(HD, AWAY, 9_032), 4.0);
         let over = centre(&s, Choice::Menu);
-        assert!(tip(s.original(size, over, &measure), BACK));
-        assert!(tip(s.frame(size, in_mors, 0, 9_016, &facts(), &measure), "Original menu"));
+        assert!(tip(s.original(&cx(HD, over, 9_048), 4.0), BACK));
     }
 }

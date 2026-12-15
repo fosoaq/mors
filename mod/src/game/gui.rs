@@ -190,9 +190,7 @@ fn face(text: &str, px: f32, weight: ::mors::core::kit::Weight) -> (horizon_clie
         ::mors::core::kit::Weight::Medium => "medium",
         ::mors::core::kit::Weight::Bold => "bold",
     };
-    let mut t = Text::literal(text);
-    t.prepend_style(&Style { font: Some(format!("mors:onest_{kind}_{px}")), ..Style::default() });
-    (t, px as f32)
+    (Text::styled(text, Style { font: Some(format!("mors:onest_{kind}_{px}")), ..Style::default() }), px as f32)
 }
 
 /// A line of Onest, `size` GUI pixels high, from its line's top left.
@@ -214,11 +212,40 @@ fn onest(game: &Game<'_>, batch: &mut HudBatch, text: &str, at: [f32; 2], size: 
     batch.translate_since(start, 0.0, ((size * 0.97 - 7.0 * k) * scale).round() / scale);
 }
 
-/// How wide a line of Onest is, in design pixels (`k` GUI pixels each).
-pub(in crate::game) fn onest_width(game: &Game<'_>, scale: f32, k: f32, text: &str, font: ::mors::core::kit::Font) -> f32 {
-    let size = f32::from(font.size);
-    let (t, px) = face(text, size * k * scale.max(1.0), font.weight);
-    game.gui.atlas.font.width_text(&t) * size / px
+/// Lays a screen out in the kit's design pixels (`f` gets the outside of the frame) and draws it.
+pub(in crate::game) fn with_kit(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2], f: impl FnOnce(&::mors::core::kit::Ctx<'_>, f32) -> Vec<Draw>) {
+    use ::mors::core::kit::{Ctx, Font};
+    let scale = batch.scale.max(1.0);
+    let fit = kit_fit([batch.width, batch.height], scale);
+    KIT_K.set(fit.k);
+    let width = |text: &str, font: Font| {
+        let size = f32::from(font.size);
+        let (t, px) = face(text, size * fit.k * scale, font.weight);
+        game.gui.atlas.font.width_text(&t) * size / px
+    };
+    let accent = runtime::with(|rt| ::mors::core::kit::argb(rt.registry.color(hud::ID, "accent"))) | 0xFF00_0000;
+    let cx = Ctx { size: fit.size, mouse: mouse.map(|v| v / fit.k), now_ms: now_ms(), accent, width: &width };
+    let draws = f(&cx, 1.0 / fit.k);
+    draw_all(game, batch, draws.into_iter().map(|d| d.scaled(fit.k)).collect());
+}
+
+thread_local! {
+    /// GUI pixels in a design pixel at the last frame drawn, for the input hooks.
+    static KIT_K: std::cell::Cell<f32> = const { std::cell::Cell::new(0.25) };
+}
+
+/// GUI pixels in one design pixel, as last drawn.
+pub(in crate::game) fn kit_k() -> f32 {
+    KIT_K.get()
+}
+
+/// How design pixels lie on this screen, by the player's size setting.
+pub(in crate::game) fn kit_fit(gui: [f32; 2], scale: f32) -> ::mors::core::kit::Fit {
+    let percent = runtime::with(|rt| {
+        let r = &rt.registry;
+        r.index(click_gui::ID).and_then(|i| r.info(i).index_of("size")).map_or(100.0, |_| r.float(click_gui::ID, "size") as f32)
+    });
+    ::mors::core::kit::fit(gui, scale, if percent > 0.0 { percent } else { 100.0 })
 }
 
 /// The core's draws, in order.
@@ -245,7 +272,7 @@ pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Ve
                     item(game, batch, stack, at, scale);
                 }
             }
-            Draw::Stack { id, at, size } => item(game, batch, &horizon_client::items::ItemStack::new(id, 1), at, size / 16.0),
+            Draw::Stack { id, at, size } => item(game, batch, &horizon_client::items::ItemStack::new(&id, 1), at, size / 16.0),
             // Drawn by the windows that show players (`mors_sheets`).
             Draw::Head { .. } | Draw::Skin { .. } => {}
             Draw::Picture { name, quad, uv, tint } => picture(&game.gui.atlas, batch, name, quad, uv, tint),

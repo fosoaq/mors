@@ -446,7 +446,8 @@ pub fn at<H: Clone>(hits: &[(Rect, H)], p: [f32; 2]) -> Option<(Rect, H)> {
     hits.iter().rev().find(|(r, _)| inside(*r, p)).cloned()
 }
 
-fn mix(a: Argb, b: Argb, t: f32) -> Argb {
+/// Between two colours, `t` 0..1.
+pub fn mix(a: Argb, b: Argb, t: f32) -> Argb {
     let (a, b) = (a.to_be_bytes(), b.to_be_bytes());
     let mut out = [0; 4];
     for (o, (x, y)) in out.iter_mut().zip(a.into_iter().zip(b)) {

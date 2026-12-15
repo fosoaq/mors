@@ -49,9 +49,26 @@ impl mod_api::Hooks for Mod {
             C::Options => R::Options,
             C::Quit => R::Quit,
             C::Mods => R::Mods,
-            C::Modules | C::Hud | C::Profiles | C::Accounts | C::Menu => return,
+            C::Modules | C::Hud | C::Profiles | C::Accounts | C::Proxies | C::Menu => return,
         };
         let _ = host.request_title(request);
+    }
+    // Mors' look for the game's own screens (panorama, buttons, font), a built-in resource pack
+    // under the player's own. Discovery runs at startup and at each resource reload.
+    fn add_pack_finders(&self, _side: mod_api::HostSide<'_>, event: &mut mod_api::AddPackFindersEvent<'_>) {
+        use mod_api::{PackPosition, PackRegistration, PackType};
+        let wanted = mors_core::runtime::try_with(|rt| rt.registry.bool(mors_core::modules::title_screen::ID, "screens")) != Some(false);
+        if !wanted || event.packs.pack_type() != PackType::ClientResources {
+            return;
+        }
+        let Ok(location) = mod_api::Identifier::parse("mors:assets/mors/resourcepacks/look") else { return };
+        let mut pack = PackRegistration::new(location, PackType::ClientResources, mod_api::Text::literal("Mors"));
+        pack.always_active = true;
+        pack.position = PackPosition::Bottom;
+        pack.hidden = true;
+        if let Err(e) = event.packs.add_pack_finders(pack) {
+            eprintln!("Mors: the look for the game's screens did not go on: {e}");
+        }
     }
     // The main menu: the game's own title drawing is skipped, Mors' is drawn after it.
     fn screen_render_pre(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenRenderPreEvent<'_>) -> mod_api::Flow {
