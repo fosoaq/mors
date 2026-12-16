@@ -197,6 +197,8 @@ pub struct ClickGui {
     pub profile: String,
     /// A profile the player picked: the game loads it and clears this.
     pub profile_asked: Option<String>,
+    /// An action setting the player clicked: `(module_id, setting_id)`, handled by the game.
+    pub action_asked: Option<(&'static str, &'static str)>,
 }
 
 impl Default for ClickGui {
@@ -266,6 +268,7 @@ impl ClickGui {
             profiles: Vec::new(),
             profile: String::new(),
             profile_asked: None,
+            action_asked: None,
         }
     }
 
@@ -284,6 +287,7 @@ impl ClickGui {
         self.close_asked = false;
         self.editing = false;
         self.profile_asked = None;
+        self.action_asked = None;
     }
 
     /// A key is being chosen or text typed: the game's binds must not act on it.
@@ -786,6 +790,7 @@ impl ClickGui {
                 }
             }
             (Kind::List, _) => self.window = Some(Window::new(i, j)),
+            (Kind::Action(_), _) => self.action_asked = Some((r.info(i).id, r.info(i).settings[j].id)),
             (Kind::Text { .. }, Value::Text(t)) => {
                 let mut field = Field::new(&t);
                 field.focused = true;

@@ -591,3 +591,33 @@ fn esc_closes_the_menu_first_and_done_says_so() {
     ed.reset();
     assert!(!ed.done && !ed.dragging());
 }
+
+#[test]
+fn breaking_is_visible_and_editable_when_idle() {
+    // In Full editor preview mode, Breaking renders sample content both standalone and in a panel.
+    let layout = only(&[(&[Kind::Fps, Kind::Breaking], [0.0, 0.0], [200.0, 200.0])]);
+    let cx = ctx([0.0; 2]);
+    let live = layout.frame(&Facts { editing: false, preview: false, ..facts() }, &cx);
+    assert!(live[0].chips.iter().all(|(k, _)| *k != Kind::Breaking));
+    let preview = layout.frame(&Facts { editing: true, preview: true, ..facts() }, &cx);
+    assert!(preview[0].chips.iter().any(|(k, _)| *k == Kind::Breaking));
+    assert!(texts(&preview[0].draws).iter().any(|t| *t == "65%"));
+
+    // Adding Breaking over the open chat keeps it visible, clickable, and removable right away.
+    let mut chat_layout = only(&[(&[Kind::Fps], [0.0, 0.0], [300.0, 300.0])]);
+    let mut ed = Editor::default();
+    let draws = show(&mut ed, &chat_layout, Mode::Chat, [0.0; 2]);
+    ed.press(&mut chat_layout, word(&draws, "Add element"), 0);
+    ed.release(&mut chat_layout);
+    let draws = show(&mut ed, &chat_layout, Mode::Chat, [0.0; 2]);
+    ed.press(&mut chat_layout, word(&draws, "Breaking"), 0);
+    ed.release(&mut chat_layout);
+    assert_eq!(chat_layout.placed.len(), 2);
+    let draws = show(&mut ed, &chat_layout, Mode::Chat, [0.0; 2]);
+    assert!(texts(&draws).iter().any(|t| *t == "Breaking"));
+    let at = word(&draws, "Breaking");
+    assert!(ed.press(&mut chat_layout, at, 1).used, "right-clicking newly added Breaking opens settings");
+    let draws = show(&mut ed, &chat_layout, Mode::Chat, [0.0; 2]);
+    assert!(ed.press(&mut chat_layout, word(&draws, "Remove"), 0).used);
+    assert_eq!(chat_layout.placed.len(), 1);
+}

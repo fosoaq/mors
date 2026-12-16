@@ -366,5 +366,10 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut 
 /// A listed player's latency (ms) and game mode, for Nametags.
 pub(in crate::game) fn tab(game: &Game<'_>, uuid: u128) -> Option<(i32, i32)> {
     let t = game.remote.as_ref()?.tab_players.get(&uuid)?;
-    Some((t.latency, t.game_mode))
+    let lat = if t.latency > 0 {
+        t.latency
+    } else {
+        runtime::with(|rt| rt.modules.tab_pings.resolve(uuid, t.latency, rt.modules.own_ping))
+    };
+    Some((lat, t.game_mode))
 }

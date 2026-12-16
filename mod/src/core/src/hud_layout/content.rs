@@ -253,13 +253,17 @@ impl Part<'_> {
             Kind::GameMode => vec![value(f.game_mode.into())],
             Kind::Cps => vec![value(format!("{} | {}", self.stats.clicks[0].len(), self.stats.clicks[1].len())), unit("cps")],
             Kind::Durability => {
-                let (item, wears) = f.held.as_ref()?;
+                let (item, wears) = match f.held.as_ref() {
+                    Some((i, w)) => (i.as_str(), *w),
+                    None if f.preview => ("minecraft:diamond_pickaxe", Some((0.8, 1240))),
+                    None => return None,
+                };
                 let mut segs = Vec::new();
                 if get("durability.name", "on") {
                     segs.push((pretty(item), Value));
                 }
                 if let Some((share, uses)) = wears {
-                    segs.push((uses.to_string(), Is(wear(*share))));
+                    segs.push((uses.to_string(), Is(wear(share))));
                 }
                 if segs.is_empty() {
                     return None;
@@ -277,7 +281,11 @@ impl Part<'_> {
                 vec![value(count.to_string()), (pretty(&id), Soft)]
             }
             Kind::LookingAt => {
-                let (block, far) = f.looking.as_ref()?;
+                let (block, far) = match f.looking.as_ref() {
+                    Some((b, d)) => (b.as_str(), *d),
+                    None if f.preview => ("minecraft:stone", 3.2),
+                    None => return None,
+                };
                 let mut segs = vec![value(pretty(block))];
                 if get("looking.distance", "on") {
                     segs.push((format!("{far:.1} m"), Soft));
@@ -285,16 +293,31 @@ impl Part<'_> {
                 segs
             }
             Kind::Breaking => {
-                let (block, done) = f.breaking.as_ref()?;
+                let (block, done) = match f.breaking.as_ref() {
+                    Some((b, d)) => (b.as_str(), *d),
+                    None if f.preview => ("minecraft:stone", 0.65),
+                    None => return None,
+                };
                 vec![(pretty(block), Soft), value(format!("{:.0}%", done.clamp(0.0, 1.0) * 100.0))]
             }
-            Kind::Lag => vec![(format!("Server silent for {:.1} s", f.lag?), Is(RED))],
+            Kind::Lag => {
+                let secs = match f.lag {
+                    Some(s) => s,
+                    None if f.preview => 4.0,
+                    None => return None,
+                };
+                vec![(format!("Server silent for {secs:.1} s"), Is(RED))]
+            }
             Kind::Memory => {
                 let mb = f.memory? as f64 / (1024.0 * 1024.0);
                 if mb >= 1024.0 { vec![value(format!("{:.1}", mb / 1024.0)), unit("GB")] } else { vec![value(format!("{mb:.0}")), unit("MB")] }
             }
             Kind::Music => {
-                let track = f.music.as_ref()?;
+                let track = match f.music.as_deref() {
+                    Some(t) => t,
+                    None if f.preview => "Track",
+                    None => return None,
+                };
                 vec![unit("Playing"), value(kit::elide(track, self.px(280.0), self.strong(), self.cx.width))]
             }
             _ => return None,

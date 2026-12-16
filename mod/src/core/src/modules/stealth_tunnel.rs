@@ -44,9 +44,9 @@ pub fn info() -> Info {
             .help("Target waypoint name (.tunnel wp <name>, or click Browse waypoints below)."),
     )
     .setting(
-        Setting::bool("browse_waypoints", "Browse waypoints...", false)
+        Setting::action("browse_waypoints", "Waypoints", "Pick")
             .shown_when("target_mode", &["waypoint"])
-            .help("Click to open your saved waypoints list and pick one."),
+            .help("Open your saved waypoints list and pick one."),
     )
     .setting(
         Setting::int("target_x", "Target X", 0, -30_000_000, 30_000_000)
@@ -193,10 +193,18 @@ pub struct BackfillEntry {
     pub seeded: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+pub const DEFAULT_MAX_ENTRIES: usize = 256;
+
+#[derive(Clone, Debug)]
 pub struct BackfillQueue {
     pub entries: Vec<BackfillEntry>,
     pub max_entries: usize,
+}
+
+impl Default for BackfillQueue {
+    fn default() -> Self {
+        Self::new(DEFAULT_MAX_ENTRIES)
+    }
 }
 
 impl BackfillQueue {
@@ -220,7 +228,8 @@ impl BackfillQueue {
             existing.tick_dug = existing.tick_dug.min(tick_dug);
             return;
         }
-        if self.entries.len() >= self.max_entries {
+        let cap = self.max_entries.max(8);
+        while self.entries.len() >= cap {
             self.entries.remove(0);
         }
         self.entries.push(BackfillEntry { pos, expected_block, tick_dug, seeded });
@@ -894,6 +903,18 @@ mod tests {
         ] {
             assert!(!is_xp_ore(bad), "{bad} must NOT be an XP ore");
         }
+    }
+
+    #[test]
+    fn default_state_backfill_queue_records_without_panicking() {
+        let mut s = State::default();
+        assert_eq!(s.backfill.max_entries, DEFAULT_MAX_ENTRIES);
+        s.backfill.record([1, 64, 2], "minecraft:stone".into(), 10, false);
+        assert_eq!(s.backfill.entries.len(), 1);
+        // Even a manually zeroed max_entries must never panic on record().
+        let mut zeroed = BackfillQueue { entries: Vec::new(), max_entries: 0 };
+        zeroed.record([1, 64, 2], "minecraft:stone".into(), 10, false);
+        assert_eq!(zeroed.entries.len(), 1);
     }
 
     #[test]

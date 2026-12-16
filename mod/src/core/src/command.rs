@@ -149,7 +149,7 @@ fn settings(r: &Registry, i: usize) -> Vec<String> {
         m.help
     )];
     for (j, setting) in m.settings.iter().enumerate() {
-        if !r.visible(i, j) {
+        if !r.visible(i, j) || matches!(setting.kind, Kind::Action(_)) {
             continue;
         }
         let options = match &setting.kind {

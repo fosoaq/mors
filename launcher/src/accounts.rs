@@ -35,6 +35,33 @@ pub fn for_start<'a>(list: &'a [cli::Account], all: &Accounts) -> Option<&'a cli
     last.or_else(|| list.iter().find(|a| !a.expired())).or_else(|| list.iter().find(|a| a.selected)).or(list.first())
 }
 
+/// Whether the account authenticates with a Minecraft access token or Microsoft refresh token.
+pub fn is_token(account: &Account) -> bool {
+    matches!(account.kind, AccountKind::Access | AccountKind::Refresh { .. })
+}
+
+/// The token account to start the game with: the current one when it is a working token account,
+/// else any working token account in the shared list.
+pub fn token_for_start(all: &Accounts) -> Option<&Account> {
+    let current = all.current.as_ref().and_then(|id| all.list.iter().find(|a| a.id == *id));
+    if let Some(a) = current.filter(|a| is_token(a) && !a.ended) {
+        return Some(a);
+    }
+    all.list.iter().find(|a| is_token(a) && !a.ended)
+}
+
+/// The name of whichever account can start the game right now: the current working token account,
+/// else a signed-in Microsoft account, else any working token account.
+pub fn playable_name(list: &[cli::Account], all: &Accounts) -> Option<String> {
+    let current = all.current.as_ref().and_then(|id| all.list.iter().find(|a| a.id == *id));
+    if let Some(a) = current.filter(|a| is_token(a) && !a.ended) {
+        return Some(a.name.clone());
+    }
+    for_start(list, all)
+        .map(|a| a.name.clone())
+        .or_else(|| token_for_start(all).map(|a| a.name.clone()))
+}
+
 /// Before the game starts: its Microsoft account selected in Horizon's program.
 pub fn select_for_start(cli: &Cli, shared: &Shared) -> Result<(), String> {
     let list = cli.accounts()?;
@@ -85,5 +112,17 @@ mod tests {
     #[test]
     fn without_a_microsoft_account_nothing_starts() {
         assert!(for_start(&[], &all(Some(shared(AccountKind::Offline, "offline:x", None)))).is_none());
+    }
+
+    #[test]
+    fn a_working_token_account_starts_without_microsoft() {
+        let token = shared(AccountKind::Access, "token:a", Some(A));
+        let ended = Account { ended: true, ..shared(AccountKind::Access, "token:b", Some(B)) };
+        assert_eq!(playable_name(&[], &all(Some(token.clone()))).as_deref(), Some("x"));
+        assert_eq!(playable_name(&[], &all(Some(ended.clone()))), None);
+
+        let mixed = Accounts { current: Some("offline:o".into()), list: vec![shared(AccountKind::Offline, "offline:o", None), ended, token], last_app: None };
+        assert_eq!(token_for_start(&mixed).map(|a| a.id.as_str()), Some("token:a"));
+        assert_eq!(playable_name(&[], &mixed).as_deref(), Some("x"));
     }
 }

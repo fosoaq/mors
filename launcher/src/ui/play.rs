@@ -74,7 +74,7 @@ impl Launcher {
             self.start(cx, flow::install);
         } else if self.offers_update() {
             self.ask_update(cx);
-        } else if self.account.is_some() && !self.pending_native().is_empty() {
+        } else if self.has_playable_account() && !self.pending_native().is_empty() {
             // Mods that are on but not built: the button builds, then plays.
             self.ask_build(true);
             cx.notify();
@@ -98,7 +98,7 @@ impl Launcher {
         if self.busy || self.playing {
             return;
         }
-        if self.account.is_none() {
+        if !self.has_playable_account() {
             self.sign_in(cx);
         } else {
             self.play_now(cx);
@@ -159,7 +159,7 @@ impl Launcher {
             t("Install")
         } else if self.offers_update() {
             t("Update")
-        } else if self.account.is_none() {
+        } else if !self.has_playable_account() {
             t("Sign in with Microsoft")
         } else if !self.pending_native().is_empty() {
             t("Build and play")
@@ -196,7 +196,7 @@ impl Launcher {
         if let Some(status) = self.build_status(300., cx) {
             return status;
         }
-        if self.account.is_some() && !self.offers_update() {
+        if self.has_playable_account() && !self.offers_update() {
             if let Some(line) = self.pending_line(cx) {
                 return line;
             }

@@ -542,6 +542,13 @@ impl Launcher {
         self.sh.stamp = shared.stamp();
         if let Ok(all) = shared.accounts() {
             let who = all.list.iter().map(|a| head_key(a.uuid.as_deref(), &a.name)).collect();
+            let playable = mors_launcher::accounts::playable_name(&self.accounts, &all);
+            if playable.is_some()
+                || !self.accounts.is_empty()
+                || !all.list.iter().any(|a| a.kind == mors_core::share::AccountKind::Microsoft)
+            {
+                self.account = playable;
+            }
             self.sh.accounts = all;
             self.load_heads(who, cx);
         }
@@ -1548,6 +1555,11 @@ impl Launcher {
                 }),
             ),
         )
+    }
+
+    /// Whether a Microsoft or token account is ready to start the game.
+    pub fn has_playable_account(&self) -> bool {
+        self.account.is_some() || mors_launcher::accounts::token_for_start(&self.sh.accounts).is_some()
     }
 
     /// The account the game and the launcher use, from the shared list.

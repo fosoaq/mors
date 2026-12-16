@@ -480,18 +480,6 @@ fn handle_repair(game: &mut Game<'_>, s: &st::Settings, damaged_slot: usize) {
 // -----------------------------------------------------------------------------
 
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
-    // Handle ClickGUI "Browse waypoints..." button press immediately even before playing checks.
-    if runtime::with(|rt| {
-        if rt.registry.bool(st::ID, "browse_waypoints") {
-            let _ = rt.registry.set(st::ID, "browse_waypoints", ::mors::core::setting::Value::Bool(false));
-            true
-        } else {
-            false
-        }
-    }) {
-        ask_window();
-    }
-
     let enabled = runtime::with(|rt| rt.registry.is_on(st::ID));
     if !enabled || !game.playing() || game.player.is_none() || game.title.is_some() {
         stop_baritone(game);

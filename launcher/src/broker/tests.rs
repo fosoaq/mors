@@ -281,9 +281,9 @@ fn the_programs_accounts_are_in_the_list() {
 }
 
 #[test]
-fn the_page_opens_with_the_code_in_it() {
-    assert_eq!(with_code("https://www.microsoft.com/link", "AB12"), "https://www.microsoft.com/link?otc=AB12");
-    assert_eq!(with_code("https://microsoft.com/link/", "AB12"), "https://microsoft.com/link?otc=AB12");
+fn the_page_opens_without_otc_query_parameter() {
+    assert_eq!(with_code("https://www.microsoft.com/link", "AB12"), "https://www.microsoft.com/link");
+    assert_eq!(with_code("https://microsoft.com/link/", "AB12"), "https://microsoft.com/link");
     assert_eq!(with_code("https://login.example/device", "AB12"), "https://login.example/device");
 }
 
@@ -369,7 +369,7 @@ fn as_game(dir: &std::path::Path, line: &str, stdin: &str) -> String {
 fn the_game_signs_in_and_gets_its_session() {
     let dir = program("command");
     let out = as_game(&dir, "sign-in", "");
-    assert!(out.contains("\ncode https://www.microsoft.com/link?otc=AB12CD34 AB12CD34\n"), "{out}");
+    assert!(out.contains("\ncode https://www.microsoft.com/link AB12CD34\n"), "{out}");
     assert!(out.contains(&format!("\nid ms:{UUID}\ndone Steve\n")), "{out}");
     let out = as_game(&dir, &format!("session ms:{UUID}"), "");
     assert!(out.contains(&format!("\nname Steve\nuuid {UUID}\ntoken mc-token\n")), "{out}");

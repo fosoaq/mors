@@ -16,6 +16,7 @@ pub fn info() -> Info {
     .safe()
     .alias("world_seed")
     .alias("seed")
+    .setting(Setting::action("open_gui", "Seed window", "Open").help("Enter a known world seed, copy the solved seed, or inspect collected clues."))
     .setting(Setting::bool("hud", "HUD status", true).help("Show cracking progress on the HUD while the seed is unknown."))
     .setting(Setting::bool("auto_crack", "Auto crack", true).help("Run the multi-dimension solver automatically once enough clues are seen."))
     .setting(Setting::bool("import_seedcrackerx", "Import SeedCrackerX", true).help("Read matching worlds from SeedCrackerX's known_seeds.txt."))

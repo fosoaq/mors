@@ -37,6 +37,8 @@ thread_local! {
     /// The HUD editor was opened by itself (the title's button, `.hud`), not from the menu: closed,
     /// it goes back where it came from.
     static EDITOR_ALONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A Seed/ESP/Tunnel sub-window was opened from ClickGUI: closing it returns to ClickGUI.
+    static SUB_FROM_MENU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// What the open window asked for, done by the next frame.
     static ACTS: std::cell::RefCell<Vec<::mors::core::windows::Act>> = const { std::cell::RefCell::new(Vec::new()) };
     static SEED_ACTS: std::cell::RefCell<Vec<::mors::core::seed::SeedAct>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -115,6 +117,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         open(game, false);
     }
     if !ours(game) {
+        SUB_FROM_MENU.set(false);
         let text = runtime::with(|rt| {
             rt.modules.seed_window = None;
             rt.modules.seed_esp_picker = None;
@@ -142,23 +145,43 @@ pub(in crate::game) fn frame(game: &mut Game<'_>) {
             close_overlay(game);
         }
     }
+    if let Some((module, setting)) = runtime::with(|rt| rt.modules.gui.action_asked.take()) {
+        match (module, setting) {
+            ("seed_cracker", "open_gui") => crate::game::remote::mors_seed::ask_window(),
+            ("seed_esp" | "hunt", "open_picker") => crate::game::remote::mors_seed_esp::ask_window(),
+            ("stealth_tunnel", "browse_waypoints") => crate::game::remote::mors_tunnel::ask_window(),
+            _ => {}
+        }
+    }
     if runtime::with(|rt| rt.modules.open_editor) && game.playing() {
         runtime::with(|rt| rt.modules.open_editor = false);
         open(game, true);
     }
-    if crate::game::remote::mors_seed::take_window_ask() && game.playing() {
+    if crate::game::remote::mors_seed::take_window_ask() && (game.playing() || ours(game)) {
+        let from_menu = ours(game);
+        SUB_FROM_MENU.set(from_menu);
         runtime::with(|rt| rt.modules.seed_window = Some(::mors::core::seed::SeedWindow::new()));
-        open(game, false);
+        if !from_menu {
+            open(game, false);
+        }
     }
-    if crate::game::remote::mors_seed_esp::take_window_ask() && game.playing() {
+    if crate::game::remote::mors_seed_esp::take_window_ask() && (game.playing() || ours(game)) {
+        let from_menu = ours(game);
+        SUB_FROM_MENU.set(from_menu);
         crate::game::remote::mors_seed_esp::populate_catalogs(game);
         runtime::with(|rt| rt.modules.seed_esp_picker = Some(::mors::core::seed_esp::SeedEspPicker::new()));
-        open(game, false);
+        if !from_menu {
+            open(game, false);
+        }
     }
-    if crate::game::remote::mors_tunnel::take_window_ask() && game.playing() {
+    if crate::game::remote::mors_tunnel::take_window_ask() && (game.playing() || ours(game)) {
+        let from_menu = ours(game);
+        SUB_FROM_MENU.set(from_menu);
         let picker = crate::game::remote::mors_tunnel::build_picker(game);
         runtime::with(|rt| rt.modules.tunnel_picker = Some(picker));
-        open(game, false);
+        if !from_menu {
+            open(game, false);
+        }
     }
     let acts = ACTS.take();
     if !acts.is_empty() {
@@ -167,21 +190,21 @@ pub(in crate::game) fn frame(game: &mut Game<'_>) {
     let seed_acts = SEED_ACTS.take();
     if !seed_acts.is_empty() && crate::game::remote::mors_seed::apply_acts(game, seed_acts) {
         runtime::with(|rt| rt.modules.seed_window = None);
-        if ours(game) {
+        if ours(game) && !SUB_FROM_MENU.replace(false) {
             game.mod_screen_close(::mors::ID);
         }
     }
     let esp_acts = ESP_ACTS.take();
     if !esp_acts.is_empty() && crate::game::remote::mors_seed_esp::apply_acts(game, esp_acts) {
         runtime::with(|rt| rt.modules.seed_esp_picker = None);
-        if ours(game) {
+        if ours(game) && !SUB_FROM_MENU.replace(false) {
             game.mod_screen_close(::mors::ID);
         }
     }
     let tunnel_acts = TUNNEL_ACTS.take();
     if !tunnel_acts.is_empty() && crate::game::remote::mors_tunnel::apply_acts(game, tunnel_acts) {
         runtime::with(|rt| rt.modules.tunnel_picker = None);
-        if ours(game) {
+        if ours(game) && !SUB_FROM_MENU.replace(false) {
             game.mod_screen_close(::mors::ID);
         }
     }

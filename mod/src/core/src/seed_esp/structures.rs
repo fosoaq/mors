@@ -245,7 +245,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            shown: Chosen(DEFAULT_SHOWN.iter().map(|s| (*s).to_owned()).collect()),
+            shown: Chosen::default(),
             hunted: Chosen::default(),
             looks: DEFAULT_LOOKS,
             range: DEFAULT_RANGE,
@@ -349,6 +349,7 @@ impl Settings {
 
     pub fn serialize(&self) -> String {
         let mut lines = vec![
+            "format=2".to_owned(),
             format!("{LINE_SHOWN}={}", self.shown.line()),
             format!("{LINE_HUNTED}={}", self.hunted.line()),
             format!("{LINE_RANGE}={}", self.range),
@@ -385,14 +386,27 @@ impl Settings {
 
     pub fn deserialize(text: &str) -> Self {
         let mut out = Self::default();
+        let mut v2 = false;
         for line in text.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
             if let Some((k, v)) = line.split_once('=') {
-                out.load(k.trim(), v.trim());
+                let (k, v) = (k.trim(), v.trim());
+                if k == "format" && v == "2" {
+                    v2 = true;
+                    continue;
+                }
+                out.load(k, v);
             }
+        }
+        // Migrate untouched v1 configs that saved the old pre-filled hostile-mob list.
+        if !v2
+            && out.shown.0.len() == DEFAULT_SHOWN.len()
+            && DEFAULT_SHOWN.iter().all(|id| out.shown.0.contains(*id))
+        {
+            out.shown.0.clear();
         }
         out
     }

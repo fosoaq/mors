@@ -2,8 +2,46 @@
 //! draws only for servers that check accounts. More rows and friends highlighted wait for a hook.
 
 use crate::{module::{Category, Info}, setting::Setting};
+use std::collections::HashMap;
 
 pub const ID: &str = "better_tab";
+
+/// Last known positive latency per player UUID, so a server or plugin packet that carries `0`
+/// (e.g. a display-name refresh or an out-of-order update before `ADD_PLAYER`) never wipes a
+/// player's real ping back to `–`.
+#[derive(Clone, Debug, Default)]
+pub struct TabPings {
+    known: HashMap<u128, i32>,
+}
+
+impl TabPings {
+    pub fn record(&mut self, uuid: u128, latency_ms: i32) {
+        if latency_ms > 0 {
+            self.known.insert(uuid, latency_ms);
+        }
+    }
+
+    pub fn remove(&mut self, uuid: u128) {
+        self.known.remove(&uuid);
+    }
+
+    pub fn clear(&mut self) {
+        self.known.clear();
+    }
+
+    pub fn resolve(&self, uuid: u128, live_ms: i32, own_ping: Option<(u128, u32)>) -> i32 {
+        if live_ms > 0 {
+            return live_ms;
+        }
+        if let Some(&cached) = self.known.get(&uuid).filter(|&&ms| ms > 0) {
+            return cached;
+        }
+        if let Some((_, ms)) = own_ping.filter(|(of, ms)| *of == uuid && *ms > 0) {
+            return ms as i32;
+        }
+        live_ms
+    }
+}
 
 pub fn info() -> Info {
     Info::new(ID, "Better Tab", Category::Client, "Shows ping numbers and player heads in the player list.")

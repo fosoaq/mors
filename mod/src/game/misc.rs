@@ -221,6 +221,12 @@ fn anticheat() {
     });
 }
 
+/// Monotonic milliseconds since the first call, immune to system clock jumps.
+pub(in crate::game) fn mono_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
 /// A play packet before the game handles it.
 pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &play::Clientbound) {
     HEARD.set(Some(std::time::Instant::now()));
@@ -257,20 +263,11 @@ pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &play::Clientbound) {
         C::RecipeBookRemove(p) => runtime::with(|rt| rt.modules.auto_crafter.remove(&p.ids)),
         _ => {}
     }
-    // The HUD's TPS: game time gained against the clock between the server's time updates.
+    // The HUD's TPS: rolling window of server time updates against the monotonic clock.
     if let C::SetTime(t) = packet {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let now = mono_ms();
         let gt = t.game_time as i64;
-        runtime::with(|rt| {
-            let m = &mut rt.modules;
-            if let Some((g0, t0)) = m.tps_last
-                && now > t0 + 200
-            {
-                let tps = ((gt - g0) as f32 / ((now - t0) as f32 / 1000.0)).clamp(0.0, 20.0);
-                m.tps = Some(m.tps.map_or(tps, |old| old * 0.7 + tps * 0.3));
-            }
-            m.tps_last = Some((gt, now));
-        });
+        runtime::with(|rt| rt.modules.tps.sample(gt, now));
     }
     if let C::PlayerPosition(p) = packet {
         flagged(game, p);

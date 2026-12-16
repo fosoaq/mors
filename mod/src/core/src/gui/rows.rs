@@ -344,6 +344,9 @@ impl ClickGui {
                         let text = if items.is_empty() { "none".to_owned() } else { format!("{} chosen", items.len()) };
                         self.drop_box(ui, [x, y, w], &text, "chevron-right", false)[0]
                     }
+                    (Kind::Action(label), _) => {
+                        self.drop_box(ui, [x, y, w], label, "chevron-right", false)[0]
+                    }
                     (Kind::Text { .. }, Value::Text(t)) => match self.editing_text(i, j).cloned() {
                         Some(f) => self.edit_box(ui, [x, y, w], &f),
                         None => self.value_box(ui, [x, y, w], t, over, false),

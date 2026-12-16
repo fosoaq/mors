@@ -16,6 +16,8 @@ pub enum Kind {
     Text { max: usize },
     /// Ids (blocks, items, entities, names).
     List,
+    /// Clickable button row in the menu (opens a dedicated picker/window; not persisted).
+    Action(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +30,7 @@ pub enum Value {
     Color(u32),
     Text(String),
     List(Vec<String>),
+    Action,
 }
 
 /// Shown only while another setting of the module has one of these values.
@@ -91,6 +94,10 @@ impl Setting {
 
     pub fn list(id: &'static str, name: &'static str, default: &[&str]) -> Setting {
         Setting::new(id, name, Kind::List, Value::List(default.iter().map(|s| s.to_string()).collect()))
+    }
+
+    pub fn action(id: &'static str, name: &'static str, label: &'static str) -> Setting {
+        Setting::new(id, name, Kind::Action(label), Value::Action)
     }
 
     pub fn unit(mut self, unit: &'static str) -> Setting {
@@ -167,6 +174,7 @@ impl Setting {
             Kind::List => Ok(Value::List(
                 text.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect(),
             )),
+            Kind::Action(_) => Ok(Value::Action),
         }
     }
 
@@ -189,6 +197,7 @@ impl Setting {
             (_, Value::Color(c)) => format!("#{c:08x}"),
             (_, Value::Text(t)) => t.clone(),
             (_, Value::List(l)) => l.join(","),
+            (_, Value::Action) => String::new(),
             _ => "?".into(),
         }
     }
@@ -205,6 +214,7 @@ impl Setting {
                 | (Kind::Color, Value::Color(_))
                 | (Kind::Text { .. }, Value::Text(_))
                 | (Kind::List, Value::List(_))
+                | (Kind::Action(_), Value::Action)
         )
     }
 }

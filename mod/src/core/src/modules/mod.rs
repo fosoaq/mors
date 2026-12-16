@@ -602,9 +602,8 @@ pub struct States {
     pub nuker: nuker::State,
     pub vein_miner: vein_miner::State,
     pub scaffold: scaffold::State,
-    /// The HUD's TPS: the server's ticks a second, and its last time update (game time, ms).
-    pub tps: Option<f32>,
-    pub tps_last: Option<(i64, u64)>,
+    /// The HUD's TPS: rolling window of server time updates.
+    pub tps: hud::TpsTracker,
     pub spawn_proofer: spawn_proofer::State,
     pub message_aura: message_aura::State,
     pub pay_all: pay_all::State,
@@ -684,6 +683,8 @@ pub struct States {
     pub hud_editor: crate::hud_layout::Editor,
     /// The connection's round trip as measured here: the own player's id and milliseconds.
     pub own_ping: Option<(u128, u32)>,
+    /// Last known positive latency per player UUID for Tab and Nametags.
+    pub tab_pings: better_tab::TabPings,
     /// `.hud` asked for the editor: opened once the chat has closed.
     pub open_editor: bool,
     pub flag_check: flag_check::State,
@@ -791,4 +792,5 @@ pub struct States {
     pub enchant_reveal: enchant_reveal::State,
     pub inventory_sweep: inventory_sweep::Sweep,
     pub chat_log: chat_log::State,
+    pub sprint_tap: sprint::DoubleTap,
 }

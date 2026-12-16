@@ -9,7 +9,7 @@ use crate::{
     i18n::{tr, trf},
     manifest, net, update,
 };
-use mors_core::share::{AccountKind, Accounts};
+use mors_core::share::Accounts;
 use std::{fs, path::Path};
 
 #[derive(Clone, Debug)]
@@ -69,6 +69,9 @@ pub fn look(home: &Home, tx: &Tx) {
     if let Some(cli) = cli(home) {
         crate::first_party::migrate_once(home, &cli);
         account(&cli, tx);
+    } else {
+        let start = accounts::token_for_start(&net::shared().accounts().unwrap_or_default()).map(|a| a.name.clone());
+        say(tx, Event::Account(start));
     }
     say(tx, Event::FirstPartyMods { index: crate::first_party::cached(home), updated: Vec::new() });
     say(tx, Event::Done(Ok(())));
@@ -78,17 +81,23 @@ pub fn look(home: &Home, tx: &Tx) {
 pub const NEEDS_MICROSOFT: &str = "Add a Minecraft account before playing: sign in with Microsoft or add a token.";
 
 fn account(cli: &Cli, tx: &Tx) {
+    let shared = net::shared();
     match cli.accounts() {
         Ok(list) => {
-            let shared = net::shared();
             if let Err(e) = broker::merge_microsoft(shared, &list) {
                 say(tx, Event::Log(e));
             }
-            let start = accounts::for_start(&list, &shared.accounts().unwrap_or_default()).map(|a| a.name.clone());
+            let start = accounts::playable_name(&list, &shared.accounts().unwrap_or_default());
             say(tx, Event::Account(start));
             say(tx, Event::Accounts(list));
         }
-        Err(e) => say(tx, Event::Log(e)),
+        Err(e) => {
+            say(tx, Event::Log(e));
+            let start = accounts::token_for_start(&shared.accounts().unwrap_or_default()).map(|a| a.name.clone());
+            if start.is_some() {
+                say(tx, Event::Account(start));
+            }
+        }
     }
     if let Ok(Some(instance)) = cli.mors_instance() {
         say(tx, Event::Instance(instance));
@@ -99,6 +108,9 @@ fn account(cli: &Cli, tx: &Tx) {
 pub fn accounts(home: &Home, tx: &Tx) {
     if let Some(cli) = cli(home) {
         account(&cli, tx);
+    } else {
+        let start = accounts::token_for_start(&net::shared().accounts().unwrap_or_default()).map(|a| a.name.clone());
+        say(tx, Event::Account(start));
     }
     say(tx, Event::Done(Ok(())));
 }
@@ -113,6 +125,9 @@ pub fn use_account(home: &Home, tx: &Tx, id: &str) {
                 accounts::select_for_start(&cli, net::shared())?;
             }
             account(&cli, tx);
+        } else {
+            let start = accounts::token_for_start(&net::shared().accounts().unwrap_or_default()).map(|a| a.name.clone());
+            say(tx, Event::Account(start));
         }
         Ok(())
     })();
@@ -489,9 +504,20 @@ fn ready(home: &Home, tx: &Tx) -> Result<Ready, String> {
     let client = home.reconcile().client.ok_or("Install Mors first.")?;
     let shared = net::shared();
     let all: Accounts = shared.accounts()?;
-    let token_id = all.current.as_deref().and_then(|id| {
-        all.list.iter().find(|a| a.id == id && matches!(a.kind, AccountKind::Access | AccountKind::Refresh { .. })).map(|a| a.id.clone())
+    let current_token = all.current.as_deref().and_then(|id| {
+        all.list.iter().find(|a| a.id == id && accounts::is_token(a)).map(|a| a.id.clone())
     });
+    let token_id = match current_token {
+        Some(id) => Some(id),
+        None => {
+            let has_ms = cli.accounts().ok().is_some_and(|list| accounts::for_start(&list, &all).is_some());
+            if has_ms {
+                None
+            } else {
+                accounts::token_for_start(&all).map(|a| a.id.clone())
+            }
+        }
+    };
     let token = if let Some(id) = token_id {
         // Check the Minecraft profile before using the direct Launch API path. This validates
         // the pasted account before skipping Horizon's own signed-in-account requirement.

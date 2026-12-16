@@ -38,6 +38,14 @@ pub fn look() -> (String, bool) {
     })
 }
 
+/// Tracks whether `key.sprint` is already physically held so OS key-repeat events on Windows/Linux
+/// do not toggle sprint on/off repeatedly when Toggle Sprint is enabled.
+static SPRINT_KEY_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn clear_sprint_key_held() {
+    SPRINT_KEY_HELD.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Skins waiting to become textures: the name, 64 × 64 RGBA pixels.
 static UPLOADS: std::sync::Mutex<Vec<(String, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
 
@@ -142,6 +150,17 @@ impl mod_api::Hooks for Mod {
         mod_api::Flow::Continue
     }
     fn screen_char_typed_pre(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> mod_api::Flow {
+        mod_api::Flow::Continue
+    }
+    fn key_mapping_pre(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::KeyMappingPreEvent) -> mod_api::Flow {
+        use std::sync::atomic::Ordering;
+        if event.mapping == "key.sprint" {
+            if !event.pressed {
+                SPRINT_KEY_HELD.store(false, Ordering::Relaxed);
+            } else if SPRINT_KEY_HELD.swap(true, Ordering::Relaxed) && host.input_options().toggle_sprint {
+                return mod_api::Flow::Cancel;
+            }
+        }
         mod_api::Flow::Continue
     }
     fn menu_background(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::MenuBackgroundEvent<'_>) {}
@@ -258,11 +277,12 @@ impl mod_api::Hooks for Mod {
         if !on {
             return mod_api::Flow::Continue;
         }
-        // Until the server has a figure for the own row, what was measured here.
-        let own = (event.latency_ms <= 0)
-            .then(|| mors_core::runtime::with(|rt| rt.modules.own_ping.filter(|(of, _)| *of == event.player_uuid).map(|(_, ms)| ms as i32)))
-            .flatten();
-        let (text, color) = bt::ping(own.unwrap_or(event.latency_ms));
+        // Prefer the server's live value, then our last positive ping for this player, then our
+        // own measured round trip until the server fills it in.
+        let ms = mors_core::runtime::with(|rt| {
+            rt.modules.tab_pings.resolve(event.player_uuid, event.latency_ms, rt.modules.own_ping)
+        });
+        let (text, color) = bt::ping(ms);
         let width = event.draw.text_width(&text);
         event.draw.text(&text, bt::place(event.bounds, width), color, false);
         mod_api::Flow::Cancel

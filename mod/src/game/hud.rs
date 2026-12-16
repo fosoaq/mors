@@ -83,7 +83,12 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
         totems,
         stacks,
         server: game.server_address().map(str::to_owned),
-        tps: if game.remote.is_some() && game.server_address().is_some() { runtime::with(|rt| rt.modules.tps) } else { None },
+        tps: if game.remote.is_some() && game.server_address().is_some() {
+            let now = crate::game::remote::mors_misc::mono_ms();
+            runtime::with(|rt| rt.modules.tps.tps(now))
+        } else {
+            None
+        },
         keys: keys(game),
         target: target(game),
         looking: looking(game),
@@ -93,6 +98,7 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
         lag: crate::game::remote::mors_misc::silence(game).filter(|s| *s >= 3.0),
         music: if music { crate::game::mors_title::track() } else { None },
         editing,
+        preview: false,
         memory: if shows(Kind::Memory) { memory() } else { None },
         vanished: if shows(Kind::Vanished) { crate::game::remote::mors_watch::watching(game) } else { Vec::new() },
     }
@@ -279,6 +285,7 @@ fn follow(game: &Game<'_>, at: [f32; 2]) {
 pub(in crate::game) fn edit(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2], mode: Mode) {
     ensure_layout();
     let mut facts = facts(game, true);
+    facts.preview = mode == Mode::Full;
     crate::game::mors_gui::with_kit(game, batch, mouse, |cx, _| {
         if mode == Mode::Full {
             follow(game, cx.mouse);

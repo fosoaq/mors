@@ -24,6 +24,7 @@ fn main() {
         let settings: Vec<String> = m
             .settings
             .iter()
+            .filter(|st| !matches!(st.kind, Kind::Action(_)))
             .map(|st| {
                 let (kind, unit) = match &st.kind {
                     Kind::Bool => ("bool", ""),
@@ -34,6 +35,7 @@ fn main() {
                     Kind::Color => ("color", ""),
                     Kind::Text { .. } => ("text", ""),
                     Kind::List => ("list", ""),
+                    Kind::Action(_) => unreachable!(),
                 };
                 format!(
                     "{{\"id\":{},\"name\":{},\"help\":{},\"group\":{},\"kind\":{},\"unit\":{},\"default\":{}}}",

@@ -148,6 +148,20 @@ pub(in crate::game) fn key(game: &mut Game<'_>, key: &str, action: mod_api::KeyA
         mod_api::KeyAction::Release => false,
         mod_api::KeyAction::Repeat => return,
     };
+    if !pressed && key == game.settings.keys.get("key.sprint") {
+        ::mors::clear_sprint_key_held();
+    }
+    if game.playing() {
+        let now = crate::game::remote::mors_misc::mono_ms();
+        let window = game.settings.sprint_window;
+        if key == game.settings.keys.get("key.forward") {
+            runtime::with(|rt| rt.modules.sprint_tap.on_forward(pressed, now, window));
+        } else if pressed && (key == game.settings.keys.get("key.back") || key == game.settings.keys.get("key.sneak")) {
+            runtime::with(|rt| rt.modules.sprint_tap.cancel());
+        }
+    } else if !pressed && key == game.settings.keys.get("key.forward") {
+        runtime::with(|rt| rt.modules.sprint_tap.cancel());
+    }
     // A release always gets through (a hold bind must end), a press only with nothing open.
     if pressed && !game.playing() {
         return;

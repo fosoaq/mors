@@ -149,6 +149,8 @@ pub struct Editor {
     mouse: [f32; 2],
     /// The menu drawn, and when it came.
     shown: Option<(Menu, u64)>,
+    /// Elements added during the current editing session (kept visible even if currently empty).
+    added: Vec<u32>,
     /// The button held went down on something of the editor's.
     held: bool,
     /// The layout changed: save it (once nothing is dragged).
@@ -163,6 +165,11 @@ impl Editor {
     /// Nothing selected, open or dragged: call it when the chat or the editor opens or closes.
     pub fn reset(&mut self) {
         *self = Editor { dirty: self.dirty, ..Editor::default() };
+    }
+
+    /// Whether an empty conditional element should be rendered and clickable in this session.
+    fn show_empty(&self, uid: u32, mode: Mode) -> bool {
+        mode == Mode::Full || self.added.contains(&uid)
     }
 
     /// Takes note of where the elements are: call it with what [`Layout::frame`] gave, before they
@@ -223,11 +230,12 @@ impl Editor {
             _ => None,
         };
         for s in &self.seen {
-            if s.empty && mode == Mode::Chat {
+            if s.empty && !self.show_empty(s.uid, mode) {
                 continue;
             }
             if s.empty {
-                ui.rect(s.r, 8.0, 0x8011_1112);
+                ui.rect(s.r, 8.0, 0xA811_1112);
+                outline(&mut ui, s.r, 1.0, 0x33FF_FFFF);
                 let name = layout.find(s.uid).map_or("", |e| if e.items.len() > 1 { "Panel" } else { e.items[0].name() });
                 ui.line(s.r, name, medium(DEFAULT_SIZE), kit::DIM, Align::Middle);
             }
@@ -308,7 +316,7 @@ impl Editor {
 
     /// What is under `p`, the topmost first.
     fn over(&self, p: [f32; 2]) -> Option<(u32, Part)> {
-        self.seen.iter().rev().filter(|s| !(s.empty && self.mode == Mode::Chat)).find_map(|s| {
+        self.seen.iter().rev().filter(|s| !(s.empty && !self.show_empty(s.uid, self.mode))).find_map(|s| {
             if !inside(s.r, p) {
                 return None;
             }
@@ -381,6 +389,9 @@ impl Editor {
                     && let Some(e) = layout.get(uid)
                 {
                     e.items.push(kind);
+                    if !self.added.contains(&uid) {
+                        self.added.push(uid);
+                    }
                     self.dirty = true;
                 }
             }
@@ -438,7 +449,10 @@ impl Editor {
         if items.is_empty() || items.iter().any(|k| layout.shows(*k)) {
             return;
         }
-        layout.add(Element::placed_as(items, [0.0, self.free()]));
+        let uid = layout.add(Element::placed_as(items, [0.0, self.free()]));
+        if !self.added.contains(&uid) {
+            self.added.push(uid);
+        }
         self.dirty = true;
     }
 
@@ -457,6 +471,7 @@ impl Editor {
         layout.placed.retain(|e| !uids.contains(&e.uid));
         self.seen.retain(|s| !uids.contains(&s.uid));
         self.selected.retain(|u| !uids.contains(u));
+        self.added.retain(|u| !uids.contains(u));
         self.dirty |= layout.placed.len() != before;
     }
 

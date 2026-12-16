@@ -524,10 +524,15 @@ thread_local! {
 /// ours (the game's own are not).
 fn probe(game: &mut Game<'_>) {
     let Some(me) = game.remote.as_ref().map(|r| r.profile) else { return };
-    if game.player.is_none() || runtime::with(|rt| rt.registry.panicked() || !rt.registry.is_on(::mors::core::modules::hud::ID)) {
+    if game.player.is_none()
+        || runtime::with(|rt| {
+            rt.registry.panicked()
+                || (!rt.registry.is_on(::mors::core::modules::hud::ID) && !rt.registry.is_on(::mors::core::modules::better_tab::ID))
+        })
+    {
         return;
     }
-    if crate::game::remote::mors_watch::tab(game, me).is_some_and(|t| t.0 > 0) {
+    if game.remote.as_ref().and_then(|r| r.tab_players.get(&me)).is_some_and(|t| t.latency > 0) {
         return;
     }
     let now = now_ms();
@@ -559,7 +564,27 @@ pub(in crate::game) fn incoming(game: &mut Game<'_>, packet: &C) -> bool {
         // Another server (or a proxy's next one): measured anew.
         C::Login(_) => {
             PROBED.set(0);
-            runtime::with(|rt| rt.modules.own_ping = None);
+            runtime::with(|rt| {
+                rt.modules.own_ping = None;
+                rt.modules.tab_pings.clear();
+                rt.modules.tps.reset();
+            });
+        }
+        C::PlayerInfoUpdate(p) => {
+            runtime::with(|rt| {
+                for e in &p.entries {
+                    if let Some(lat) = e.latency {
+                        rt.modules.tab_pings.record(e.uuid, lat);
+                    }
+                }
+            });
+        }
+        C::PlayerInfoRemove(p) => {
+            runtime::with(|rt| {
+                for &u in &p.uuids {
+                    rt.modules.tab_pings.remove(u);
+                }
+            });
         }
         _ => {}
     }

@@ -461,6 +461,8 @@ pub struct Facts {
     pub music: Option<String>,
     /// The elements are being moved: what is only for that is shown.
     pub editing: bool,
+    /// Full HUD editor preview: conditional fields (such as Breaking) render sample values.
+    pub preview: bool,
     /// Bytes of memory the game takes.
     pub memory: Option<u64>,
     /// Who is watching out of sight: name, gone from the player list (else a spectator), and for

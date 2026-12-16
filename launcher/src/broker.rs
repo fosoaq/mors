@@ -178,10 +178,14 @@ pub fn remove(home: &Home, id: &str) -> Result<(), String> {
     broker(home).remove(id).map(drop).map_err(String::from)
 }
 
-/// The sign-in page with the code already in it, where the page takes one.
-pub fn with_code(link: &str, code: &str) -> String {
-    let page = link.trim_end_matches('/').trim_start_matches("https://").trim_start_matches("www.");
-    if page == "microsoft.com/link" { format!("{}?otc={code}", link.trim_end_matches('/')) } else { link.to_owned() }
+/// The sign-in page to open in the browser.
+///
+/// Do not append `?otc=<code>` to `microsoft.com/link`: Microsoft's device-code
+/// endpoint rejects pre-filled OTC redirects for some first-party client IDs with
+/// an `invalid_request` consent error. Opening the plain link lets the player enter
+/// or paste the code shown in the launcher.
+pub fn with_code(link: &str, _code: &str) -> String {
+    link.trim_end_matches('/').to_owned()
 }
 
 fn now() -> u64 {
