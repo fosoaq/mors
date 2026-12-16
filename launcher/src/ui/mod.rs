@@ -514,7 +514,7 @@ impl Launcher {
             "accounts" => self.page = Page::Accounts,
             "accounts-add" => {
                 self.page = Page::Accounts;
-                self.acc.add = Some(accounts::AddKind::Access);
+                self.acc.add = Some(accounts::AddKind::Token);
             }
             "proxies" => self.page = Page::Proxies,
             "wardrobe" => self.page = Page::Wardrobe,
