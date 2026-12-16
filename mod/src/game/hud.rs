@@ -43,11 +43,13 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
         modules: hud.modules,
         notices: hud.notices,
         fps: game.fps.round().max(0.0) as u32,
-        // As measured here, else the own entry in the server's player list once it is filled; a
-        // world of one's own answers at once.
+        // The own entry in the server's player list, and until it is filled what was measured
+        // here; a world of one's own answers at once.
         ping: match &game.remote {
-            Some(r) => runtime::with(|rt| rt.modules.own_ping.filter(|(of, _)| *of == r.profile).map(|(_, ms)| ms))
-                .or_else(|| crate::game::remote::mors_watch::tab(game, r.profile).and_then(|t| u32::try_from(t.0).ok()).filter(|ms| *ms > 0)),
+            Some(r) => crate::game::remote::mors_watch::tab(game, r.profile)
+                .and_then(|t| u32::try_from(t.0).ok())
+                .filter(|ms| *ms > 0)
+                .or_else(|| runtime::with(|rt| rt.modules.own_ping.filter(|(of, _)| *of == r.profile).map(|(_, ms)| ms))),
             None => game.player.is_some().then_some(0),
         },
         name: own_name(game),

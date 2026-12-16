@@ -258,8 +258,10 @@ impl mod_api::Hooks for Mod {
         if !on {
             return mod_api::Flow::Continue;
         }
-        // The own row by what was measured here: the server's figure comes late.
-        let own = mors_core::runtime::with(|rt| rt.modules.own_ping.filter(|(of, _)| *of == event.player_uuid).map(|(_, ms)| ms as i32));
+        // Until the server has a figure for the own row, what was measured here.
+        let own = (event.latency_ms <= 0)
+            .then(|| mors_core::runtime::with(|rt| rt.modules.own_ping.filter(|(of, _)| *of == event.player_uuid).map(|(_, ms)| ms as i32)))
+            .flatten();
         let (text, color) = bt::ping(own.unwrap_or(event.latency_ms));
         let width = event.draw.text_width(&text);
         event.draw.text(&text, bt::place(event.bounds, width), color, false);

@@ -517,11 +517,16 @@ thread_local! {
     static PROBED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// Asks the server for a pong every two seconds, from the first tick on: its own figure in the
-/// player list comes only with its keepalive, some fifteen seconds in. A negative time marks the
-/// question as ours (the game's own are not).
+/// Asks the server for a pong every two seconds until it has its own figure in the player list,
+/// which comes only with its keepalive, some fifteen seconds in. Ours waits for a tick at both
+/// ends, so it reads high and gives way to the server's. A negative time marks the question as
+/// ours (the game's own are not).
 fn probe(game: &mut Game<'_>) {
-    if game.remote.is_none() || game.player.is_none() || runtime::with(|rt| rt.registry.panicked() || !rt.registry.is_on(::mors::core::modules::hud::ID)) {
+    let Some(me) = game.remote.as_ref().map(|r| r.profile) else { return };
+    if game.player.is_none() || runtime::with(|rt| rt.registry.panicked() || !rt.registry.is_on(::mors::core::modules::hud::ID)) {
+        return;
+    }
+    if crate::game::remote::mors_watch::tab(game, me).is_some_and(|t| t.0 > 0) {
         return;
     }
     let now = now_ms();
