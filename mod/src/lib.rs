@@ -591,6 +591,21 @@ pub fn no_swim() -> bool {
     mors_core::runtime::try_with(|rt| rt.registry.is_on(np::ID) && rt.registry.bool(np::ID, "no_swim")).unwrap_or(false)
 }
 
+/// No Status Effects: whether the Darkness visual fog and lightmap dimming are suppressed.
+pub fn no_darkness() -> bool {
+    use mors_core::modules::no_status_effects as nse;
+    mors_core::runtime::try_with(|rt| rt.registry.is_on(nse::ID) && rt.registry.has(nse::ID, "effects", "darkness")).unwrap_or(false)
+}
+
+/// Silent Sneak: whether the local player model/camera should visually appear crouched.
+pub fn visual_crouch() -> bool {
+    use mors_core::modules::silent_sneak as ss;
+    mors_core::runtime::try_with(|rt| {
+        rt.registry.is_on(ss::ID) && rt.registry.bool(ss::ID, "visual_crouch") && rt.modules.silent_sneak.visual_active
+    })
+    .unwrap_or(false)
+}
+
 /// No Pose: the client's own sneaking box at `scale`, when a version other than today's is chosen.
 pub fn sneak_size(scale: f32) -> Option<[f32; 3]> {
     use mors_core::modules::no_pose as np;

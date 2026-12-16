@@ -17,6 +17,8 @@ pub const ID: &str = "auto_reconnect";
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Reconnect", Category::Client, "Joins the server again after a restart or a lost connection.")
+        .alias("auto_rejoin")
+        .alias("rejoin")
         .on()
         .safe()
         .setting(Setting::float("delay", "Delay", 3.5, 1.0, 120.0, 0.5).unit(" s"))
@@ -78,7 +80,7 @@ const NEVER_KEYS: [&str; 13] = [
 const KICK_KEYS: [&str; 2] = ["multiplayer.disconnect.kicked", "multiplayer.disconnect.idling"];
 /// The same, as words of a plain reason (a server's or a plugin's own text,
 /// an OS error).
-const NEVER_WORDS: [&str; 15] = [
+const NEVER_WORDS: [&str; 22] = [
     "banned",
     "white-list",
     "whitelist",
@@ -96,6 +98,13 @@ const NEVER_WORDS: [&str; 15] = [
     "horizon raw protocol",
     "payload negotiation",
     "incompatible payload",
+    "забанен",
+    "заблокирован",
+    "блокировк",
+    "в бане",
+    "белый список",
+    "вайтлист",
+    "бан ",
 ];
 /// The account's session service refused the login (`Failed to log in: Status: 429`, its rate
 /// limit, or a 5xx): joining again at once only keeps it refusing.
@@ -105,8 +114,20 @@ const LOGIN_WORDS: [&str; 1] = ["failed to log in"];
 const LOGIN_PAUSE: u64 = 60;
 const LOGIN_PAUSE_MAX: u64 = 600;
 /// A plain reason that says the server is going away for a while wins over a kick's word.
-const RESTART_WORDS: [&str; 6] = ["restart", "reboot", "shutdown", "shutting down", "server closed", "stopping"];
-const KICK_WORDS: [&str; 3] = ["kick", "idle", "afk"];
+const RESTART_WORDS: [&str; 11] = [
+    "restart",
+    "reboot",
+    "shutdown",
+    "shutting down",
+    "server closed",
+    "stopping",
+    "перезагруз",
+    "рестарт",
+    "сервер выключ",
+    "выключен",
+    "техработ",
+];
+const KICK_WORDS: [&str; 6] = ["kick", "idle", "afk", "кикнут", "афк", "бездейств"];
 
 /// Whether a connection that ended for `reason` (translation key `key`, when
 /// it had one) is joined again.
@@ -283,5 +304,15 @@ mod tests {
     #[test]
     fn a_horizon_payload_mismatch_is_not_rejoined() {
         assert!(!allowed("Horizon raw protocol: missing response on horizon:payloads", None, true));
+    }
+
+    #[test]
+    fn russian_reasons_distinguish_ban_restart_and_kick() {
+        assert!(!allowed("Вы забанены на этом сервере", None, true));
+        assert!(!allowed("Аккаунт заблокирован", None, true));
+        assert!(allowed("Сервер перезагружается, зайдите позже", None, false));
+        assert!(allowed("Рестарт сервера", None, false));
+        assert!(!allowed("Вы были кикнуты за АФК", None, false));
+        assert!(allowed("Вы были кикнуты за АФК", None, true));
     }
 }

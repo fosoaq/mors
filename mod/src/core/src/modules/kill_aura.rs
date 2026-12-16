@@ -25,16 +25,20 @@ pub fn info() -> Info {
         .setting(Setting::bool("ignore_named", "Ignore named", false).group("Targets").help("Mobs with a name tag."))
         .setting(Setting::bool("ignore_babies", "Ignore babies", true).group("Targets"))
         .setting(Setting::bool("ignore_tamed", "Ignore tamed", true).group("Targets"))
-        .setting(Setting::bool("ignore_shield", "Ignore shields", true).group("Targets").help("Not a player blocking with a shield, unless an axe is held."))
+        .setting(Setting::bool("ignore_shield", "Ignore shields", true).group("Targets").help("Not a player blocking with a shield, unless an axe is held or Break shields swaps to one."))
+        .setting(Setting::bool("break_shield", "Break shields", true).group("Targets").help("Swap to a hotbar axe against a shield-blocking player."))
         .setting(Setting::bool("walls", "Through walls", false))
         .setting(Setting::bool("weapon_only", "Weapon only", false).help("Only with a sword, an axe, a mace or a trident."))
         .setting(Setting::bool("auto_switch", "Auto switch", false).help("Takes the hotbar's best weapon for the fight."))
         .setting(Setting::bool("swap_back", "Swap back", true).help("The slot held before comes back after the fight.").shown_when("auto_switch", &["on"]))
         .setting(Setting::choice("rotate", "Rotate", ROTATIONS, "none").help("Turn the view to the target: never, for each blow, or all the fight."))
         .setting(Setting::bool("silent", "Silent", true).help("Only the server sees the turn; your view stays.").shown_when("rotate", &["hit", "always"]))
+        .setting(Setting::float("jitter", "Aim jitter", 0.0, 0.0, 5.0, 0.25).unit(" deg").help("Small angular variation applied on each turn.").shown_when("rotate", &["hit", "always"]))
+        .setting(Setting::float("cooldown_min", "Min charge", 1.0, 0.5, 1.0, 0.05).help("Minimum attack cooldown fraction required before swinging."))
         .setting(Setting::bool("only_click", "Only on click", false).help("Only while the attack button is held."))
         .setting(Setting::bool("only_look", "Only on look", false).help("Only the target under the crosshair."))
         .setting(Setting::bool("pause_use", "Pause on use", false).help("Not while eating, drinking or blocking."))
+        .setting(Setting::bool("pause_mining", "Pause while mining", true).help("Pause attacks while actively breaking a block."))
         .setting(Setting::bool("pause_inventory", "Pause in inventory", true).help("Not while a container or the inventory is open."))
         .setting(Setting::bool("crits", "Only critical hits", false).help("Jumps and strikes on the way down."))
         .setting(Setting::bool("afk", "Behind the pause menu", true))
@@ -61,6 +65,7 @@ impl Settings {
             ignore_babies: r.bool(ID, "ignore_babies"),
             ignore_tamed: r.bool(ID, "ignore_tamed"),
             ignore_shield: r.bool(ID, "ignore_shield"),
+            break_shield: r.bool(ID, "break_shield"),
             auto_switch: r.bool(ID, "auto_switch"),
             swap_back: r.bool(ID, "swap_back"),
             rotate: match r.choice(ID, "rotate") {
@@ -69,9 +74,12 @@ impl Settings {
                 _ => Rotate::None,
             },
             silent: r.bool(ID, "silent"),
+            jitter: r.float(ID, "jitter") as f32,
+            cooldown_min: r.float(ID, "cooldown_min").clamp(0.5, 1.0) as f32,
             only_click: r.bool(ID, "only_click"),
             only_look: r.bool(ID, "only_look"),
             pause_use: r.bool(ID, "pause_use"),
+            pause_mining: r.bool(ID, "pause_mining"),
             pause_inventory: r.bool(ID, "pause_inventory"),
             weapon_only: r.bool(ID, "weapon_only"),
             afk: r.bool(ID, "afk"),
@@ -122,14 +130,18 @@ pub struct Settings {
     pub ignore_tamed: bool,
     /// A player blocking with a shield is left alone unless the hand holds an axe.
     pub ignore_shield: bool,
+    pub break_shield: bool,
     pub auto_switch: bool,
     pub swap_back: bool,
     pub rotate: Rotate,
     /// The turn is told to the server only (the camera stays).
     pub silent: bool,
+    pub jitter: f32,
+    pub cooldown_min: f32,
     pub only_click: bool,
     pub only_look: bool,
     pub pause_use: bool,
+    pub pause_mining: bool,
     pub pause_inventory: bool,
     /// Keeps hitting behind the pause menu and with the window in the
     /// background; in single player the world then does not pause either.
@@ -163,13 +175,17 @@ impl Default for Settings {
             ignore_babies: false,
             ignore_tamed: true,
             ignore_shield: false,
+            break_shield: true,
             auto_switch: false,
             swap_back: true,
             rotate: Rotate::None,
             silent: true,
+            jitter: 0.0,
+            cooldown_min: 1.0,
             only_click: false,
             only_look: false,
             pause_use: false,
+            pause_mining: true,
             pause_inventory: false,
             weapon_only: false,
             afk: true,
@@ -351,6 +367,26 @@ pub fn best_weapon(items: &[Option<String>]) -> Option<usize> {
         } else {
             None
         }
+    };
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, i)| i.as_deref().and_then(score).map(|sc| (sc, std::cmp::Reverse(slot), slot)))
+        .max()
+        .map(|(_, _, slot)| slot)
+}
+
+/// Best axe slot in `items` for breaking shields (`break_shield`).
+pub fn best_axe(items: &[Option<String>]) -> Option<usize> {
+    let score = |i: &str| {
+        if !i.ends_with("_axe") {
+            return None;
+        }
+        let tier = ["wooden", "golden", "stone", "copper", "iron", "diamond", "netherite"]
+            .iter()
+            .position(|t| i.starts_with(&format!("minecraft:{t}_")))
+            .map_or(0, |p| p + 1);
+        Some(tier + 1)
     };
     items
         .iter()
@@ -610,6 +646,26 @@ pub fn box_distance(eye: [f64; 3], min: [f64; 3], max: [f64; 3]) -> f64 {
     (0..3).map(|a| (eye[a] - eye[a].clamp(min[a], max[a])).powi(2)).sum::<f64>().sqrt()
 }
 
+/// Nearest point to `eye` on the axis-aligned bounding box `min..max`.
+pub fn closest_point(eye: [f64; 3], min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
+    if !(0..3).all(|a| eye[a].is_finite() && min[a].is_finite() && max[a].is_finite() && min[a] <= max[a]) {
+        return std::array::from_fn(|a| (min[a] + max[a]) * 0.5);
+    }
+    std::array::from_fn(|a| eye[a].clamp(min[a], max[a]))
+}
+
+/// Deterministic micro-jitter applied to `(yaw, pitch)` when `jitter_deg > 0`.
+pub fn with_jitter(yaw: f32, pitch: f32, jitter_deg: f32, salt: u32) -> (f32, f32) {
+    if !(jitter_deg > 0.0) {
+        return (yaw, pitch);
+    }
+    let h1 = salt.wrapping_mul(0x9E37_79B1) ^ salt.rotate_right(13);
+    let h2 = salt.wrapping_mul(0x85EB_CA6B) ^ salt.rotate_left(7);
+    let dy = ((h1 & 0xffff) as f32 / 32767.5 - 1.0) * jitter_deg;
+    let dp = ((h2 & 0xffff) as f32 / 32767.5 - 1.0) * jitter_deg;
+    (yaw + dy, (pitch + dp).clamp(-90.0, 90.0))
+}
+
 /// The yaw and pitch (degrees, vanilla's: yaw 0 looks along +z, pitch down
 /// is positive) that look from `eye` at `to`.
 pub fn look_at(eye: [f64; 3], to: [f64; 3]) -> (f32, f32) {
@@ -639,6 +695,8 @@ pub struct State {
     pub waited: u32,
     /// Auto switch took the weapon from this hotbar slot.
     pub switched_from: Option<usize>,
+    /// Jitter counter for deterministic aim variation.
+    pub aim_tick: u32,
 }
 
 #[cfg(test)]
@@ -891,6 +949,20 @@ mod tests {
         let mut st = Striker { since: 10, last: Some(7), ..Striker::default() };
         assert_eq!(st.step(Seen { parried: true, ..seen(Some(7), true) }), Act::Nothing);
         assert_eq!((st.last, st.since), (Some(7), 0));
+    }
+
+    #[test]
+    fn closest_aabb_and_axe_break_shield() {
+        let p = closest_point([0.0, 1.6, 0.0], [2.0, 0.0, -0.5], [2.6, 1.8, 0.5]);
+        assert_eq!(p, [2.0, 1.6, 0.0]);
+        let bar = [
+            Some("minecraft:diamond_sword".into()),
+            Some("minecraft:iron_axe".into()),
+            Some("minecraft:netherite_axe".into()),
+        ];
+        assert_eq!(best_axe(&bar), Some(2));
+        let (y, pt) = with_jitter(90.0, 0.0, 2.0, 42);
+        assert!((y - 90.0).abs() <= 2.0 && pt.abs() <= 2.0);
     }
 
 }

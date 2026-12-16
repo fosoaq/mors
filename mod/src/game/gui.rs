@@ -39,6 +39,9 @@ thread_local! {
     static EDITOR_ALONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// What the open window asked for, done by the next frame.
     static ACTS: std::cell::RefCell<Vec<::mors::core::windows::Act>> = const { std::cell::RefCell::new(Vec::new()) };
+    static SEED_ACTS: std::cell::RefCell<Vec<::mors::core::seed::SeedAct>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ESP_ACTS: std::cell::RefCell<Vec<::mors::core::seed_esp::EspAct>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TUNNEL_ACTS: std::cell::RefCell<Vec<::mors::core::modules::stealth_tunnel::TunnelAct>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The menu (or the HUD editor) set up to show: its places read, the HUD's layout loaded.
@@ -112,7 +115,12 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         open(game, false);
     }
     if !ours(game) {
-        let text = runtime::with(|rt| std::mem::take(&mut rt.modules.gui.moved).then(|| rt.modules.gui.save()));
+        let text = runtime::with(|rt| {
+            rt.modules.seed_window = None;
+            rt.modules.seed_esp_picker = None;
+            rt.modules.tunnel_picker = None;
+            std::mem::take(&mut rt.modules.gui.moved).then(|| rt.modules.gui.save())
+        });
         if let Some(text) = text {
             write(game, "gui.txt", &text);
         }
@@ -123,6 +131,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 /// once the chat has gone; what windows asked for is done; a profile picked in the menu comes on;
 /// the HUD's layout is saved after an edit; a new font goes to the game's own screens.
 pub(in crate::game) fn frame(game: &mut Game<'_>) {
+    crate::game::mors_sort::sweep_frame(game);
     // Under Mors' look no text of the game's has a shadow: in its own screens and its HUD alike.
     let plain = runtime::with(|rt| !rt.registry.panicked() && rt.registry.bool(title_screen::ID, "screens"));
     horizon_client::hud::set_text_shadows(!plain);
@@ -137,9 +146,44 @@ pub(in crate::game) fn frame(game: &mut Game<'_>) {
         runtime::with(|rt| rt.modules.open_editor = false);
         open(game, true);
     }
+    if crate::game::remote::mors_seed::take_window_ask() && game.playing() {
+        runtime::with(|rt| rt.modules.seed_window = Some(::mors::core::seed::SeedWindow::new()));
+        open(game, false);
+    }
+    if crate::game::remote::mors_seed_esp::take_window_ask() && game.playing() {
+        crate::game::remote::mors_seed_esp::populate_catalogs(game);
+        runtime::with(|rt| rt.modules.seed_esp_picker = Some(::mors::core::seed_esp::SeedEspPicker::new()));
+        open(game, false);
+    }
+    if crate::game::remote::mors_tunnel::take_window_ask() && game.playing() {
+        let picker = crate::game::remote::mors_tunnel::build_picker(game);
+        runtime::with(|rt| rt.modules.tunnel_picker = Some(picker));
+        open(game, false);
+    }
     let acts = ACTS.take();
     if !acts.is_empty() {
         crate::game::mors_windows::act(game, acts);
+    }
+    let seed_acts = SEED_ACTS.take();
+    if !seed_acts.is_empty() && crate::game::remote::mors_seed::apply_acts(game, seed_acts) {
+        runtime::with(|rt| rt.modules.seed_window = None);
+        if ours(game) {
+            game.mod_screen_close(::mors::ID);
+        }
+    }
+    let esp_acts = ESP_ACTS.take();
+    if !esp_acts.is_empty() && crate::game::remote::mors_seed_esp::apply_acts(game, esp_acts) {
+        runtime::with(|rt| rt.modules.seed_esp_picker = None);
+        if ours(game) {
+            game.mod_screen_close(::mors::ID);
+        }
+    }
+    let tunnel_acts = TUNNEL_ACTS.take();
+    if !tunnel_acts.is_empty() && crate::game::remote::mors_tunnel::apply_acts(game, tunnel_acts) {
+        runtime::with(|rt| rt.modules.tunnel_picker = None);
+        if ours(game) {
+            game.mod_screen_close(::mors::ID);
+        }
     }
     crate::game::mors_windows::frame();
     if let Some(name) = runtime::with(|rt| rt.modules.gui.profile_asked.take())
@@ -415,6 +459,7 @@ pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mo
     } else {
         crate::game::mors_hud::screen(game, batch, screen.mouse);
     }
+    crate::game::mors_enchant::draw(game, batch);
 }
 
 /// The title's server list.
@@ -428,6 +473,27 @@ pub(in crate::game) fn menu(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 
                 let Some(w) = rt.modules.window.as_mut() else { return Vec::new() };
                 w.set_now(cx.now_ms / 1000);
                 w.frame(cx)
+            })
+        });
+    } else if ours(game) && runtime::with(|rt| rt.modules.seed_window.is_some()) {
+        with_kit(game, batch, mouse, |cx, _| {
+            runtime::with(|rt| {
+                let seed = &rt.modules.seed;
+                rt.modules.seed_window.as_mut().map(|w| w.frame(cx, seed)).unwrap_or_default()
+            })
+        });
+    } else if ours(game) && runtime::with(|rt| rt.modules.seed_esp_picker.is_some()) {
+        with_kit(game, batch, mouse, |cx, _| {
+            ::mors::core::seed_esp::state(|st| {
+                runtime::with(|rt| {
+                    rt.modules.seed_esp_picker.as_mut().map(|w| w.frame(cx, st)).unwrap_or_default()
+                })
+            })
+        });
+    } else if ours(game) && runtime::with(|rt| rt.modules.tunnel_picker.is_some()) {
+        with_kit(game, batch, mouse, |cx, _| {
+            runtime::with(|rt| {
+                rt.modules.tunnel_picker.as_mut().map(|w| w.frame(cx)).unwrap_or_default()
             })
         });
     } else if runtime::with(|rt| rt.modules.gui.editing) {
@@ -511,6 +577,33 @@ pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>
     let which = button.clamp(0, 255) as u8;
     if window_open(game) {
         in_window(canceled, |w| w.press(at, which));
+        return;
+    }
+    if ours(game) && runtime::with(|rt| rt.modules.seed_window.is_some()) {
+        *canceled = true;
+        let acts = runtime::with(|rt| {
+            let seed = &mut rt.modules.seed;
+            rt.modules.seed_window.as_mut().map(|w| w.press(at, which, seed)).unwrap_or_default()
+        });
+        SEED_ACTS.with_borrow_mut(|a| a.extend(acts));
+        return;
+    }
+    if ours(game) && runtime::with(|rt| rt.modules.seed_esp_picker.is_some()) {
+        *canceled = true;
+        let acts = ::mors::core::seed_esp::state(|st| {
+            runtime::with(|rt| {
+                rt.modules.seed_esp_picker.as_mut().map(|w| w.press(at, which, st)).unwrap_or_default()
+            })
+        });
+        ESP_ACTS.with_borrow_mut(|a| a.extend(acts));
+        return;
+    }
+    if ours(game) && runtime::with(|rt| rt.modules.tunnel_picker.is_some()) {
+        *canceled = true;
+        let acts = runtime::with(|rt| {
+            rt.modules.tunnel_picker.as_mut().map(|w| w.press(at, which)).unwrap_or_default()
+        });
+        TUNNEL_ACTS.with_borrow_mut(|a| a.extend(acts));
         return;
     }
     if !title_overlay(game) {
@@ -610,6 +703,28 @@ pub(in crate::game) fn scrolled(game: &Game<'_>, screen: &mod_api::ScreenView<'_
         });
         return;
     }
+    if ours(game) && runtime::with(|rt| rt.modules.seed_window.is_some()) {
+        *canceled = true;
+        return;
+    }
+    if ours(game) && runtime::with(|rt| rt.modules.seed_esp_picker.is_some()) {
+        *canceled = true;
+        runtime::with(|rt| {
+            if let Some(w) = rt.modules.seed_esp_picker.as_mut() {
+                w.scroll(notches);
+            }
+        });
+        return;
+    }
+    if ours(game) && runtime::with(|rt| rt.modules.tunnel_picker.is_some()) {
+        *canceled = true;
+        runtime::with(|rt| {
+            if let Some(w) = rt.modules.tunnel_picker.as_mut() {
+                w.scroll(notches);
+            }
+        });
+        return;
+    }
     let shift = game.modifiers.shift_key();
     act(game, canceled, |rt| {
         if rt.modules.gui.editing {
@@ -646,6 +761,53 @@ pub(in crate::game) fn key(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, ke
             in_window(canceled, |w| w.key(key, shift, command));
         } else {
             *canceled = true;
+        }
+        return;
+    }
+    if ours(game) && runtime::with(|rt| rt.modules.seed_window.is_some()) {
+        *canceled = true;
+        if !repeat || repeats {
+            let acts = runtime::with(|rt| {
+                let seed = &mut rt.modules.seed;
+                rt.modules.seed_window.as_mut().map(|w| w.key(key, command, seed)).unwrap_or_default()
+            });
+            SEED_ACTS.with_borrow_mut(|a| a.extend(acts));
+        }
+        return;
+    }
+    if ours(game) && runtime::with(|rt| rt.modules.seed_esp_picker.is_some()) {
+        *canceled = true;
+        if paste {
+            let text = game.clipboard.text();
+            runtime::with(|rt| {
+                if let Some(w) = rt.modules.seed_esp_picker.as_mut() {
+                    w.paste(&text);
+                }
+            });
+        } else if !repeat || repeats {
+            let acts = ::mors::core::seed_esp::state(|st| {
+                runtime::with(|rt| {
+                    rt.modules.seed_esp_picker.as_mut().map(|w| w.key(key, command, st)).unwrap_or_default()
+                })
+            });
+            ESP_ACTS.with_borrow_mut(|a| a.extend(acts));
+        }
+        return;
+    }
+    if ours(game) && runtime::with(|rt| rt.modules.tunnel_picker.is_some()) {
+        *canceled = true;
+        if paste {
+            let text = game.clipboard.text();
+            runtime::with(|rt| {
+                if let Some(w) = rt.modules.tunnel_picker.as_mut() {
+                    w.paste(&text);
+                }
+            });
+        } else if !repeat || repeats {
+            let acts = runtime::with(|rt| {
+                rt.modules.tunnel_picker.as_mut().map(|w| w.key(key, command)).unwrap_or_default()
+            });
+            TUNNEL_ACTS.with_borrow_mut(|a| a.extend(acts));
         }
         return;
     }
@@ -692,6 +854,40 @@ pub(in crate::game) fn typed(game: &Game<'_>, c: char, canceled: &mut bool) {
             }
             Vec::new()
         });
+        return;
+    }
+    if ours(game) && runtime::with(|rt| rt.modules.seed_window.is_some()) {
+        *canceled = true;
+        if !shortcut {
+            runtime::with(|rt| {
+                let seed = &mut rt.modules.seed;
+                if let Some(w) = rt.modules.seed_window.as_mut() {
+                    w.char(c, seed);
+                }
+            });
+        }
+        return;
+    }
+    if ours(game) && runtime::with(|rt| rt.modules.seed_esp_picker.is_some()) {
+        *canceled = true;
+        if !shortcut {
+            runtime::with(|rt| {
+                if let Some(w) = rt.modules.seed_esp_picker.as_mut() {
+                    w.char(c);
+                }
+            });
+        }
+        return;
+    }
+    if ours(game) && runtime::with(|rt| rt.modules.tunnel_picker.is_some()) {
+        *canceled = true;
+        if !shortcut {
+            runtime::with(|rt| {
+                if let Some(w) = rt.modules.tunnel_picker.as_mut() {
+                    w.char(c);
+                }
+            });
+        }
         return;
     }
     act(game, canceled, |rt| if rt.modules.gui.editing || shortcut { Outcome { used: true, close: false } } else { rt.modules.gui.char(c) });

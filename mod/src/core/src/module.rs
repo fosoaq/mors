@@ -53,6 +53,8 @@ pub struct Info {
     pub default_hold: bool,
     /// Left out of the menu at first (still bindable, still a command).
     pub hidden: bool,
+    /// Alternative command/find names (`auto_rejoin`, `silent`, ...).
+    pub aliases: Vec<&'static str>,
     /// Never on after Panic or a restart unless the profile says so (`false` for modules that
     /// only show things, such as the HUD).
     pub risky: bool,
@@ -70,6 +72,7 @@ impl Info {
             default_bind: None,
             default_hold: false,
             hidden: false,
+            aliases: Vec::new(),
             risky: true,
         }
     }
@@ -112,6 +115,11 @@ impl Info {
 
     pub fn safe(mut self) -> Info {
         self.risky = false;
+        self
+    }
+
+    pub fn alias(mut self, alias: &'static str) -> Info {
+        self.aliases.push(alias);
         self
     }
 

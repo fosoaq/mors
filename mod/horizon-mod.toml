@@ -1,6 +1,6 @@
 id = "mors"
 name = "Mors"
-version = "0.19.2"
+version = "0.19.3"
 description = "Mors, a utility client for Horizon."
 authors = ["fosoaq"]
 license = "GPL-3.0-or-later"
@@ -206,6 +206,8 @@ kind = "HEAD"
 target = "horizon_client::game::native_hooks::interaction::Game<'_>::native_interaction_key_mapping_triggered"
 helper = "src/mixins/camera_interaction.rs"
 bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "key", ty = "mod_api::InteractionKey", value = "key" },
   { name = "swing_hand", ty = "&mut bool", value = "&mut *swing_hand" },
   { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
 ]
@@ -277,6 +279,49 @@ name = "mors_server"
 source = "src/game/server.rs"
 
 [[native.module]]
+id = "seed"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_seed"
+source = "src/game/seed.rs"
+
+[[native.module]]
+id = "seed_esp"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_seed_esp"
+source = "src/game/seed_esp.rs"
+
+[[native.module]]
+id = "stealth"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_stealth"
+source = "src/game/stealth.rs"
+
+[[native.module]]
+id = "enchant"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_enchant"
+source = "src/game/enchant.rs"
+
+[[native.module]]
+id = "sort"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_sort"
+source = "src/game/sort.rs"
+
+[[native.module]]
+id = "chatlog"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_chatlog"
+source = "src/game/chatlog.rs"
+
+[[native.mixin]]
+id = "seed_server_tick"
+kind = "HEAD"
+target = "horizon_client::game::native_lifecycle::Game<'_>::native_lifecycle_server_tick_end"
+helper = "src/mixins/server_tick.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+
+[[native.module]]
 id = "fish"
 file = "crates/horizon-client/src/game/network/remote/mod.rs"
 name = "mors_fish"
@@ -305,6 +350,12 @@ id = "road"
 file = "crates/horizon-client/src/game/network/remote/mod.rs"
 name = "mors_road"
 source = "src/game/road.rs"
+
+[[native.module]]
+id = "tunnel"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_tunnel"
+source = "src/game/tunnel.rs"
 
 [[native.module]]
 id = "hands"
@@ -1009,6 +1060,35 @@ bindings = [
   { name = "current", ty = "Pose", value = "current" },
 ]
 
+# No Status Effects (Darkness): removes Darkness fog, lightmap dim, and allows Night Vision.
+[[native.mixin]]
+id = "dark_fog"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::sculk::Game<'_>::darkness_fog"
+helper = "src/mixins/dark_fog.rs"
+bindings = []
+
+[[native.mixin]]
+id = "dark_light"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::sculk::Game<'_>::darkness_lighting"
+helper = "src/mixins/dark_light.rs"
+bindings = []
+
+[[native.mixin]]
+id = "dark_nv"
+kind = "MODIFY_EXPRESSION_VALUE"
+target = "horizon_client::game::render_tick::Game<'_>::fog_night_vision"
+selector = "self.potions.effects.get(\"darkness\").is_none()"
+require = 1
+ordinal = 0
+helper = "src/mixins/dark_nv.rs"
+bindings = [
+  { name = "none", ty = "bool", value = "$value" },
+]
+
 # No Pose: an older sneaking box for the client's own player, asked through `entity_size`.
 [[native.mixin]]
 id = "sneak_height"
@@ -1202,3 +1282,97 @@ kind = "RETURN"
 target = "horizon_client::game::remote::Game<'_>::remote_tab_players"
 helper = "src/mixins/tab_heads.rs"
 bindings = [{ name = "list", ty = "Option<(Vec<horizon_client::tab_list::TabPlayer>, bool, Vec<u128>)>", value = "$value" }]
+
+# Silent Sneak: server crouch packet bit, temporary release on interact, and local visual crouch.
+[[native.mixin]]
+id = "silent_send"
+kind = "MODIFY_ARG"
+target = "horizon_client::game::remote::Game<'_>::remote_send_state"
+selector = "self.remote_send_state_body"
+argument = 0
+require = 1
+ordinal = 0
+helper = "src/mixins/silent_send.rs"
+bindings = [{ name = "input", ty = "u8", value = "$value" }]
+
+[[native.mixin]]
+id = "silent_use_block"
+kind = "HEAD"
+target = "horizon_client::game::remote::Game<'_>::remote_use_block"
+helper = "src/mixins/silent_use_block.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+
+[[native.mixin]]
+id = "silent_use_mob"
+kind = "HEAD"
+target = "horizon_client::game::remote::interaction_prediction::Game<'_>::remote_use_entity"
+helper = "src/mixins/silent_use_mob.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+
+[[native.mixin]]
+id = "silent_visual_crouch"
+kind = "MODIFY_EXPRESSION_VALUE"
+target = "horizon_client::game::perspective::Game<'_>::tick_player_model"
+selector = "pose == Pose::Crouching"
+require = 1
+ordinal = 0
+helper = "src/mixins/silent_visual_crouch.rs"
+bindings = [{ name = "crouching", ty = "bool", value = "$value" }]
+
+# Enchant Reveal: locks clicks while multiple XP seeds remain possible.
+[[native.mixin]]
+id = "enchant_guard"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::stations::Game<'_>::click_enchant"
+helper = "src/mixins/enchant_guard.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "button", ty = "usize", value = "button" },
+]
+
+# Inventory Sort: custom sort buttons, clicks, and hotkey over Horizon's built-in sort.
+[[native.mixin]]
+id = "sort_draw"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::extras::sorting::Game<'_>::draw_sort_buttons"
+helper = "src/mixins/sort_draw.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "batch", ty = "&mut HudBatch", value = "&mut *batch" },
+  { name = "ox", ty = "f32", value = "ox" },
+  { name = "oy", ty = "f32", value = "oy" },
+]
+
+[[native.mixin]]
+id = "sort_press"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::extras::sorting::Game<'_>::sort_press"
+helper = "src/mixins/sort_press.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+
+[[native.mixin]]
+id = "sort_key"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::extras::sorting::Game<'_>::sort_key_press"
+helper = "src/mixins/sort_key.rs"
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "key", ty = "KeyCode", value = "key" },
+]
+
+# Chat Log: captures incoming chat lines cleanly.
+[[native.mixin]]
+id = "chat_log_received"
+kind = "HEAD"
+target = "horizon_client::game::remote::chat_received::Game<'_>::chat_received"
+helper = "src/mixins/chat_log_received.rs"
+bindings = [
+  { name = "game", ty = "&Game<'_>", value = "&*self" },
+  { name = "system", ty = "bool", value = "system" },
+  { name = "overlay", ty = "bool", value = "overlay" },
+  { name = "line", ty = "&horizon_client::text::Text", value = "&*line" },
+]

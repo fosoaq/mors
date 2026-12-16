@@ -857,7 +857,8 @@ pub(in crate::game) fn chams(id: u32) -> Option<u32> {
 /// The game asks an entity's outline colour: ESP's glow wins over none.
 pub(in crate::game) fn outline(entity_id: u32, outline: &mut Option<u32>) {
     if outline.is_none() {
-        *outline = GLOW.with_borrow(|g| g.get(&entity_id).copied());
+        *outline = GLOW.with_borrow(|g| g.get(&entity_id).copied())
+            .or_else(|| crate::game::remote::mors_seed_esp::outline(entity_id));
     }
 }
 
@@ -945,6 +946,8 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         }
     });
     crate::game::mors_looks::scene(&es, view.camera, &mut scene);
+    crate::game::remote::mors_seed_esp::scene(game, &view, &mut scene);
+    crate::game::remote::mors_stealth::hearing_shapes(game, &mut scene);
     sprites(game, &scene.sprites, draw);
     let mut lines = Vec::new();
     let mut quads = Vec::new();

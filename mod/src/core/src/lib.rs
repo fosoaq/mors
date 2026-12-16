@@ -20,6 +20,8 @@ pub mod proxy;
 pub mod registry;
 pub mod runtime;
 pub mod scene;
+pub mod seed;
+pub mod seed_esp;
 pub mod setting;
 pub mod share;
 pub mod snap;

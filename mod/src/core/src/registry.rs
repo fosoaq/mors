@@ -99,7 +99,27 @@ impl Registry {
 
     /// The module someone typed, or why none.
     pub fn find(&self, query: &str) -> Result<usize, String> {
-        matching::best(query, self.infos.iter().enumerate().map(|(i, m)| (i, m.id, m.name))).map_err(|ties| {
+        let mut scored: Vec<(u32, usize, &str)> = self
+            .infos
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| {
+                let best = [matching::score(query, m.id), matching::score(query, m.name)]
+                    .into_iter()
+                    .flatten()
+                    .chain(m.aliases.iter().filter_map(|a| matching::score(query, a)))
+                    .max()?;
+                Some((best, i, m.name))
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        let res = match scored.as_slice() {
+            [] => Err(Vec::new()),
+            [(_, i, _)] => Ok(*i),
+            [(a, i, _), (b, ..), ..] if a > b => Ok(*i),
+            [(top, ..), ..] => Err(scored.iter().filter(|s| s.0 == *top).map(|s| s.2.to_string()).collect()),
+        };
+        res.map_err(|ties| {
             if ties.is_empty() {
                 format!("No module {query}.")
             } else {
@@ -223,6 +243,14 @@ impl Registry {
         match self.value(module, setting) {
             Value::List(l) => l,
             _ => &[],
+        }
+    }
+
+    pub fn set(&mut self, module: &str, setting: &str, value: Value) {
+        if let Some(i) = self.index(module)
+            && let Some(j) = self.infos[i].index_of(setting)
+        {
+            let _ = self.set_value(i, j, value);
         }
     }
 

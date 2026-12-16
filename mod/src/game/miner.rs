@@ -10,8 +10,13 @@ use horizon_items::items::ItemStack;
 const EVERY: u32 = 10;
 
 /// The Baritone mod is in the game's mod list.
-fn baritone_installed(game: &Game<'_>) -> bool {
+pub(in crate::game) fn baritone_installed(game: &Game<'_>) -> bool {
     game.settings.mods.installed.iter().any(|m| m.id == "baritone")
+}
+
+/// Sends a command line to Baritone as typed in chat; `passthrough` keeps Mors' own parser out of it.
+pub(in crate::game) fn baritone_cmd(game: &mut Game<'_>, line: &str) {
+    send(game, line);
 }
 
 /// A command line as typed in chat; `passthrough` keeps Mors' own parser out of it.

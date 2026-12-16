@@ -99,6 +99,9 @@ fn modules_tick(game: &mut Game<'_>) {
     crate::game::remote::mors_dig::tick(game);
     crate::game::remote::mors_build::tick(game);
     crate::game::remote::mors_road::tick(game);
+    crate::game::remote::mors_tunnel::tick(game);
+    crate::game::remote::mors_stealth::tick(game);
+    crate::game::mors_enchant::tick(game);
     crate::game::remote::mors_animals::tick(game);
     crate::game::remote::mors_aim::tick(game);
     crate::game::remote::mors_misc::tick(game);
@@ -114,6 +117,8 @@ fn modules_tick(game: &mut Game<'_>) {
     crate::game::mors_gui::tick(game);
     crate::game::remote::mors_watch::tick(game);
     crate::game::remote::mors_server::tick(game);
+    crate::game::remote::mors_seed::tick(game);
+    crate::game::remote::mors_seed_esp::tick(game);
     // Last: Kill Aura's blows of this tick are held already.
     crate::game::remote::mors_crits::tick_post(game);
 }
@@ -148,6 +153,12 @@ pub(in crate::game) fn key(game: &mut Game<'_>, key: &str, action: mod_api::KeyA
         return;
     }
     runtime::with(|rt| rt.registry.key(key, pressed));
+    if pressed
+        && runtime::with(|rt| rt.registry.is_on(::mors::core::modules::auto_run::ID) && rt.registry.bool(::mors::core::modules::auto_run::ID, "stop_keys"))
+        && (key == game.settings.keys.get("key.forward") || key == game.settings.keys.get("key.back"))
+    {
+        runtime::with(|rt| rt.modules.auto_run.stop_key_down());
+    }
     // Macros: the key's chat line or command.
     let line = runtime::with(|rt| {
         let r = &rt.registry;
@@ -246,6 +257,18 @@ pub(in crate::game) fn chat(game: &mut Game<'_>, message: &str) -> ControlFlow<(
             } else if verb.as_deref() == Some("swarm") {
                 let rest = words.collect::<Vec<&str>>().join(" ");
                 crate::game::mors_swarm::command(game, &rest)
+            } else if matches!(verb.as_deref(), Some("seed" | "seedcracker")) {
+                let rest: Vec<&str> = words.collect();
+                crate::game::remote::mors_seed::command(game, &rest)
+            } else if matches!(verb.as_deref(), Some("esp" | "seed_esp" | "hunt")) {
+                let rest: Vec<&str> = words.collect();
+                crate::game::remote::mors_seed_esp::command(game, &rest)
+            } else if matches!(verb.as_deref(), Some("tunnel" | "stealth_tunnel" | "stealth_miner")) {
+                let rest: Vec<&str> = words.collect();
+                crate::game::remote::mors_tunnel::command(game, &rest)
+            } else if matches!(verb.as_deref(), Some("chatlog" | "chat_log")) {
+                let rest: Vec<&str> = words.collect();
+                crate::game::mors_chatlog::command(game, &rest)
             } else if verb.as_deref() == Some("hud") && words.next().is_none() {
                 crate::game::mors_gui::ask_editor();
                 Vec::new()
@@ -329,6 +352,9 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut 
         crate::game::mors_world::labels(game, batch);
         crate::game::remote::mors_watch::hud(game, batch, corners);
         crate::game::remote::mors_server::hud(game, batch, corners);
+        crate::game::remote::mors_seed::hud(game, batch, corners);
+        crate::game::remote::mors_stealth::hud(game, batch, corners);
+        crate::game::remote::mors_seed_esp::hud(game, batch, corners);
         // Boss Stack: how many bars each stacked one stands for, beside it.
         let counts = runtime::with(|rt| {
             let on = rt.registry.is_on(::mors::core::modules::boss_stack::ID);

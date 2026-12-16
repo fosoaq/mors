@@ -100,6 +100,8 @@ pub mod nametags;
 pub mod no_interpolation;
 pub mod auto_chat_game;
 pub mod claim_esp;
+pub mod seed_cracker;
+pub mod seed_esp;
 pub mod spear_kill;
 pub mod text_field_protect;
 pub mod new_chunks;
@@ -255,6 +257,7 @@ pub mod build_height;
 pub mod offhand_interact;
 pub mod hide;
 pub mod highway_builder;
+pub mod stealth_tunnel;
 pub mod damage;
 pub mod anticheat_detect;
 pub mod ghost_block;
@@ -276,6 +279,13 @@ pub mod book_bot;
 pub mod portals;
 pub mod target_strafe;
 pub mod tp_aura;
+pub mod auto_run;
+pub mod silent_sneak;
+pub mod hearing_ranges;
+pub mod enchant_reveal;
+pub mod inventory_sort;
+pub mod inventory_sweep;
+pub mod chat_log;
 
 use crate::module::Info;
 
@@ -307,6 +317,7 @@ pub fn all() -> Vec<Info> {
         bed_defender::info(),
         auto_build::info(),
         highway_builder::info(),
+        stealth_tunnel::info(),
         notebot::info(),
         inventory_tracker::info(),
         ghost_block::info(),
@@ -383,6 +394,8 @@ pub fn all() -> Vec<Info> {
         safe_walk::info(),
         sneak::info(),
         auto_walk::info(),
+        auto_run::info(),
+        silent_sneak::info(),
         auto_mount::info(),
         click_tp::info(),
         auto_respawn::info(),
@@ -436,6 +449,8 @@ pub fn all() -> Vec<Info> {
         anti_drop::info(),
         chest_stealer::info(),
         inventory_tweaks::info(),
+        inventory_sort::info(),
+        inventory_sweep::info(),
         auto_replenish::info(),
         auto_tool::info(),
         fast_break::info(),
@@ -489,11 +504,16 @@ pub fn all() -> Vec<Info> {
         chams::info(),
         new_chunks::info(),
         claim_esp::info(),
+        seed_cracker::info(),
+        seed_esp::info(),
+        seed_esp::hunt_info(),
         auto_chat_game::info(),
         spear_kill::info(),
         text_field_protect::info(),
         void_esp::info(),
         tunnel_esp::info(),
+        hearing_ranges::info(),
+        enchant_reveal::info(),
         block_outline::info(),
         waypoints::info(),
         tracers::info(),
@@ -549,6 +569,7 @@ pub fn all() -> Vec<Info> {
         notifier::info(),
         better_tab::info(),
         better_chat::info(),
+        chat_log::info(),
         spammer::info(),
         macros::info(),
         packet_logger::info(),
@@ -713,6 +734,7 @@ pub struct States {
     pub tp_aura: tp_aura::State,
     pub silent_hotbar: silent_hotbar::State,
     pub highway: highway_builder::State,
+    pub stealth_tunnel: stealth_tunnel::State,
     pub discord: discord_presence::State,
     pub notebot: notebot::State,
     pub fake_player: fake_player::State,
@@ -759,4 +781,14 @@ pub struct States {
     pub break_indicators: break_indicators::State,
     /// Ticks counted by the server modules' game side.
     pub server_ticks: u64,
+    pub seed: crate::seed::SeedState,
+    pub seed_window: Option<crate::seed::SeedWindow>,
+    pub seed_esp_picker: Option<crate::seed_esp::SeedEspPicker>,
+    pub tunnel_picker: Option<stealth_tunnel::WaypointPicker>,
+    pub auto_run: auto_run::State,
+    pub silent_sneak: silent_sneak::State,
+    pub hearing_ranges: hearing_ranges::State,
+    pub enchant_reveal: enchant_reveal::State,
+    pub inventory_sweep: inventory_sweep::Sweep,
+    pub chat_log: chat_log::State,
 }

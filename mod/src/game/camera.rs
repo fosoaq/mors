@@ -146,11 +146,28 @@ fn stop(game: &mut Game<'_>) {
 
 /// Free Look's perspective: taken while the head is turned or held, given back after.
 fn free_look_frame(game: &mut Game<'_>) {
-    let (active, perspective) = runtime::with(|rt| {
+    let (active, perspective, arrows, speed, opts) = runtime::with(|rt| {
         let look = &rt.modules.free_look;
-        (look.held || look.turned(), rt.registry.choice(free_look::ID, "perspective"))
+        (
+            look.held || look.turned(),
+            rt.registry.choice(free_look::ID, "perspective"),
+            rt.registry.bool(free_look::ID, "arrows"),
+            rt.registry.float(free_look::ID, "arrow_speed") as f32,
+            free_look::TurnOpts::from(&rt.registry),
+        )
     });
+    if arrows && active && game.playing() && game.focused {
+        use winit::keyboard::KeyCode;
+        let held = |k: KeyCode| f32::from(u8::from(game.physical_keys.contains(&k)));
+        let dyaw = (held(KeyCode::ArrowRight) - held(KeyCode::ArrowLeft)) * speed / 60.0;
+        let dpitch = (held(KeyCode::ArrowDown) - held(KeyCode::ArrowUp)) * speed / 60.0;
+        if dyaw != 0.0 || dpitch != 0.0 {
+            let body_pitch = game.pitch;
+            runtime::with(|rt| rt.modules.free_look.nudge_deg(dyaw, dpitch, body_pitch, opts));
+        }
+    }
     let wanted = match perspective {
+        "first" => Some(CameraType::FirstPerson),
         "back" => Some(CameraType::ThirdPersonBack),
         "front" => Some(CameraType::ThirdPersonFront),
         _ => None,
@@ -173,12 +190,12 @@ pub(in crate::game) fn turn(game: &Game<'_>, x: f64, y: f64) -> bool {
             return true;
         }
         let on = playing && rt.registry.is_on(free_look::ID);
-        let limit: f32 = rt.registry.choice(free_look::ID, "limit").parse().unwrap_or(180.0);
+        let opts = free_look::TurnOpts::from(&rt.registry);
         let sensitivity = rt.registry.float(free_look::ID, "sensitivity") as f32;
         let look = &mut rt.modules.free_look;
         look.held = on;
         look.sensitivity = sensitivity;
-        look.turn(x, y, game.pitch, limit)
+        look.turn_opts(x, y, game.pitch, opts)
     })
 }
 
@@ -236,13 +253,36 @@ pub(in crate::game) fn pose(game: &Game<'_>, position: &mut [f64; 3], yaw: &mut 
             *yaw = y;
             *pitch = x;
         }
+        // Auto Run: smooth vertical eye interpolation while climbing a 1-block ledge.
+        if r.is_on(::mors::core::modules::auto_run::ID) && r.bool(::mors::core::modules::auto_run::ID, "smooth_climb") {
+            let auto_jump = game.player.as_ref().is_some_and(|p| p.auto_jump_time > 0 || p.was_auto_jump);
+            let smooth_y = rt.modules.auto_run.climb_frame(eye[1], auto_jump);
+            position[1] += smooth_y - eye[1];
+        }
+        // Silent Sneak: visual crouch in 1st-person so user clearly sees server crouch is active.
+        if r.is_on(::mors::core::modules::silent_sneak::ID)
+            && r.bool(::mors::core::modules::silent_sneak::ID, "visual_crouch")
+            && rt.modules.silent_sneak.visual_active
+            && game.camera_type == CameraType::FirstPerson
+            && game.player.as_ref().is_some_and(|p| p.pose != horizon_client::pose::Pose::Crouching)
+        {
+            position[1] -= 0.35;
+        }
     });
 }
 
 /// Attack, use and pick block while the camera flies: with Interact they go on (the player
-/// faces what the camera looks at); without, none.
-pub(in crate::game) fn interaction(swing_hand: &mut bool, canceled: &mut bool) {
-    if flying() && !runtime::with(|rt| rt.registry.bool(freecam::ID, "interact")) {
+/// faces what the camera looks at); on Use, Seed ESP's Freecam peek may preview chest loot.
+pub(in crate::game) fn interaction(game: &mut Game<'_>, key: mod_api::InteractionKey, swing_hand: &mut bool, canceled: &mut bool) {
+    if !flying() {
+        return;
+    }
+    if key == mod_api::InteractionKey::Use && crate::game::remote::mors_seed_esp::freecam_peek(game) {
+        *canceled = true;
+        *swing_hand = false;
+        return;
+    }
+    if !runtime::with(|rt| rt.registry.bool(freecam::ID, "interact")) {
         *canceled = true;
         *swing_hand = false;
     }

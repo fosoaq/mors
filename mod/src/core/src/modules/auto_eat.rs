@@ -7,7 +7,7 @@ use crate::{module::{Category, Info}, registry::Registry, setting::Setting};
 
 pub const ID: &str = "auto_eat";
 pub const WHEN: &[&str] = &["smart", "any", "both", "hunger", "health"];
-pub const PRIORITY: &[&str] = &["saturation", "hunger"];
+pub const PRIORITY: &[&str] = &["worth", "best_fit", "saturation", "hunger"];
 /// The default blacklist: golden apples kept for fights, foods with a bad effect or a jump.
 pub const BLACKLIST: &[&str] = &[
     "golden_apple",
@@ -25,10 +25,10 @@ pub fn info() -> Info {
     Info::new(ID, "Auto Eat", Category::Player, "Eats when hungry: the off hand's food, else the best of the hotbar.")
         .setting(Setting::bool("hotbar", "Hotbar", true).help("Also the hotbar's foods, not only the off hand's."))
         .setting(Setting::bool("peace", "Not in fights", true).help("Waits while Kill Aura fights."))
-        .setting(Setting::choice("when", "When", WHEN, "any").help("Smart: once as much hunger is gone as the food gives. Any / both / hunger / health: by the thresholds."))
+        .setting(Setting::choice("when", "When", WHEN, "smart").help("Smart: once as much hunger is gone as the food gives. Any / both / hunger / health: by the thresholds."))
         .setting(Setting::int("hunger", "Hunger at", 16, 1, 19).help("Eat at or below this hunger (20 = full).").shown_when("when", &["any", "both", "hunger"]))
         .setting(Setting::int("health", "Health at", 10, 1, 19).help("Eat at or below this health.").shown_when("when", &["any", "both", "health"]))
-        .setting(Setting::choice("priority", "Priority", PRIORITY, "saturation").help("Which food first."))
+        .setting(Setting::choice("priority", "Priority", PRIORITY, "worth").help("Worth: nutrition + saturation. Best fit: minimizes hunger waste. Saturation / hunger."))
         .setting(Setting::list("blacklist", "Never eat", BLACKLIST))
 }
 
@@ -42,7 +42,7 @@ impl Settings {
             when: r.choice(ID, "when").to_owned(),
             hunger: r.int(ID, "hunger") as i32,
             health: r.int(ID, "health") as f32,
-            saturation_first: r.choice(ID, "priority") == "saturation",
+            priority: r.choice(ID, "priority").to_owned(),
             blacklist: r.list(ID, "blacklist").iter().map(|b| crate::modules::xray::full_id(b)).collect(),
         }
     }
@@ -70,8 +70,8 @@ pub struct Settings {
     pub hunger: i32,
     /// Health threshold (at or below).
     pub health: f32,
-    /// Saturation first, else hunger (nutrition) first.
-    pub saturation_first: bool,
+    /// Priority choice: `worth`, `best_fit`, `saturation`, or `hunger`.
+    pub priority: String,
     /// Full item ids never eaten.
     pub blacklist: Vec<String>,
 }
@@ -85,7 +85,7 @@ impl Default for Settings {
             when: "smart".into(),
             hunger: 16,
             health: 10.0,
-            saturation_first: false,
+            priority: "worth".into(),
             blacklist: BLACKLIST.iter().map(|b| format!("minecraft:{b}")).collect(),
         }
     }
@@ -142,12 +142,31 @@ pub fn pick(s: &Settings, food: i32, health: f32, held: usize, foods: &[Food]) -
     if foods.iter().filter(wanted).any(|f| f.slot == OFFHAND) {
         return Some(OFFHAND);
     }
-    let worth = |f: &Food| if s.saturation_first { f.saturation } else { f.nutrition as f32 };
-    foods
-        .iter()
-        .filter(wanted)
-        .max_by(|a, b| worth(a).total_cmp(&worth(b)).then((a.slot == held).cmp(&(b.slot == held))))
-        .map(|f| f.slot)
+    let missing = (FOOD_MAX - food).max(0) as u32;
+    let cmp_food = |a: &&Food, b: &&Food| -> std::cmp::Ordering {
+        let ord = match s.priority.as_str() {
+            "best_fit" => {
+                let a_fits = a.nutrition <= missing;
+                let b_fits = b.nutrition <= missing;
+                a_fits.cmp(&b_fits).then_with(|| {
+                    if a_fits {
+                        (a.nutrition as f32 + a.saturation).total_cmp(&(b.nutrition as f32 + b.saturation))
+                    } else {
+                        let a_waste = a.nutrition.saturating_sub(missing);
+                        let b_waste = b.nutrition.saturating_sub(missing);
+                        b_waste
+                            .cmp(&a_waste)
+                            .then_with(|| (a.nutrition as f32 + a.saturation).total_cmp(&(b.nutrition as f32 + b.saturation)))
+                    }
+                })
+            }
+            "saturation" => a.saturation.total_cmp(&b.saturation).then(a.nutrition.cmp(&b.nutrition)),
+            "hunger" => a.nutrition.cmp(&b.nutrition).then_with(|| a.saturation.total_cmp(&b.saturation)),
+            _ => (a.nutrition as f32 + a.saturation).total_cmp(&(b.nutrition as f32 + b.saturation)),
+        };
+        ord.then((a.slot == held).cmp(&(b.slot == held)))
+    };
+    foods.iter().filter(wanted).max_by(cmp_food).map(|f| f.slot)
 }
 
 /// Ticks between two tries to start eating (a bite the server refused, a
@@ -266,8 +285,15 @@ mod tests {
         assert_eq!(pick(&s, 17, 8.0, 0, &foods), Some(2), "hurt: eat anyway");
         assert_eq!(pick(&Settings { when: "both".into(), ..s.clone() }, 17, 8.0, 0, &foods), None);
         assert_eq!(pick(&s, 16, 20.0, 0, &foods), Some(2));
-        let sat = Settings { saturation_first: true, ..s };
+        let sat = Settings { priority: "saturation".into(), ..s.clone() };
         assert_eq!(pick(&sat, 16, 20.0, 0, &foods), Some(2));
+        let fit = Settings { when: "smart".into(), priority: "best_fit".into(), ..s };
+        // At 15 hunger (5 missing): steak(8) needs 12 or lower, bread(5) fits with zero waste.
+        assert_eq!(pick(&fit, 15, 20.0, 0, &foods), Some(1));
+        // At 18 hunger (2 missing): melon(2) fits best.
+        assert_eq!(pick(&fit, 18, 20.0, 0, &foods), Some(3));
+        // At 14 hunger (6 missing): in smart mode both bread(5) and melon(2) fit without waste; best_fit prefers bread(5) over melon(2).
+        assert_eq!(pick(&fit, 14, 20.0, 0, &foods), Some(1));
     }
 
     #[test]

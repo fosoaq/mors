@@ -1,0 +1,194 @@
+//! Inventory Sort & Inventory Sweep, the game side. Added as `crate::game::mors_sort`.
+
+use super::{Creative, Game, Screen};
+use ::mors::core::modules::{inventory_sort as isort, inventory_sweep as isweep};
+use ::mors::core::runtime;
+use horizon_client::containers::BlockEntity;
+use horizon_client::hud::{rgba, HudBatch};
+use horizon_client::items::ItemStack;
+use horizon_client::menu::Input;
+use horizon_client::stations::hover_name;
+
+const SORT_BUTTON: f32 = 9.0;
+
+fn storage_menu(name: &str) -> bool {
+    name.starts_with("minecraft:generic_9x") || name == "minecraft:shulker_box"
+}
+
+fn parts(game: &Game<'_>, include_hotbar: bool) -> Vec<((f32, f32), Vec<usize>)> {
+    if game.screen != Screen::Inventory || game.station.is_some() || game.mount_active() {
+        return Vec::new();
+    }
+    let chest_like = if game.remote.is_some() {
+        game.remote_storage_open() && game.remote_menu_type().is_some_and(storage_menu)
+    } else {
+        matches!(game.container_kind(), Some(BlockEntity::Chest(_)))
+            && (game.chest_rows().is_some() || game.container_block_is_shulker())
+    };
+    let mut out = Vec::new();
+    let container: Vec<usize> = game.slots().into_iter().filter(|s| (300..500).contains(s)).collect();
+    if chest_like && !container.is_empty() {
+        out.push(((160.0, 5.0), container));
+    }
+    let inv: Vec<usize> = if include_hotbar { (0..36).collect() } else { (9..36).collect() };
+    out.push(((160.0, game.screen_height() - 95.0), inv));
+    out
+}
+
+fn inside((x, y): (f32, f32), (cx, cy): (f32, f32)) -> bool {
+    cx >= x && cx < x + SORT_BUTTON && cy >= y && cy < y + SORT_BUTTON
+}
+
+pub(in crate::game) fn draw(game: &Game<'_>, batch: &mut HudBatch, ox: f32, oy: f32) -> core::ops::ControlFlow<()> {
+    let (on, buttons, include_hotbar) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(isort::ID), r.bool(isort::ID, "buttons"), r.bool(isort::ID, "include_hotbar"))
+    });
+    if !on {
+        return core::ops::ControlFlow::Continue(());
+    }
+    if buttons {
+        let atlas = &game.gui.atlas;
+        let (cx, cy) = game.cursor;
+        for ((x, y), _) in parts(game, include_hotbar) {
+            let (bx, by) = (ox + x, oy + y);
+            let hovered = inside((bx, by), (cx, cy));
+            let face = if hovered { rgba(220, 220, 220, 255) } else { rgba(160, 160, 160, 255) };
+            batch.fill(atlas, bx, by, SORT_BUTTON, SORT_BUTTON, rgba(55, 55, 55, 255));
+            batch.fill(atlas, bx + 1.0, by + 1.0, SORT_BUTTON - 2.0, SORT_BUTTON - 2.0, face);
+            for (i, w) in [5.0, 4.0, 3.0].into_iter().enumerate() {
+                batch.fill(atlas, bx + 2.0, by + 2.0 + 2.0 * i as f32, w, 1.0, rgba(55, 55, 55, 255));
+            }
+        }
+    }
+    core::ops::ControlFlow::Break(())
+}
+
+pub(in crate::game) fn press(game: &mut Game<'_>) -> core::ops::ControlFlow<bool> {
+    let (on, buttons, include_hotbar) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (r.is_on(isort::ID), r.bool(isort::ID, "buttons"), r.bool(isort::ID, "include_hotbar"))
+    });
+    if !on || !buttons {
+        return core::ops::ControlFlow::Continue(());
+    }
+    let Some(r) = game.renderer.as_ref() else {
+        return core::ops::ControlFlow::Break(false);
+    };
+    let batch = HudBatch::new([r.config.width, r.config.height], game.settings.gui_scale_inputs());
+    let (ox, oy) = game.inventory_origin(&batch);
+    let hit = parts(game, include_hotbar)
+        .into_iter()
+        .find(|((x, y), _)| inside((ox + *x, oy + *y), game.cursor));
+    let Some((_, slots)) = hit else {
+        return core::ops::ControlFlow::Break(false);
+    };
+    sort_slots(game, &slots);
+    core::ops::ControlFlow::Break(true)
+}
+
+pub(in crate::game) fn key(game: &mut Game<'_>, name: Option<&str>) -> core::ops::ControlFlow<bool> {
+    let (on, include_hotbar) = runtime::with(|rt| (rt.registry.is_on(isort::ID), rt.registry.bool(isort::ID, "include_hotbar")));
+    if !on {
+        return core::ops::ControlFlow::Continue(());
+    }
+    let expected = &game.settings.extras.sort_key;
+    if name.is_none_or(|n| n != expected) || game.recipe_search_focused() {
+        return core::ops::ControlFlow::Break(false);
+    }
+    let ps = parts(game, include_hotbar);
+    let hovered = game.inventory_target().0;
+    let slots = ps
+        .iter()
+        .find(|(_, sl)| hovered.is_some_and(|h| sl.contains(&h)))
+        .or(ps.first())
+        .map(|(_, sl)| sl.clone());
+    if let Some(slots) = slots {
+        sort_slots(game, &slots);
+        return core::ops::ControlFlow::Break(true);
+    }
+    core::ops::ControlFlow::Break(false)
+}
+
+fn slot_class(game: &Game<'_>, s: &ItemStack) -> u64 {
+    let mut h = 14695981039346656037u64;
+    for b in s.item.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(1099511628211);
+    }
+    let name = hover_name(&game.pack.names, s);
+    for b in name.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(1099511628211);
+    }
+    let order = game.creative_screen.order_of(s).unwrap_or(usize::MAX) as u64;
+    h ^ order.rotate_left(17)
+}
+
+fn sort_slots(game: &mut Game<'_>, slots: &[usize]) {
+    if game.carried.is_some() {
+        return;
+    }
+    let (order, merge) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (isort::Order::from_choice(r.choice(isort::ID, "order")), r.bool(isort::ID, "merge_stacks"))
+    });
+    let items: Vec<Option<isort::SlotItem>> = slots
+        .iter()
+        .map(|&s| {
+            game.slot_view(s).map(|st| isort::SlotItem {
+                class: slot_class(game, &st),
+                category: isort::item_category(&st.item),
+                name: hover_name(&game.pack.names, &st),
+                id: st.item.to_string(),
+                count: u32::from(st.count),
+                max_stack: game.max_stack(&st),
+            })
+        })
+        .collect();
+    for idx in isort::plan_sort(&items, order, merge) {
+        if let Some(&slot) = slots.get(idx) {
+            game.tweak_click(slot, 0, Input::Pickup);
+        }
+    }
+}
+
+/// Inventory Sweep: Shift + left drag interpolates every 4px along the cursor path and quick-moves each slot once.
+pub(in crate::game) fn sweep_frame(game: &mut Game<'_>) {
+    let (on, shift_drag, step_px) = runtime::with(|rt| {
+        let r = &rt.registry;
+        (
+            r.is_on(isweep::ID),
+            r.bool(isweep::ID, "shift_drag"),
+            r.int(isweep::ID, "step_px").clamp(2, 16) as f32,
+        )
+    });
+    let active = on
+        && game.screen == Screen::Inventory
+        && game.station.is_none()
+        && !game.mount_active()
+        && game.carried.is_none()
+        && game.left
+        && (!shift_drag || game.modifiers.shift_key());
+
+    if !active {
+        runtime::with(|rt| rt.modules.inventory_sweep.set_held(false));
+        return;
+    }
+
+    let Some(r) = game.renderer.as_ref() else { return };
+    let batch = HudBatch::new([r.config.width, r.config.height], game.settings.gui_scale_inputs());
+    let points = runtime::with(|rt| {
+        let sw = &mut rt.modules.inventory_sweep;
+        sw.set_held(true);
+        sw.path([game.cursor.0, game.cursor.1], step_px)
+    });
+
+    for [px, py] in points {
+        let Some(slot) = game.slot_at(&batch, px, py) else { continue };
+        let new_slot = runtime::with(|rt| rt.modules.inventory_sweep.enter(slot));
+        if new_slot && game.slot_view(slot).is_some() {
+            game.tweak_click(slot, 0, Input::QuickMove);
+        }
+    }
+}

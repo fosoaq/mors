@@ -2,7 +2,7 @@
 // (keys); Air Jump, High Jump, Spider, Step, Speed, Flight (speeds and attributes, each tick).
 // Added as `game::mors_movement`.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{air_jump, anti_levitation, elytra_boost, rotation, anti_void, auto_jump, auto_walk, elytra_fly, fast_climb, long_jump, no_jump_delay, reach, reverse_step, snap_tap, strafe, flight, high_jump, inventory_move, jesus, no_slow, parkour, safe_walk, sneak, speed, spider, sprint, step};
+use ::mors::core::modules::{air_jump, anti_levitation, elytra_boost, rotation, anti_void, auto_jump, auto_run, auto_walk, elytra_fly, fast_climb, long_jump, no_jump_delay, reach, reverse_step, snap_tap, strafe, flight, high_jump, inventory_move, jesus, no_slow, parkour, safe_walk, sneak, speed, spider, sprint, step};
 use ::mors::core::moves::{self, Footprint};
 use horizon_client::actions::Action;
 use ::mors::core::runtime;
@@ -43,6 +43,59 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
     if runtime::with(|rt| rt.modules.highway.walk && rt.registry.is_on(::mors::core::modules::highway_builder::ID)) && game.playing() {
         (keys.forward, keys.backward, keys.left, keys.right) = (true, false, false, false);
         keys.analog = None;
+    }
+    // Stealth Tunnel walks (or jumps on 1-block climb) while digging ahead in standalone / 1x1 mode.
+    if game.playing() {
+        let tunnel_move = runtime::with(|rt| {
+            rt.registry
+                .is_on(::mors::core::modules::stealth_tunnel::ID)
+                .then_some((rt.modules.stealth_tunnel.walk, rt.modules.stealth_tunnel.jump, rt.modules.stealth_tunnel.sneak))
+        });
+        if let Some((walk, jump, sneak)) = tunnel_move
+            && (walk || jump || sneak)
+        {
+            if walk {
+                (keys.forward, keys.backward, keys.left, keys.right) = (true, false, false, false);
+                keys.analog = None;
+            }
+            keys.jump |= jump;
+            keys.shift |= sneak;
+        }
+    }
+    // Auto Run: holds forward, sprint (optional), float-swim, and requests auto-jump climb.
+    if let Some((sprint_ar, smooth_climb, stop_keys, swim)) = runtime::with(|rt| {
+        let r = &rt.registry;
+        r.is_on(auto_run::ID).then(|| (r.bool(auto_run::ID, "sprint"), r.bool(auto_run::ID, "smooth_climb"), r.bool(auto_run::ID, "stop_keys"), r.bool(auto_run::ID, "swim")))
+    }) && game.player.is_some()
+    {
+        let stop_held = game.playing() && (game.keys.held(Action::Forward) != game.keys.held(Action::Back));
+        let had_forward = keys.forward || keys.backward;
+        let stop_now = stop_keys && runtime::with(|rt| rt.modules.auto_run.settle_stop(stop_held, had_forward));
+        if stop_now {
+            runtime::with(|rt| {
+                if let Some(i) = rt.registry.index(auto_run::ID) {
+                    rt.registry.set_on(i, false);
+                }
+            });
+        } else {
+            keys.forward = true;
+            keys.backward = false;
+            keys.analog = None;
+            if sprint_ar {
+                keys.sprint = true;
+                keys.sprint_suppressed = false;
+            }
+            if smooth_climb {
+                runtime::with(|rt| rt.modules.auto_run.request_climb());
+            }
+            if swim
+                && let Some(p) = game.player.as_ref()
+            {
+                let in_fluid = p.fluids.was_touching_water || p.is_in_lava();
+                let diving = game.playing() && game.keys.held(Action::Sneak);
+                keys.jump |= auto_run::swim_jump(in_fluid, diving);
+            }
+        }
     }
     let (on, omni, water) =
         runtime::with(|rt| (rt.registry.is_on(sprint::ID), rt.registry.bool(sprint::ID, "omni"), rt.registry.bool(sprint::ID, "water")));
@@ -857,7 +910,13 @@ pub(in crate::game) fn no_slow(game: &mut Game<'_>) {
         let on = r.is_on(no_slow::ID);
         (on && r.bool(no_slow::ID, "items"), on && r.bool(no_slow::ID, "sprint"))
     });
+    let (climb_ar, smooth_climb) = runtime::with(|rt| {
+        (rt.registry.is_on(auto_run::ID) && rt.modules.auto_run.take_climb(), rt.registry.bool(auto_run::ID, "smooth_climb"))
+    });
     let Some(p) = game.player.as_mut() else { return };
+    if climb_ar && smooth_climb {
+        p.auto_jump_enabled = true;
+    }
     if items {
         p.item_use_speed = None;
     }

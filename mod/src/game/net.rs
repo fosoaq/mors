@@ -251,6 +251,7 @@ pub(in crate::game) fn outgoing(game: &Game<'_>, packet: &S) -> ControlFlow<bool
     if crate::game::remote::mors_dig::packet_mine_outgoing(packet) {
         return ControlFlow::Break(true);
     }
+    super::mors_seed_esp::sent(game, packet);
     if crate::game::remote::mors_crits::capture(game, packet) {
         return ControlFlow::Break(true);
     }
