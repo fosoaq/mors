@@ -599,7 +599,7 @@ impl Broker<'_> {
         let _renewing = self.shared.hold("renew", RENEWING)?;
         let preferred = (!app.is_empty()).then_some(app);
         let (app, new) = self.renew_any(preferred, token)?;
-        self.add_renewed(app, new)
+        self.add_renewed(&app, new)
     }
 
     fn add_renewed(&self, app: &str, new: Renewed) -> Result<Account, Fail> {

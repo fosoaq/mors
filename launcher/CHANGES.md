@@ -1,3 +1,7 @@
+## 0.9.3
+
+- Sign in with a pasted Microsoft access token, refresh token or cookie export. The launcher renews tokens and downloads missing vanilla game files when needed.
+
 ## 0.9.2
 
 - An account without a skin of its own shows a head instead of a placeholder in the account list and at the top of the window.
