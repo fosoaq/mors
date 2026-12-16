@@ -182,7 +182,7 @@ fn the_module_list_is_longest_first_and_keeps_to_its_side() {
     for (ax, right) in [(0.0, false), (1.0, true)] {
         let d = only(&[(&[Kind::ModuleList], [ax, 0.0], [0.0, 0.0])]).frame(&facts, &cx).remove(0);
         assert_eq!(texts(&d.draws), ["WW", "Wi", "iiii"]);
-        let plates: Vec<&Vec<[f32; 2]>> = d.draws.iter().filter_map(|d| if let Draw::Shape { points, color: 0xB811_1112 } = d { Some(points) } else { None }).collect();
+        let plates: Vec<&Vec<[f32; 2]>> = d.draws.iter().filter_map(|d| if let Draw::Shape { points, color: 0x9E11_1112 } = d { Some(points) } else { None }).collect();
         assert_eq!(plates.len(), 1, "one plate for all the rows");
         assert_eq!(d.draws.iter().filter(|d| matches!(d, Draw::Frost { .. })).count(), 3);
         assert_eq!(d.r[2..], [58.0, 72.0]);

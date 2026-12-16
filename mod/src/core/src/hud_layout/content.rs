@@ -116,8 +116,8 @@ impl Part<'_> {
     fn fill(&self) -> Argb {
         let alpha = match self.e.get(&FILL) {
             "solid" => 0xEB,
-            "light" => 0x80,
-            _ => 0xB8,
+            "light" => 0x6B,
+            _ => 0x9E,
         };
         alpha << 24 | PLATE
     }

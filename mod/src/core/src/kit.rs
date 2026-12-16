@@ -12,8 +12,8 @@ pub type Rect = [f32; 4];
 
 // The look. Graphite, three raised shades instead of borders, one accent.
 pub const BG: Argb = 0xF40D_0D10;
-/// Panels over the world: it shows through a little.
-pub const GLASS: Argb = 0xD111_1112;
+/// Panels over the world, which is blurred behind them.
+pub const GLASS: Argb = 0xA811_1112;
 /// The hairline round a panel.
 pub const RIM: Argb = 0x16FF_FFFF;
 pub const S1: Argb = 0xFF16_161A;

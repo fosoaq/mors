@@ -324,8 +324,16 @@ pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Ve
                 let px = 1.0 / batch.scale.max(1.0);
                 smooth(game, batch, &paint::fill(&points, px), color);
             }
-            // The blur behind a plate takes a newer Horizon than this one.
-            Draw::Frost { .. } => {}
+            Draw::Frost { r, radius, alpha } => {
+                // The blur has no clip of its own.
+                let [x, y, w, h] = clip.map_or(r, |(_, c)| {
+                    let (x, y) = (r[0].max(c[0]), r[1].max(c[1]));
+                    [x, y, (r[0] + r[2]).min(c[0] + c[2]) - x, (r[1] + r[3]).min(c[1] + c[3]) - y]
+                });
+                if w > 0.5 && h > 0.5 && alpha > 0.01 {
+                    batch.frost.push(horizon_client::hud::Frost { rect: [x, y, w, h], radius, alpha });
+                }
+            }
             Draw::Text { at, text, color } => game.native_text(batch, &text, at, color, false),
             Draw::Label { at, text, color, scale, shadow } => {
                 let start = batch.vertices.len();
