@@ -34,7 +34,8 @@ pub enum Act {
     OpenLink(String),
     /// The sign-in is not wanted any more: nothing of it is to be answered.
     CancelSignIn,
-    /// The three below are answered by `sign_in_done` (or `refresh_needs_app`).
+    /// Account actions are answered by `sign_in_done` or the launcher's broker.
+    AddToken { text: String },
     AddAccess { token: String },
     /// `app` is the ID of the app that issued the token, where the player gave one.
     AddRefresh { token: String, app: Option<String> },
@@ -85,6 +86,7 @@ impl fmt::Debug for Act {
             Act::SignInMicrosoft => f.write_str("SignInMicrosoft"),
             Act::OpenLink(_) => f.write_str("OpenLink(..)"),
             Act::CancelSignIn => f.write_str("CancelSignIn"),
+            Act::AddToken { .. } => f.write_str("AddToken { .. }"),
             Act::AddAccess { .. } => f.write_str("AddAccess { .. }"),
             Act::AddRefresh { .. } => f.write_str("AddRefresh { .. }"),
             Act::AddOffline { name } => f.debug_struct("AddOffline").field("name", name).finish(),

@@ -9,6 +9,7 @@ use crate::{
     i18n::{tr, trf},
     manifest, net, update,
 };
+use mors_core::share::{AccountKind, Accounts};
 use std::{fs, path::Path};
 
 #[derive(Clone, Debug)]
@@ -74,7 +75,7 @@ pub fn look(home: &Home, tx: &Tx) {
 }
 
 /// Said where the game can't start for want of an account.
-pub const NEEDS_MICROSOFT: &str = "The game starts only with a Microsoft account that owns Minecraft. Sign in with one first.";
+pub const NEEDS_MICROSOFT: &str = "Add a Minecraft account before playing: sign in with Microsoft or add a token.";
 
 fn account(cli: &Cli, tx: &Tx) {
     match cli.accounts() {
@@ -357,12 +358,17 @@ fn swap(home: &Home, tx: &Tx, version: &str) -> Result<(), String> {
 pub fn play_second(home: &Home, tx: &Tx, version: &str, extra: &[String]) {
     let result = (|| {
         swap(home, tx, version)?;
-        let cli = ready(home, tx)?;
+        let ready = ready(home, tx)?;
         let (lines, rx) = std::sync::mpsc::channel();
         let ping = crate::settings::Settings::load(home).ping;
         let started = std::time::SystemTime::now();
-        brand_when_written(home, &cli);
-        let mut child = cli.play(lines, ping, extra)?;
+        if ready.token.is_none() {
+            brand_when_written(home, &ready.cli);
+        }
+        let mut child = match &ready.token {
+            Some(session) => ready.cli.play_token(&ready.version, &ready.resources_from, session, lines, ping, extra)?,
+            None => ready.cli.play(lines, ping, extra)?,
+        };
         let pid = child.id();
         say(tx, Event::Second(pid, true));
         let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -383,7 +389,7 @@ pub fn play_second(home: &Home, tx: &Tx, version: &str, extra: &[String]) {
             return Ok(());
         }
         let why = cli::last_words(&err.join("\n"), &out.join("\n"));
-        let wrote = crate::game::wrote_log_since(&cli.instance_home(), started);
+        let wrote = crate::game::wrote_log_since(&ready.cli.instance_home(), started);
         let what = if wrote { "The game ended with an error: {why}" } else { "The game did not start: {why}" };
         Err(trf(what, &[("why", &why)]))
     })();
@@ -470,22 +476,46 @@ pub fn sign_in(home: &Home, tx: &Tx) {
     say(tx, Event::Done(result));
 }
 
+struct Ready {
+    cli: Cli,
+    version: String,
+    resources_from: String,
+    token: Option<broker::Session>,
+}
+
 /// Minecraft's files prepared (once) and the Mors instance on the installed build.
-fn ready(home: &Home, tx: &Tx) -> Result<Cli, String> {
+fn ready(home: &Home, tx: &Tx) -> Result<Ready, String> {
     let cli = cli(home).ok_or("Install Mors first.")?;
     let client = home.reconcile().client.ok_or("Install Mors first.")?;
-    accounts::select_for_start(&cli, net::shared())?;
+    let shared = net::shared();
+    let all: Accounts = shared.accounts()?;
+    let token_id = all.current.as_deref().and_then(|id| {
+        all.list.iter().find(|a| a.id == id && matches!(a.kind, AccountKind::Access | AccountKind::Refresh { .. })).map(|a| a.id.clone())
+    });
+    let token = if let Some(id) = token_id {
+        // Check the Minecraft profile before using the direct Launch API path. This validates
+        // the pasted account before skipping Horizon's own signed-in-account requirement.
+        broker::check(home, &id)?;
+        Some(broker::session(home, &id).map_err(String::from)?)
+    } else {
+        accounts::select_for_start(&cli, shared)?;
+        None
+    };
     let log = &mut |l: String| say(tx, Event::Log(l));
     if !client.prepared(home) {
         say(tx, Event::Status("Preparing Minecraft's files (once)…".into()));
-        cli.prepare(&client.build, log)?;
+        if token.is_some() {
+            cli.prepare_for_token(&client.build, &client.base, log)?;
+        } else {
+            cli.prepare(&client.build, log)?;
+        }
     }
     // Mors switched off on the Mods page: the same base, without Mors.
     let mors_on = crate::settings::Settings::load(home).mors_on;
     // With the player's mods built in, their build; else the one that came with Mors.
     let version = crate::native::active_build(home, mors_on).unwrap_or_else(|| client.build.clone());
     cli.instance(&version, log)?;
-    Ok(cli)
+    Ok(Ready { cli, version, resources_from: client.base, token })
 }
 
 /// Everything Play does before it starts the game.
@@ -532,13 +562,18 @@ fn brand_when_written(home: &Home, cli: &Cli) {
 /// Plays Mors; `extra` goes to the game as it is (the window's size or full screen).
 pub fn play(home: &Home, tx: &Tx, extra: &[String]) {
     let result = (|| {
-        let cli = ready(home, tx)?;
+        let ready = ready(home, tx)?;
         say(tx, Event::Status("Starting Mors…".into()));
         let (lines, rx) = std::sync::mpsc::channel();
         let ping = crate::settings::Settings::load(home).ping;
         let started = std::time::SystemTime::now();
-        brand_when_written(home, &cli);
-        let mut child = cli.play(lines, ping, extra)?;
+        if ready.token.is_none() {
+            brand_when_written(home, &ready.cli);
+        }
+        let mut child = match &ready.token {
+            Some(session) => ready.cli.play_token(&ready.version, &ready.resources_from, session, lines, ping, extra)?,
+            None => ready.cli.play(lines, ping, extra)?,
+        };
         say(tx, Event::Pid(Some(child.id())));
         say(tx, Event::Playing(true));
         // The program's last words: why, if it fails.
@@ -557,7 +592,7 @@ pub fn play(home: &Home, tx: &Tx, extra: &[String]) {
         let status = child.wait().map_err(|e| e.to_string())?;
         say(tx, Event::Pid(None));
         say(tx, Event::Playing(false));
-        if let Ok(Some(instance)) = cli.mors_instance() {
+        if let Ok(Some(instance)) = ready.cli.mors_instance() {
             say(tx, Event::Instance(instance));
         }
         if status.success() {
@@ -569,7 +604,7 @@ pub fn play(home: &Home, tx: &Tx, extra: &[String]) {
         for s in out.into_iter().chain(err) {
             say(tx, Event::Log(s));
         }
-        let wrote = crate::game::wrote_log_since(&cli.instance_home(), started);
+        let wrote = crate::game::wrote_log_since(&ready.cli.instance_home(), started);
         let what = if wrote { "The game ended with an error: {why}" } else { "The game did not start: {why}" };
         Err(trf(what, &[("why", &why)]))
     })();

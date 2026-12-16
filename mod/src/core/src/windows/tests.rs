@@ -133,6 +133,7 @@ fn the_debug_of_acts_holds_no_secret() {
     let acts = [
         Act::AddAccess { token: secret.into() },
         Act::AddRefresh { token: secret.into(), app: Some(secret.into()) },
+        Act::AddToken { text: secret.into() },
         Act::CopyText(secret.into()),
         Act::OpenLink(secret.into()),
         Act::AddProxies(format!("socks5://u:{secret}@h:1")),
@@ -188,7 +189,7 @@ fn copying_gives_names_and_uuids_only() {
 fn an_offline_name_must_be_three_to_sixteen_plain_characters() {
     let mut w = accounts_window();
     press(&mut w, Hit::Add);
-    press(&mut w, Hit::Way(3));
+    press(&mut w, Hit::Way(2));
     type_text(&mut w, "ab");
     assert!(w.key(ENTER, false, false).is_empty(), "too short");
     type_text(&mut w, "!");
@@ -201,18 +202,13 @@ fn an_offline_name_must_be_three_to_sixteen_plain_characters() {
 }
 
 #[test]
-fn a_short_token_is_refused_and_a_whole_one_goes_out() {
+fn a_pasted_credential_goes_to_the_broker_for_type_detection() {
     let mut w = accounts_window();
     press(&mut w, Hit::Add);
     press(&mut w, Hit::Way(1));
-    w.paste("short");
-    assert!(w.key(ENTER, false, false).is_empty());
-    let Window::Accounts(a) = &mut w else { unreachable!() };
-    let Some(AccDialog::Add(add)) = &mut a.dialog else { panic!("closed") };
-    add.access.text.clear();
-    let token = "a".repeat(40);
-    w.paste(&token);
-    assert_eq!(w.key(ENTER, false, false), vec![Act::AddAccess { token }]);
+    let credential = "Player:M.C512_BAY.example";
+    w.paste(credential);
+    assert_eq!(w.key(ENTER, false, false), vec![Act::AddToken { text: credential.into() }]);
 }
 
 #[test]
@@ -230,18 +226,16 @@ fn the_microsoft_sign_in_waits_shows_its_code_and_can_be_cancelled() {
 }
 
 #[test]
-fn a_refresh_token_of_another_app_asks_for_its_id() {
+fn token_import_uses_one_field_and_does_not_ask_for_an_app_id() {
     let mut w = accounts_window();
     press(&mut w, Hit::Add);
-    press(&mut w, Hit::Way(2));
-    let token = "r".repeat(40);
-    w.paste(&token);
-    assert_eq!(w.key(ENTER, false, false), vec![Act::AddRefresh { token: token.clone(), app: None }]);
+    press(&mut w, Hit::Way(1));
+    let token = "M.C512_BAY.example";
+    w.paste(token);
+    assert_eq!(w.key(ENTER, false, false), vec![Act::AddToken { text: token.into() }]);
     let Window::Accounts(a) = &mut w else { unreachable!() };
     a.refresh_needs_app();
-    assert_eq!(a.slots().len(), 2, "the App ID field is there now");
-    let Some(AccDialog::Add(add)) = &a.dialog else { panic!("closed") };
-    assert_eq!(add.app.text, "app-id-1", "the last used ID is offered");
+    assert_eq!(a.slots().len(), 1, "only the token field is shown");
 }
 
 #[test]
@@ -249,7 +243,7 @@ fn refreshing_accounts_keeps_the_selection_the_dialog_and_the_typing() {
     let mut w = accounts_window();
     press(&mut w, Hit::Row("test:Bravo".into()));
     press(&mut w, Hit::Add);
-    press(&mut w, Hit::Way(3));
+    press(&mut w, Hit::Way(2));
     type_text(&mut w, "half");
     let Window::Accounts(a) = &mut w else { unreachable!() };
     let mut more = accounts();

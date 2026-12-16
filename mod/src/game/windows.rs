@@ -224,6 +224,7 @@ pub(in crate::game) fn act(game: &mut Game<'_>, acts: Vec<Act>) {
                 });
             }
             Act::CancelSignIn => SIGN_IN.store(false, Ordering::Release),
+            Act::AddToken { text } => spawn(move || add(&["add-token"], &text)),
             Act::AddAccess { token } => spawn(move || add(&["add-access"], &token)),
             Act::AddRefresh { token, app } => match app {
                 Some(app) => spawn(move || add(&["add-refresh", &app], &token)),
@@ -356,12 +357,16 @@ fn forget(id: &str) -> Result<(), String> {
 
 /// A token account added by the launcher's program, which asks Minecraft whose it is.
 fn add(args: &[&str], token: &str) {
-    let (mut name, mut app) = (String::new(), false);
+    let (mut name, mut id, mut app) = (String::new(), String::new(), false);
     let r = broker(args, Some(token), &mut |key, value| match key {
         "done" | "name" => name = value.to_owned(),
+        "id" => id = value.to_owned(),
         "needs-app" => app = true,
         _ => {}
     });
+    if r.is_ok() && args.first() == Some(&"add-token") && !id.is_empty() {
+        let _ = shared().edit_accounts(|all| all.current = Some(id));
+    }
     reply(if app { Reply::NeedsApp } else { Reply::Done(r.map(|()| name)) });
 }
 

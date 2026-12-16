@@ -98,7 +98,7 @@ impl Here {
                 serve(s, &k);
             }
         });
-        let to = Endpoints { microsoft: format!("{at}/token"), xbox: format!("{at}/xbox"), xsts: format!("{at}/xsts"), minecraft: at };
+        let to = Endpoints { microsoft: format!("{at}/token"), microsoft_legacy: format!("{at}/token"), xbox: format!("{at}/xbox"), xsts: format!("{at}/xsts"), minecraft: at };
         Here { shared: Shared::at(&dir), dir, to, known }
     }
 
@@ -136,6 +136,26 @@ fn jwt(t: u64) -> String {
         })
         .collect();
     format!("head.{part}.sign")
+}
+
+#[test]
+fn pasted_account_exports_are_detected_without_an_app_id() {
+    let refresh = "M.C512_BAY.0.U.MsaArtifacts.sample";
+    assert!(matches!(credential(&format!("Player:{refresh}")).unwrap(), Credential::Refresh(token) if token == refresh));
+    assert!(matches!(credential("Bearer eyJheader.payload.signature").unwrap(), Credential::Access(token) if token == "eyJheader.payload.signature"));
+    assert!(matches!(credential(r#"{"refresh_token":"M.C512_BAY.sample"}"#).unwrap(), Credential::Refresh(token) if token == "M.C512_BAY.sample"));
+}
+
+#[test]
+fn cookie_exports_keep_only_microsoft_login_cookies() {
+    let text = concat!(
+        "# Netscape HTTP Cookie File\n",
+        ".login.live.com\tTRUE\t/\tTRUE\t0\t__Host-MSAAUTHP\t11-M.Csample\n",
+        ".xboxlive.com\tTRUE\t/\tTRUE\t0\t_abck\tshould-not-leave\n",
+    );
+    let header = cookie_header(text).unwrap();
+    assert!(header.contains("__Host-MSAAUTHP=11-M.Csample"));
+    assert!(!header.contains("should-not-leave"));
 }
 
 fn say(f: Fail) -> String {

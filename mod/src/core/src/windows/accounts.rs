@@ -4,7 +4,7 @@ use super::{
     Act, Hit, H, Part, ROW, Shell, Slot, Window, button_left_of, choices_width, confirm, current, dialog, empty, heading, keep_selected,
     plate, row_plate, time_left,
 };
-use crate::kit::{self, Align, BAD, Ctx, DIM, Draw, Field, INK, Look, Rect, S1, Ui, WARN, bold, medium};
+use crate::kit::{self, Align, BAD, Ctx, DIM, Draw, Field, INK, Look, Rect, S1, Ui, bold, medium};
 use crate::share::{Account, AccountKind, Accounts};
 
 const FILTERS: [&str; 4] = ["All", "Microsoft", "Tokens", "Offline"];
@@ -12,12 +12,13 @@ const FILTERS: [&str; 4] = ["All", "Microsoft", "Tokens", "Offline"];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Way {
     Microsoft,
+    Token,
     Access,
     Refresh,
     Offline,
 }
 
-const WAYS: [(Way, &str); 4] = [(Way::Microsoft, "Microsoft"), (Way::Access, "Access token"), (Way::Refresh, "Refresh token"), (Way::Offline, "Offline")];
+const WAYS: [(Way, &str); 3] = [(Way::Microsoft, "Microsoft"), (Way::Token, "Token or cookie"), (Way::Offline, "Offline")];
 
 /// The fields of the dialog, by their `Slot::Dialog`.
 const TOKEN: usize = 0;
@@ -25,12 +26,12 @@ const APP: usize = 1;
 
 pub(super) struct Add {
     pub(super) way: Way,
+    pub(super) token: Field,
     pub(super) access: Field,
     pub(super) refresh: Field,
     pub(super) app: Field,
     pub(super) name: Field,
     /// The token turned out to be another app's.
-    pub(super) other_app: bool,
     pub(super) error: Option<String>,
 }
 
@@ -50,8 +51,6 @@ enum More {
 pub struct AccountsWindow {
     pub(super) shell: Shell,
     pub(super) data: Accounts,
-    /// A refresh token needs an app ID here whatever app issued it.
-    pub(super) app_needed: bool,
     pub(super) selected: Option<String>,
     /// The name of the one just added: selected as soon as the list has it.
     pub(super) wanted: Option<String>,
@@ -84,25 +83,22 @@ fn valid_name(name: &str) -> bool {
     (3..=16).contains(&name.len()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// The token in what was pasted, or why it is none.
-fn token(text: &str) -> Result<String, String> {
-    let t = text.trim();
-    let t = t.strip_prefix("Bearer ").unwrap_or(t).trim();
-    if t.is_empty() {
-        return Err("Paste the token first.".into());
+fn input(text: &str) -> Result<String, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("Paste a token or cookie header first.".into());
     }
-    if t.contains(char::is_whitespace) || t.len() < 20 {
-        return Err("This is not a whole token.".into());
+    if text.len() > 64 * 1024 || text.contains('\0') {
+        return Err("That token or cookie header is too large.".into());
     }
-    Ok(t.to_owned())
+    Ok(text.to_owned())
 }
 
 impl AccountsWindow {
-    pub fn new(data: Accounts, app_needed: bool) -> AccountsWindow {
+    pub fn new(data: Accounts, _app_needed: bool) -> AccountsWindow {
         let mut w = AccountsWindow {
             shell: Shell::default(),
             data: Accounts::default(),
-            app_needed,
             selected: None,
             wanted: None,
             filter: 0,
@@ -113,13 +109,12 @@ impl AccountsWindow {
             waiting: None,
             code: None,
         };
-        w.set_data(data, app_needed);
+        w.set_data(data, false);
         w
     }
 
     /// The accounts as they are now; everything the player is doing stays.
-    pub fn set_data(&mut self, data: Accounts, app_needed: bool) {
-        self.app_needed = app_needed;
+    pub fn set_data(&mut self, data: Accounts, _app_needed: bool) {
         let before: Vec<&str> = self.data.list.iter().map(|a| a.id.as_str()).collect();
         let now: Vec<&str> = data.list.iter().map(|a| a.id.as_str()).collect();
         let was = self.selected.clone();
@@ -171,22 +166,14 @@ impl AccountsWindow {
         }
     }
 
-    /// The refresh token is another app's: it works only with that app's ID.
+    /// Older broker answers no longer prompt for an app ID; explain the fixed-app fallback.
     pub fn refresh_needs_app(&mut self) {
         self.waiting = None;
         self.shell.busy = None;
         if let Some(Dialog::Add(a)) = &mut self.dialog {
-            a.other_app = true;
-            a.error = None;
-            if a.app.text.is_empty() {
-                a.app.text = self.data.last_app.clone().unwrap_or_default();
-            }
-            if a.way == Way::Refresh {
-                a.app.select_all();
-                self.shell.focus = Some(Slot::Dialog(APP));
-            }
+            a.error = Some("Microsoft did not accept this token with the supported sign-in apps. Sign in again or paste a newer token.".into());
         } else {
-            self.shell.say("Another app issued that token: add it again with the app's ID.", false);
+            self.shell.say("Microsoft did not accept this token with the supported sign-in apps.", false);
         }
     }
 
@@ -258,14 +245,14 @@ impl AccountsWindow {
     }
 
     fn open_add(&mut self, way: Way, app: Option<String>) {
-        let app = app.or_else(|| self.data.last_app.clone()).unwrap_or_default();
+        let app = app.unwrap_or_default();
         self.dialog = Some(Dialog::Add(Box::new(Add {
             way,
+            token: Field::secret(""),
             access: Field::secret(""),
             refresh: Field::secret(""),
             app: Field::new(&app),
             name: Field::new(""),
-            other_app: false,
             error: None,
         })));
         self.focus_first();
@@ -299,20 +286,12 @@ impl AccountsWindow {
                 _ => Vec::new(),
             };
         }
-        let with_app = self.app_needed || a.other_app;
         let act = match a.way {
             Way::Microsoft => Ok(Act::SignInMicrosoft),
-            Way::Access => token(&a.access.text).and_then(|t| if t.starts_with("M.") { Err("This is a refresh token: add it under Refresh token.".into()) } else { Ok(Act::AddAccess { token: t }) }),
-            Way::Refresh => token(&a.refresh.text).and_then(|token| {
-                if token.starts_with("eyJ") {
-                    return Err("This is an access token: add it under Access token.".into());
-                }
-                let app = a.app.text.trim();
-                if with_app && (app.len() < 16 || !app.chars().all(|c| c.is_ascii_hexdigit() || c == '-')) {
-                    return Err("An app ID looks like 00000000-0000-0000-0000-000000000000.".into());
-                }
-                Ok(Act::AddRefresh { token, app: with_app.then(|| app.to_owned()) })
-            }),
+            Way::Token => input(&a.token.text).map(|text| Act::AddToken { text }),
+            // Legacy dialog variants remain readable, but now use the same automatic detection.
+            Way::Access => input(&a.access.text).map(|text| Act::AddToken { text }),
+            Way::Refresh => input(&a.refresh.text).map(|text| Act::AddToken { text }),
             Way::Offline => {
                 let name = a.name.text.trim();
                 if !valid_name(name) {
@@ -427,20 +406,17 @@ impl AccountsWindow {
                         label = "Sign in with Microsoft";
                     }
                 },
+                Way::Token => {
+                    y += self.shell.labelled(ui, [x, y], w, "Token or cookie", &a.token, "Paste a token or cookie header", Slot::Dialog(TOKEN), None) + 12.0;
+                    y += note(ui, y, "Paste a Minecraft access token or Microsoft refresh token. Cookie .txt files can be dropped into the launcher.");
+                }
                 Way::Access => {
-                    y += self.shell.labelled(ui, [x, y], w, "Access token", &a.access, "Paste the token", Slot::Dialog(TOKEN), None) + 12.0;
-                    y += note(ui, y, "Lasts about a day. It cannot be renewed, so you will need a new one then.");
+                    y += self.shell.labelled(ui, [x, y], w, "Token or cookie", &a.access, "Paste a token or cookie header", Slot::Dialog(TOKEN), None) + 12.0;
+                    y += note(ui, y, "Paste an access or refresh token; Mors detects its type.");
                 }
                 Way::Refresh => {
-                    y += self.shell.labelled(ui, [x, y], w, "Refresh token", &a.refresh, "Paste the token", Slot::Dialog(TOKEN), None) + 12.0;
-                    if a.other_app {
-                        y += ui.paragraph([x, y], w, "Another app issued this token. Enter that app's ID to use it.", medium(15), WARN) + 10.0;
-                    } else {
-                        y += note(ui, y, "Mors renews the sign-in by itself.");
-                    }
-                    if a.other_app || self.app_needed {
-                        y += self.shell.labelled(ui, [x, y], w, "App ID", &a.app, "For example, from your other launcher", Slot::Dialog(APP), None) + 16.0;
-                    }
+                    y += self.shell.labelled(ui, [x, y], w, "Token or cookie", &a.refresh, "Paste a token or cookie header", Slot::Dialog(TOKEN), None) + 12.0;
+                    y += note(ui, y, "Paste an access or refresh token; Mors detects its type.");
                 }
                 Way::Offline => {
                     y += self.shell.labelled(ui, [x, y], w, "Name", &a.name, "3 to 16 letters, digits or _", Slot::Dialog(TOKEN), None) + 12.0;
@@ -539,8 +515,7 @@ impl Part for AccountsWindow {
             Hit::Add => self.open_add(Way::Microsoft, None),
             Hit::NewToken => {
                 let (way, app) = match self.chosen().map(|a| a.kind.clone()) {
-                    Some(AccountKind::Access) => (Way::Access, None),
-                    Some(AccountKind::Refresh { app }) => (Way::Refresh, Some(app).filter(|a| !a.is_empty())),
+                    Some(AccountKind::Access | AccountKind::Refresh { .. }) => (Way::Token, None),
                     _ => (Way::Microsoft, None),
                 };
                 self.open_add(way, app);
@@ -594,6 +569,7 @@ impl Part for AccountsWindow {
         match (slot, &mut self.dialog) {
             (Slot::Search, _) => Some(&mut self.shell.search),
             (Slot::Dialog(n), Some(Dialog::Add(a))) => match (a.way, n) {
+                (Way::Token, TOKEN) => Some(&mut a.token),
                 (Way::Access, TOKEN) => Some(&mut a.access),
                 (Way::Refresh, TOKEN) => Some(&mut a.refresh),
                 (Way::Refresh, APP) => Some(&mut a.app),
@@ -608,7 +584,6 @@ impl Part for AccountsWindow {
         match &self.dialog {
             Some(Dialog::Add(a)) => match a.way {
                 Way::Microsoft => Vec::new(),
-                Way::Refresh if a.other_app || self.app_needed => vec![Slot::Dialog(TOKEN), Slot::Dialog(APP)],
                 _ => vec![Slot::Dialog(TOKEN)],
             },
             Some(_) => Vec::new(),

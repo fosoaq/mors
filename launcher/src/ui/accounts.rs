@@ -16,12 +16,14 @@ use horizon_cosmetics::preview::Camera;
 use mors_core::share::{Account, AccountKind};
 use mors_launcher::{
     accounts::plain,
-    broker::{self, Fail},
+    broker,
     cosmetics, flow, game,
     i18n::{tr, trf},
     net, skins,
 };
 use std::{
+    fs,
+    path::PathBuf,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -63,19 +65,17 @@ impl Filter {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AddKind {
     Microsoft,
-    Access,
-    Refresh,
+    Token,
     Offline,
 }
 
 impl AddKind {
-    const ALL: [AddKind; 4] = [AddKind::Microsoft, AddKind::Access, AddKind::Refresh, AddKind::Offline];
+    const ALL: [AddKind; 3] = [AddKind::Microsoft, AddKind::Token, AddKind::Offline];
 
     fn label(self) -> &'static str {
         match self {
             AddKind::Microsoft => "Microsoft",
-            AddKind::Access => "Access token",
-            AddKind::Refresh => "Refresh token",
+            AddKind::Token => "Token or cookie",
             AddKind::Offline => "Offline",
         }
     }
@@ -89,10 +89,7 @@ pub struct AccountsState {
     pub menu: bool,
     pub add: Option<AddKind>,
     pub token: Field,
-    pub app: Field,
     pub name: Field,
-    /// The refresh token's app ID is asked for (the token and the ID did not belong together, or none is known).
-    pub need_app: bool,
     pub adding: bool,
     pub error: Option<String>,
     skin_for: Option<String>,
@@ -114,9 +111,7 @@ impl AccountsState {
             menu: false,
             add: None,
             token: Field::new(cx, "Paste the token", true),
-            app: Field::new(cx, "For example, from your other launcher", false),
             name: Field::new(cx, "3 to 16 letters, digits or _", false),
-            need_app: false,
             adding: false,
             error: None,
             skin_for: None,
@@ -424,7 +419,7 @@ impl Launcher {
                     if microsoft {
                         this.sign_in(cx);
                     } else {
-                        this.acc.add = Some(AddKind::Access);
+                        this.acc.add = Some(AddKind::Token);
                         this.acc.error = None;
                     }
                     cx.notify();
@@ -496,21 +491,10 @@ impl Launcher {
         let kind = self.acc.add.unwrap_or(AddKind::Microsoft);
         let body = match kind {
             AddKind::Microsoft => div().child(note(t("Opens Microsoft's page in your browser. The password never passes through Mors."))).into_any_element(),
-            AddKind::Access => div()
-                .child(labelled(t("Access token"), self.add_field("add-token", |l| &mut l.acc.token, window, cx)))
-                .child(note(t("Lasts about a day. It cannot be renewed, so you will need a new one then.")))
+            AddKind::Token => div()
+                .child(labelled(t("Token or cookie file"), self.add_field("add-token", |l| &mut l.acc.token, window, cx)))
+                .child(note(t("Paste an access or refresh token, or drop a Microsoft cookie .txt file here.")))
                 .into_any_element(),
-            AddKind::Refresh => {
-                let mut d = div().child(labelled(t("Refresh token"), self.add_field("add-token", |l| &mut l.acc.token, window, cx)));
-                if self.acc.need_app {
-                    d = d
-                        .child(div().pb(px(12.)).child(text(13., WARN).child(t("Another app issued this token. Enter that app's ID to use it."))))
-                        .child(labelled(t("App ID"), self.add_field("add-app", |l| &mut l.acc.app, window, cx)));
-                } else {
-                    d = d.child(note(t("Mors renews the sign-in by itself.")));
-                }
-                d.into_any_element()
-            }
             AddKind::Offline => div()
                 .child(labelled(t("Name"), self.add_field("add-name", |l| &mut l.acc.name, window, cx)))
                 .child(note(t("For servers that do not check accounts.")))
@@ -525,6 +509,9 @@ impl Launcher {
         };
         let seg = pages::seg().w_full().children(AddKind::ALL.iter().map(|&k| {
             pages::seg_item(format!("ak-{k:?}"), t(k.label()), k == kind).flex_1().flex().justify_center().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if k != AddKind::Token {
+                    this.acc.token.text.clear();
+                }
                 this.acc.add = Some(k);
                 this.acc.error = None;
                 cx.notify();
@@ -533,6 +520,7 @@ impl Launcher {
         let sheet = super::sheet(500.)
             .relative()
             .occlude()
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.acc_cookie_drop(paths.paths().to_vec(), cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
@@ -542,6 +530,7 @@ impl Launcher {
                     .child(div().flex_1())
                     .child(tip(icon_button("add-close", "x", 30.), t("Close · Esc")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.acc.add = None;
+                        this.acc.token.text.clear();
                         cx.notify();
                     }))),
             )
@@ -582,34 +571,22 @@ impl Launcher {
                     Err(e) => self.acc.error = Some(tr(&e).into_owned()),
                 }
             }
-            AddKind::Access | AddKind::Refresh => {
-                let token = self.acc.token.text.trim().to_owned();
-                if token.is_empty() {
-                    self.acc.error = Some(tr("Paste the token first.").into_owned());
+            AddKind::Token => {
+                let token = std::mem::take(&mut self.acc.token.text);
+                if token.trim().is_empty() {
+                    self.acc.error = Some(tr("Paste a token or drop a cookie file first.").into_owned());
                     return;
                 }
-                let app = self.acc.app.text.trim().to_owned();
                 self.acc.adding = true;
                 cx.spawn(async move |this, cx| {
                     let r = cx
                         .background_executor()
-                        .spawn(async move {
-                            if kind == AddKind::Access {
-                                broker::add_access(&home, &token)
-                            } else {
-                                let app = if app.is_empty() { net::shared().accounts().ok().and_then(|a| a.last_app).unwrap_or_default() } else { app };
-                                broker::add_refresh(&home, &app, &token)
-                            }
-                        })
+                        .spawn(async move { broker::add_token(&home, &token) })
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         this.acc.adding = false;
                         match r {
                             Ok(account) => this.acc_added(account, cx),
-                            Err(Fail::NeedsApp) => {
-                                this.acc.need_app = true;
-                                this.acc.error = Some(tr(&String::from(Fail::NeedsApp)).into_owned());
-                            }
                             Err(e) => this.acc.error = Some(tr(&String::from(e)).into_owned()),
                         }
                         cx.notify();
@@ -623,18 +600,39 @@ impl Launcher {
     /// An account came in: it is current when none was, the sheet closes, the list shows it.
     fn acc_added(&mut self, account: Account, cx: &mut Context<Self>) {
         let id = account.id.clone();
-        let _ = net::shared().edit_accounts(|all| {
-            if all.current.as_ref().is_none_or(|c| !all.list.iter().any(|a| a.id == *c)) {
-                all.current = Some(id.clone());
-            }
+        let token = matches!(&account.kind, AccountKind::Access | AccountKind::Refresh { .. });
+        let _ = net::shared().edit_accounts(|all| match token {
+            true => all.current = Some(id.clone()),
+            false if all.current.as_ref().is_none_or(|c| !all.list.iter().any(|a| a.id == *c)) => all.current = Some(id.clone()),
+            false => {},
         });
         self.acc.add = None;
         self.acc.token.text.clear();
         self.acc.name.text.clear();
-        self.acc.need_app = false;
         self.acc.sel = Some(account.id.clone());
         self.toast(trf("{name} added", &[("name", &account.name)]));
         self.reload_shared(cx);
+    }
+
+    fn acc_cookie_drop(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let Some(path) = paths.first() else { return };
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("txt")) {
+            self.acc.error = Some(tr("Drop a Microsoft cookie .txt file here.").into_owned());
+            cx.notify();
+            return;
+        }
+        let result = fs::metadata(path)
+            .map_err(|_| tr("The cookie file could not be opened.").into_owned())
+            .and_then(|meta| if meta.len() <= 64 * 1024 { fs::read_to_string(path).map_err(|_| tr("The cookie file is not UTF-8 text.").into_owned()) } else { Err(tr("The cookie file is too large.").into_owned()) });
+        match result {
+            Ok(text) => {
+                self.acc.add = Some(AddKind::Token);
+                self.acc.token.text = text;
+                self.acc.error = None;
+            }
+            Err(error) => self.acc.error = Some(error),
+        }
+        cx.notify();
     }
 
     /// Accounts opens when something asks for an account (Play with none, a sign-in that is over).

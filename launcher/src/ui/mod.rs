@@ -1181,6 +1181,7 @@ impl Launcher {
             self.mods.detail = None;
         } else if self.acc.add.is_some() {
             self.acc.add = None;
+            self.acc.token.text.clear();
         } else if self.profiles.versions.is_some() {
             self.profiles.versions = None;
         } else if self.profiles.menu || self.acc.menu || self.prox.menu.is_some() {

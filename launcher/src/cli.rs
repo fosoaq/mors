@@ -4,7 +4,7 @@ use crate::home::Home;
 use mors_core::share::{LAUNCHER_ENV, SHARED_ENV};
 use serde::Deserialize;
 use std::{
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Write},
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -287,6 +287,34 @@ impl Cli {
         }
     }
 
+    /// Prepares token-authenticated play. It first reuses a local Minecraft install; when there
+    /// is none, Mors downloads Mojang's public files and asks Horizon to prepare from that folder.
+    /// Horizon's own owner-gated download path is never used for token accounts.
+    pub fn prepare_for_token(
+        &self,
+        version: &str,
+        resources_from: &str,
+        log: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        if !version_tag(version) || !version_tag(resources_from) {
+            return Err("The installed game version has an invalid name.".into());
+        }
+        match self.run(&["prepare", "--version", version], log) {
+            Ok(_) => Ok(()),
+            Err(local_error) => {
+                log(format!("No usable local Minecraft installation was found ({local_error}); downloading the pinned files from Mojang."));
+                let source = self.launcher.join("versions").join(resources_from);
+                let destination = self.launcher.join("minecraft");
+                crate::minecraft::download(&source, &destination, log)
+                    .map_err(|error| format!("Mojang's Minecraft download failed: {error}"))?;
+                let destination = destination.to_string_lossy().into_owned();
+                self.run(&["prepare", "--version", version, "--minecraft", &destination], log)
+                    .map(drop)
+                    .map_err(|error| format!("Horizon could not prepare Minecraft {version}: {error}"))
+            }
+        }
+    }
+
     /// Mors' instance as the program lists it (its folder, the time played).
     pub fn mors_instance(&self) -> Result<Option<Instance>, String> {
         let out = self.run(&["instance", "list", "--json"], &mut |_| {})?;
@@ -381,11 +409,101 @@ impl Cli {
         }
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("Horizon's launcher program did not start: {e}"))?;
-        let out = child.stdout.take().unwrap();
-        let err = child.stderr.take().unwrap();
+        Self::spawn_watched(command, tx)
+    }
+
+    /// Starts the prepared game directly with a Mors-managed session. Horizon's launcher CLI
+    /// insists on its own signed-in owner before it will start; the game Launch API accepts a
+    /// private session over stdin, so the token never appears in the process arguments or a file.
+    pub fn play_token(
+        &self,
+        version: &str,
+        resources_from: &str,
+        session: &crate::broker::Session,
+        tx: mpsc::Sender<Line>,
+        ping: bool,
+        extra: &[String],
+    ) -> Result<Child, String> {
+        if !version_tag(version) || !version_tag(resources_from) {
+            return Err("The installed game version has an invalid name.".into());
+        }
+        let version_dir = self.launcher.join("versions").join(version);
+        let resource_dir = self.launcher.join("versions").join(resources_from);
+        let lock = std::fs::read(resource_dir.join("research-lock.json")).map_err(|e| format!("Minecraft's prepared files are missing: {e}"))?;
+        let lock: serde_json::Value = serde_json::from_slice(&lock).map_err(|_| "Minecraft's prepared files did not read.")?;
+        let minecraft = lock.pointer("/minecraft/version").and_then(serde_json::Value::as_str).filter(|v| !v.is_empty()).ok_or("Minecraft's prepared version is missing.")?;
+        let resources = resource_dir.join(".local").join("horizon-client").join(minecraft);
+        if !resources.join("horizon-resources.json").is_file() {
+            return Err("Minecraft's files are not prepared yet. Try Play again after preparation.".into());
+        }
+        let program_name = if cfg!(windows) { "horizon-client.exe" } else { "horizon-client" };
+        #[cfg(target_os = "macos")]
+        let program = version_dir.join("Horizon.app/Contents/MacOS/Horizon");
+        #[cfg(not(target_os = "macos"))]
+        let program = version_dir.join(program_name);
+        #[cfg(target_os = "macos")]
+        let program = if program.is_file() { program } else { version_dir.join(program_name) };
+        if !program.is_file() {
+            return Err("The installed game program is missing. Reinstall Mors and try again.".into());
+        }
+
+        let game_home = self.instance_home();
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "name": session.name.as_str(),
+            "uuid": session.uuid.as_str(),
+            "access_token": session.token.as_str(),
+            "user_type": "msa",
+        })).map_err(|_| "The signed-in session did not encode.")?;
+        let mut command = Command::new(program);
+        command
+            .current_dir(&game_home)
+            .env("HORIZON_HOME", &game_home)
+            .env("HORIZON_LAUNCHER_EXE", &self.program)
+            .env(SHARED_ENV, &crate::net::shared().dir)
+            .arg("--resources")
+            .arg(resources)
+            .arg("--game-dir")
+            .arg(&game_home)
+            .arg("--home")
+            .arg(&game_home)
+            .arg("--session-stdin");
+        if let Ok(me) = std::env::current_exe() {
+            command.env(LAUNCHER_ENV, me);
+        }
+        if !ping {
+            command.env("HORIZON_NO_HEARTBEAT", "1");
+        }
+        if std::env::var_os("PIPEWIRE_PROPS").is_none() {
+            command.env("PIPEWIRE_PROPS", "{ application.name = \"Horizon\" media.role = \"Game\" }");
+        }
+        for arg in extra {
+            command.arg(arg);
+        }
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command.spawn().map_err(|e| format!("The game did not start: {e}"))?;
+        let Some(mut input) = child.stdin.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("The signed-in session could not be handed to the game.".into());
+        };
+        if let Err(error) = input.write_all(&payload) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("The signed-in session could not be handed to the game: {error}"));
+        }
+        Self::watch(child, tx)
+    }
+
+    fn spawn_watched(mut command: Command, tx: mpsc::Sender<Line>) -> Result<Child, String> {
+        let child = command.spawn().map_err(|e| format!("Horizon's launcher program did not start: {e}"))?;
+        Self::watch(child, tx)
+    }
+
+    fn watch(mut child: Child, tx: mpsc::Sender<Line>) -> Result<Child, String> {
+        let out = child.stdout.take().ok_or("The game output was not available.")?;
+        let err = child.stderr.take().ok_or("The game error output was not available.")?;
         let tx2 = tx.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(out).lines().map_while(Result::ok) {
@@ -399,6 +517,10 @@ impl Cli {
         });
         Ok(child)
     }
+}
+
+fn version_tag(tag: &str) -> bool {
+    !tag.is_empty() && tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) && !tag.starts_with('.')
 }
 
 /// Ends a game [`Cli::play`] started (its whole process group).
