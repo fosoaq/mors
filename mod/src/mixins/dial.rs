@@ -6,7 +6,7 @@
 fn mors_dial(host: &str, port: u16, timeout: Duration) -> ::core::ops::ControlFlow<Option<Result<(Connection, String, u16), String>>> {
     use ::core::ops::ControlFlow::{Break, Continue};
     use ::mors::core::proxy;
-    let chosen = match ::mors::shared().proxy_in_use() {
+    let chosen = match ::mors::active_proxy() {
         Ok(Some(chosen)) => chosen,
         Ok(None) => return Continue(()),
         Err(e) => return Break(Some(Err(e))),

@@ -41,7 +41,7 @@ fn type_text(w: &mut Window, text: &str) {
 
 fn account(name: &str, kind: AccountKind) -> Account {
     let uuid = (kind != AccountKind::Offline).then(|| format!("{:032x}", name.len() as u128 * 7919));
-    Account { id: format!("test:{name}"), name: name.into(), uuid, kind, expires: None, ended: false }
+    Account { id: format!("test:{name}"), name: name.into(), uuid, kind, expires: None, ended: false, proxy: None }
 }
 
 fn accounts() -> Accounts {

@@ -139,9 +139,12 @@ pub fn merge_microsoft(shared: &Shared, list: &[cli::Account]) -> Result<(), Str
         all.list.retain(|a| a.kind != AccountKind::Microsoft || list.iter().any(|m| microsoft_id(&m.uuid) == a.id));
         for m in list {
             let id = microsoft_id(&m.uuid);
-            let account = Account { id, name: m.name.clone(), uuid: Some(plain(&m.uuid)), kind: AccountKind::Microsoft, expires: None, ended: m.expired() };
+            let account = Account { id, name: m.name.clone(), uuid: Some(plain(&m.uuid)), kind: AccountKind::Microsoft, expires: None, ended: m.expired(), proxy: None };
             match all.list.iter_mut().find(|a| a.id == account.id) {
-                Some(a) => *a = account,
+                Some(a) => {
+                    let proxy = a.proxy.clone();
+                    *a = Account { proxy, ..account };
+                }
                 None => all.list.push(account),
             }
         }
@@ -577,7 +580,7 @@ impl Broker<'_> {
             return Err(Fail::Ended("That token has run out.".into()));
         }
         let (uuid, name) = self.profile(token)?;
-        let account = Account { id: format!("token:{uuid}"), name, uuid: Some(uuid), kind: AccountKind::Access, expires, ended: false };
+        let account = Account { id: format!("token:{uuid}"), name, uuid: Some(uuid), kind: AccountKind::Access, expires, ended: false, proxy: None };
         self.shared.add_account(account.clone(), Some(token))?;
         Ok(account)
     }
@@ -609,7 +612,7 @@ impl Broker<'_> {
     fn add_renewed(&self, app: &str, new: Renewed) -> Result<Account, Fail> {
         let mc = self.minecraft(&new.access, app == MINECRAFT_APP)?;
         let (uuid, name) = self.profile(&mc.token)?;
-        let account = Account { id: format!("token:{uuid}"), name, uuid: Some(uuid), kind: AccountKind::Refresh { app: app.into() }, expires: None, ended: false };
+        let account = Account { id: format!("token:{uuid}"), name, uuid: Some(uuid), kind: AccountKind::Refresh { app: app.into() }, expires: None, ended: false, proxy: None };
         self.shared.add_account(account.clone(), Some(&new.refresh))?;
         self.shared.set_token(&session_key(&account.id), Some(&format!("{} {}", mc.expires, mc.token)))?;
         self.shared.edit_accounts(|all| all.last_app = Some(app.to_owned()))?;
@@ -698,7 +701,7 @@ impl Broker<'_> {
             let mc = self.minecraft(&access, true)?;
             let expires = Some(mc.expires);
             let (uuid, name) = self.profile(&mc.token)?;
-            let account = Account { id: format!("token:{uuid}"), name, uuid: Some(uuid), kind: AccountKind::Access, expires, ended: false };
+            let account = Account { id: format!("token:{uuid}"), name, uuid: Some(uuid), kind: AccountKind::Access, expires, ended: false, proxy: None };
             self.shared.add_account(account.clone(), Some(&mc.token))?;
             Ok(account)
         }

@@ -885,5 +885,18 @@
   "Take it back": "Вернуть",
   "Bring back": "Вернуть",
   "Brought back. The present one is an earlier version now.": "Версия возвращена. Предыдущая сохранена в списке прежних.",
-  "None yet. The profile keeps its earlier versions as you change it.": "Пока пусто. Прежние версии сохраняются по мере изменений профиля."
+  "None yet. The profile keeps its earlier versions as you change it.": "Пока пусто. Прежние версии сохраняются по мере изменений профиля.",
+  "Direct": "Напрямую",
+  "Direct (no proxy)": "Напрямую (без прокси)",
+  "Connect without a proxy": "Подключение без прокси",
+  "Missing proxy": "Прокси удалён",
+  "Close all": "Закрыть все",
+  "{n} windows in game": "Окон в игре: {n}",
+  "Stop": "Закрыть",
+  "Add a proxy first.": "Сначала добавьте прокси.",
+  "Proxy assigned to {name}": "Прокси назначен для {name}",
+  "Active for {name}": "Включён для {name}",
+  "{name} connects directly": "{name} подключается напрямую",
+  "Used by {names}. Removing it blocks their connections until you pick another proxy or Direct.": "Используется аккаунтами: {names}. После удаления их подключения будут заблокированы, пока вы не выберете другой прокси или «Напрямую».",
+  "The proxy assigned to this account is gone from the list. Choose another or switch it to direct.": "Прокси, привязанный к этому аккаунту, удалён из списка. Выберите другой или переключите аккаунт на прямое подключение."
 }

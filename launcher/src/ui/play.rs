@@ -60,21 +60,14 @@ const LOG_MIN: f32 = 240.;
 
 impl Launcher {
     pub fn press_primary(&mut self, cx: &mut Context<Self>) {
-        if self.playing {
-            if let Some(pid) = self.pid {
-                self.stopping = true;
-                cli::stop(pid);
-            }
-            return;
-        }
-        if self.busy || self.nb.running {
+        if self.busy || self.nb.running || self.starting_account.is_some() {
             return;
         }
         if self.installed.is_none() {
             self.start(cx, flow::install);
         } else if self.offers_update() {
             self.ask_update(cx);
-        } else if self.has_playable_account() && !self.pending_native().is_empty() {
+        } else if self.has_playable_account() && self.sessions.is_empty() && !self.pending_native().is_empty() {
             // Mods that are on but not built: the button builds, then plays.
             self.ask_build(true);
             cx.notify();
@@ -95,24 +88,14 @@ impl Launcher {
 
     /// Plays the selected version, a newer one out or not; signs in first when no account can.
     fn play_anyway(&mut self, cx: &mut Context<Self>) {
-        if self.busy || self.playing {
+        if self.busy || self.starting_account.is_some() {
             return;
         }
         if !self.has_playable_account() {
             self.sign_in(cx);
         } else {
-            self.play_now(cx);
+            self.launch_account(None, cx);
         }
-    }
-
-    fn play_now(&mut self, cx: &mut Context<Self>) {
-        if self.settings.updated_to.take().is_some() {
-            self.save_settings();
-        }
-        self.read_launcher_news();
-        self.starting = true;
-        let extra = self.game_window_args(cx);
-        self.start(cx, move |home, tx| flow::play(home, tx, &extra));
     }
 
     /// The game's window as Settings → Game asks: its size (wide by default), as big as the
@@ -137,19 +120,14 @@ impl Launcher {
 
     /// The button and what it says now.
     fn primary_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        if self.playing {
-            return quiet_big("primary")
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(S3())))
-                .child(t("Close the game"))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.press_primary(cx)))
-                .into_any_element();
-        }
         if self.nb.running {
             return quiet_big("primary").text_size(px(13.5)).child(t("Building…")).into_any_element();
         }
-        if self.starting && self.busy && self.progress.is_none() && self.status.contains("Starting") {
-            return quiet_big("primary").child(morse()).into_any_element();
+        if self.starting_account.is_some() {
+            if self.progress.is_none() && (self.status.is_empty() || self.status.contains("Starting")) {
+                return quiet_big("primary").child(morse()).into_any_element();
+            }
+            return quiet_big("primary").text_size(px(13.5)).child(status_words(&self.status)).into_any_element();
         }
         if self.busy {
             let label = if self.status.is_empty() { t("Working…") } else { status_words(&self.status) };
@@ -161,7 +139,7 @@ impl Launcher {
             t("Update")
         } else if !self.has_playable_account() {
             t("Sign in with Microsoft")
-        } else if !self.pending_native().is_empty() {
+        } else if self.sessions.is_empty() && !self.pending_native().is_empty() {
             t("Build and play")
         } else {
             t("Play")
@@ -169,6 +147,74 @@ impl Launcher {
         primary("primary", label)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.press_primary(cx)))
             .into_any_element()
+    }
+
+    /// Pills for every currently running game window: account head, name, proxy, elapsed time, and Close button.
+    fn running_sessions_bar(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if self.sessions.is_empty() {
+            return div().into_any_element();
+        }
+        let sessions = self.sessions.clone();
+        let multi = sessions.len() > 1;
+        let pills = sessions.into_iter().map(|s| {
+            let pid = s.pid;
+            let acc = self.sh.accounts.list.iter().find(|a| a.id == s.account_id);
+            let uuid = acc.and_then(|a| a.uuid.as_deref()).map(str::to_owned);
+            let proxy = acc.and_then(|a| self.proxy_label_for(a));
+            let elapsed = i18n::played(s.elapsed_secs());
+            let mut pill = div()
+                .id(("sess", pid as usize))
+                .h(px(34.))
+                .pl(px(8.))
+                .pr(px(6.))
+                .rounded(px(9.))
+                .bg(rgb(S1()))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().size(px(7.)).flex_none().rounded_full().bg(rgb(if s.stopping { WARN } else { GOOD })))
+                .child(self.head(uuid.as_deref(), &s.account_name, 18.))
+                .child(text(12.5, INK).font_weight(FontWeight::MEDIUM).child(s.account_name.clone()));
+            match proxy {
+                Some((label, true)) => {
+                    pill = pill.child(text(11.5, DIM).child(format!("· {label}")));
+                }
+                Some((label, false)) => {
+                    pill = pill.child(text(11.5, BAD).child(format!("· {label}")));
+                }
+                None => {
+                    pill = pill.child(text(11.5, FAINT).child(format!("· {}", tr("Direct"))));
+                }
+            }
+            pill.child(text(11.5, FAINT).child(elapsed))
+                .child(
+                    tip(
+                        div()
+                            .id(("sess-stop", pid as usize))
+                            .size(px(22.))
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|st| st.bg(rgb(S3())))
+                            .child(icon("x", 12., DIM))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.stop_session(pid, cx);
+                            })),
+                        t("Close the game"),
+                    ),
+                )
+        });
+        let mut row = div().flex().flex_wrap().items_center().gap(px(8.)).children(pills);
+        if multi {
+            row = row.child(
+                link("sess-stop-all", t("Close all"))
+                    .text_size(px(12.))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop_all_sessions(cx))),
+            );
+        }
+        row.into_any_element()
     }
 
     /// The line under the button: progress, the error, or the next step's words.
@@ -279,7 +325,16 @@ impl Launcher {
                 .child(text(11.5, DIM).child(label))
                 .child(text(18., INK).font_weight(FontWeight::SEMIBOLD).child(value))
         };
-        if let Some(since) = self.since {
+        if !self.sessions.is_empty() {
+            let count = self.sessions.len();
+            let label = if count > 1 {
+                SharedString::from(trf("{n} windows in game", &[("n", &count.to_string())]))
+            } else {
+                t("In the game now")
+            };
+            let longest = self.sessions.iter().map(|s| s.elapsed_secs()).max().unwrap_or(0);
+            row = row.child(stat(label, i18n::played(longest)));
+        } else if let Some(since) = self.since {
             row = row.child(stat(t("In the game now"), i18n::played(since.elapsed().as_secs())));
         } else if let Some(ms) = self.instance.as_ref().and_then(|i| i.last_played_ms) {
             row = row.child(stat(t("Last played"), ago(SystemTime::UNIX_EPOCH + Duration::from_millis(ms))));
@@ -459,6 +514,7 @@ impl Launcher {
                             .child(div().flex_1())
                             .child(self.facts()),
                     )
+                    .child(self.running_sessions_bar(cx))
                     .child(self.under_button(cx)),
             )
             .child(

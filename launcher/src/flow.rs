@@ -12,6 +12,76 @@ use crate::{
 use mors_core::share::Accounts;
 use std::{fs, path::Path};
 
+/// One running game window tracked across launcher restarts (`running.json`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RunningEntry {
+    pub pid: u32,
+    pub account_id: String,
+    pub account_name: String,
+    pub version: String,
+    pub started_ms: u64,
+}
+
+fn running_path(home: &Home) -> std::path::PathBuf {
+    home.root.join("running.json")
+}
+
+static RUNNING_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static LAUNCH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Live game windows started by Mors (pruning any whose PID has exited).
+pub fn running_entries(home: &Home) -> Vec<RunningEntry> {
+    let _g = RUNNING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = running_path(home);
+    let list: Vec<RunningEntry> = fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let live: Vec<RunningEntry> = list.iter().filter(|e| cli::pid_alive(e.pid)).cloned().collect();
+    if live.len() != list.len() {
+        if let Ok(text) = serde_json::to_string(&live) {
+            let _ = fs::write(&path, text);
+        }
+    }
+    live
+}
+
+fn record_running(home: &Home, entry: RunningEntry) {
+    let _g = RUNNING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = running_path(home);
+    let mut list: Vec<RunningEntry> = fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    list.retain(|e| e.pid != entry.pid && cli::pid_alive(e.pid));
+    list.push(entry);
+    if let Ok(text) = serde_json::to_string(&list) {
+        let _ = fs::write(&path, text);
+    }
+}
+
+pub fn clear_running(home: &Home, pid: u32) {
+    let _g = RUNNING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = running_path(home);
+    let mut list: Vec<RunningEntry> = fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let before = list.len();
+    list.retain(|e| e.pid != pid && cli::pid_alive(e.pid));
+    if list.len() != before {
+        if let Ok(text) = serde_json::to_string(&list) {
+            let _ = fs::write(&path, text);
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Event {
     /// One line for the log.
@@ -30,6 +100,10 @@ pub enum Event {
     Installed(Option<String>),
     /// The game started (true) or ended (false).
     Playing(bool),
+    /// A game session started for a specific account.
+    SessionStarted(RunningEntry),
+    /// A game session ended (by process group / PID).
+    SessionEnded(u32),
     /// Every signed-in account, as the program lists them.
     Accounts(Vec<cli::Account>),
     /// Mors' instance: its folder and the time played.
@@ -373,18 +447,31 @@ fn swap(home: &Home, tx: &Tx, version: &str) -> Result<(), String> {
 pub fn play_second(home: &Home, tx: &Tx, version: &str, extra: &[String]) {
     let result = (|| {
         swap(home, tx, version)?;
-        let ready = ready(home, tx)?;
-        let (lines, rx) = std::sync::mpsc::channel();
-        let ping = crate::settings::Settings::load(home).ping;
-        let started = std::time::SystemTime::now();
-        if ready.token.is_none() {
-            brand_when_written(home, &ready.cli);
-        }
-        let mut child = match &ready.token {
-            Some(session) => ready.cli.play_token(&ready.version, &ready.resources_from, session, lines, ping, extra)?,
-            None => ready.cli.play(lines, ping, extra)?,
+        let (ready, mut child) = {
+            let _launch = LAUNCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let ready = ready_for(home, tx, None)?;
+            let (lines, rx) = std::sync::mpsc::channel();
+            let ping = crate::settings::Settings::load(home).ping;
+            if ready.token.is_none() {
+                brand_when_written(home, &ready.cli);
+            }
+            let child = match &ready.token {
+                Some(session) => ready.cli.play_token(&ready.version, &ready.resources_from, session, lines, ping, Some(&ready.account_id), extra)?,
+                None => ready.cli.play(lines, ping, Some(&ready.account_id), extra)?,
+            };
+            ((ready, rx), child)
         };
+        let ((ready, rx), started) = (ready, std::time::SystemTime::now());
         let pid = child.id();
+        let entry = RunningEntry {
+            pid,
+            account_id: ready.account_id.clone(),
+            account_name: ready.account_name.clone(),
+            version: ready.client_version.clone(),
+            started_ms: now_ms(),
+        };
+        record_running(home, entry.clone());
+        say(tx, Event::SessionStarted(entry));
         say(tx, Event::Second(pid, true));
         let (mut out, mut err) = (Vec::new(), Vec::new());
         for line in rx {
@@ -399,6 +486,8 @@ pub fn play_second(home: &Home, tx: &Tx, version: &str, extra: &[String]) {
             }
         }
         let status = child.wait().map_err(|e| e.to_string())?;
+        clear_running(home, pid);
+        say(tx, Event::SessionEnded(pid));
         say(tx, Event::Second(pid, false));
         if status.success() {
             return Ok(());
@@ -494,38 +583,58 @@ pub fn sign_in(home: &Home, tx: &Tx) {
 struct Ready {
     cli: Cli,
     version: String,
+    client_version: String,
     resources_from: String,
     token: Option<broker::Session>,
+    account_id: String,
+    account_name: String,
 }
 
-/// Minecraft's files prepared (once) and the Mors instance on the installed build.
 fn ready(home: &Home, tx: &Tx) -> Result<Ready, String> {
+    ready_for(home, tx, None)
+}
+
+/// Minecraft's files prepared (once) and the Mors instance on the installed build,
+/// bound to `wanted_account` (or the currently selected account when `None`).
+fn ready_for(home: &Home, tx: &Tx, wanted_account: Option<&str>) -> Result<Ready, String> {
     let cli = cli(home).ok_or("Install Mors first.")?;
     let client = home.reconcile().client.ok_or("Install Mors first.")?;
     let shared = net::shared();
     let all: Accounts = shared.accounts()?;
-    let current_token = all.current.as_deref().and_then(|id| {
-        all.list.iter().find(|a| a.id == id && accounts::is_token(a)).map(|a| a.id.clone())
-    });
-    let token_id = match current_token {
-        Some(id) => Some(id),
-        None => {
+    let target_id = wanted_account.or(all.current.as_deref());
+    let target_acc = target_id.and_then(|id| all.list.iter().find(|a| a.id == id));
+
+    let chosen_token = target_acc
+        .filter(|a| accounts::is_token(a))
+        .map(|a| a.id.clone())
+        .or_else(|| {
             let has_ms = cli.accounts().ok().is_some_and(|list| accounts::for_start(&list, &all).is_some());
             if has_ms {
                 None
             } else {
                 accounts::token_for_start(&all).map(|a| a.id.clone())
             }
-        }
-    };
-    let token = if let Some(id) = token_id {
+        });
+
+    let (token, boot_id, boot_name) = if let Some(id) = chosen_token {
         // Check the Minecraft profile before using the direct Launch API path. This validates
         // the pasted account before skipping Horizon's own signed-in-account requirement.
         broker::check(home, &id)?;
-        Some(broker::session(home, &id).map_err(String::from)?)
+        let session = broker::session(home, &id).map_err(String::from)?;
+        let name = session.name.clone();
+        (Some(session), id, name)
     } else {
-        accounts::select_for_start(&cli, shared)?;
-        None
+        let list = cli.accounts()?;
+        let effective = Accounts { current: target_id.map(str::to_owned), ..all.clone() };
+        let chosen = accounts::for_start(&list, &effective).ok_or(NEEDS_MICROSOFT)?;
+        if !chosen.selected {
+            cli.select_account(&chosen.uuid)?;
+        }
+        (None, accounts::microsoft_id(&chosen.uuid), chosen.name.clone())
+    };
+    let (account_id, account_name) = match target_acc {
+        Some(a) => (a.id.clone(), a.name.clone()),
+        None => (boot_id, boot_name),
     };
     let log = &mut |l: String| say(tx, Event::Log(l));
     if !client.prepared(home) {
@@ -541,7 +650,15 @@ fn ready(home: &Home, tx: &Tx) -> Result<Ready, String> {
     // With the player's mods built in, their build; else the one that came with Mors.
     let version = crate::native::active_build(home, mors_on).unwrap_or_else(|| client.build.clone());
     cli.instance(&version, log)?;
-    Ok(Ready { cli, version, resources_from: client.base, token })
+    Ok(Ready {
+        cli,
+        version,
+        client_version: client.version,
+        resources_from: client.base,
+        token,
+        account_id,
+        account_name,
+    })
 }
 
 /// Everything Play does before it starts the game.
@@ -587,20 +704,40 @@ fn brand_when_written(home: &Home, cli: &Cli) {
 /// Prepares what is missing, then starts the game and reports until it ends.
 /// Plays Mors; `extra` goes to the game as it is (the window's size or full screen).
 pub fn play(home: &Home, tx: &Tx, extra: &[String]) {
+    play_account(home, tx, None, extra);
+}
+
+/// Starts a game window bound to `account_id` (or the current account when `None`).
+/// Multiple windows may run concurrently, each isolated to its own account and proxy.
+pub fn play_account(home: &Home, tx: &Tx, account_id: Option<String>, extra: &[String]) {
     let result = (|| {
-        let ready = ready(home, tx)?;
-        say(tx, Event::Status("Starting Mors…".into()));
-        let (lines, rx) = std::sync::mpsc::channel();
-        let ping = crate::settings::Settings::load(home).ping;
-        let started = std::time::SystemTime::now();
-        if ready.token.is_none() {
-            brand_when_written(home, &ready.cli);
-        }
-        let mut child = match &ready.token {
-            Some(session) => ready.cli.play_token(&ready.version, &ready.resources_from, session, lines, ping, extra)?,
-            None => ready.cli.play(lines, ping, extra)?,
+        let ((ready, rx), mut child) = {
+            let _launch = LAUNCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let ready = ready_for(home, tx, account_id.as_deref())?;
+            say(tx, Event::Status("Starting Mors…".into()));
+            let (lines, rx) = std::sync::mpsc::channel();
+            let ping = crate::settings::Settings::load(home).ping;
+            if ready.token.is_none() {
+                brand_when_written(home, &ready.cli);
+            }
+            let child = match &ready.token {
+                Some(session) => ready.cli.play_token(&ready.version, &ready.resources_from, session, lines, ping, Some(&ready.account_id), extra)?,
+                None => ready.cli.play(lines, ping, Some(&ready.account_id), extra)?,
+            };
+            ((ready, rx), child)
         };
-        say(tx, Event::Pid(Some(child.id())));
+        let started = std::time::SystemTime::now();
+        let pid = child.id();
+        let entry = RunningEntry {
+            pid,
+            account_id: ready.account_id.clone(),
+            account_name: ready.account_name.clone(),
+            version: ready.client_version.clone(),
+            started_ms: now_ms(),
+        };
+        record_running(home, entry.clone());
+        say(tx, Event::SessionStarted(entry));
+        say(tx, Event::Pid(Some(pid)));
         say(tx, Event::Playing(true));
         // The program's last words: why, if it fails.
         let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -616,6 +753,8 @@ pub fn play(home: &Home, tx: &Tx, extra: &[String]) {
             say(tx, Event::Log(s));
         }
         let status = child.wait().map_err(|e| e.to_string())?;
+        clear_running(home, pid);
+        say(tx, Event::SessionEnded(pid));
         say(tx, Event::Pid(None));
         say(tx, Event::Playing(false));
         if let Ok(Some(instance)) = ready.cli.mors_instance() {

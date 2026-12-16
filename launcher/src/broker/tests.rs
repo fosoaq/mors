@@ -269,7 +269,7 @@ fn ms(name: &str, uuid: &str, selected: bool, state: &str) -> cli::Account {
 #[test]
 fn the_programs_accounts_are_in_the_list() {
     let h = Here::new("merge");
-    h.shared.add_account(Account { id: "offline:Me".into(), name: "Me".into(), uuid: None, kind: AccountKind::Offline, expires: None, ended: false }, None).unwrap();
+    h.shared.add_account(Account { id: "offline:Me".into(), name: "Me".into(), uuid: None, kind: AccountKind::Offline, expires: None, ended: false, proxy: None }, None).unwrap();
     merge_microsoft(&h.shared, &[ms("A", "0A-0b", false, "ready"), ms("B", "0c", true, "expired")]).unwrap();
     let all = h.shared.accounts().unwrap();
     assert_eq!(all.list.iter().map(|a| (a.id.as_str(), a.ended)).collect::<Vec<_>>(), [("offline:Me", false), ("ms:0a0b", false), ("ms:0c", true)]);

@@ -120,7 +120,7 @@ impl Shared {
                 for name in text.lines().map(str::trim).filter(valid) {
                     let id = format!("offline:{name}");
                     if !accounts.list.iter().any(|a| a.id == id) {
-                        accounts.list.push(Account { id, name: name.into(), uuid: None, kind: AccountKind::Offline, expires: None, ended: false });
+                        accounts.list.push(Account { id, name: name.into(), uuid: None, kind: AccountKind::Offline, expires: None, ended: false, proxy: None });
                     }
                 }
             })?;

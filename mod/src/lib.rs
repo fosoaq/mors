@@ -13,6 +13,62 @@ pub const VERSION: &str = mors_core::runtime::VERSION;
 
 mod wings_layer;
 
+/// The account id this running game window is bound to (`MORS_ACCOUNT` set by the launcher,
+/// falling back to `shared().accounts().current` if started directly).
+static ACTIVE_ACCOUNT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static ACTIVE_ACCOUNT_INIT: std::sync::Once = std::sync::Once::new();
+/// Cached player display name for this window's title (`Mors · <name>`).
+static ACTIVE_NAME: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn init_active_account() {
+    ACTIVE_ACCOUNT_INIT.call_once(|| {
+        let id = std::env::var(core::share::ACCOUNT_ENV)
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(|| shared().accounts().ok().and_then(|a| a.current));
+        if let Some(id) = id {
+            if let Ok(all) = shared().accounts()
+                && let Some(acc) = all.list.iter().find(|a| a.id == id)
+            {
+                *ACTIVE_NAME.lock().unwrap_or_else(|e| e.into_inner()) = Some(acc.name.clone());
+            }
+            *ACTIVE_ACCOUNT.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
+        }
+    });
+}
+
+/// The account id this game window uses (isolated per process so multiple windows never clash).
+pub fn active_account() -> Option<String> {
+    init_active_account();
+    ACTIVE_ACCOUNT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Changes the active account for this game window only.
+pub fn set_active_account(id: Option<String>, name: Option<String>) {
+    init_active_account();
+    *ACTIVE_ACCOUNT.lock().unwrap_or_else(|e| e.into_inner()) = id;
+    if name.is_some() {
+        *ACTIVE_NAME.lock().unwrap_or_else(|e| e.into_inner()) = name;
+    }
+}
+
+/// Updates the cached display name shown in this window's title bar.
+pub fn set_active_name(name: Option<String>) {
+    *ACTIVE_NAME.lock().unwrap_or_else(|e| e.into_inner()) = name;
+}
+
+/// The player name of this game window, if known.
+pub fn active_name() -> Option<String> {
+    init_active_account();
+    ACTIVE_NAME.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The proxy bound to this game window's active account.
+pub fn active_proxy() -> Result<Option<core::proxy::Proxy>, String> {
+    let id = active_account();
+    shared().proxy_for_account(id.as_deref())
+}
+
 /// The folder shared with the launcher: accounts, proxies, profiles.
 pub fn shared() -> &'static core::share::Shared {
     static SHARED: std::sync::OnceLock<core::share::Shared> = std::sync::OnceLock::new();

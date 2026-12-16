@@ -31,9 +31,9 @@ pub fn shared() -> &'static Shared {
     })
 }
 
-/// The proxy in use. Read on every request, so what was just chosen holds from the next one.
+/// The proxy in use for the currently selected account. Read on every request, so what was just chosen holds from the next one.
 fn in_use() -> Result<Option<Proxy>, String> {
-    shared().proxy_in_use()
+    shared().proxy_for_account(None)
 }
 
 /// `builder` as an agent for the services (not game servers): directly.

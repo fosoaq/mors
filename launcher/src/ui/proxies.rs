@@ -170,6 +170,25 @@ impl Launcher {
     }
 
     fn prox_switch(&mut self, cx: &mut Context<Self>) {
+        if let Some(acc) = self.shared_current().cloned() {
+            let next = if acc.proxy.is_some() {
+                None
+            } else {
+                self.prox_selected()
+                    .map(|p| p.id)
+                    .or_else(|| self.sh.proxies.current.clone().filter(|id| self.sh.proxies.list.iter().any(|p| p.id == *id)))
+                    .or_else(|| self.sh.proxies.list.first().map(|p| p.id.clone()))
+            };
+            if acc.proxy.is_none() && next.is_none() {
+                self.toast(tr("Add a proxy first.").into_owned());
+                return;
+            }
+            if let Err(e) = net::shared().set_account_proxy(&acc.id, next.as_deref()) {
+                self.toast(tr(&e).into_owned());
+            }
+            self.reload_shared(cx);
+            return;
+        }
         let first = self.sh.proxies.list.first().map(|p| p.id.clone());
         let chosen = self.prox_selected().map(|p| p.id);
         let r = net::shared().edit_proxies(|all| {
@@ -185,13 +204,17 @@ impl Launcher {
     }
 
     fn prox_use(&mut self, id: String, cx: &mut Context<Self>) {
-        let r = net::shared().edit_proxies(|all| {
+        let _ = net::shared().edit_proxies(|all| {
             all.current = Some(id.clone());
             all.on = true;
         });
-        match r {
-            Ok(()) => self.toast(tr("Proxy on, from the next connection").into_owned()),
-            Err(e) => self.toast(tr(&e).into_owned()),
+        if let Some(acc) = self.shared_current().cloned() {
+            match net::shared().set_account_proxy(&acc.id, Some(&id)) {
+                Ok(()) => self.toast(trf("Proxy assigned to {name}", &[("name", &acc.name)])),
+                Err(e) => self.toast(tr(&e).into_owned()),
+            }
+        } else {
+            self.toast(tr("Proxy on, from the next connection").into_owned());
         }
         self.prox.sel = Some(id);
         self.reload_shared(cx);
@@ -314,14 +337,40 @@ impl Launcher {
             })))
             .when(self.prox.menu.is_some(), |d| d.child(gpui::deferred(div().absolute().top(px(38.)).right_0().child(self.prox_menu(cx))).with_priority(1)));
         let ids: Vec<String> = all.list.iter().map(|p| p.id.clone()).collect();
+        let current_acc = self.shared_current().cloned();
+        let switch_on = match &current_acc {
+            Some(acc) => acc.proxy.is_some(),
+            None => all.on,
+        };
+        let top_note: SharedString = match &current_acc {
+            Some(acc) if acc.proxy.is_some() => trf("Active for {name}", &[("name", &acc.name)]).into(),
+            Some(acc) => trf("{name} connects directly", &[("name", &acc.name)]).into(),
+            None if all.on => t("Servers, pings and sign-in go through it"),
+            None => t("Off: everything connects directly"),
+        };
         let top = pages::top("Proxies")
-            .child(switch("prox-on", all.on).ml(px(6.)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.prox_switch(cx))))
-            .child(text(13., DIM).child(if all.on { t("Servers, pings and sign-in go through it") } else { t("Off: everything connects directly") }))
+            .child(switch("prox-on", switch_on).ml(px(6.)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.prox_switch(cx))))
+            .child(text(13., DIM).child(top_note))
             .child(div().flex_1())
             .child(search)
             .child(icon_text_button("prox-all", "refresh-cw", t("Check all")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.prox_check(ids.clone(), cx))))
             .child(add);
-        let items = rows.iter().map(|p| self.prox_row(p, all.on && all.current.as_deref() == Some(p.id.as_str()), chosen.as_ref().is_some_and(|c| c.id == p.id), cx).into_any_element());
+        let active_proxy_id = match &current_acc {
+            Some(acc) => acc.proxy.as_deref(),
+            None if all.on => all.current.as_deref(),
+            None => None,
+        };
+        let items = rows.iter().map(|p| {
+            let bound: Vec<String> = self
+                .sh
+                .accounts
+                .list
+                .iter()
+                .filter(|a| a.proxy.as_deref() == Some(p.id.as_str()))
+                .map(|a| a.name.clone())
+                .collect();
+            self.prox_row(p, active_proxy_id == Some(p.id.as_str()), &bound, chosen.as_ref().is_some_and(|c| c.id == p.id), cx).into_any_element()
+        });
         let list = pages::list("prox-list").children(items).when(rows.is_empty(), |d| {
             d.child(div().size_full().min_h(px(240.)).flex().items_center().justify_center().child(text(14., DIM).child(if all.list.is_empty() {
                 t("No proxies yet. Add one, or paste a list.")
@@ -332,7 +381,7 @@ impl Launcher {
         pages::win(top, list, self.prox_side(chosen, window, cx))
     }
 
-    fn prox_row(&mut self, p: &ProxyEntry, in_use: bool, selected: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn prox_row(&mut self, p: &ProxyEntry, in_use: bool, bound: &[String], selected: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let group = SharedString::from(format!("pr-{}", p.id));
         let (id1, id2) = (p.id.clone(), p.id.clone());
         let tail = div().w(px(96.)).flex_none().flex().justify_end().child(if in_use {
@@ -349,6 +398,11 @@ impl Launcher {
             div().into_any_element()
         });
         let country = p.country.clone().unwrap_or_else(|| tr(if p.checked.is_some() { "Unknown" } else { "Not checked" }).into_owned());
+        let detail = if bound.is_empty() {
+            format!("{}, {}", kind_label(p.proxy.kind), p.proxy.address())
+        } else {
+            format!("{}, {} · {}", kind_label(p.proxy.kind), p.proxy.address(), bound.join(", "))
+        };
         pages::item(format!("prow-{}", p.id), selected, group)
             .child(
                 div()
@@ -357,7 +411,7 @@ impl Launcher {
                     .flex()
                     .flex_col()
                     .child(text(15.5, INK).font_weight(FontWeight::MEDIUM).child(country))
-                    .child(text(13.5, DIM).overflow_hidden().whitespace_nowrap().child(format!("{}, {}", kind_label(p.proxy.kind), p.proxy.address()))),
+                    .child(text(13.5, DIM).overflow_hidden().whitespace_nowrap().child(detail)),
             )
             .child(answer(p.checked, self.prox.checking.contains(&p.id)))
             .child(tail)
@@ -405,12 +459,27 @@ impl Launcher {
                         match &id_del {
                             Some(id) => {
                                 let (id, name) = (id.clone(), name.clone());
-                                this.ask = Some(Ask::new(
-                                    "Remove the proxy {name}?",
-                                    &name,
-                                    "If it is the one in use, nothing connects until you choose another or turn the proxy off.",
-                                    "Remove",
-                                    move |this, cx| {
+                                let used_by: Vec<String> = this
+                                    .sh
+                                    .accounts
+                                    .list
+                                    .iter()
+                                    .filter(|a| a.proxy.as_deref() == Some(id.as_str()))
+                                    .map(|a| a.name.clone())
+                                    .collect();
+                                let note = if used_by.is_empty() {
+                                    "If it is the one in use, nothing connects until you choose another or turn the proxy off.".to_owned()
+                                } else {
+                                    trf(
+                                        "Used by {names}. Removing it blocks their connections until you pick another proxy or Direct.",
+                                        &[("names", &used_by.join(", "))],
+                                    )
+                                };
+                                this.ask = Some(Ask {
+                                    title: trf("Remove the proxy {name}?", &[("name", &name)]),
+                                    note: if used_by.is_empty() { tr(&note).into_owned() } else { note },
+                                    yes: tr("Remove").into_owned(),
+                                    act: std::rc::Rc::new(move |this, cx| {
                                         let _ = net::shared().edit_proxies(|all| {
                                             all.list.retain(|p| p.id != id);
                                             if all.current.as_deref() == Some(id.as_str()) {
@@ -419,8 +488,9 @@ impl Launcher {
                                         });
                                         this.prox.sel = None;
                                         this.reload_shared(cx);
-                                    },
-                                ));
+                                    }),
+                                    calm: false,
+                                });
                             }
                             None => this.prox.draft = None,
                         }

@@ -87,6 +87,8 @@ pub struct AccountsState {
     pub search: Field,
     /// The "···" menu of the chosen account.
     pub menu: bool,
+    /// The per-account proxy dropdown in the side panel.
+    pub proxy_menu: bool,
     pub add: Option<AddKind>,
     pub token: Field,
     pub name: Field,
@@ -109,6 +111,7 @@ impl AccountsState {
             filter: Filter::All,
             search: Field::new(cx, "Search", false),
             menu: false,
+            proxy_menu: false,
             add: None,
             token: Field::new(cx, "Paste the token", true),
             name: Field::new(cx, "3 to 16 letters, digits or _", false),
@@ -334,6 +337,8 @@ impl Launcher {
     fn acc_row(&mut self, a: &Account, is_current: bool, selected: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let group = SharedString::from(format!("ar-{}", a.id));
         let (id1, id2, name) = (a.id.clone(), a.id.clone(), a.name.clone());
+        let running = self.sessions.iter().any(|s| s.account_id == a.id);
+        let proxy_badge = self.proxy_label_for(a);
         let tail = if is_current {
             pages::current().into_any_element()
         } else if a.ended {
@@ -348,6 +353,12 @@ impl Launcher {
                 }))
                 .into_any_element()
         };
+        let mut sub_row = sub(a);
+        if let Some((label, ok)) = proxy_badge {
+            sub_row = sub_row
+                .child(div().text_color(rgb(FAINT)).child(" · "))
+                .child(div().text_color(rgb(if ok { DIM } else { BAD })).child(label));
+        }
         pages::item(format!("arow-{}", a.id), selected, group)
             .child(self.head(a.uuid.as_deref(), &a.name, 36.))
             .child(
@@ -356,13 +367,21 @@ impl Launcher {
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
-                    .child(text(15.5, INK).font_weight(FontWeight::MEDIUM).overflow_hidden().whitespace_nowrap().child(a.name.clone()))
-                    .child(sub(a)),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(text(15.5, INK).font_weight(FontWeight::MEDIUM).overflow_hidden().whitespace_nowrap().child(a.name.clone()))
+                            .when(running, |d| d.child(div().size(px(7.)).flex_none().rounded_full().bg(rgb(GOOD)))),
+                    )
+                    .child(sub_row),
             )
             .child(tail)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.acc.sel = Some(id1.clone());
                 this.acc.menu = false;
+                this.acc.proxy_menu = false;
                 cx.notify();
             }))
     }
@@ -405,12 +424,13 @@ impl Launcher {
                 Some(p) => img(p).w(px(VIEW_W)).h(px(VIEW_H)).into_any_element(),
                 None => div().size_full().flex().items_center().justify_center().child(text(12.5, FAINT).child(if self.acc.skin_done { t("No skin to show.") } else { t("Your skin is on its way…") })).into_any_element(),
             });
-        let (id_use, id_more) = (a.id.clone(), a.id.clone());
+        let (id_play, id_use, id_more) = (a.id.clone(), a.id.clone(), a.id.clone());
         let name = a.name.clone();
         let is_current = current == Some(a.id.as_str());
-        let action = if is_current {
-            div().flex_1().child(pages::current()).into_any_element()
-        } else if a.ended {
+        let running_pids: Vec<u32> = self.sessions.iter().filter(|s| s.account_id == a.id).map(|s| s.pid).collect();
+        let can_play = self.installed.is_some() && !a.ended && self.has_playable_account() && !self.busy && !self.nb.running && self.starting_account.is_none();
+        let proxy_row = self.acc_proxy_picker(&a, cx);
+        let action = if a.ended {
             // Sign-in over: a Microsoft one signs in again, a token needs a new token.
             let microsoft = a.kind == AccountKind::Microsoft;
             pages::main_button("acc-renew", if microsoft { t("Sign in again") } else { t("New token") })
@@ -426,19 +446,46 @@ impl Launcher {
                 }))
                 .into_any_element()
         } else {
-            pages::main_button("acc-use", t("Use"))
-                .flex_1()
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    let name = name.clone();
-                    this.acc_use(id_use.clone(), &name, cx);
-                }))
-                .into_any_element()
+            let mut bar = div().flex_1().flex().items_center().gap(px(8.));
+            bar = bar.child(
+                pages::main_button("acc-play", t("Play"))
+                    .flex_1()
+                    .when(!can_play, |d| d.opacity(0.45))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if can_play {
+                            this.launch_account(Some(id_play.clone()), cx);
+                        }
+                    })),
+            );
+            if !running_pids.is_empty() {
+                let stop_pids = running_pids.clone();
+                bar = bar.child(
+                    button("acc-stop", t("Stop"))
+                        .h(px(34.))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            for pid in &stop_pids {
+                                this.stop_session(*pid, cx);
+                            }
+                        })),
+                );
+            } else if !is_current {
+                bar = bar.child(
+                    button("acc-use", t("Use"))
+                        .h(px(34.))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            let name = name.clone();
+                            this.acc_use(id_use.clone(), &name, cx);
+                        })),
+                );
+            }
+            bar.into_any_element()
         };
         let more = div()
             .relative()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(tip(icon_button("acc-more", "more", 34.).bg(rgb(S2())), t("More")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.acc.menu = !this.acc.menu;
+                this.acc.proxy_menu = false;
                 cx.notify();
             })))
             .when(self.acc.menu, |d| d.child(gpui::deferred(div().absolute().bottom(px(40.)).right_0().child(self.acc_menu(&a, id_more, cx))).with_priority(1)));
@@ -447,8 +494,96 @@ impl Launcher {
             .child(view)
             .child(div().w_full().pt(px(6.)).child(text(20., INK).font_weight(FontWeight::SEMIBOLD).child(a.name.clone())))
             .child(div().w_full().pt(px(2.)).child(sub(&a)))
+            .child(proxy_row)
             .child(div().flex_1())
             .child(div().w_full().flex().items_center().gap(px(8.)).child(action).child(more))
+    }
+
+    fn acc_proxy_picker(&mut self, a: &Account, cx: &mut Context<Self>) -> impl IntoElement {
+        let (label, color) = match self.proxy_label_for(a) {
+            Some((l, true)) => (l, INK),
+            Some((l, false)) => (l, BAD),
+            None => (tr("Direct (no proxy)").into_owned(), DIM),
+        };
+        let acc_id = a.id.clone();
+        let current_proxy = a.proxy.clone();
+        let proxies = self.sh.proxies.list.clone();
+        let dropdown = move |this_cx: &mut Context<Self>| {
+            let acc_direct = acc_id.clone();
+            let mut m = menu(296.).child(
+                menu_item("ap-direct")
+                    .when(current_proxy.is_none(), |d| d.bg(rgb(S2())))
+                    .child(two_lines(tr("Direct (no proxy)").into_owned(), Some(t("Connect without a proxy"))))
+                    .child(div().flex_1())
+                    .when(current_proxy.is_none(), |d| d.child(icon("check", 15., ACCENT)))
+                    .on_click(this_cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.acc.proxy_menu = false;
+                        if let Err(e) = net::shared().set_account_proxy(&acc_direct, None) {
+                            this.toast(tr(&e).into_owned());
+                        }
+                        this.reload_shared(cx);
+                    })),
+            );
+            for p in proxies {
+                let acc_p = acc_id.clone();
+                let pid = p.id.clone();
+                let on = current_proxy.as_deref() == Some(p.id.as_str());
+                let title = p.country.clone().unwrap_or_else(|| p.proxy.address());
+                let sub_line = format!("{}, {}", p.proxy.kind.name(), p.proxy.address());
+                m = m.child(
+                    menu_item(format!("ap-{}", p.id))
+                        .when(on, |d| d.bg(rgb(S2())))
+                        .child(two_lines(title, Some(sub_line.into())))
+                        .child(div().flex_1())
+                        .when(on, |d| d.child(icon("check", 15., ACCENT)))
+                        .on_click(this_cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.acc.proxy_menu = false;
+                            if let Err(e) = net::shared().set_account_proxy(&acc_p, Some(&pid)) {
+                                this.toast(tr(&e).into_owned());
+                            }
+                            this.reload_shared(cx);
+                        })),
+                );
+            }
+            m
+        };
+        div()
+            .w_full()
+            .pt(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .child(text(12., DIM).child(t("Proxy")))
+            .child(
+                div()
+                    .relative()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .id("acc-proxy-btn")
+                            .w_full()
+                            .h(px(34.))
+                            .px(px(10.))
+                            .rounded(px(8.))
+                            .bg(rgb(if self.acc.proxy_menu { S3() } else { S2() }))
+                            .hover(|s| s.bg(rgb(S3())))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(icon("network", 14., if color == BAD { BAD } else { DIM }))
+                            .child(text(13., color).flex_1().overflow_hidden().whitespace_nowrap().child(label))
+                            .child(icon("chevron-down", 12., FAINT))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.acc.proxy_menu = !this.acc.proxy_menu;
+                                this.acc.menu = false;
+                                cx.notify();
+                            })),
+                    )
+                    .when(self.acc.proxy_menu, |d| {
+                        d.child(gpui::deferred(div().absolute().top(px(38.)).left_0().child(dropdown(cx))).with_priority(1))
+                    }),
+            )
     }
 
     fn acc_menu(&mut self, a: &Account, id: String, cx: &mut Context<Self>) -> impl IntoElement {
@@ -565,7 +700,7 @@ impl Launcher {
                     self.acc.error = Some(tr("A name is 3 to 16 letters, digits or _.").into_owned());
                     return;
                 }
-                let account = Account { id: format!("offline:{}", name.to_ascii_lowercase()), name, uuid: None, kind: AccountKind::Offline, expires: None, ended: false };
+                let account = Account { id: format!("offline:{}", name.to_ascii_lowercase()), name, uuid: None, kind: AccountKind::Offline, expires: None, ended: false, proxy: None };
                 match net::shared().add_account(account.clone(), None) {
                     Ok(()) => self.acc_added(account, cx),
                     Err(e) => self.acc.error = Some(tr(&e).into_owned()),

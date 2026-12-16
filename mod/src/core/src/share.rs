@@ -43,6 +43,8 @@ use std::{
 pub const SHARED_ENV: &str = "MORS_SHARED";
 /// Names the launcher's program to the game: it signs in and renews tokens (`broker`).
 pub const LAUNCHER_ENV: &str = "MORS_LAUNCHER";
+/// Names the account id this game window started with (`ms:<uuid>`, `token:<uuid>`, `offline:<name>`).
+pub const ACCOUNT_ENV: &str = "MORS_ACCOUNT";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountKind {
@@ -68,6 +70,8 @@ pub struct Account {
     pub expires: Option<u64>,
     /// The sign-in is over: only signing in (or a new token) brings it back.
     pub ended: bool,
+    /// Proxy entry id bound to this account (`None` = connect directly).
+    pub proxy: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -244,8 +248,20 @@ impl Shared {
         self.change_token(&account.id, token)?;
         self.change_token(&session_key(&account.id), None)?;
         self.change_accounts(|all| match all.list.iter_mut().find(|a| a.id == account.id) {
-            Some(a) => *a = account,
+            Some(a) => {
+                let proxy = account.proxy.or_else(|| a.proxy.clone());
+                *a = Account { proxy, ..account };
+            }
             None => all.list.push(account),
+        })
+    }
+
+    /// Binds a proxy entry (`Some(proxy_id)`) or direct connection (`None`) to one account.
+    pub fn set_account_proxy(&self, account_id: &str, proxy_id: Option<&str>) -> Result<(), String> {
+        self.edit_accounts(|all| {
+            if let Some(a) = all.list.iter_mut().find(|a| a.id == account_id) {
+                a.proxy = proxy_id.map(str::to_owned);
+            }
         })
     }
 
@@ -366,15 +382,42 @@ impl Shared {
         self.migrate_again()?;
         let _lock = self.read_lock(WAIT)?;
         let (proxies, kept) = self.read_proxies()?;
-        if !proxies.on {
-            return Ok(None);
+        resolve_global_proxy(proxies, &kept)
+    }
+
+    /// The proxy assigned to `account_id` (or the current account when `account_id` is `None`).
+    ///
+    /// When an account exists, its explicit `proxy` binding always wins (`None` = direct,
+    /// `Some(id)` = that exact proxy, failing closed if missing or missing its password).
+    /// Only when no account exists at all does this fall back to the legacy global proxy switch.
+    pub fn proxy_for_account(&self, account_id: Option<&str>) -> Result<Option<Proxy>, String> {
+        self.proxy_entry_for_account(account_id).map(|opt| opt.map(|e| e.proxy))
+    }
+
+    /// Like [`Shared::proxy_for_account`], returning the full [`ProxyEntry`] (country, latency, etc.).
+    pub fn proxy_entry_for_account(&self, account_id: Option<&str>) -> Result<Option<ProxyEntry>, String> {
+        self.migrate_again()?;
+        let _lock = self.read_lock(WAIT)?;
+        let (accounts, _) = self.read_accounts()?;
+        let (proxies, kept) = self.read_proxies()?;
+        let target_id = account_id.or(accounts.current.as_deref());
+        if let Some(id) = target_id
+            && let Some(acc) = accounts.list.iter().find(|a| a.id == id)
+        {
+            let Some(proxy_id) = acc.proxy.as_deref() else {
+                return Ok(None);
+            };
+            let entry = proxies
+                .list
+                .into_iter()
+                .find(|p| p.id == proxy_id)
+                .ok_or("The proxy assigned to this account is gone from the list. Choose another or switch it to direct.")?;
+            if kept.lost.contains(&entry.id) {
+                return Err(format!("The password of proxy {} is missing. Type it again.", entry.proxy.address()));
+            }
+            return Ok(Some(entry));
         }
-        let current = proxies.current.ok_or("The proxy is on, but none is chosen. Choose one or turn it off.")?;
-        let entry = proxies.list.into_iter().find(|p| p.id == current).ok_or("The chosen proxy is gone from the list. Choose another or turn it off.")?;
-        if kept.lost.contains(&entry.id) {
-            return Err(format!("The password of proxy {} is missing. Type it again.", entry.proxy.address()));
-        }
-        Ok(Some(entry.proxy))
+        resolve_global_proxy_entry(proxies, &kept)
     }
 
     // ---- friends, one list for every profile
@@ -480,9 +523,29 @@ fn keep(text: &mut String, unknown: &[String]) {
     }
 }
 
-/// `account <id> <kind> <uuid> <expires> <ready or ended> <name>`.
+fn resolve_global_proxy(proxies: Proxies, kept: &Kept) -> Result<Option<Proxy>, String> {
+    resolve_global_proxy_entry(proxies, kept).map(|opt| opt.map(|e| e.proxy))
+}
+
+fn resolve_global_proxy_entry(proxies: Proxies, kept: &Kept) -> Result<Option<ProxyEntry>, String> {
+    if !proxies.on {
+        return Ok(None);
+    }
+    let current = proxies.current.ok_or("The proxy is on, but none is chosen. Choose one or turn it off.")?;
+    let entry = proxies.list.into_iter().find(|p| p.id == current).ok_or("The chosen proxy is gone from the list. Choose another or turn it off.")?;
+    if kept.lost.contains(&entry.id) {
+        return Err(format!("The password of proxy {} is missing. Type it again.", entry.proxy.address()));
+    }
+    Ok(Some(entry))
+}
+
+/// `account <id> <kind> <uuid> <expires> <ready or ended> <name> [proxy]`.
 fn account(words: &[&str]) -> Option<Account> {
-    let [_, id, kind, uuid, expires, state, name] = *words else { return None };
+    let (id, kind, uuid, expires, state, name, proxy) = match *words {
+        [_, id, kind, uuid, expires, state, name] => (id, kind, uuid, expires, state, name, None),
+        [_, id, kind, uuid, expires, state, name, proxy] => (id, kind, uuid, expires, state, name, unoption(proxy)?),
+        _ => return None,
+    };
     let kind = match kind.split_once(':') {
         Some(("refresh", app)) => AccountKind::Refresh { app: unword(app)? },
         None => match kind {
@@ -497,7 +560,7 @@ fn account(words: &[&str]) -> Option<Account> {
         "-" => None,
         n => Some(n.parse().ok()?),
     };
-    Some(Account { id: unword(id)?, name: unword(name)?, uuid: unoption(uuid)?, kind, expires, ended: state == "ended" })
+    Some(Account { id: unword(id)?, name: unword(name)?, uuid: unoption(uuid)?, kind, expires, ended: state == "ended", proxy })
 }
 
 fn accounts_text(all: &Accounts, unknown: &[String]) -> String {
@@ -517,7 +580,13 @@ fn accounts_text(all: &Accounts, unknown: &[String]) -> String {
         };
         let expires = a.expires.map_or_else(|| "-".into(), |t| t.to_string());
         let state = if a.ended { "ended" } else { "ready" };
-        text.push_str(&format!("account {} {kind} {} {expires} {state} {}\n", word(&a.id), option(a.uuid.as_deref()), word(&a.name)));
+        text.push_str(&format!(
+            "account {} {kind} {} {expires} {state} {} {}\n",
+            word(&a.id),
+            option(a.uuid.as_deref()),
+            word(&a.name),
+            option(a.proxy.as_deref()),
+        ));
     }
     keep(&mut text, unknown);
     text

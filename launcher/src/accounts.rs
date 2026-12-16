@@ -86,7 +86,7 @@ mod tests {
     }
 
     fn shared(kind: AccountKind, id: &str, uuid: Option<&str>) -> Account {
-        Account { id: id.into(), name: "x".into(), uuid: uuid.map(str::to_owned), kind, expires: None, ended: false }
+        Account { id: id.into(), name: "x".into(), uuid: uuid.map(str::to_owned), kind, expires: None, ended: false, proxy: None }
     }
 
     const A: &str = "0000000000000000000000000000000a";

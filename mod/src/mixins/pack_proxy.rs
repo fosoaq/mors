@@ -3,7 +3,7 @@
 // `server_packs::download::download_proxy`). A list that cannot be read fails the download.
 fn mors_pack_proxy() -> ::core::ops::ControlFlow<Option<String>> {
     use ::core::ops::ControlFlow::{Break, Continue};
-    match ::mors::shared().proxy_in_use() {
+    match ::mors::active_proxy() {
         Ok(Some(chosen)) => Break(Some(chosen.url())),
         Ok(None) => Continue(()),
         Err(_) => Break(Some("unreadable://".into())),

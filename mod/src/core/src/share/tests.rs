@@ -39,7 +39,7 @@ impl Drop for Folder {
 }
 
 fn offline(name: &str) -> Account {
-    Account { id: format!("offline:{name}"), name: name.into(), uuid: None, kind: AccountKind::Offline, expires: None, ended: false }
+    Account { id: format!("offline:{name}"), name: name.into(), uuid: None, kind: AccountKind::Offline, expires: None, ended: false, proxy: None }
 }
 
 fn text(s: &Shared, name: &str) -> String {
@@ -64,6 +64,7 @@ fn accounts_round_trip_and_keep_a_newer_mors_lines() {
         kind: AccountKind::Refresh { app: "an app - id".into() },
         expires: Some(1_800_000_000),
         ended: true,
+        proxy: Some("socks5-1.2.3.4:1080".into()),
     };
     s.add_account(refresh.clone(), Some("M.C5 token")).unwrap();
     s.add_account(offline("Steve"), None).unwrap();
@@ -82,6 +83,42 @@ fn accounts_round_trip_and_keep_a_newer_mors_lines() {
     s.edit_accounts(|a| a.list.remove(0)).unwrap();
     assert_eq!(s.accounts().unwrap().current, None);
     assert!(!f.read("shared/private/accounts.list").contains("token"));
+}
+
+#[test]
+fn per_account_proxies_stay_isolated_persist_and_fail_closed() {
+    let f = Folder::new("per-account-proxy");
+    let s = f.shared();
+    // Legacy 7-word account line reads with proxy: None.
+    f.write("shared/accounts.list", "# mors accounts 1\naccount offline:Legacy offline - - ready Legacy\n");
+    let loaded = s.accounts().unwrap();
+    assert_eq!(loaded.list.len(), 1);
+    assert_eq!(loaded.list[0].proxy, None);
+
+    s.add_account(offline("Alice"), None).unwrap();
+    s.add_account(offline("Bob"), None).unwrap();
+    let p_a = Proxy::parse("socks5://user:pw1@10.0.0.1:1080").unwrap();
+    let p_b = Proxy::parse("http://user:pw2@10.0.0.2:8080").unwrap();
+    let (id_a, id_b) = s.edit_proxies(|all| (all.add(p_a.clone()), all.add(p_b.clone()))).unwrap();
+
+    s.set_account_proxy("offline:Alice", Some(&id_a)).unwrap();
+    s.set_account_proxy("offline:Bob", None).unwrap();
+    assert_eq!(s.proxy_for_account(Some("offline:Alice")).unwrap().as_ref(), Some(&p_a));
+    assert_eq!(s.proxy_for_account(Some("offline:Bob")).unwrap(), None);
+
+    // Re-adding Alice (e.g. token refresh / MS merge) preserves her bound proxy.
+    s.add_account(offline("Alice"), None).unwrap();
+    assert_eq!(s.proxy_for_account(Some("offline:Alice")).unwrap().as_ref(), Some(&p_a));
+
+    // Switching Bob to proxy B never changes Alice.
+    s.set_account_proxy("offline:Bob", Some(&id_b)).unwrap();
+    assert_eq!(s.proxy_for_account(Some("offline:Alice")).unwrap().as_ref(), Some(&p_a));
+    assert_eq!(s.proxy_for_account(Some("offline:Bob")).unwrap().as_ref(), Some(&p_b));
+
+    // Removing proxy A causes Alice to fail closed (never leaks direct) while Bob keeps working.
+    s.edit_proxies(|all| all.list.retain(|e| e.id != id_a)).unwrap();
+    assert!(s.proxy_for_account(Some("offline:Alice")).is_err());
+    assert_eq!(s.proxy_for_account(Some("offline:Bob")).unwrap().as_ref(), Some(&p_b));
 }
 
 #[test]

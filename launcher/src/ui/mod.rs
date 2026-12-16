@@ -126,6 +126,37 @@ pub enum LogLevel {
     Errors,
 }
 
+#[derive(Clone, Debug)]
+pub struct LiveSession {
+    pub pid: u32,
+    pub account_id: String,
+    pub account_name: String,
+    #[allow(dead_code)]
+    pub version: String,
+    pub started_ms: u64,
+    pub stopping: bool,
+}
+
+impl LiveSession {
+    pub fn from_entry(e: flow::RunningEntry) -> Self {
+        Self {
+            pid: e.pid,
+            account_id: e.account_id,
+            account_name: e.account_name,
+            version: e.version,
+            started_ms: e.started_ms,
+            stopping: false,
+        }
+    }
+
+    pub fn elapsed_secs(&self) -> u64 {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        now.saturating_sub(self.started_ms) / 1000
+    }
+}
+
 pub struct Launcher {
     pub home: Home,
     pub settings: Settings,
@@ -151,7 +182,11 @@ pub struct Launcher {
     pub busy: bool,
     pub playing: bool,
     pub starting: bool,
+    /// Account id currently being prepared/launched (allows starting multiple windows sequentially without locking Play).
+    pub starting_account: Option<String>,
     pub pid: Option<u32>,
+    /// All currently running game windows (including ones started before a launcher restart).
+    pub sessions: Vec<LiveSession>,
     /// Games started beside the first (their process groups).
     pub seconds: Vec<u32>,
     pub stopping: bool,
@@ -265,6 +300,7 @@ const WATCH_EVERY: Duration = Duration::from_millis(500);
 
 /// The download of a newer release: how far it is.
 pub struct Updating {
+    #[allow(dead_code)]
     pub version: String,
     pub done: u64,
     pub total: u64,
@@ -378,7 +414,9 @@ impl Launcher {
             busy: false,
             playing: false,
             starting: false,
+            starting_account: None,
             pid: None,
+            sessions: Vec::new(),
             seconds: Vec::new(),
             stopping: false,
             since: None,
@@ -454,6 +492,10 @@ impl Launcher {
         let thumbs = this.home.root.join("thumbs");
         cx.background_executor().spawn(async move { game::clean_thumbs(&thumbs) }).detach();
         this.kept = this.home.load().kept.into_iter().map(|k| k.version).collect();
+        this.sessions = flow::running_entries(&this.home).into_iter().map(LiveSession::from_entry).collect();
+        this.playing = !this.sessions.is_empty();
+        this.pid = this.sessions.first().map(|s| s.pid);
+        this.since = this.playing.then(Instant::now);
         this.mods.first_party = mors_launcher::first_party::cached(&this.home);
         this.open_from_env();
         if this.mods.find {
@@ -603,26 +645,55 @@ impl Launcher {
             }
         })
         .detach();
-        // While the game runs: the log as it grows, and the session clock.
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_secs(1)).await;
-            if this
-                .update(cx, |this, cx| {
-                    // "Nothing new" has been read: the line goes back to when it was checked.
-                    if matches!(&this.found, Some((Found::Latest, at)) if at.elapsed() > Duration::from_secs(6)) {
-                        this.found = None;
-                        cx.notify();
-                    }
-                    if this.playing || this.toast.is_some() {
-                        if this.toast.as_ref().is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(4)) {
-                            this.toast = None;
+        // While the game runs: the log as it grows, the session clock, and pruning externally closed windows.
+        let home_watch = self.home.clone();
+        cx.spawn(async move |this, cx| {
+            let mut ticks = 0u32;
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                ticks = ticks.wrapping_add(1);
+                let live = if ticks % 3 == 0 {
+                    let h = home_watch.clone();
+                    Some(cx.background_executor().spawn(async move { flow::running_entries(&h) }).await)
+                } else {
+                    None
+                };
+                if this
+                    .update(cx, |this, cx| {
+                        let mut changed = false;
+                        if let Some(live) = live {
+                            let live_pids: std::collections::HashSet<u32> = live.iter().map(|e| e.pid).collect();
+                            let before = this.sessions.len();
+                            this.sessions.retain(|s| live_pids.contains(&s.pid));
+                            for e in live {
+                                if !this.sessions.iter().any(|s| s.pid == e.pid) {
+                                    this.sessions.push(LiveSession::from_entry(e));
+                                }
+                            }
+                            if this.sessions.len() != before {
+                                this.sync_playing(cx);
+                                changed = true;
+                            }
                         }
-                        cx.notify();
-                    }
-                })
-                .is_err()
-            {
-                break;
+                        // "Nothing new" has been read: the line goes back to when it was checked.
+                        if matches!(&this.found, Some((Found::Latest, at)) if at.elapsed() > Duration::from_secs(6)) {
+                            this.found = None;
+                            changed = true;
+                        }
+                        if this.playing || this.toast.is_some() {
+                            if this.toast.as_ref().is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(4)) {
+                                this.toast = None;
+                            }
+                            changed = true;
+                        }
+                        if changed {
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
             }
         })
         .detach();
@@ -1074,22 +1145,44 @@ impl Launcher {
                 self.kept = self.home.load().kept.into_iter().map(|k| k.version).collect();
                 self.mods_reload(cx);
             }
-            Event::Pid(pid) => self.pid = pid,
+            Event::Pid(pid) => self.pid = pid.or_else(|| self.sessions.first().map(|s| s.pid)),
             Event::Second(pid, on) => {
                 self.seconds.retain(|p| *p != pid);
                 if on {
                     self.seconds.push(pid);
                 }
             }
+            Event::SessionStarted(entry) => {
+                let first = self.sessions.is_empty();
+                self.sessions.retain(|s| s.pid != entry.pid);
+                self.sessions.push(LiveSession::from_entry(entry));
+                self.starting = false;
+                self.starting_account = None;
+                self.played = true;
+                if first {
+                    self.log.clear();
+                    self.since = Some(Instant::now());
+                    self.window_while_playing(true, cx);
+                }
+                self.sync_playing(cx);
+            }
+            Event::SessionEnded(pid) => {
+                self.sessions.retain(|s| s.pid != pid);
+                self.sync_playing(cx);
+            }
             Event::Playing(p) => {
                 self.played |= p;
-                self.playing = p;
-                self.starting = false;
-                self.since = p.then(Instant::now);
-                if p {
+                if p && self.sessions.is_empty() {
+                    self.playing = true;
+                    self.starting = false;
+                    self.since = Some(Instant::now());
                     self.log.clear();
+                    self.window_while_playing(true, cx);
+                } else if !p && self.sessions.is_empty() {
+                    self.playing = false;
+                    self.since = None;
+                    self.window_while_playing(false, cx);
                 }
-                self.window_while_playing(p, cx);
             }
             Event::Done(result) => {
                 self.busy = false;
@@ -1191,9 +1284,10 @@ impl Launcher {
             self.acc.token.text.clear();
         } else if self.profiles.versions.is_some() {
             self.profiles.versions = None;
-        } else if self.profiles.menu || self.acc.menu || self.prox.menu.is_some() {
+        } else if self.profiles.menu || self.acc.menu || self.acc.proxy_menu || self.prox.menu.is_some() {
             self.profiles.menu = false;
             self.acc.menu = false;
+            self.acc.proxy_menu = false;
             self.prox.menu = None;
         } else if self.profiles.renaming {
             self.profiles.renaming = false;
@@ -1532,11 +1626,17 @@ impl Launcher {
             .map(|a| {
                 let id = a.id.clone();
                 let on = current.as_deref() == Some(a.id.as_str());
+                let running = self.sessions.iter().any(|s| s.account_id == a.id);
+                let subtitle = match self.proxy_label_for(&a) {
+                    Some((label, _)) => SharedString::from(format!("{} · {label}", accounts::kind_name(&a.kind))),
+                    None => accounts::kind_name(&a.kind),
+                };
                 menu_item(format!("acc-{}", a.id))
                     .when(on, |d| d.bg(rgb(S2())))
                     .child(self.head(a.uuid.as_deref(), &a.name, 30.))
-                    .child(two_lines(a.name.clone(), Some(accounts::kind_name(&a.kind))))
+                    .child(two_lines(a.name.clone(), Some(subtitle)))
                     .child(div().flex_1())
+                    .when(running, |d| d.child(div().size(px(7.)).flex_none().rounded_full().bg(rgb(GOOD))))
                     .when(on, |d| d.child(icon("check", 15., ACCENT)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         let id = id.clone();
@@ -1560,6 +1660,140 @@ impl Launcher {
     /// Whether a Microsoft or token account is ready to start the game.
     pub fn has_playable_account(&self) -> bool {
         self.account.is_some() || mors_launcher::accounts::token_for_start(&self.sh.accounts).is_some()
+    }
+
+    /// Keeps `self.playing`, `self.pid`, and `self.since` synchronized with `self.sessions`.
+    pub fn sync_playing(&mut self, cx: &mut Context<Self>) {
+        let now = !self.sessions.is_empty();
+        let was = self.playing;
+        self.playing = now;
+        self.pid = self.sessions.first().map(|s| s.pid);
+        if now && self.since.is_none() {
+            self.since = Some(Instant::now());
+        } else if !now {
+            self.since = None;
+            if was {
+                self.window_while_playing(false, cx);
+                self.after_check(cx);
+                if std::mem::take(&mut self.played) {
+                    self.check_now(cx);
+                }
+            }
+        }
+    }
+
+    /// Launches a game window for `account_id` (or the current account when `None`).
+    /// Does not lock the launcher once the game has spawned, so multiple accounts can launch side by side.
+    pub fn launch_account(&mut self, account_id: Option<String>, cx: &mut Context<Self>) {
+        if self.busy || self.nb.running || self.starting_account.is_some() {
+            return;
+        }
+        if self.settings.updated_to.take().is_some() {
+            self.save_settings();
+        }
+        self.read_launcher_news();
+        self.error = None;
+        self.starting = true;
+        self.starting_account = account_id.clone().or_else(|| self.shared_current().map(|a| a.id.clone())).or_else(|| Some(String::new()));
+        let extra = self.game_window_args(cx);
+        let (tx, rx) = async_channel::unbounded();
+        let home = self.home.clone();
+        std::thread::spawn(move || flow::play_account(&home, &tx, account_id, &extra));
+        cx.spawn(async move |this, cx| {
+            let mut my_pid: Option<u32> = None;
+            let mut my_name: Option<String> = None;
+            while let Ok(event) = rx.recv().await {
+                let done = matches!(event, Event::Done(_));
+                let alive = this
+                    .update(cx, |this, cx| {
+                        match event {
+                            Event::Status(s) => {
+                                if this.starting_account.is_some() {
+                                    this.status = s;
+                                }
+                            }
+                            Event::SessionStarted(entry) => {
+                                my_pid = Some(entry.pid);
+                                my_name = Some(entry.account_name.clone());
+                                this.status.clear();
+                                this.apply(Event::SessionStarted(entry), cx);
+                            }
+                            Event::Log(line) => {
+                                let formatted = match &my_name {
+                                    Some(name) if this.sessions.len() > 1 => format!("[{name}] {line}"),
+                                    _ => line,
+                                };
+                                this.apply(Event::Log(formatted), cx);
+                            }
+                            Event::SessionEnded(pid) => {
+                                this.apply(Event::SessionEnded(pid), cx);
+                            }
+                            Event::Pid(_) | Event::Playing(_) => {}
+                            Event::Done(result) => {
+                                if my_pid.is_none() {
+                                    this.starting = false;
+                                    this.starting_account = None;
+                                    this.status.clear();
+                                }
+                                let was_stopping = my_pid.is_some_and(|p| this.sessions.iter().any(|s| s.pid == p && s.stopping));
+                                if let Some(pid) = my_pid.take() {
+                                    this.sessions.retain(|s| s.pid != pid);
+                                    this.sync_playing(cx);
+                                }
+                                if !was_stopping {
+                                    if let Err(e) = result {
+                                        let msg = tr(&e).into_owned();
+                                        if this.page == Page::Play && !this.settings_open {
+                                            this.error = Some(msg.clone());
+                                        } else {
+                                            this.toast(msg);
+                                        }
+                                    }
+                                }
+                            }
+                            other => this.apply(other, cx),
+                        }
+                        cx.notify();
+                    })
+                    .is_ok();
+                if !alive || done {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Stops one running game window by PID.
+    pub fn stop_session(&mut self, pid: u32, cx: &mut Context<Self>) {
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.pid == pid) {
+            s.stopping = true;
+        }
+        mors_launcher::cli::stop(pid);
+        mors_launcher::flow::clear_running(&self.home, pid);
+        cx.notify();
+    }
+
+    /// Stops every running game window.
+    pub fn stop_all_sessions(&mut self, cx: &mut Context<Self>) {
+        let pids: Vec<u32> = self.sessions.iter().map(|s| s.pid).collect();
+        for pid in pids {
+            self.stop_session(pid, cx);
+        }
+    }
+
+    /// Short proxy label for an account: `None` = direct, `Some((label, true))` = bound proxy,
+    /// `Some((label, false))` = bound proxy was deleted (missing).
+    pub fn proxy_label_for(&self, account: &mors_core::share::Account) -> Option<(String, bool)> {
+        let pid = account.proxy.as_deref()?;
+        match self.sh.proxies.list.iter().find(|p| p.id == pid) {
+            Some(entry) => {
+                let label = entry.country.clone().unwrap_or_else(|| entry.proxy.address());
+                Some((label, true))
+            }
+            None => Some((tr("Missing proxy").into_owned(), false)),
+        }
     }
 
     /// The account the game and the launcher use, from the shared list.

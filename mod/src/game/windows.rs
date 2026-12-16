@@ -92,17 +92,42 @@ fn fresh(kind: Kind) -> Result<Window, String> {
             let (a, app) = accounts(s)?;
             AccountsWindow::new(a, app).into()
         }
-        Kind::Proxies => ProxiesWindow::new(s.proxies()?).into(),
+        Kind::Proxies => ProxiesWindow::new(proxies_for_window(s)?).into(),
         Kind::Profiles => ProfilesWindow::new(s.profiles()?).into(),
     })
 }
 
-/// The accounts, and whether the app's ID must be asked for with a refresh token: until one is
-/// remembered there is none to try.
+/// The accounts as seen by this window (its own active account marked current), and whether
+/// the app's ID must be asked for with a refresh token.
 fn accounts(s: &Shared) -> Result<(Accounts, bool), String> {
-    let a = s.accounts()?;
+    let mut a = s.accounts()?;
+    if let Some(active) = ::mors::active_account()
+        && a.list.iter().any(|acc| acc.id == active)
+    {
+        a.current = Some(active);
+    }
     let needed = a.last_app.is_none();
     Ok((a, needed))
+}
+
+/// The proxies as seen by this window: `on` and `current` reflect this window's active account.
+fn proxies_for_window(s: &Shared) -> Result<::mors::core::share::Proxies, String> {
+    let mut p = s.proxies()?;
+    if let Some(active) = ::mors::active_account()
+        && let Ok(all) = s.accounts()
+        && let Some(acc) = all.list.iter().find(|a| a.id == active)
+    {
+        match &acc.proxy {
+            Some(pid) => {
+                p.current = Some(pid.clone());
+                p.on = true;
+            }
+            None => {
+                p.on = false;
+            }
+        }
+    }
+    Ok(p)
 }
 
 /// Opens a window over the title.
@@ -146,7 +171,7 @@ fn refresh() {
     let failed = window(|w| {
         let r = match w {
             Window::Accounts(a) => accounts(s).map(|(d, app)| a.set_data(d, app)),
-            Window::Proxies(p) => s.proxies().map(|d| p.set_data(d)),
+            Window::Proxies(p) => proxies_for_window(s).map(|d| p.set_data(d)),
             Window::Profiles(p) => s.profiles().map(|d| p.set_data(d)),
         };
         r.err()
@@ -187,9 +212,10 @@ pub(in crate::game) fn act(game: &mut Game<'_>, acts: Vec<Act>) {
             }
             Act::OpenLink(link) => link_open(&link),
             Act::UseAccount(id) => {
-                if change(s.edit_accounts(|a| a.current = Some(id.clone())), "").is_some() {
-                    follow_account(true);
-                }
+                let name = s.accounts().ok().and_then(|all| all.list.into_iter().find(|a| a.id == id).map(|a| a.name));
+                ::mors::set_active_account(Some(id), name);
+                follow_account(true);
+                refresh();
             }
             Act::CheckAccount(id) => {
                 window(|w| w.busy(Some("Checking")));
@@ -234,20 +260,39 @@ pub(in crate::game) fn act(game: &mut Game<'_>, acts: Vec<Act>) {
             },
             Act::AddOffline { name } => {
                 let id = format!("offline:{name}");
-                let account = Account { id, name: name.clone(), uuid: None, kind: AccountKind::Offline, expires: None, ended: false };
+                let account = Account { id, name: name.clone(), uuid: None, kind: AccountKind::Offline, expires: None, ended: false, proxy: None };
                 reply(Reply::Done(s.add_account(account, None).map(|()| name)));
             }
             Act::UseProxy(id) => {
-                change(
+                let r = if let Some(acc_id) = ::mors::active_account() {
+                    let _ = s.edit_proxies(|p| p.current = Some(id.clone()));
+                    s.set_account_proxy(&acc_id, Some(&id))
+                } else {
                     s.edit_proxies(|p| {
                         p.current = Some(id);
                         p.on = true;
-                    }),
-                    "On from the next connection",
-                );
+                    })
+                };
+                change(r, "On from the next connection");
             }
             Act::SetProxyOn(on) => {
-                change(s.edit_proxies(|p| p.on = on), "");
+                let r = if let Some(acc_id) = ::mors::active_account() {
+                    if on {
+                        let pick = s
+                            .proxies()
+                            .ok()
+                            .and_then(|p| p.current.filter(|id| p.list.iter().any(|e| e.id == *id)).or_else(|| p.list.first().map(|e| e.id.clone())));
+                        match pick {
+                            Some(pid) => s.set_account_proxy(&acc_id, Some(&pid)),
+                            None => Err("Add a proxy first.".into()),
+                        }
+                    } else {
+                        s.set_account_proxy(&acc_id, None)
+                    }
+                } else {
+                    s.edit_proxies(|p| p.on = on)
+                };
+                change(r, "");
             }
             Act::AddProxy(p) => add_proxies(vec![p]),
             Act::AddProxies(text) => add_proxies(::mors::core::windows::proxies::found(&text).0),
@@ -365,7 +410,7 @@ fn add(args: &[&str], token: &str) {
         _ => {}
     });
     if r.is_ok() && args.first() == Some(&"add-token") && !id.is_empty() {
-        let _ = shared().edit_accounts(|all| all.current = Some(id));
+        ::mors::set_active_account(Some(id), (!name.is_empty()).then(|| name.clone()));
     }
     reply(if app { Reply::NeedsApp } else { Reply::Done(r.map(|()| name)) });
 }
@@ -430,11 +475,13 @@ fn check_proxies(only: Option<String>) {
     });
 }
 
-/// Switches the game to the account the shared folder names, when it is another one. `asked`: by
-/// the player now, so a failure is worth trying again.
+/// Switches this game window to its own active account (`::mors::active_account()`).
+/// Never follows another window's or launcher's `accounts.current` change once running.
 fn follow_account(asked: bool) {
     let Ok(list) = shared().accounts() else { return };
-    let Some(a) = list.current.as_ref().and_then(|id| list.list.iter().find(|a| a.id == *id)) else { return };
+    let Some(target) = ::mors::active_account() else { return };
+    let Some(a) = list.list.iter().find(|a| a.id == target) else { return };
+    ::mors::set_active_name(Some(a.name.clone()));
     let mut now = ACCOUNT.lock().unwrap_or_else(|e| e.into_inner());
     if !asked && now.as_deref() == Some(&*a.id) {
         return;
@@ -447,7 +494,7 @@ fn follow_account(asked: bool) {
     }
     // The launcher started the game with this very account: nothing to ask for.
     let same = |c: &horizon_client::auth::AuthSession| a.uuid.as_ref().is_some_and(|u| *u == format!("{:032x}", c.uuid));
-    if a.kind == AccountKind::Microsoft && horizon_client::auth::current().is_some_and(|c| same(&c) && !c.expired()) {
+    if horizon_client::auth::current().is_some_and(|c| same(&c) && !c.expired()) {
         return;
     }
     let id = a.id.clone();
@@ -488,7 +535,10 @@ pub(in crate::game) fn frame() {
                     continue;
                 }
                 match result {
-                    Ok((name, uuid, token)) => horizon_client::auth::switch_to(horizon_client::auth::AuthSession::new(&name, uuid, &token)),
+                    Ok((name, uuid, token)) => {
+                        ::mors::set_active_name(Some(name.clone()));
+                        horizon_client::auth::switch_to(horizon_client::auth::AuthSession::new(&name, uuid, &token));
+                    }
                     Err(e) => {
                         log::warn!("Mors: the account was not switched: {e}");
                         say(&e, false);
@@ -519,17 +569,19 @@ fn follow_proxy() {
     horizon_client::auth::set_proxy(None);
 }
 
-/// Who plays and through what, for the server list's corner.
+/// Who plays and through what, for the server list's corner (isolated to this window's account).
 pub(in crate::game) fn status() -> status::Facts {
-    let name = horizon_client::auth::current().map(|c| c.name.clone()).or_else(horizon_client::auth::offline_name);
-    match shared().proxies() {
-        Ok(p) if p.on => {
-            let e = p.current.as_ref().and_then(|id| p.list.iter().find(|e| e.id == *id));
-            let ms = e.and_then(|e| if let Some(Checked::Answers { ms }) = e.checked { Some(ms) } else { None });
-            let via = e.map(|e| e.country.clone().unwrap_or_else(|| e.proxy.address()));
-            status::Facts { name, broken: via.is_none(), proxy: via, ms }
+    let name = ::mors::active_name()
+        .or_else(|| horizon_client::auth::current().map(|c| c.name.clone()))
+        .or_else(horizon_client::auth::offline_name);
+    let active = ::mors::active_account();
+    match shared().proxy_entry_for_account(active.as_deref()) {
+        Ok(Some(e)) => {
+            let ms = if let Some(Checked::Answers { ms }) = e.checked { Some(ms) } else { None };
+            let via = e.country.clone().unwrap_or_else(|| e.proxy.address());
+            status::Facts { name, broken: false, proxy: Some(via), ms }
         }
-        Ok(_) => status::Facts { name, ..Default::default() },
+        Ok(None) => status::Facts { name, ..Default::default() },
         Err(_) => status::Facts { name, broken: true, ..Default::default() },
     }
 }

@@ -1,7 +1,7 @@
 //! Horizon's own launcher program, run on the launcher's data in Mors' home only.
 
 use crate::home::Home;
-use mors_core::share::{LAUNCHER_ENV, SHARED_ENV};
+use mors_core::share::{ACCOUNT_ENV, LAUNCHER_ENV, SHARED_ENV};
 use serde::Deserialize;
 use std::{
     io::{BufRead, BufReader, Write},
@@ -393,10 +393,13 @@ impl Cli {
     /// Starts the game; its lines go to `tx` while it runs. `ping`: the game may send Horizon's
     /// anonymous "I'm playing" ping. The program and the game run in a process group of their own,
     /// so [`stop`] ends both.
-    pub fn play(&self, tx: mpsc::Sender<Line>, ping: bool, extra: &[String]) -> Result<Child, String> {
+    pub fn play(&self, tx: mpsc::Sender<Line>, ping: bool, account_id: Option<&str>, extra: &[String]) -> Result<Child, String> {
         let mut command = self.command(&["play", "--instance", INSTANCE])?;
         // The lists the game shares with the launcher, and the program that signs in for it.
         command.env(SHARED_ENV, &crate::net::shared().dir);
+        if let Some(id) = account_id.filter(|id| !id.is_empty()) {
+            command.env(ACCOUNT_ENV, id);
+        }
         if let Ok(me) = std::env::current_exe() {
             command.env(LAUNCHER_ENV, me);
         }
@@ -422,6 +425,7 @@ impl Cli {
         session: &crate::broker::Session,
         tx: mpsc::Sender<Line>,
         ping: bool,
+        account_id: Option<&str>,
         extra: &[String],
     ) -> Result<Child, String> {
         if !version_tag(version) || !version_tag(resources_from) {
@@ -467,6 +471,9 @@ impl Cli {
             .arg("--home")
             .arg(&game_home)
             .arg("--session-stdin");
+        if let Some(id) = account_id.filter(|id| !id.is_empty()) {
+            command.env(ACCOUNT_ENV, id);
+        }
         if let Ok(me) = std::env::current_exe() {
             command.env(LAUNCHER_ENV, me);
         }
@@ -521,6 +528,29 @@ impl Cli {
 
 fn version_tag(tag: &str) -> bool {
     !tag.is_empty() && tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) && !tag.starts_with('.')
+}
+
+/// Whether a process started earlier is still running.
+pub fn pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(windows)]
+    {
+        crate::quiet(&mut Command::new("tasklist"))
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
+    }
 }
 
 /// Ends a game [`Cli::play`] started (its whole process group).
