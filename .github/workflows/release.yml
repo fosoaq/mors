@@ -107,10 +107,15 @@ jobs:
           # The runs these dispatches made.
           ids=()
           for w in "${ws[@]}"; do
-            for _ in $(seq 30); do
-              id=$(gh run list --workflow "$w.yml" --event workflow_dispatch --json databaseId,createdAt \
-                    -q "[.[]|select(.createdAt >= \"$start\")]|sort_by(.createdAt)|.[0].databaseId // empty")
+            id=""
+            for i in $(seq 90); do
+              # The newest dispatched runs of this workflow, from the API itself (the first of them made after $start).
+              runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$w.yml/runs" -X GET \
+                      -f event=workflow_dispatch -f per_page=20 || true)
+              id=$(jq -r --arg s "$start" '[.workflow_runs[]?|select(.created_at >= $s)]|sort_by(.created_at)|.[0].id // empty' <<< "${runs:-{\}}")
               if [ -n "$id" ]; then break; fi
+              # Say what was seen: a run that exists but is not found must show in the log.
+              [ $((i % 6)) -ne 1 ] || echo "$w.yml: no run since $start yet (try $i); latest: $(jq -c '[.workflow_runs[0:3][]?|{id,created_at,status}]' <<< "${runs:-{\}}")"
               sleep 10
             done
             [ -n "$id" ] || { echo "::error::$w.yml did not start"; exit 1; }
