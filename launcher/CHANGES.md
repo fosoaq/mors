@@ -1,3 +1,10 @@
+## 0.9.4
+
+- Run multiple game windows at the same time from Play or Accounts, with a live running-windows bar showing each account, proxy, elapsed time, and an individual close button. Running windows remain tracked if you reopen the launcher.
+- Assign a persistent proxy (or Direct) to each account on the Accounts page; each launched window stays isolated to its own account and proxy.
+- Token and cookie accounts enable the Play button directly without requiring a Microsoft sign-in first.
+- Microsoft device-code sign-in opens `https://www.microsoft.com/link` without `?otc=` to avoid first-party OAuth consent errors.
+
 ## 0.9.3
 
 - Sign in with a pasted Microsoft access token, refresh token or cookie export. The launcher renews tokens and downloads missing vanilla game files when needed.
