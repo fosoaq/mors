@@ -67,6 +67,12 @@ pub enum Page {
     Versions,
 }
 
+/// What an account's head is kept under: its UUID, or without one its name as written (the default
+/// skin an offline name gets depends on its capitals).
+fn head_key(uuid: Option<&str>, name: &str) -> String {
+    uuid.map(mors_launcher::accounts::plain).filter(|u| u.len() == 32).unwrap_or_else(|| name.to_owned())
+}
+
 impl Page {
     pub const ALL: [Page; 8] =
         [Page::Play, Page::Library, Page::Discover, Page::Profiles, Page::Accounts, Page::Proxies, Page::Wardrobe, Page::Versions];
@@ -535,9 +541,9 @@ impl Launcher {
         let shared = mors_launcher::net::shared();
         self.sh.stamp = shared.stamp();
         if let Ok(all) = shared.accounts() {
-            let uuids = all.list.iter().filter_map(|a| a.uuid.clone()).collect();
+            let who = all.list.iter().map(|a| head_key(a.uuid.as_deref(), &a.name)).collect();
             self.sh.accounts = all;
-            self.load_heads(uuids, cx);
+            self.load_heads(who, cx);
         }
         if let Ok(all) = shared.proxies() {
             self.sh.proxies = all;
@@ -1020,7 +1026,7 @@ impl Launcher {
                 self.code = None;
             }
             Event::Accounts(list) => {
-                self.load_heads(list.iter().map(|a| a.uuid.clone()).collect(), cx);
+                self.load_heads(list.iter().map(|a| head_key(Some(&a.uuid), &a.name)).collect(), cx);
                 self.accounts = list;
                 // The Wardrobe gets ready in the background, so its page opens at once.
                 let uuid = self.wardrobe_account().map(|a| a.uuid.clone());
@@ -1119,22 +1125,20 @@ impl Launcher {
         });
     }
 
-    fn load_heads(&mut self, uuids: Vec<String>, cx: &mut Context<Self>) {
-        let cache = self.home.root.join("heads");
-        for uuid in uuids {
-            let uuid = mors_launcher::accounts::plain(&uuid);
-            if self.heads.contains_key(&uuid) || !self.heads_asked.insert(uuid.clone()) {
+    fn load_heads(&mut self, who: Vec<String>, cx: &mut Context<Self>) {
+        for key in who {
+            if key.is_empty() || self.heads.contains_key(&key) || !self.heads_asked.insert(key.clone()) {
                 continue;
             }
-            let cache = cache.clone();
+            let home = self.home.clone();
             cx.spawn(async move |this, cx| {
                 let bytes = cx.background_executor().spawn({
-                    let uuid = uuid.clone();
-                    async move { game::head(&cache, &uuid) }
+                    let key = key.clone();
+                    async move { mors_launcher::skins::head(&home, &key) }
                 }).await;
                 if let Some(bytes) = bytes {
                     let _ = this.update(cx, |this, cx| {
-                        this.heads.insert(uuid, Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
+                        this.heads.insert(key, Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
                         cx.notify();
                     });
                 }
@@ -1260,8 +1264,8 @@ impl Launcher {
         self.accounts.iter().find(|a| a.selected).or(self.accounts.first())
     }
 
-    pub fn head(&self, uuid: &str, size: f32) -> gpui::AnyElement {
-        match self.heads.get(&mors_launcher::accounts::plain(uuid)) {
+    pub fn head(&self, uuid: Option<&str>, name: &str, size: f32) -> gpui::AnyElement {
+        match self.heads.get(&head_key(uuid, name)) {
             Some(image) => img(image.clone()).size(px(size)).rounded(px(size * 0.22)).flex_none().into_any_element(),
             None => div().size(px(size)).rounded(px(size * 0.22)).bg(rgb(S3())).flex_none().into_any_element(),
         }
@@ -1350,7 +1354,7 @@ impl Launcher {
             }));
         let chip = match &account {
             Some(a) => chip
-                .child(self.head(a.uuid.as_deref().unwrap_or_default(), 24.))
+                .child(self.head(a.uuid.as_deref(), &a.name, 24.))
                 .child(
                     div()
                         .flex()
@@ -1522,7 +1526,7 @@ impl Launcher {
                 let on = current.as_deref() == Some(a.id.as_str());
                 menu_item(format!("acc-{}", a.id))
                     .when(on, |d| d.bg(rgb(S2())))
-                    .child(self.head(a.uuid.as_deref().unwrap_or_default(), 30.))
+                    .child(self.head(a.uuid.as_deref(), &a.name, 30.))
                     .child(two_lines(a.name.clone(), Some(accounts::kind_name(&a.kind))))
                     .child(div().flex_1())
                     .when(on, |d| d.child(icon("check", 15., ACCENT)))

@@ -354,7 +354,7 @@ impl Launcher {
                 .into_any_element()
         };
         pages::item(format!("arow-{}", a.id), selected, group)
-            .child(self.head(a.uuid.as_deref().unwrap_or_default(), 36.))
+            .child(self.head(a.uuid.as_deref(), &a.name, 36.))
             .child(
                 div()
                     .flex_1()

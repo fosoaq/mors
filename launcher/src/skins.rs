@@ -154,6 +154,15 @@ pub fn content(home: &Home, who: &str) -> Vec<u8> {
     out
 }
 
+/// The face of `who` (a UUID of 32 lower-case hex digits, or an offline name) with its hat, as PNG:
+/// of the account's own skin, else of the game's default skin for it, else of the drawn figure.
+pub fn head(home: &Home, who: &str) -> Option<Vec<u8>> {
+    let skin = image::RgbaImage::from_raw(64, 64, content(home, who).split_off(1))?;
+    let mut png = Vec::new();
+    skin.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    game::head_from_skin(&png).ok()
+}
+
 /// Writes `skins/<who>.skin` in the shared folder, whole or not at all.
 pub fn write(home: &Home, shared_dir: &Path, written: &str) -> Result<(), String> {
     let who = self::who(written)?;
@@ -204,5 +213,17 @@ mod tests {
         assert_eq!(bytes.len(), 1 + SIZE);
         assert!(bytes[0] <= 1);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_head_is_there_for_a_name_and_a_uuid_without_a_skin() {
+        let root = std::env::temp_dir().join(format!("mors-head-{}", std::process::id()));
+        let home = Home::at(&root);
+        for who in ["Kai_test", "00000000000000000000000000000000"] {
+            let png = head(&home, who).expect("a head");
+            let face = image::load_from_memory(&png).unwrap();
+            assert_eq!((face.width(), face.height()), (64, 64), "{who}");
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 }

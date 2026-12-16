@@ -137,32 +137,6 @@ pub fn head_from_skin(skin_png: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// The account's head, from the launcher's cache when it is younger than a day, else from
-/// Mojang's session server (the profile names the skin's address on textures.minecraft.net).
-pub fn head(cache: &Path, uuid: &str) -> Option<Vec<u8>> {
-    let uuid: String = uuid.chars().filter(|c| c.is_ascii_hexdigit()).collect();
-    if uuid.len() != 32 {
-        return None;
-    }
-    let file = cache.join(format!("{uuid}.png"));
-    let fresh = fs::metadata(&file)
-        .and_then(|m| m.modified())
-        .is_ok_and(|m| m.elapsed().is_ok_and(|age| age < Duration::from_secs(86_400)));
-    if fresh {
-        if let Ok(bytes) = fs::read(&file) {
-            return Some(bytes);
-        }
-    }
-    match skin(cache, &uuid).and_then(|s| head_from_skin(&s).ok()) {
-        Some(bytes) => {
-            let _ = fs::create_dir_all(cache);
-            let _ = fs::write(&file, &bytes);
-            Some(bytes)
-        }
-        None => fs::read(&file).ok(),
-    }
-}
-
 /// The account's skin (PNG), from the cache when younger than a day, else from Mojang.
 pub fn skin(cache: &Path, uuid: &str) -> Option<Vec<u8>> {
     let uuid: String = uuid.chars().filter(|c| c.is_ascii_hexdigit()).collect();
