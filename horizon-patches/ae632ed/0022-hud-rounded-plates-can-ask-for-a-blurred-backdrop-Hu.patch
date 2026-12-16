@@ -1,0 +1,390 @@
+From db06e0b7f382bc8945a16927a5dd60206ea82dc5 Mon Sep 17 00:00:00 2001
+From: fosoaq <68387943+fosoaq@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 13:21:25 +0000
+Subject: [PATCH 22/22] hud: rounded plates can ask for a blurred backdrop
+ (HudBatch::frost)
+
+---
+ crates/horizon-client-render/src/gfx.rs       |  24 +++
+ crates/horizon-client-render/src/hud.rs       |  17 ++
+ crates/horizon-client-render/src/hud_frost.rs | 199 ++++++++++++++++++
+ .../horizon-client-render/src/hud_frost.wgsl  |  36 ++++
+ crates/horizon-client-render/src/lib.rs       |   1 +
+ 5 files changed, 277 insertions(+)
+ create mode 100644 crates/horizon-client-render/src/hud_frost.rs
+ create mode 100644 crates/horizon-client-render/src/hud_frost.wgsl
+
+diff --git a/crates/horizon-client-render/src/gfx.rs b/crates/horizon-client-render/src/gfx.rs
+index 4c6217ad99..72e94ee689 100644
+--- a/crates/horizon-client-render/src/gfx.rs
++++ b/crates/horizon-client-render/src/gfx.rs
+@@ -2261,6 +2261,8 @@ pub struct Renderer {
+     pub hud: HudRenderer,
+     /// Vanilla's menu background blur, made on first use.
+     menu_blur: Option<crate::menu_blur::MenuBlur>,
++    /// The blur behind the HUD's frosted plates, made on first use.
++    hud_frost: Option<crate::hud_frost::HudFrost>,
+     /// `post_effect` chains, made on first use.
+     post_effects: Option<crate::post_chain::PostEffects>,
+     /// Where a screenshot's frame is drawn when the swapchain cannot be read back.
+@@ -5394,6 +5396,7 @@ impl Renderer {
+             pack_lava_layers: Vec::new(),
+             hud,
+             menu_blur: None,
++            hud_frost: None,
+             post_effects: None,
+             readback: readback::Readback::default(),
+             info,
+@@ -14128,6 +14131,27 @@ impl Renderer {
+             }
+         }
+         let blur_at = menu_blur.map_or(0, |_| frame.hud.blur_at);
++        // The frosted plates' backdrop: the picture so far, blurred, only where they are. Not
++        // over HDR's own HUD layer, which holds no picture to blur.
++        if !frame.hud.frost.is_empty()
++            && self.config.usage.contains(wgpu::TextureUsages::COPY_SRC)
++            && self.hdr.as_ref().and_then(|h| h.hud()).is_none()
++        {
++            let format = self.output.frame.overlay_format;
++            let device = &self.device;
++            self.hud_frost
++                .get_or_insert_with(|| crate::hud_frost::HudFrost::new(device, format))
++                .draw(
++                    device,
++                    &self.queue,
++                    encoder,
++                    target_texture,
++                    view_target,
++                    [self.config.width, self.config.height],
++                    &frame.hud.frost,
++                    frame.hud.scale,
++                );
++        }
+         self.hud.draw_range(
+             encoder,
+             hud_target,
+diff --git a/crates/horizon-client-render/src/hud.rs b/crates/horizon-client-render/src/hud.rs
+index 9a991df644..4586f5020e 100644
+--- a/crates/horizon-client-render/src/hud.rs
++++ b/crates/horizon-client-render/src/hud.rs
+@@ -2007,6 +2007,17 @@ impl HudGlyphScratch {
+     }
+ }
+ 
++/// A rounded rectangle whose backdrop is blurred before the HUD is drawn over it
++/// (frosted glass): GUI px, like the vertices. Drawn in order, under all of the HUD.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Frost {
++    /// `x, y, width, height`.
++    pub rect: [f32; 4],
++    pub radius: f32,
++    /// How much of the blurred picture covers the sharp one, 0 to 1.
++    pub alpha: f32,
++}
++
+ /// One frame of overlay geometry in GUI pixels.
+ pub struct HudBatch {
+     pub pictures: Vec<Arc<pictures::Picture>>,
+@@ -2030,6 +2041,8 @@ pub struct HudBatch {
+     pub game_time: f32,
+     /// Screen's first vertex: the preceding HUD is part of its blurred background.
+     pub blur_at: u32,
++    /// Where the world behind the HUD is blurred this frame.
++    pub frost: Vec<Frost>,
+     /// Player object profiles encountered while painting text this frame.
+     pub inline_profiles: Vec<std::sync::Arc<serde_json::Value>>,
+     /// The stock HUD's hotbar origin while that layer is drawing and in its post hooks.
+@@ -2292,6 +2305,7 @@ impl HudBatch {
+             glint_colour: 0,
+             game_time: 0.0,
+             blur_at: 0,
++            frost: Vec::new(),
+             inline_profiles: Vec::new(),
+             stock_hotbar_origin: None,
+         }
+@@ -2318,6 +2332,7 @@ impl HudBatch {
+         self.glint_colour = 0;
+         self.game_time = 0.0;
+         self.blur_at = 0;
++        self.frost.clear();
+         self.inline_profiles.clear();
+         self.stock_hotbar_origin = None;
+     }
+@@ -7330,6 +7345,7 @@ texture=wide",
+                 height: height as f32,
+                 patches: Vec::new(),
+                 blends: Vec::new(),
++                frost: Vec::new(),
+                 next_scene_pass: 0,
+                 end_portal: EndPortalFill::default(),
+                 glint_alpha: 0.75,
+@@ -7381,6 +7397,7 @@ texture=wide",
+             glint_colour: 0,
+             game_time: 0.0,
+             blur_at: 0,
++            frost: Vec::new(),
+             inline_profiles: Vec::new(),
+             stock_hotbar_origin: None,
+         };
+diff --git a/crates/horizon-client-render/src/hud_frost.rs b/crates/horizon-client-render/src/hud_frost.rs
+new file mode 100644
+index 0000000000..216192a7c6
+--- /dev/null
++++ b/crates/horizon-client-render/src/hud_frost.rs
+@@ -0,0 +1,199 @@
++//! Frosted glass behind HUD plates (`HudBatch::frost`): the frame drawn so far is blurred once
++//! (the menu blur's passes, at half size) and copied back inside each plate's rounded rectangle,
++//! its edge smoothed, before the HUD is drawn over it.
++use crate::{hud::Frost, menu_blur::MenuBlur};
++
++/// The blur's radius in screen pixels.
++const RADIUS: f32 = 14.0;
++/// Plates past this many in one frame stay sharp.
++const MOST: usize = 128;
++
++#[repr(C)]
++#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
++struct Instance {
++    /// `x0, y0, x1, y1` in screen pixels.
++    rect: [f32; 4],
++    /// Corner radius, alpha, the frame's width and height.
++    params: [f32; 4],
++}
++
++pub struct HudFrost {
++    blur: MenuBlur,
++    format: wgpu::TextureFormat,
++    pipeline: wgpu::RenderPipeline,
++    layout: wgpu::BindGroupLayout,
++    instances: wgpu::Buffer,
++    /// The blurred frame and the size it was made for.
++    blurred: Option<([u32; 2], wgpu::TextureView)>,
++}
++
++impl HudFrost {
++    /// `format` is the frame's non-sRGB view, as the menu blur's.
++    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
++        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
++            label: Some("HUD frost"),
++            source: wgpu::ShaderSource::Wgsl(include_str!("hud_frost.wgsl").into()),
++        });
++        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
++            label: Some("HUD frost bindings"),
++            entries: &[wgpu::BindGroupLayoutEntry {
++                binding: 0,
++                visibility: wgpu::ShaderStages::FRAGMENT,
++                ty: wgpu::BindingType::Texture {
++                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
++                    view_dimension: wgpu::TextureViewDimension::D2,
++                    multisampled: false,
++                },
++                count: None,
++            }],
++        });
++        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
++            label: Some("HUD frost"),
++            bind_group_layouts: &[Some(&layout)],
++            ..Default::default()
++        });
++        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++            label: Some("HUD frost"),
++            layout: Some(&pipeline_layout),
++            vertex: wgpu::VertexState {
++                module: &shader,
++                entry_point: Some("vs_main"),
++                compilation_options: Default::default(),
++                buffers: &[Some(wgpu::VertexBufferLayout {
++                    array_stride: std::mem::size_of::<Instance>() as u64,
++                    step_mode: wgpu::VertexStepMode::Instance,
++                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
++                })],
++            },
++            primitive: wgpu::PrimitiveState::default(),
++            depth_stencil: None,
++            multisample: wgpu::MultisampleState::default(),
++            fragment: Some(wgpu::FragmentState {
++                module: &shader,
++                entry_point: Some("fs_main"),
++                compilation_options: Default::default(),
++                targets: &[Some(wgpu::ColorTargetState {
++                    format,
++                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
++                    write_mask: wgpu::ColorWrites::COLOR,
++                })],
++            }),
++            multiview_mask: None,
++            cache: None,
++        });
++        let instances = device.create_buffer(&wgpu::BufferDescriptor {
++            label: Some("HUD frost plates"),
++            size: (MOST * std::mem::size_of::<Instance>()) as u64,
++            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
++            mapped_at_creation: false,
++        });
++        Self {
++            // Half size whatever the adapter: it is drawn every frame.
++            blur: MenuBlur::new(device, format, true),
++            format,
++            pipeline,
++            layout,
++            instances,
++            blurred: None,
++        }
++    }
++
++    /// Blur `frame` and lay the result over `target`, its non-sRGB view, inside each of `plates`
++    /// (GUI px, `scale` screen pixels each).
++    #[allow(clippy::too_many_arguments)]
++    pub fn draw(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        encoder: &mut wgpu::CommandEncoder,
++        frame: &wgpu::Texture,
++        target: &wgpu::TextureView,
++        size: [u32; 2],
++        plates: &[Frost],
++        scale: f32,
++    ) {
++        if size.contains(&0) || !self.blur.ready(device, size) {
++            return;
++        }
++        let instances: Vec<Instance> = plates
++            .iter()
++            .filter(|p| p.alpha > 0.0 && p.rect[2] > 0.0 && p.rect[3] > 0.0)
++            .take(MOST)
++            .map(|p| {
++                let [x, y, w, h] = p.rect.map(|v| v * scale);
++                Instance {
++                    rect: [x, y, x + w, y + h],
++                    params: [
++                        (p.radius * scale).min(w / 2.0).min(h / 2.0).max(0.0),
++                        p.alpha.min(1.0),
++                        size[0] as f32,
++                        size[1] as f32,
++                    ],
++                }
++            })
++            .collect();
++        if instances.is_empty() {
++            return;
++        }
++        if self.blurred.as_ref().is_none_or(|(made, _)| *made != size) {
++            let texture = device.create_texture(&wgpu::TextureDescriptor {
++                label: Some("HUD frost picture"),
++                size: wgpu::Extent3d {
++                    width: size[0],
++                    height: size[1],
++                    depth_or_array_layers: 1,
++                },
++                mip_level_count: 1,
++                sample_count: 1,
++                dimension: wgpu::TextureDimension::D2,
++                format: self.format,
++                usage: wgpu::TextureUsages::TEXTURE_BINDING
++                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
++                view_formats: &[],
++            });
++            self.blurred = Some((size, texture.create_view(&Default::default())));
++        }
++        let Some((_, blurred)) = &self.blurred else {
++            return;
++        };
++        let copy = self.blur.source(device, size).0;
++        encoder.copy_texture_to_texture(
++            frame.as_image_copy(),
++            copy.as_image_copy(),
++            wgpu::Extent3d {
++                width: size[0],
++                height: size[1],
++                depth_or_array_layers: 1,
++            },
++        );
++        self.blur
++            .blur(device, queue, encoder, blurred, size, RADIUS, None);
++        queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
++        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
++            label: Some("HUD frost"),
++            layout: &self.layout,
++            entries: &[wgpu::BindGroupEntry {
++                binding: 0,
++                resource: wgpu::BindingResource::TextureView(blurred),
++            }],
++        });
++        let attachments = [Some(wgpu::RenderPassColorAttachment {
++            view: target,
++            resolve_target: None,
++            depth_slice: None,
++            ops: wgpu::Operations {
++                load: wgpu::LoadOp::Load,
++                store: wgpu::StoreOp::Store,
++            },
++        })];
++        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
++            label: Some("HUD frost"),
++            color_attachments: &attachments,
++            ..Default::default()
++        });
++        pass.set_pipeline(&self.pipeline);
++        pass.set_bind_group(0, &group, &[]);
++        pass.set_vertex_buffer(0, self.instances.slice(..));
++        pass.draw(0..6, 0..instances.len() as u32);
++    }
++}
+diff --git a/crates/horizon-client-render/src/hud_frost.wgsl b/crates/horizon-client-render/src/hud_frost.wgsl
+new file mode 100644
+index 0000000000..5622f7a731
+--- /dev/null
++++ b/crates/horizon-client-render/src/hud_frost.wgsl
+@@ -0,0 +1,36 @@
++// A rounded rectangle of the blurred frame, its edge one pixel soft.
++@group(0) @binding(0) var blurred: texture_2d<f32>;
++struct Out {
++    @builtin(position) clip: vec4<f32>,
++    // From the rectangle's middle, screen px.
++    @location(0) at: vec2<f32>,
++    @location(1) @interpolate(flat) half: vec2<f32>,
++    // Radius, alpha.
++    @location(2) @interpolate(flat) shape: vec2<f32>,
++}
++@vertex fn vs_main(
++    @builtin(vertex_index) i: u32,
++    @location(0) rect: vec4<f32>,
++    @location(1) params: vec4<f32>,
++) -> Out {
++    var corners = array<vec2<f32>, 6>(
++        vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0),
++        vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0),
++    );
++    let c = corners[i];
++    // A pixel past the edge, for its soft half.
++    let p = mix(rect.xy - 1.0, rect.zw + 1.0, c);
++    var out: Out;
++    out.clip = vec4(p.x / params.z * 2.0 - 1.0, 1.0 - p.y / params.w * 2.0, 0.0, 1.0);
++    out.half = (rect.zw - rect.xy) / 2.0;
++    out.at = p - (rect.xy + rect.zw) / 2.0;
++    out.shape = params.xy;
++    return out;
++}
++@fragment fn fs_main(in: Out) -> @location(0) vec4<f32> {
++    let q = abs(in.at) - in.half + vec2(in.shape.x);
++    let away = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - in.shape.x;
++    let cover = clamp(0.5 - away, 0.0, 1.0);
++    let colour = textureLoad(blurred, vec2<i32>(in.clip.xy), 0).rgb;
++    return vec4(colour, cover * in.shape.y);
++}
+diff --git a/crates/horizon-client-render/src/lib.rs b/crates/horizon-client-render/src/lib.rs
+index 25d0b2c5c2..7e4f0c0fe4 100644
+--- a/crates/horizon-client-render/src/lib.rs
++++ b/crates/horizon-client-render/src/lib.rs
+@@ -80,6 +80,7 @@ pub mod lod;
+ pub mod logging;
+ pub mod mark_sprite;
+ pub mod menu_blur;
++mod hud_frost;
+ pub mod menu_style;
+ pub mod mesher;
+ pub mod minimap;
+-- 
+2.54.0 (Apple Git-157)
+
