@@ -130,7 +130,8 @@ The window's background is drawn by `launcher/packaging/macos/background.py` (ne
 - **Mors**: everything is built by GitHub Actions. Create the release as a prerelease with its notes, then run the
   workflow **release** (`.github/workflows/release.yml`) with its tag: it builds the game and the launcher for macOS,
   Linux and Windows, signs every manifest, checks the release and publishes it. Without a tag it is a rehearsal that
-  publishes nothing. `macos.yml`, `linux.yml`, `windows.yml` and `launcher.yml` also run alone, as trial builds.
+  publishes nothing. The workflow adds the standard **Download** section if the notes do not include it.
+  `macos.yml`, `linux.yml`, `windows.yml` and `launcher.yml` also run alone, as trial builds.
 - **Mods**: each mod repository publishes a release when a tag `vX.Y.Z` is pushed; the workflow **Mods feed** here
   then adds it to the signed list the launcher's Discover reads (`mods/index.json`).
 
