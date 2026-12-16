@@ -201,7 +201,7 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut 
     let (x, y) = corners.place(Corner::TopLeft, w, h);
     game.native_fill(batch, [x, y, w, h], 0x8000_0000);
     for (i, (text, rgb)) in rows.iter().enumerate() {
-        game.native_text(batch, text, [x + 3.0, y + 3.0 + i as f32 * 10.0], 0xFF00_0000 | rgb, true);
+        game.native_text(batch, text, [x + 3.0, y + 3.0 + i as f32 * 10.0], 0xFF00_0000 | rgb, false);
     }
 }
 

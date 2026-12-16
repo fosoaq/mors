@@ -123,8 +123,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 /// once the chat has gone; what windows asked for is done; a profile picked in the menu comes on;
 /// the HUD's layout is saved after an edit; a new font goes to the game's own screens.
 pub(in crate::game) fn frame(game: &mut Game<'_>) {
-    // The game's text has no shadow where Mors' look is behind it.
-    let plain = game.title.is_some() && runtime::with(|rt| !rt.registry.panicked() && rt.registry.bool(title_screen::ID, "screens"));
+    // Under Mors' look no text of the game's has a shadow: in its own screens and its HUD alike.
+    let plain = runtime::with(|rt| !rt.registry.panicked() && rt.registry.bool(title_screen::ID, "screens"));
     horizon_client::hud::set_text_shadows(!plain);
     if runtime::with(|rt| std::mem::take(&mut rt.modules.gui.close_asked)) {
         if ours(game) {
@@ -195,6 +195,27 @@ fn rounded(game: &Game<'_>, batch: &mut HudBatch, [x, y, w, h]: [f32; 4], radius
     batch.scale_since(start, 0.0, 0.0, 1.0 / k, 1.0 / k);
 }
 
+/// The rim of a rounded rect, `width` thick, inside it; at the screen's own pixels, as `rounded`.
+fn rim(game: &Game<'_>, batch: &mut HudBatch, [x, y, w, h]: [f32; 4], radius: f32, width: f32, color: u32) {
+    let k = batch.scale.max(1.0);
+    let start = batch.vertices.len();
+    let [x, y, w, h] = [x, y, w, h].map(|v| (v * k).round());
+    let t = (width * k).round().max(1.0).min(w / 2.0).min(h / 2.0);
+    let r = (radius * k).max(t).min(w / 2.0).min(h / 2.0);
+    game.native_fill(batch, [x + r, y, w - 2.0 * r, t], color);
+    game.native_fill(batch, [x + r, y + h - t, w - 2.0 * r, t], color);
+    game.native_fill(batch, [x, y + r, t, h - 2.0 * r], color);
+    game.native_fill(batch, [x + w - t, y + r, t, h - 2.0 * r], color);
+    let atlas = &game.gui.atlas;
+    let [a, red, green, blue] = color.to_be_bytes();
+    let abgr = horizon_client::hud::rgba(red, green, blue, a);
+    batch.fill_arc(atlas, [x + r, y + r], [r - t, r], [3.0 * FRAC_PI_2, TAU], abgr);
+    batch.fill_arc(atlas, [x + w - r, y + r], [r - t, r], [0.0, FRAC_PI_2], abgr);
+    batch.fill_arc(atlas, [x + w - r, y + h - r], [r - t, r], [FRAC_PI_2, PI], abgr);
+    batch.fill_arc(atlas, [x + r, y + h - r], [r - t, r], [PI, 3.0 * FRAC_PI_2], abgr);
+    batch.scale_since(start, 0.0, 0.0, 1.0 / k, 1.0 / k);
+}
+
 /// An item's icon, `scale` times its 16 GUI pixels.
 fn item(game: &Game<'_>, batch: &mut HudBatch, stack: &horizon_client::items::ItemStack, at: [f32; 2], scale: f32) {
     let start = batch.vertices.len();
@@ -206,11 +227,11 @@ fn item(game: &Game<'_>, batch: &mut HudBatch, stack: &horizon_client::items::It
 
 /// The sizes the fonts come in (`assets/mors/font/*.json`), in screen pixels: at one of them
 /// a glyph's pixels are the screen's own, so text is as sharp as it can be at any GUI scale.
-const FACES: std::ops::RangeInclusive<u32> = 10..=40;
+const FACES: std::ops::RangeInclusive<u32> = 10..=56;
 
 thread_local! {
     /// The chosen font's file name, read once a frame.
-    static FONT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("onest") };
+    static FONT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("inter") };
 }
 
 /// `text` in the chosen font's face for `px` screen pixels, and the face's size.
@@ -225,9 +246,16 @@ fn face(text: &str, px: f32, weight: ::mors::core::kit::Weight) -> (horizon_clie
     (Text::styled(text, Style { font: Some(format!("mors:{font}_{kind}_{px}")), ..Style::default() }), px as f32)
 }
 
+/// How much a face's own pixels are scaled to stand `size` GUI pixels high. A face asked for at
+/// its own size is drawn one pixel to one screen pixel: the atlas is sampled to the nearest
+/// pixel, so any other factor, however close to one, drops or doubles rows of the letters.
+fn face_scale(size: f32, px: f32, scale: f32) -> f32 {
+    if (size * scale - px).abs() <= 0.5 { 1.0 / scale } else { size / px }
+}
+
 /// A line of it, `size` GUI pixels high, from its line's top left.
 #[allow(clippy::too_many_arguments)]
-fn onest(game: &Game<'_>, batch: &mut HudBatch, text: &str, at: [f32; 2], size: f32, weight: ::mors::core::kit::Weight, color: u32, shadow: bool) {
+fn type_line(game: &Game<'_>, batch: &mut HudBatch, text: &str, at: [f32; 2], size: f32, weight: ::mors::core::kit::Weight, color: u32) {
     if color >> 24 == 0 || text.is_empty() {
         return;
     }
@@ -237,16 +265,10 @@ fn onest(game: &Game<'_>, batch: &mut HudBatch, text: &str, at: [f32; 2], size: 
     // On the screen's own pixels, or the glyphs blur.
     let [x, y] = at.map(|v| (v * scale).round() / scale);
     let start = batch.vertices.len();
-    // The shadow is ours: one screen pixel, not the game's own (a whole GUI pixel, and off on
-    // the title).
-    if shadow {
-        let d = px / 16.0;
-        batch.text_styled(&game.gui.atlas, &t, x + d, y + d, horizon_client::hud::rgba(0, 0, 0, (u32::from(a) * 3 / 5) as u8), false);
-    }
-    // The game puts a line's baseline 7 pixels under its top; the menus' is 0.97 of the size under.
     batch.text_styled(&game.gui.atlas, &t, x, y, horizon_client::hud::rgba(r, g, b, a), false);
-    let k = size / px;
+    let k = face_scale(size, px, scale);
     batch.scale_since(start, x, y, k, k);
+    // The game puts a line's baseline 7 pixels under its top; the menus' is 0.97 of the size under.
     batch.translate_since(start, 0.0, ((size * 0.97 - 7.0 * k) * scale).round() / scale);
 }
 
@@ -265,7 +287,7 @@ pub(in crate::game) fn with_kit_sized(game: &Game<'_>, batch: &mut HudBatch, mou
     let width = |text: &str, font: Font| {
         let size = f32::from(font.size);
         let (t, px) = face(text, size * fit.k * scale, font.weight);
-        game.gui.atlas.font.width_text(&t) * size / px
+        game.gui.atlas.font.width_text(&t) * face_scale(size * fit.k, px, scale) / fit.k
     };
     let (accent, font) = runtime::with(|rt| (::mors::core::kit::argb(rt.registry.color(hud::ID, "accent")), ::mors::font(&rt.registry)));
     let accent = accent | 0xFF00_0000;
@@ -301,6 +323,7 @@ pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Ve
     for d in draws {
         match d {
             Draw::Rect { r, radius, color } => rounded(game, batch, r, radius, color),
+            Draw::Outline { r, radius, width, color } => rim(game, batch, r, radius, width, color),
             Draw::Text { at, text, color } => game.native_text(batch, &text, at, color, false),
             Draw::Label { at, text, color, scale, shadow } => {
                 let start = batch.vertices.len();
@@ -309,7 +332,7 @@ pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Ve
                     batch.scale_since(start, at[0], at[1], scale, scale);
                 }
             }
-            Draw::Type { at, text, size, weight, color, shadow } => onest(game, batch, &text, at, size, weight, color, shadow),
+            Draw::Type { at, text, size, weight, color } => type_line(game, batch, &text, at, size, weight, color),
             Draw::Icon { name, at: [x, y], size, color } => {
                 let quad = [[x, y], [x + size, y], [x + size, y + size], [x, y + size]];
                 picture(&game.gui.atlas, batch, &format!("mors:gui/icon/{name}"), quad, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], color);
@@ -379,8 +402,8 @@ pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mo
         }
     } else if ours(game) {
         menu(game, batch, screen.mouse);
-    } else if screen.id == "chat" && crate::game::mors_hud::in_chat(game) {
-        crate::game::mors_hud::edit(game, batch, screen.mouse, Mode::Chat);
+    } else {
+        crate::game::mors_hud::screen(game, batch, screen.mouse);
     }
 }
 
@@ -400,7 +423,17 @@ pub(in crate::game) fn menu(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 
     } else if runtime::with(|rt| rt.modules.gui.editing) {
         crate::game::mors_hud::edit(game, batch, mouse, Mode::Full);
     } else {
-        with_kit(game, batch, mouse, |cx, _| runtime::with(|rt| rt.modules.gui.frame(&rt.registry, cx)));
+        let shift = game.modifiers.shift_key();
+        with_kit(game, batch, mouse, |cx, _| {
+            runtime::with(|rt| {
+                // What is held follows the pointer every frame, not only when its event comes.
+                if rt.modules.gui.held() {
+                    rt.modules.gui.shift = shift;
+                    rt.modules.gui.drag(&mut rt.registry, cx.mouse);
+                }
+                rt.modules.gui.frame(&rt.registry, cx)
+            })
+        });
     }
 }
 
@@ -517,11 +550,18 @@ pub(in crate::game) fn released(game: &Game<'_>, canceled: &mut bool) {
         return;
     }
     if crate::game::mors_hud::in_chat(game) {
-        in_chat(canceled, |ed, _| ed.release());
+        in_chat(canceled, |ed, layout| ed.release(layout));
         return;
     }
     runtime::with(|rt| rt.modules.item_scroller.release());
-    act(game, canceled, |rt| if rt.modules.gui.editing { rt.modules.hud_editor.release() } else { rt.modules.gui.release() });
+    act(game, canceled, |rt| {
+        if rt.modules.gui.editing {
+            let layout = rt.modules.hud_layout.get_or_insert_with(Layout::default);
+            rt.modules.hud_editor.release(layout)
+        } else {
+            rt.modules.gui.release()
+        }
+    });
 }
 
 pub(in crate::game) fn dragged(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, modifiers: u32, canceled: &mut bool) {

@@ -1,14 +1,21 @@
-//! Better Tab: the player list as numbers (ping in milliseconds, coloured); more rows and friends
-//! highlighted wait for a hook.
+//! Better Tab: the ping as a coloured number of milliseconds, and player heads, which the game itself
+//! draws only for servers that check accounts. More rows and friends highlighted wait for a hook.
 
 use crate::{module::{Category, Info}, setting::Setting};
 
 pub const ID: &str = "better_tab";
 
 pub fn info() -> Info {
-    Info::new(ID, "Better Tab", Category::Client, "Shows each player's ping as a number in the player list.")
+    Info::new(ID, "Better Tab", Category::Client, "Shows ping numbers and player heads in the player list.")
         .safe()
         .setting(Setting::bool("ping", "Ping numbers", true))
+        .setting(Setting::bool("heads", "Player heads", true))
+}
+
+/// Where a text `width` wide starts so that it ends at the right edge of `bounds`, the latency column
+/// as `[left, top, right, bottom]`.
+pub fn place(bounds: [i32; 4], width: f32) -> [f32; 2] {
+    [bounds[2] as f32 - width, bounds[1] as f32]
 }
 
 /// The ping's text and colour (ARGB): green to red.
@@ -26,6 +33,11 @@ pub fn ping(ms: i32) -> (String, u32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_number_ends_at_the_columns_right_edge() {
+        assert_eq!(super::place([200, 50, 236, 58], 24.0), [212.0, 50.0]);
+    }
+
     #[test]
     fn colours() {
         assert_eq!(super::ping(40).0, "40ms");

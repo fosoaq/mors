@@ -25,8 +25,8 @@ pub fn shared() -> &'static core::share::Shared {
 /// The chosen font's file name.
 pub fn font(r: &core::Registry) -> &'static str {
     use core::modules::title_screen;
-    let Some(i) = r.index(title_screen::ID) else { return "onest" };
-    let Some(j) = r.info(i).index_of("font") else { return "onest" };
+    let Some(i) = r.index(title_screen::ID) else { return "inter" };
+    let Some(j) = r.info(i).index_of("typeface") else { return "inter" };
     core::kit::font_file(&r.info(i).settings[j].show(&r.state(i).values[j]))
 }
 
@@ -259,9 +259,8 @@ impl mod_api::Hooks for Mod {
             return mod_api::Flow::Continue;
         }
         let (text, color) = bt::ping(event.latency_ms);
-        let [x, y, w, _] = event.bounds;
         let width = event.draw.text_width(&text);
-        event.draw.text(&text, [x as f32 + w as f32 - width, y as f32], color, true);
+        event.draw.text(&text, bt::place(event.bounds, width), color, false);
         mod_api::Flow::Cancel
     }
     // Sound Blocker: the named sounds never play.

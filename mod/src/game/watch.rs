@@ -312,7 +312,7 @@ fn flash(game: &Game<'_>, batch: &mut HudBatch) {
     let tw = game.native_text_width(batch, &f.text);
     let (x, y) = (((w - tw) / 2.0).floor(), (h / 2.0).floor() - 66.0);
     game.native_fill(batch, [x - 4.0, y - 3.0, tw + 8.0, 14.0], 0xC000_0000);
-    game.native_text(batch, &f.text, [x, y], 0xFF00_0000 | rgb, true);
+    game.native_text(batch, &f.text, [x, y], 0xFF00_0000 | rgb, false);
 }
 
 /// The HUD: the flash, and the list in the top left corner.
@@ -348,7 +348,7 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut 
     let (x, y) = corners.place(Corner::TopLeft, w, h);
     game.native_fill(batch, [x, y, w, h], 0x8000_0000);
     for (i, (text, rgb)) in rows.iter().enumerate() {
-        game.native_text(batch, text, [x + 3.0, y + 3.0 + i as f32 * 10.0], 0xFF00_0000 | rgb, true);
+        game.native_text(batch, text, [x + 3.0, y + 3.0 + i as f32 * 10.0], 0xFF00_0000 | rgb, false);
     }
 }
 

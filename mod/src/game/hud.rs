@@ -11,8 +11,21 @@ use horizon_client::hud::HudBatch;
 fn facts(game: &Game<'_>) -> Facts {
     let hud = runtime::with(|rt| rt.hud(crate::game::mors_gui::now_ms()));
     let player = game.player.as_ref();
+    let at = player.map(|p| [p.position.x, p.position.y, p.position.z]);
+    let dim = game.dim.id().to_owned();
+    let music = runtime::with(|rt| rt.modules.hud_layout.as_ref().is_some_and(|l| l.shows(Kind::Music)));
+    let held = game.held().map(|s| (s.item.to_string(), wear(game, s).map(|(l, m)| (l as f32 / m as f32, l))));
+    let mut stacks: Vec<(String, u32)> = Vec::new();
+    for s in (0..36).filter_map(|i| game.stack_in(i)).chain(game.offhand.as_ref()) {
+        match stacks.iter_mut().find(|(id, _)| *id == *s.item) {
+            Some((_, n)) => *n += s.count,
+            None => stacks.push((s.item.to_string(), s.count)),
+        }
+    }
+    let totems = stacks.iter().find(|(id, _)| id == "minecraft:totem_of_undying").map_or(0, |(_, n)| *n);
     Facts {
         version: runtime::VERSION,
+        hidden: Vec::new(),
         modules: hud.modules,
         notices: hud.notices,
         fps: game.fps.round().max(0.0) as u32,
@@ -21,10 +34,22 @@ fn facts(game: &Game<'_>) -> Facts {
             Some(r) => crate::game::remote::mors_watch::tab(game, r.profile).map(|t| t.0.max(0) as u32),
             None => game.player.is_some().then_some(0),
         },
-        pos: player.map(|p| ::mors::fake_place([p.position.x, p.position.y, p.position.z])),
-        dim: game.dim.id().to_owned(),
+        name: own_name(game),
+        pos: at.map(::mors::fake_place),
+        biome: at.map(|p| game.biome_at(p).to_owned()).unwrap_or_default(),
+        weather: (player.is_some() && dim == "minecraft:overworld").then(|| {
+            let (rain, thunder) = game.view_weather(1.0);
+            if thunder > 0.5 { 2 } else { u8::from(rain > 0.2) }
+        }),
+        game_mode: player.map_or("", |_| ["Survival", "Creative", "Adventure", "Spectator"].get(game.mode_id().max(0) as usize).copied().unwrap_or("")),
+        day_time: player.map(|_| game.view_day_time()),
+        session: session(game),
+        players: game.remote.as_ref().map(|r| r.listed_player_count()),
+        brand: game.remote.as_ref().filter(|_| game.server_address().is_some()).map(|r| r.brand.clone()).filter(|b| !b.is_empty()),
+        dim,
         speed: player.map_or(0.0, |p| (p.velocity.x * p.velocity.x + p.velocity.z * p.velocity.z).sqrt() * 20.0),
         yaw: game.yaw,
+        pitch: game.pitch,
         clock: crate::game::item_draw::local_time("HH:mm"),
         radar: radar(game),
         potions: game
@@ -35,17 +60,60 @@ fn facts(game: &Game<'_>) -> Facts {
             .filter(|e| e.show_icon)
             .map(|e| (e.id.to_owned(), (e.duration >= 0).then(|| e.duration as u32 / 20), e.amplifier.max(0) as u32 + 1))
             .collect(),
-        armor: game.armor.iter().flatten().map(|s| (s.item.to_string(), wear(game, s).map(|(l, m)| l as f32 / m as f32))).collect(),
-        held: game.held().map(|s| (s.item.to_string(), wear(game, s).map(|(l, _)| l))),
-        totems: (0..36).filter_map(|i| game.stack_in(i)).chain(game.offhand.as_ref()).filter(|s| &*s.item == "minecraft:totem_of_undying").map(|s| s.count).sum(),
+        armor: game.armor.iter().flatten().map(|s| (s.item.to_string(), wear(game, s).map(|(l, m)| (l as f32 / m as f32, l)))).collect(),
+        held,
+        totems,
+        stacks,
         server: game.server_address().map(str::to_owned),
         tps: if game.remote.is_some() && game.server_address().is_some() { runtime::with(|rt| rt.modules.tps) } else { None },
         keys: keys(game),
         target: target(game),
+        looking: looking(game),
+        breaking: game.mining.as_ref().map(|m| (block_name(game, m.pos), m.progress)),
         bag: (9..36).map(|i| game.stack_in(i).map(|s| s.count)).collect(),
         // A server sends the time every second: three without anything is lag.
         lag: crate::game::remote::mors_misc::silence(game).filter(|s| *s >= 3.0),
+        music: if music { crate::game::mors_title::track() } else { None },
     }
+}
+
+fn own_name(game: &Game<'_>) -> String {
+    let name = match &game.remote {
+        Some(r) => r.session.name.clone(),
+        None => horizon_client::auth::current().map(|s| s.name.clone()).or_else(horizon_client::auth::offline_name).unwrap_or_else(|| "Player".into()),
+    };
+    ::mors::protected().and_then(|p| ::mors::core::modules::name_protect::replace(&name, &p)).unwrap_or(name)
+}
+
+/// Seconds since this world or server was entered.
+fn session(game: &Game<'_>) -> u64 {
+    thread_local!(static SINCE: std::cell::RefCell<Option<(Option<String>, std::time::Instant)>> = const { std::cell::RefCell::new(None) });
+    SINCE.with_borrow_mut(|since| {
+        if game.player.is_none() || game.title.is_some() {
+            *since = None;
+            return 0;
+        }
+        let here = game.server_address().map(str::to_owned);
+        match since {
+            Some((at, from)) if *at == here => from.elapsed().as_secs(),
+            _ => {
+                *since = Some((here, std::time::Instant::now()));
+                0
+            }
+        }
+    })
+}
+
+fn block_name(game: &Game<'_>, [x, y, z]: [i32; 3]) -> String {
+    game.pack.assets.registry.state(game.world.block(x, y, z)).map(|s| s.name.to_string()).unwrap_or_default()
+}
+
+/// The block the crosshair is on and how far away.
+fn looking(game: &Game<'_>) -> Option<(String, f64)> {
+    let hit = game.pick()?;
+    let (from, _) = game.aim()?;
+    let far = (0..3).map(|i| (hit.point[i] - from[i]).powi(2)).sum::<f64>().sqrt();
+    Some((block_name(game, hit.pos), far))
 }
 
 fn keys(game: &Game<'_>) -> [bool; 7] {
@@ -87,7 +155,7 @@ fn wear(game: &Game<'_>, s: &horizon_client::items::ItemStack) -> Option<(u32, u
     (max > 0).then(|| (max.saturating_sub(s.damage), max))
 }
 
-/// The radar's dots: the others within 32 blocks, turned so ahead is up.
+/// The radar's dots: the others within 64 blocks, turned so ahead is up.
 fn radar(game: &Game<'_>) -> Vec<([f32; 2], u8)> {
     let Some(p) = game.player.as_ref() else { return Vec::new() };
     let me = p.entity_id as i64;
@@ -97,7 +165,7 @@ fn radar(game: &Game<'_>) -> Vec<([f32; 2], u8)> {
         .filter(|m| !m.removed && m.alive() && m.id as i64 != me)
         .filter_map(|m| {
             let (dx, dz) = (m.position.x - p.position.x, m.position.z - p.position.z);
-            if dx * dx + dz * dz > 32.0 * 32.0 {
+            if dx * dx + dz * dz > 64.0 * 64.0 {
                 return None;
             }
             // Ahead is (-sin, cos) in the world; right is (-cos, -sin).
@@ -109,18 +177,19 @@ fn radar(game: &Game<'_>) -> Vec<([f32; 2], u8)> {
         .collect()
 }
 
-/// The HUD's components for this frame, the ones turned off left out, in design pixels.
-fn components(facts: &Facts, cx: &Ctx<'_>) -> Vec<Drawn> {
+/// The HUD's elements for this frame, the ones turned off left out, in design pixels. Under the
+/// menu (`menu`) the watermark is left out too: the menu has the logo of its own.
+fn components(facts: &mut Facts, cx: &Ctx<'_>, menu: bool) -> Vec<Drawn> {
     runtime::with(|rt| {
-        let (watermark, list) = (rt.registry.bool(hud::ID, "watermark"), rt.registry.bool(hud::ID, "module_list"));
+        facts.hidden.clear();
+        if menu || !rt.registry.bool(hud::ID, "watermark") {
+            facts.hidden.push(Kind::Watermark);
+        }
+        if !rt.registry.bool(hud::ID, "module_list") {
+            facts.hidden.push(Kind::ModuleList);
+        }
         let Some(layout) = rt.modules.hud_layout.as_ref() else { return Vec::new() };
-        let mut all = layout.frame(facts, cx);
-        all.retain(|(n, ..)| match layout.placed[*n].kind {
-            Kind::Watermark => watermark,
-            Kind::ModuleList => list,
-            _ => true,
-        });
-        all
+        layout.frame(facts, cx)
     })
 }
 
@@ -128,32 +197,74 @@ fn shown(rt: &mut runtime::Runtime) -> bool {
     rt.registry.is_on(hud::ID) && !rt.registry.panicked() && !rt.registry.is_on(::mors::core::modules::hide::ID)
 }
 
-/// The HUD while playing (not under the editor, which draws its own).
+/// Screens the HUD stays on, over everything they draw.
+fn over_screen(game: &Game<'_>) -> bool {
+    use crate::game::Screen;
+    matches!(game.screen, Screen::Chat | Screen::Inventory | Screen::Creative) && game.player.is_some() && game.title.is_none()
+}
+
+/// The HUD while playing: under the game's screens, except those it is drawn over (see [`screen`]).
 pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch) {
     let editing = crate::game::mors_gui::ours(game) && runtime::with(|rt| rt.modules.gui.editing);
-    if editing || !runtime::with(shown) {
+    if editing || over_screen(game) || !runtime::with(shown) {
         return;
     }
-    ensure_layout();
-    let facts = facts(game);
-    crate::game::mors_gui::with_kit(game, batch, [-1.0, -1.0], |cx, _| components(&facts, cx).into_iter().flat_map(|(_, _, d)| d).collect());
+    draw(game, batch);
     let arrows = arrows(game, [batch.width / 2.0, batch.height / 2.0]);
     crate::game::mors_gui::draw_all(game, batch, arrows);
 }
 
-/// The editor: the whole one with the components it moves, or, over the chat, only what it adds
+/// Over an open chat or inventory, once the screen has drawn itself: the HUD on top of it, and in
+/// the chat what moves it.
+pub(in crate::game) fn screen(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2]) {
+    let chat = in_chat(game);
+    if game.ui.hide_gui || !over_screen(game) || !runtime::with(shown) {
+        return;
+    }
+    if chat {
+        follow(game, mouse.map(|v| v / crate::game::mors_gui::kit_k()));
+    }
+    draw(game, batch);
+    if chat {
+        edit(game, batch, mouse, Mode::Chat);
+    }
+}
+
+fn draw(game: &Game<'_>, batch: &mut HudBatch) {
+    ensure_layout();
+    let mut facts = facts(game);
+    let menu = crate::game::mors_gui::ours(game);
+    crate::game::mors_gui::with_kit(game, batch, [-1.0, -1.0], |cx, _| components(&mut facts, cx, menu).into_iter().flat_map(|d| d.draws).collect());
+}
+
+/// What is held follows the pointer every frame, not only when the pointer's own event comes.
+fn follow(game: &Game<'_>, at: [f32; 2]) {
+    let free = game.modifiers.shift_key();
+    runtime::with(|rt| {
+        if rt.modules.hud_editor.dragging()
+            && let Some(layout) = rt.modules.hud_layout.as_mut()
+        {
+            rt.modules.hud_editor.drag(layout, at, free);
+        }
+    });
+}
+
+/// The editor: the whole one with the elements it moves, or, over the chat, only what it adds
 /// to the HUD already drawn.
 pub(in crate::game) fn edit(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2], mode: Mode) {
     ensure_layout();
-    let facts = facts(game);
+    let mut facts = facts(game);
     crate::game::mors_gui::with_kit(game, batch, mouse, |cx, _| {
-        let drawn = components(&facts, cx);
+        if mode == Mode::Full {
+            follow(game, cx.mouse);
+        }
+        let drawn = components(&mut facts, cx, false);
         let mut out: Vec<Draw> = Vec::new();
         runtime::with(|rt| {
             let Some(layout) = rt.modules.hud_layout.as_ref() else { return };
             rt.modules.hud_editor.look(layout, &drawn);
             if mode == Mode::Full {
-                out.extend(drawn.into_iter().flat_map(|(_, _, d)| d));
+                out.extend(drawn.into_iter().flat_map(|d| d.draws));
             }
             out.extend(rt.modules.hud_editor.frame(layout, cx, mode));
         });

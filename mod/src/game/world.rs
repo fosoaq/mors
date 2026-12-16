@@ -1058,7 +1058,7 @@ pub(in crate::game) fn labels(game: &Game<'_>, batch: &mut HudBatch) {
             }
             let mut cx = sx;
             for ((text, color), tw) in l.lines.iter().zip(&widths) {
-                game.native_text(batch, text, [cx, sy], *color, true);
+                game.native_text(batch, text, [cx, sy], *color, false);
                 cx += tw;
             }
         }

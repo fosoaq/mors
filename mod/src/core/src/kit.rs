@@ -39,7 +39,8 @@ pub enum Weight {
 
 /// The fonts to choose from: as shown, and as their files are named (`assets/mors/font`,
 /// `resourcepacks/font_*`).
-pub const FONTS: [(&str, &str); 8] = [
+pub const FONTS: [(&str, &str); 9] = [
+    ("Inter", "inter"),
     ("Onest", "onest"),
     ("Manrope", "manrope"),
     ("Golos Text", "golostext"),
@@ -50,11 +51,11 @@ pub const FONTS: [(&str, &str); 8] = [
     ("Montserrat", "montserrat"),
 ];
 /// `FONTS`' shown names, for the setting.
-pub const FONT_NAMES: &[&str] = &["Onest", "Manrope", "Golos Text", "Geologica", "Rubik", "Unbounded", "Exo 2", "Montserrat"];
+pub const FONT_NAMES: &[&str] = &["Inter", "Onest", "Manrope", "Golos Text", "Geologica", "Rubik", "Unbounded", "Exo 2", "Montserrat"];
 
 /// The file name of the font shown as `name`.
 pub fn font_file(name: &str) -> &'static str {
-    FONTS.iter().find(|(shown, _)| *shown == name).map_or("onest", |(_, file)| file)
+    FONTS.iter().find(|(shown, _)| *shown == name).map_or("inter", |(_, file)| file)
 }
 
 /// A size of the menus' font, in design pixels.
@@ -83,10 +84,12 @@ impl Font {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Draw {
     Rect { r: Rect, radius: f32, color: Argb },
+    /// The rim of a rounded rect, `width` thick, inside it.
+    Outline { r: Rect, radius: f32, width: f32, color: Argb },
     /// The game's own font, in GUI pixels (the title's and the HUD's older parts).
     Text { at: [f32; 2], text: String, color: Argb },
-    /// Onest. `size` is the height in the units drawn in: a fraction once scaled.
-    Type { at: [f32; 2], text: String, size: f32, weight: Weight, color: Argb, shadow: bool },
+    /// The chosen font. `size` is the height in the units drawn in: a fraction once scaled.
+    Type { at: [f32; 2], text: String, size: f32, weight: Weight, color: Argb },
     /// A line icon (`mors:gui/icon/<name>`), square.
     Icon { name: &'static str, at: [f32; 2], size: f32, color: Argb },
     /// What follows is cut to this rect, until `Unclip`.
@@ -116,8 +119,9 @@ impl Draw {
         let q = |r: Rect| [r[0] * k + by[0], r[1] * k + by[1], r[2] * k, r[3] * k];
         match self {
             Draw::Rect { r, radius, color } => Draw::Rect { r: q(r), radius: radius * k, color },
+            Draw::Outline { r, radius, width, color } => Draw::Outline { r: q(r), radius: radius * k, width: width * k, color },
             Draw::Text { at, text, color } => Draw::Text { at: p(at), text, color },
-            Draw::Type { at, text, size, weight, color, shadow } => Draw::Type { at: p(at), text, size: size * k, weight, color, shadow },
+            Draw::Type { at, text, size, weight, color } => Draw::Type { at: p(at), text, size: size * k, weight, color },
             Draw::Icon { name, at, size, color } => Draw::Icon { name, at: p(at), size: size * k, color },
             Draw::Clip(r) => Draw::Clip(q(r)),
             Draw::Unclip => Draw::Unclip,
@@ -279,7 +283,7 @@ impl<'a, H: Clone> Ui<'a, H> {
     /// Text from its line's top left; how wide it is.
     pub fn text(&mut self, at: [f32; 2], text: &str, font: Font, color: Argb) -> f32 {
         let w = self.width(text, font);
-        self.draws.push(Draw::Type { at, text: text.to_owned(), size: f32::from(font.size), weight: font.weight, color, shadow: false });
+        self.draws.push(Draw::Type { at, text: text.to_owned(), size: f32::from(font.size), weight: font.weight, color });
         w
     }
 

@@ -21,6 +21,7 @@ use crate::{
     registry::Registry,
     setting::{Kind, Value},
 };
+use crate::snap::Snap;
 use places::Place;
 use rows::{Row, BIND};
 use std::collections::{HashMap, HashSet};
@@ -165,6 +166,7 @@ pub struct ClickGui {
     rects: Vec<(Part, Rect, bool)>,
     screen: [f32; 2],
     guides: [Option<f32>; 2],
+    snap: Snap,
     anim: HashMap<Anim, f32>,
     dt: f32,
     last_ms: Option<u64>,
@@ -241,6 +243,7 @@ impl ClickGui {
             rects: Vec::new(),
             screen: [1920.0, 1080.0],
             guides: [None; 2],
+            snap: Snap::default(),
             anim: HashMap::new(),
             dt: 0.0,
             last_ms: None,
@@ -780,6 +783,11 @@ impl ClickGui {
         }
     }
 
+    /// A part or a slider is held by the pointer.
+    pub fn held(&self) -> bool {
+        self.press.is_some() || self.slide.is_some()
+    }
+
     /// The mouse moved with a button down.
     pub fn drag(&mut self, r: &mut Registry, p: [f32; 2]) -> Outcome {
         if let Some(press) = &mut self.press {
@@ -803,15 +811,16 @@ impl ClickGui {
 
     /// `part` dragged so its top left would be `at`: pulled to what is near unless Shift is held.
     fn move_part(&mut self, part: Part, at: [f32; 2]) {
-        let Some((_, rect, cut)) = self.rects.iter().find(|(q, ..)| *q == part).copied() else { return };
+        let Some((_, rect, _)) = self.rects.iter().find(|(q, ..)| *q == part).copied() else { return };
         let screen = self.screen;
         let free = |a: usize, v: f32| v.clamp(0.0, (screen[a] - rect[a + 2]).max(0.0));
         let want = [free(0, at[0]), free(1, at[1]), rect[2], rect[3]];
         let (to, guides) = if self.shift {
+            self.snap.clear();
             ([want[0], want[1]], [None; 2])
         } else {
             let others: Vec<Rect> = self.rects.iter().filter(|(q, ..)| *q != part).map(|(_, rr, _)| *rr).collect();
-            places::snap(want, cut, &others, screen)
+            self.snap.apply(want, screen, places::GAP, places::GAP, &others)
         };
         let to = [free(0, to[0]), free(1, to[1])];
         self.guides = guides;
@@ -826,6 +835,7 @@ impl ClickGui {
     pub fn release(&mut self) -> Outcome {
         let mut used = self.slide.take().is_some();
         self.guides = [None; 2];
+        self.snap.clear();
         if let Some(press) = self.press.take() {
             used = true;
             if !press.moved

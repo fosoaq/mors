@@ -1194,3 +1194,11 @@ kind = "HEAD"
 cancellable = true
 target = "horizon_client_lib::server_packs::download::download_proxy"
 helper = "src/mixins/pack_proxy.rs"
+
+# Better Tab: heads where the server does not check accounts (the game leaves them out there).
+[[native.mixin]]
+id = "tab_heads"
+kind = "RETURN"
+target = "horizon_client::game::remote::Game<'_>::remote_tab_players"
+helper = "src/mixins/tab_heads.rs"
+bindings = [{ name = "list", ty = "Option<(Vec<horizon_client::tab_list::TabPlayer>, bool, Vec<u128>)>", value = "$value" }]

@@ -602,10 +602,15 @@ fn pieces(game: &Game<'_>, batch: &mut HudBatch, texture: &str, pieces: &[::mors
     true
 }
 
-/// A face; until its skin is there, a plain sign of a player.
+/// A face. Until its skin is there (or with no Mors launcher to bring it): the face of the game's
+/// default skin for the name or UUID.
 pub(in crate::game) fn head(game: &Game<'_>, batch: &mut HudBatch, who: &str, at: [f32; 2], size: f32) {
-    let there = skin(who).is_some_and(|(t, _)| pieces(game, batch, &t, &::mors::core::figure::face(at, size)));
-    if !there {
+    let face = ::mors::core::figure::face(at, size);
+    if skin(who).is_some_and(|(t, _)| pieces(game, batch, &t, &face)) {
+        return;
+    }
+    let uuid = (who.len() == 32).then(|| u128::from_str_radix(who, 16).ok()).flatten().unwrap_or_else(|| horizon_protocol::crypto::offline_uuid(who));
+    if !pieces(game, batch, horizon_client::tab_list::default_skin(uuid), &face) {
         crate::game::mors_gui::draw_all(game, batch, vec![kit::Draw::Icon { name: "user", at, size, color: kit::FAINT }]);
     }
 }

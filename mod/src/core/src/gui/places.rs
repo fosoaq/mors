@@ -1,15 +1,11 @@
-//! Where the menu's parts are: places kept from the nearest edge, snapping while one is dragged,
-//! and the row the panels stand in until they are moved.
+//! Where the menu's parts are: places kept from the nearest edge (dragging snaps them, see
+//! `crate::snap`), and the row the panels stand in until they are moved.
 
 use super::{FOOT, HEADER, PAD, ROW, TOP, W};
 use crate::kit::Rect;
 
 /// Between parts side by side, and between a part and the screen's edge.
 pub const GAP: f32 = 10.0;
-/// How near an edge has to be to pull.
-const NEAR: f32 = 9.0;
-/// How near another part must be, across, to be lined up with.
-const ABREAST: f32 = 90.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -70,41 +66,6 @@ impl Place {
         let by = |n: &str| n.parse::<f32>().ok().filter(|n| n.is_finite());
         Some(Place { edge: [edge(a)?, edge(b)?], by: [by(x)?, by(y)?] })
     }
-}
-
-/// `r` pulled to what is near: where it goes, and the lines it was pulled to (across, down).
-/// `cut`: it ends where the screen does, so its lower edge is nothing to line up.
-pub fn snap(r: Rect, cut: bool, others: &[Rect], screen: [f32; 2]) -> ([f32; 2], [Option<f32>; 2]) {
-    let mut at = [r[0], r[1]];
-    let mut guides = [None; 2];
-    for a in 0..2 {
-        let mut best: Option<(f32, f32)> = None;
-        // `line` met by the part's start (0), middle (0.5) or end (1).
-        let mut meet = |line: f32, part: f32| {
-            if cut && a == 1 && part > 0.0 {
-                return;
-            }
-            let d = line - (r[a] + r[a + 2] * part);
-            if d.abs() < NEAR && best.is_none_or(|b| d.abs() < b.0.abs()) {
-                best = Some((d, line));
-            }
-        };
-        meet(GAP, 0.0);
-        meet(screen[a] - GAP, 1.0);
-        meet(screen[a] / 2.0, 0.5);
-        for o in others.iter().filter(|o| o[1 - a] < r[1 - a] + r[3 - a] + ABREAST && o[1 - a] + o[3 - a] > r[1 - a] - ABREAST) {
-            let (from, to) = (o[a], o[a] + o[a + 2]);
-            meet(from, 0.0);
-            meet(to, 1.0);
-            meet(to + GAP, 0.0);
-            meet(from - GAP, 1.0);
-        }
-        if let Some((d, line)) = best {
-            at[a] += d;
-            guides[a] = Some(line);
-        }
-    }
-    (at, guides)
 }
 
 /// Places for panels nobody moved: one row in the middle, more rows where it is too long.

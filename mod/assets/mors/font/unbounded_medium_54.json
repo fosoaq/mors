@@ -1,0 +1,1 @@
+{"providers":[{"type":"ttf","file":"mors:unbounded_medium.ttf","size":45.9,"oversample":1,"shift":[0,0]},{"type":"reference","id":"minecraft:include/default"},{"type":"reference","id":"minecraft:include/unifont"}]}

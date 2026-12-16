@@ -337,7 +337,7 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut 
         for ([x, y], n) in counts {
             let label = format!("×{n}");
             let w = game.native_text_width(batch, &label);
-            game.native_text(batch, &label, [x as f32 - 4.0 - w, y as f32 - 2.0], 0xFFFF_FFFF, true);
+            game.native_text(batch, &label, [x as f32 - 4.0 - w, y as f32 - 2.0], 0xFFFF_FFFF, false);
         }
     }
     crate::game::mors_hud::hud(game, batch);

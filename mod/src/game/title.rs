@@ -89,8 +89,8 @@ static TRACK: Mutex<Option<String>> = Mutex::new(None);
 static TRACK_WANTED: AtomicU64 = AtomicU64::new(0);
 static TRACK_RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// What plays now, asked of the system every few seconds while the menu wants it.
-fn track() -> Option<String> {
+/// What plays now, asked of the system every few seconds while the menu or the HUD wants it.
+pub(in crate::game) fn track() -> Option<String> {
     TRACK_WANTED.store(now_ms(), Ordering::Release);
     if !TRACK_RUNNING.swap(true, Ordering::AcqRel) {
         std::thread::spawn(|| {

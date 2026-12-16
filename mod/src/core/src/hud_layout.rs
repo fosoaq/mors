@@ -1,6 +1,11 @@
-//! The HUD as components the player places: what each shows, where it stands (anchored to the
+//! The HUD as elements the player places: what each shows, where it stands (anchored to the
 //! nearest third of the screen, so it keeps to its edge when the window changes), how large its
-//! text is, and the editor that moves, adds and removes them, over the open chat or on its own.
+//! text is, and the editor that moves, joins, adds and removes them, over the open chat or on its
+//! own.
+//!
+//! An element is one component, or several small ones ("fields": FPS, ping, name...) joined in
+//! one panel, side by side or one under another. Dropping one field on another joins them;
+//! dragging one out of a panel parts them.
 //!
 //! Everything is in the kit's design pixels.
 
@@ -15,10 +20,13 @@ use crate::{
     kit::{Ctx, Draw, Rect},
     registry::NoticeKind,
 };
+use std::{cell::RefCell, collections::VecDeque};
 
-/// Between a component and the screen's edge.
-const MARGIN: f32 = 8.0;
-pub const DEFAULT_SIZE: u8 = 14;
+/// Between an element and the screen's edge.
+pub const MARGIN: f32 = 10.0;
+/// Between two elements snapped side by side.
+pub const GAP: f32 = 6.0;
+pub const DEFAULT_SIZE: u8 = 16;
 /// The text sizes to choose from.
 pub const SIZES: std::ops::RangeInclusive<u8> = 10..=32;
 
@@ -26,85 +34,243 @@ pub const SIZES: std::ops::RangeInclusive<u8> = 10..=32;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Watermark,
-    ModuleList,
-    Notices,
-    Coords,
     Fps,
     Ping,
+    Name,
+    Server,
+    Coords,
     Speed,
     Facing,
+    Rotation,
+    Biome,
+    Weather,
     Clock,
-    Radar,
-    Potions,
-    Armor,
+    WorldTime,
+    Session,
+    Tps,
+    Players,
+    Brand,
+    GameMode,
+    Cps,
     Durability,
     Totems,
-    Server,
-    Tps,
+    Counter,
+    LookingAt,
+    Breaking,
+    Lag,
+    Music,
+    ModuleList,
+    Notices,
+    Radar,
+    Compass,
+    Potions,
+    Armor,
     Keystrokes,
     Target,
     Inventory,
-    Lag,
+    FpsGraph,
 }
 
+/// One setting of a component or of an element: the key it is saved under, its words, and its
+/// values as saved and as shown. The first value is the default and is not saved.
+#[derive(Debug, PartialEq)]
+pub struct Choice {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub values: &'static [(&'static str, &'static str)],
+}
+
+const ON_OFF: &[(&str, &str)] = &[("on", "On"), ("off", "Off")];
+const OFF_ON: &[(&str, &str)] = &[("off", "Off"), ("on", "On")];
+
+pub const COLOR: Choice = Choice { key: "color", label: "Text colour", values: &[("white", "White"), ("accent", "Accent"), ("rainbow", "Rainbow")] };
+pub const LABELS: Choice = Choice { key: "labels", label: "Units", values: ON_OFF };
+pub const FILL: Choice = Choice { key: "fill", label: "Fill", values: &[("normal", "Normal"), ("solid", "Solid"), ("light", "Light")] };
+pub const BORDER: Choice = Choice { key: "border", label: "Border", values: ON_OFF };
+pub const PADDING: Choice = Choice { key: "padding", label: "Padding", values: &[("normal", "Normal"), ("compact", "Compact"), ("roomy", "Roomy")] };
+pub const LAYOUT: Choice = Choice { key: "layout", label: "Layout", values: &[("row", "Row"), ("column", "Column")] };
+
 impl Kind {
-    pub const ALL: [Kind; 20] =
-        [Kind::Watermark, Kind::ModuleList, Kind::Notices, Kind::Coords, Kind::Fps, Kind::Ping, Kind::Speed, Kind::Facing, Kind::Clock, Kind::Radar, Kind::Potions, Kind::Armor, Kind::Durability, Kind::Totems, Kind::Server, Kind::Tps, Kind::Keystrokes, Kind::Target, Kind::Inventory, Kind::Lag];
+    pub const ALL: [Kind; 36] = [
+        Kind::Watermark,
+        Kind::Fps,
+        Kind::Ping,
+        Kind::Name,
+        Kind::Server,
+        Kind::Coords,
+        Kind::Speed,
+        Kind::Facing,
+        Kind::Rotation,
+        Kind::Biome,
+        Kind::Weather,
+        Kind::Clock,
+        Kind::WorldTime,
+        Kind::Session,
+        Kind::Tps,
+        Kind::Players,
+        Kind::Brand,
+        Kind::GameMode,
+        Kind::Cps,
+        Kind::Durability,
+        Kind::Totems,
+        Kind::Counter,
+        Kind::LookingAt,
+        Kind::Breaking,
+        Kind::Lag,
+        Kind::Music,
+        Kind::ModuleList,
+        Kind::Notices,
+        Kind::Radar,
+        Kind::Compass,
+        Kind::Potions,
+        Kind::Armor,
+        Kind::Keystrokes,
+        Kind::Target,
+        Kind::Inventory,
+        Kind::FpsGraph,
+    ];
+
+    /// The fields of the panel offered first.
+    pub const INFO: [Kind; 4] = [Kind::Fps, Kind::Ping, Kind::Name, Kind::Server];
 
     pub fn id(self) -> &'static str {
         match self {
             Kind::Watermark => "watermark",
-            Kind::ModuleList => "modules",
-            Kind::Notices => "notices",
-            Kind::Coords => "coords",
             Kind::Fps => "fps",
             Kind::Ping => "ping",
+            Kind::Name => "name",
+            Kind::Server => "server",
+            Kind::Coords => "coords",
             Kind::Speed => "speed",
             Kind::Facing => "facing",
+            Kind::Rotation => "rotation",
+            Kind::Biome => "biome",
+            Kind::Weather => "weather",
             Kind::Clock => "clock",
-            Kind::Radar => "radar",
-            Kind::Potions => "potions",
-            Kind::Armor => "armor",
+            Kind::WorldTime => "worldtime",
+            Kind::Session => "session",
+            Kind::Tps => "tps",
+            Kind::Players => "players",
+            Kind::Brand => "brand",
+            Kind::GameMode => "gamemode",
+            Kind::Cps => "cps",
             Kind::Durability => "durability",
             Kind::Totems => "totems",
-            Kind::Server => "server",
-            Kind::Tps => "tps",
+            Kind::Counter => "counter",
+            Kind::LookingAt => "looking",
+            Kind::Breaking => "breaking",
+            Kind::Lag => "lag",
+            Kind::Music => "music",
+            Kind::ModuleList => "modules",
+            Kind::Notices => "notices",
+            Kind::Radar => "radar",
+            Kind::Compass => "compass",
+            Kind::Potions => "potions",
+            Kind::Armor => "armor",
             Kind::Keystrokes => "keystrokes",
             Kind::Target => "target",
             Kind::Inventory => "inventory",
-            Kind::Lag => "lag",
+            Kind::FpsGraph => "fpsgraph",
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Kind::Watermark => "Watermark",
-            Kind::ModuleList => "Module list",
-            Kind::Notices => "Notices",
-            Kind::Coords => "Coordinates",
             Kind::Fps => "FPS",
             Kind::Ping => "Ping",
+            Kind::Name => "Name",
+            Kind::Server => "Server",
+            Kind::Coords => "Coordinates",
             Kind::Speed => "Speed",
             Kind::Facing => "Facing",
+            Kind::Rotation => "Rotation",
+            Kind::Biome => "Biome",
+            Kind::Weather => "Weather",
             Kind::Clock => "Clock",
-            Kind::Radar => "Radar",
-            Kind::Potions => "Potions",
-            Kind::Armor => "Armor",
+            Kind::WorldTime => "World time",
+            Kind::Session => "Play time",
+            Kind::Tps => "TPS",
+            Kind::Players => "Players online",
+            Kind::Brand => "Server brand",
+            Kind::GameMode => "Game mode",
+            Kind::Cps => "CPS",
             Kind::Durability => "Held durability",
             Kind::Totems => "Totems",
-            Kind::Server => "Server",
-            Kind::Tps => "TPS",
+            Kind::Counter => "Item counter",
+            Kind::LookingAt => "Looking at",
+            Kind::Breaking => "Breaking",
+            Kind::Lag => "Lag notifier",
+            Kind::Music => "Now playing",
+            Kind::ModuleList => "Module list",
+            Kind::Notices => "Notices",
+            Kind::Radar => "Radar",
+            Kind::Compass => "Compass",
+            Kind::Potions => "Potions",
+            Kind::Armor => "Armor",
             Kind::Keystrokes => "Keystrokes",
             Kind::Target => "Target info",
             Kind::Inventory => "Inventory",
-            Kind::Lag => "Lag notifier",
+            Kind::FpsGraph => "FPS graph",
         }
     }
 
-    /// Whether its plate is there until the player says otherwise: what is more than a line of
-    /// text needs one to be read.
-    fn backed(self) -> bool {
-        matches!(self, Kind::ModuleList | Kind::Notices | Kind::Radar | Kind::Keystrokes | Kind::Target | Kind::Inventory)
+    /// A line of text that can share a panel with others.
+    pub fn field(self) -> bool {
+        !matches!(
+            self,
+            Kind::ModuleList
+                | Kind::Notices
+                | Kind::Radar
+                | Kind::Compass
+                | Kind::Potions
+                | Kind::Armor
+                | Kind::Keystrokes
+                | Kind::Target
+                | Kind::Inventory
+                | Kind::FpsGraph
+        )
+    }
+
+    /// Its own settings.
+    pub fn choices(self) -> &'static [Choice] {
+        const fn choice(key: &'static str, label: &'static str, values: &'static [(&'static str, &'static str)]) -> Choice {
+            Choice { key, label, values }
+        }
+        match self {
+            Kind::Ping => const { &[choice("ping.colors", "Ping colours", ON_OFF)] },
+            Kind::Tps => const { &[choice("tps.colors", "TPS colours", ON_OFF)] },
+            Kind::Coords => const { &[choice("coords.other", "Other dimension", ON_OFF)] },
+            Kind::Server => const { &[choice("server.port", "Port", ON_OFF)] },
+            Kind::Speed => const { &[choice("speed.unit", "Speed in", &[("bps", "Blocks/s"), ("kmh", "km/h")])] },
+            Kind::Clock => const { &[choice("clock.hours", "Clock", &[("24", "24 h"), ("12", "12 h")])] },
+            Kind::WorldTime => const { &[choice("worldtime.as", "World time", &[("clock", "Clock"), ("day", "Day")])] },
+            Kind::Durability => const { &[choice("durability.name", "Item name", ON_OFF)] },
+            Kind::Counter => const {
+                &[choice(
+                    "counter.item",
+                    "Counts",
+                    &[
+                        ("held", "Held item"),
+                        ("golden_apple", "Golden apples"),
+                        ("ender_pearl", "Ender pearls"),
+                        ("end_crystal", "Crystals"),
+                        ("obsidian", "Obsidian"),
+                        ("arrow", "Arrows"),
+                        ("firework_rocket", "Rockets"),
+                        ("experience_bottle", "XP bottles"),
+                    ],
+                )]
+            },
+            Kind::LookingAt => const { &[choice("looking.distance", "Distance", ON_OFF)] },
+            Kind::ModuleList => const { &[choice("modules.sort", "Order", &[("length", "Length"), ("name", "Name")]), choice("modules.bar", "Accent bar", ON_OFF)] },
+            Kind::Radar => const { &[choice("radar.range", "Range", &[("32", "32"), ("64", "64"), ("16", "16")])] },
+            Kind::Armor => const { &[choice("armor.wear", "Wear as", &[("percent", "Percent"), ("left", "Uses left")])] },
+            Kind::Keystrokes => const {
+                &[choice("keys.space", "Space", ON_OFF), choice("keys.mouse", "Mouse buttons", ON_OFF), choice("keys.cps", "Clicks a second", OFF_ON)]
+            },
+            _ => &[],
+        }
     }
 
     fn of(id: &str) -> Option<Kind> {
@@ -112,11 +278,15 @@ impl Kind {
     }
 }
 
-/// One component on the screen: where it is kept from its anchor. `ax`/`ay` are 0, 0.5 or 1 (left,
-/// centre, right; top, middle, bottom): `x = ax * (screen_w - w) + dx`. There is one of a kind.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Placed {
-    pub kind: Kind,
+/// One element on the screen: what it shows, and where it is kept from its anchor. `ax`/`ay` are
+/// 0, 0.5 or 1 (left, centre, right; top, middle, bottom): `x = ax * (screen_w - w) + dx`. A
+/// component is on the screen once.
+#[derive(Clone, Debug)]
+pub struct Element {
+    /// Told apart by this while the game runs; not saved.
+    uid: u32,
+    /// Never empty; more than one only for fields.
+    pub items: Vec<Kind>,
     pub ax: f32,
     pub ay: f32,
     pub dx: f32,
@@ -124,11 +294,52 @@ pub struct Placed {
     /// Its text's; everything else in it grows along.
     pub size: u8,
     pub background: bool,
+    /// The settings that are not at their default.
+    pub options: Vec<(String, String)>,
 }
 
-impl Placed {
-    pub fn new(kind: Kind, [ax, ay]: [f32; 2], [dx, dy]: [f32; 2]) -> Placed {
-        Placed { kind, ax, ay, dx, dy, size: DEFAULT_SIZE, background: kind.backed() }
+impl PartialEq for Element {
+    fn eq(&self, o: &Self) -> bool {
+        (&self.items, self.ax, self.ay, self.dx, self.dy, self.size, self.background, &self.options)
+            == (&o.items, o.ax, o.ay, o.dx, o.dy, o.size, o.background, &o.options)
+    }
+}
+
+impl Element {
+    pub fn new(items: impl Into<Vec<Kind>>, [ax, ay]: [f32; 2], [dx, dy]: [f32; 2]) -> Element {
+        Element { uid: 0, items: items.into(), ax, ay, dx, dy, size: DEFAULT_SIZE, background: true, options: Vec::new() }
+    }
+
+    pub fn has(&self, kind: Kind) -> bool {
+        self.items.contains(&kind)
+    }
+
+    /// Only fields: others can join it.
+    pub fn joins(&self) -> bool {
+        self.items.iter().all(|k| k.field())
+    }
+
+    /// The setting's saved value, or its default.
+    pub fn get(&self, choice: &Choice) -> &str {
+        self.options.iter().find(|(k, _)| k == choice.key).map_or(choice.values[0].0, |(_, v)| v.as_str())
+    }
+
+    fn opt<'a>(&'a self, key: &str, default: &'a str) -> &'a str {
+        self.options.iter().find(|(k, _)| k == key).map_or(default, |(_, v)| v.as_str())
+    }
+
+    pub fn set(&mut self, choice: &Choice, value: &str) {
+        self.options.retain(|(k, _)| k != choice.key);
+        if value != choice.values[0].0 && choice.values.iter().any(|(v, _)| *v == value) {
+            self.options.push((choice.key.to_owned(), value.to_owned()));
+        }
+    }
+
+    /// The setting's next value.
+    pub fn cycle(&mut self, choice: &Choice) {
+        let now = self.get(choice);
+        let n = choice.values.iter().position(|(v, _)| *v == now).unwrap_or(0);
+        self.set(choice, choice.values[(n + 1) % choice.values.len()].0);
     }
 
     fn at(&self, screen: [f32; 2], size: [f32; 2]) -> [f32; 2] {
@@ -163,6 +374,8 @@ pub struct Target {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
     pub version: &'static str,
+    /// Turned off by their module's settings: not shown.
+    pub hidden: Vec<Kind>,
     /// The names of the modules that are on.
     pub modules: Vec<&'static str>,
     /// Text, kind and opacity (0..1).
@@ -170,13 +383,26 @@ pub struct Facts {
     pub fps: u32,
     /// Milliseconds; none only without a connection (a world of one's own is one too).
     pub ping: Option<u32>,
+    pub name: String,
     pub pos: Option<[f64; 3]>,
     /// `minecraft:the_nether`...
     pub dim: String,
+    pub biome: String,
+    /// Clear, rain or thunder; none without a sky.
+    pub weather: Option<u8>,
+    pub game_mode: &'static str,
+    /// The world's clock in ticks.
+    pub day_time: Option<i64>,
+    /// Seconds in this world.
+    pub session: u64,
+    /// The server's player list.
+    pub players: Option<usize>,
+    pub brand: Option<String>,
     /// Blocks a second, across the ground.
     pub speed: f64,
     /// Degrees, the game's (0 south, 90 west).
     pub yaw: f32,
+    pub pitch: f32,
     /// `HH:MM`.
     pub clock: String,
     /// Radar: the others around, relative to the view (x right, y ahead, blocks) and their kind
@@ -184,11 +410,13 @@ pub struct Facts {
     pub radar: Vec<([f32; 2], u8)>,
     /// Active effects: name, seconds left (none: infinite), level.
     pub potions: Vec<(String, Option<u32>, u32)>,
-    /// Armor head to feet: item and durability left (none: no wear).
-    pub armor: Vec<(String, Option<f32>)>,
-    /// The held item and its durability left in uses.
-    pub held: Option<(String, Option<u32>)>,
+    /// Armor head to feet: item, durability left as a share and in uses (none: no wear).
+    pub armor: Vec<(String, Option<(f32, u32)>)>,
+    /// The held item and its durability left in uses, and as a share.
+    pub held: Option<(String, Option<(f32, u32)>)>,
     pub totems: u32,
+    /// How many of each item the inventory and the off hand hold.
+    pub stacks: Vec<(String, u32)>,
     pub server: Option<String>,
     /// The server's ticks a second, as its time updates come.
     pub tps: Option<f32>,
@@ -196,21 +424,70 @@ pub struct Facts {
     pub keys: [bool; 7],
     /// Who is fought or looked at.
     pub target: Option<Target>,
+    /// The block the crosshair is on, and how far it is.
+    pub looking: Option<(String, f64)>,
+    /// The block being broken, and how far along (0..1).
+    pub breaking: Option<(String, f32)>,
     /// The inventory's slots 9..36: how many each holds (none: empty).
     pub bag: Vec<Option<u32>>,
     /// Seconds the server has said nothing, once that is long.
     pub lag: Option<f32>,
+    /// The track the system's player plays.
+    pub music: Option<String>,
 }
 
-/// A component as it is this frame: its index in [`Layout::placed`], its place on the screen and its
-/// draws (none when it has nothing to show now).
-pub type Drawn = (usize, Rect, Vec<Draw>);
+/// An element as it is this frame: its place on the screen, where each of its components is in it,
+/// and its draws (none when it has nothing to show now).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drawn {
+    pub uid: u32,
+    pub r: Rect,
+    pub chips: Vec<(Kind, Rect)>,
+    pub draws: Vec<Draw>,
+}
 
-/// The components placed, saved in the data folder (`hud.txt`).
+/// What is counted over time: clicks and frame rates.
+#[derive(Debug, Default)]
+struct Stats {
+    /// When each mouse button went down, the last second's.
+    clicks: [VecDeque<u64>; 2],
+    held: [bool; 2],
+    /// The frame rate, a sample every quarter second.
+    fps: VecDeque<u32>,
+    sampled: u64,
+}
+
+const SAMPLES: usize = 60;
+
+impl Stats {
+    fn take(&mut self, facts: &Facts, now: u64) {
+        for i in 0..2 {
+            let down = facts.keys[5 + i];
+            if down && !self.held[i] {
+                self.clicks[i].push_back(now);
+            }
+            self.held[i] = down;
+            while self.clicks[i].front().is_some_and(|at| now.saturating_sub(*at) >= 1000) {
+                self.clicks[i].pop_front();
+            }
+        }
+        if now.saturating_sub(self.sampled) >= 250 {
+            self.sampled = now;
+            self.fps.push_back(facts.fps);
+            while self.fps.len() > SAMPLES {
+                self.fps.pop_front();
+            }
+        }
+    }
+}
+
+/// The elements placed, saved in the data folder (`hud.txt`).
 #[derive(Debug)]
 pub struct Layout {
-    pub placed: Vec<Placed>,
+    pub placed: Vec<Element>,
+    next: u32,
     widths: content::Widths,
+    stats: RefCell<Stats>,
 }
 
 impl Clone for Layout {
@@ -226,82 +503,133 @@ impl PartialEq for Layout {
 }
 
 impl Default for Layout {
-    /// The watermark top left, the module list top right, notices bottom right.
+    /// The watermark top left with the info panel under it, the module list top right, notices
+    /// bottom right.
     fn default() -> Self {
         Layout::new(vec![
-            Placed::new(Kind::Watermark, [0.0, 0.0], [MARGIN, MARGIN]),
-            Placed::new(Kind::ModuleList, [1.0, 0.0], [-MARGIN, MARGIN]),
-            Placed::new(Kind::Notices, [1.0, 1.0], [-MARGIN, -MARGIN]),
+            Element::new([Kind::Watermark], [0.0, 0.0], [MARGIN, MARGIN]),
+            Element::new(Kind::INFO, [0.0, 0.0], [MARGIN, MARGIN + 30.0 + GAP]),
+            Element::new([Kind::ModuleList], [1.0, 0.0], [-MARGIN, MARGIN]),
+            Element::new([Kind::Notices], [1.0, 1.0], [-MARGIN, -MARGIN]),
         ])
     }
 }
 
 impl Layout {
-    pub fn new(placed: Vec<Placed>) -> Layout {
-        Layout { placed, widths: content::Widths::default() }
+    pub fn new(placed: Vec<Element>) -> Layout {
+        let mut layout = Layout { placed: Vec::new(), next: 1, widths: content::Widths::default(), stats: RefCell::default() };
+        for e in placed {
+            layout.add(e);
+        }
+        layout
     }
 
-    fn of(&mut self, kind: Kind) -> Option<&mut Placed> {
-        self.placed.iter_mut().find(|p| p.kind == kind)
+    /// Puts an element on the screen, and says what it is told apart by.
+    fn add(&mut self, mut e: Element) -> u32 {
+        e.uid = self.next;
+        self.next += 1;
+        self.placed.push(e);
+        self.next - 1
+    }
+
+    fn get(&mut self, uid: u32) -> Option<&mut Element> {
+        self.placed.iter_mut().find(|e| e.uid == uid)
+    }
+
+    fn find(&self, uid: u32) -> Option<&Element> {
+        self.placed.iter().find(|e| e.uid == uid)
+    }
+
+    pub fn shows(&self, kind: Kind) -> bool {
+        self.placed.iter().any(|e| e.has(kind))
     }
 
     pub fn save(&self) -> String {
-        let mut out = String::from("# mors-hud 2\n");
+        let mut out = String::from("# mors-hud 3\n");
         if self.placed.is_empty() {
             out.push_str("# empty\n");
         }
-        for p in &self.placed {
-            out.push_str(&format!("{} {} {} {} {} {} {}\n", p.kind.id(), p.ax, p.ay, p.dx.round(), p.dy.round(), p.size, if p.background { "on" } else { "off" }));
+        for e in &self.placed {
+            let items: Vec<&str> = e.items.iter().map(|k| k.id()).collect();
+            out.push_str(&format!("{} {} {} {} {} {} {}", items.join(","), e.ax, e.ay, e.dx.round(), e.dy.round(), e.size, if e.background { "on" } else { "off" }));
+            for (key, value) in &e.options {
+                out.push_str(&format!(" {key}={value}"));
+            }
+            out.push('\n');
         }
         out
     }
 
     /// The layout from its file; the default when it says nothing usable. The first version's
     /// places were in the game's GUI pixels, two design pixels each at the usual scale, and it
-    /// knew no sizes.
+    /// knew no sizes; up to the second the text was smaller and had no plate by default.
     pub fn load(text: &str) -> Layout {
         let version = text.lines().find_map(|l| l.strip_prefix("# mors-hud ")?.trim().parse::<u32>().ok()).unwrap_or(1);
         let unit = if version < 2 { 2.0 } else { 1.0 };
-        let mut placed: Vec<Placed> = Vec::new();
-        for line in text.lines() {
+        let mut layout = Layout::new(Vec::new());
+        for line in text.lines().filter(|l| !l.starts_with('#')) {
             let mut words = line.split_whitespace();
-            let Some(kind) = words.next().and_then(Kind::of) else { continue };
+            let Some(first) = words.next() else { continue };
+            let mut items: Vec<Kind> = Vec::new();
+            for kind in first.split(',').filter_map(Kind::of) {
+                // Once on the screen, and only fields share a panel.
+                if !layout.shows(kind) && !items.contains(&kind) && (items.is_empty() || kind.field() && items[0].field()) {
+                    items.push(kind);
+                }
+            }
             let mut number = || words.next()?.parse::<f32>().ok().filter(|n| n.is_finite());
             let (Some(ax), Some(ay), Some(dx), Some(dy)) = (number(), number(), number(), number()) else { continue };
-            if placed.iter().any(|p| p.kind == kind) {
+            if items.is_empty() {
                 continue;
             }
             let anchor = |a: f32| (a.clamp(0.0, 1.0) * 2.0).round() / 2.0;
-            let mut p = Placed::new(kind, [anchor(ax), anchor(ay)], [dx * unit, dy * unit]);
+            let mut e = Element::new(items, [anchor(ax), anchor(ay)], [dx * unit, dy * unit]);
             if version >= 2 {
                 if let Some(size) = words.next().and_then(|w| w.parse::<u8>().ok()) {
-                    p.size = size.clamp(*SIZES.start(), *SIZES.end());
+                    e.size = if version < 3 && size == 14 { DEFAULT_SIZE } else { size.clamp(*SIZES.start(), *SIZES.end()) };
                 }
-                match words.next() {
-                    Some("on") => p.background = true,
-                    Some("off") => p.background = false,
-                    _ => {}
+                let background = words.next();
+                if version >= 3 {
+                    e.background = background != Some("off");
+                    for (key, value) in words.filter_map(|w| w.split_once('=')) {
+                        let known = [COLOR, LABELS, FILL, BORDER, PADDING, LAYOUT].iter().any(|c| c.key == key && c.values.iter().any(|(v, _)| *v == value))
+                            || e.items.iter().flat_map(|k| k.choices()).any(|c| c.key == key && c.values.iter().any(|(v, _)| *v == value));
+                        if known && !e.options.iter().any(|(k, _)| k == key) {
+                            e.options.push((key.to_owned(), value.to_owned()));
+                        }
+                    }
                 }
             }
-            placed.push(p);
+            layout.add(e);
         }
-        if placed.is_empty() && !text.lines().any(|l| l.trim() == "# empty") {
+        if layout.placed.is_empty() && !text.lines().any(|l| l.trim() == "# empty") {
             return Layout::default();
         }
-        Layout::new(placed)
+        layout
     }
 
-    /// Every component laid out on the screen, on whole pixels.
+    /// Every element laid out on the screen, on whole pixels.
     pub fn frame(&self, facts: &Facts, cx: &Ctx) -> Vec<Drawn> {
         self.widths.check(cx);
+        let mut stats = self.stats.borrow_mut();
+        stats.take(facts, cx.now_ms);
         self.placed
             .iter()
-            .enumerate()
-            .map(|(n, p)| {
-                let (size, draws) = content::content(p, facts, cx, &self.widths);
-                let at = p.at(cx.size, size);
+            .filter_map(|e| {
+                let items: Vec<Kind> = e.items.iter().copied().filter(|k| !facts.hidden.contains(k)).collect();
+                if items.is_empty() {
+                    return None;
+                }
+                let made = content::content(e, &items, facts, &stats, cx, &self.widths);
+                let size = made.size;
+                let at = e.at(cx.size, size);
                 let [x, y] = [0, 1].map(|i| at[i].clamp(0.0, (cx.size[i] - size[i]).max(0.0)).round());
-                (n, [x, y, size[0], size[1]], draws.into_iter().map(|d| d.moved([x, y])).collect())
+                Some(Drawn {
+                    uid: e.uid,
+                    r: [x, y, size[0], size[1]],
+                    chips: made.chips.into_iter().map(|(k, r)| (k, [r[0] + x, r[1] + y, r[2], r[3]])).collect(),
+                    draws: made.draws.into_iter().map(|d| d.moved([x, y])).collect(),
+                })
             })
             .collect()
     }
