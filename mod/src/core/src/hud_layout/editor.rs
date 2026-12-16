@@ -4,12 +4,12 @@
 //! What is dragged follows the pointer and is held only by the screen's margins and middle and by
 //! a neighbour it stands against (see [`crate::snap`]); Shift drags freely. A field dragged onto
 //! another joins it in one panel; inside a panel the fields are dragged about, and one dragged out
-//! stands on its own again. A panel is moved by the dots beside it.
+//! stands on its own again. A panel is moved by the dots at its left.
 
-use super::{Choice, Drawn, Element, Kind, Layout, BORDER, COLOR, DEFAULT_SIZE, FILL, GAP, LABELS, LAYOUT, MARGIN, PADDING, SIZES};
+use super::{Choice, Drawn, Element, Held, Kind, Layout, BORDER, COLOR, DEFAULT_SIZE, FILL, GAP, LABELS, LAYOUT, MARGIN, PADDING, SIZES};
 use crate::{
     gui::Outcome,
-    kit::{self, bold, fade, inside, medium, Align, Argb, Ctx, Draw, Look, Rect, Ui},
+    kit::{self, bold, ease, fade, inside, medium, Align, Argb, Ctx, Draw, Look, Rect, Ui},
     snap::Snap,
 };
 
@@ -17,9 +17,10 @@ use crate::{
 const SLACK: f32 = 4.0;
 /// How far outside its panel a field is pulled before it comes away.
 const TEAR: f32 = 16.0;
-/// The dots a panel is moved by: how wide their place is.
-const GRIP: f32 = 14.0;
-const HOVERED: Argb = 0x8CFF_FFFF;
+/// Over the element pointed at.
+const HOVERED: Argb = 0x0EFF_FFFF;
+/// How long a menu takes to come.
+const MENU_MS: f32 = 160.0;
 /// A menu's column and rows.
 const WIDE: f32 = 264.0;
 const ROW: f32 = 31.0;
@@ -65,8 +66,8 @@ enum Menu {
 enum Drag {
     /// The elements selected, from where each was.
     Move { from: [f32; 2], start: Vec<(u32, Rect)>, moved: bool },
-    /// A field inside its panel.
-    Field { uid: u32, kind: Kind, from: [f32; 2], moved: bool },
+    /// A field inside its panel; `grab`: where in it it was taken hold of.
+    Field { uid: u32, kind: Kind, from: [f32; 2], grab: [f32; 2], moved: bool },
     /// A frame drawn over empty space.
     Frame { from: [f32; 2], to: [f32; 2] },
     Size(u32, Rect),
@@ -85,13 +86,17 @@ struct Seen {
     /// More than one field.
     panel: bool,
     column: bool,
+    /// How wide the dots' place at its left is now.
+    grip: f32,
+    /// The module list: its shape is not its box.
+    ragged: bool,
 }
 
 impl Seen {
-    /// The dots beside a panel.
+    /// Where a panel's dots are.
     fn grip(&self) -> Option<Rect> {
-        let [x, y, w, h] = self.r;
-        self.panel.then(|| if x >= GRIP + 1.0 { [x - GRIP - 1.0, y, GRIP, h] } else { [x + w + 1.0, y, GRIP, h] })
+        let [x, y, _, h] = self.r;
+        (self.grip > 0.5).then_some([x, y, self.grip, h])
     }
 
     fn chip(&self, kind: Kind) -> Option<Rect> {
@@ -140,6 +145,10 @@ pub struct Editor {
     join: Option<Join>,
     guides: [Option<f32>; 2],
     snap: Snap,
+    /// Where the pointer was at the last frame.
+    mouse: [f32; 2],
+    /// The menu drawn, and when it came.
+    shown: Option<(Menu, u64)>,
     /// The button held went down on something of the editor's.
     held: bool,
     /// The layout changed: save it (once nothing is dragged).
@@ -170,13 +179,15 @@ impl Editor {
                 joins: e.joins(),
                 panel: e.items.len() > 1,
                 column: e.get(&LAYOUT) == "column",
+                grip: d.grip,
+                ragged: e.has(Kind::ModuleList),
             })
         }));
     }
 
-    /// What lies over the elements: outlines, guides, the hint and the open menu.
+    /// What lies over the elements: the panels' dots, guides, the hint and the open menu.
     pub fn frame(&mut self, layout: &Layout, cx: &Ctx, mode: Mode) -> Vec<Draw> {
-        (self.mode, self.size) = (mode, cx.size);
+        (self.mode, self.size, self.mouse) = (mode, cx.size, cx.mouse);
         self.selected.retain(|uid| layout.find(*uid).is_some());
         if matches!(self.menu, Some(Menu::Of(uid, _) | Menu::Add(Some(uid))) if layout.find(uid).is_none()) {
             self.menu = None;
@@ -188,16 +199,22 @@ impl Editor {
             // Out of the way while something may be put where it lies.
             self.hint(&mut top);
         }
+        let Ui { mut draws, mut hits, .. } = top;
+        let mut menu: Ui<'_, Hit> = Ui::new(cx);
         match self.menu {
             Some(Menu::Of(uid, at)) => {
                 if let Some(e) = layout.find(uid) {
-                    settings(&mut top, e, at);
+                    settings(&mut menu, e, at);
                 }
             }
-            Some(Menu::Add(into)) => add(&mut top, layout, into),
+            Some(Menu::Add(into)) => add(&mut menu, layout, into),
             None => {}
         }
-        let Ui { draws, hits, .. } = top;
+        // A menu fades in, rising a little.
+        self.shown = self.menu.map(|m| (m, self.shown.filter(|(was, _)| *was == m).map_or(cx.now_ms, |(_, at)| at)));
+        let come = self.shown.map_or(1.0, |(_, at)| ease(cx.now_ms.saturating_sub(at) as f32 / MENU_MS));
+        draws.extend(menu.draws.into_iter().map(|d| d.faded(come).moved([0.0, (1.0 - come) * 6.0])));
+        hits.append(&mut menu.hits);
         self.hits = hits;
 
         let mut ui: Ui<'_, Hit> = Ui::new(cx);
@@ -215,27 +232,37 @@ impl Editor {
                 ui.line(s.r, name, medium(DEFAULT_SIZE), kit::DIM, Align::Middle);
             }
             let hovered = over.is_some_and(|(uid, _)| uid == s.uid);
+            let carried = matches!(&self.drag, Some(Drag::Move { start, moved: true, .. }) if start.iter().any(|(u, _)| *u == s.uid));
+            if hovered && !s.ragged {
+                ui.rect(s.r, 8.0, HOVERED);
+            }
             if let Some(g) = s.grip() {
-                ui.rect([g[0], g[1] + 2.0, g[2], g[3] - 4.0], 5.0, 0xB811_1112);
-                let ink = if hovered { kit::INK } else { kit::DIM };
+                let ink = if carried {
+                    cx.accent
+                } else if inside(g, cx.mouse) && hovered {
+                    0xFFFF_FFFF
+                } else {
+                    0x99FF_FFFF
+                };
+                let dot = (g[2] * 0.22).max(2.0);
+                let apart = dot * 1.75;
                 for n in 0..6 {
-                    let (x, y) = (g[0] + g[2] / 2.0 - 4.0 + (n % 2) as f32 * 5.0, g[1] + g[3] / 2.0 - 7.0 + (n / 2) as f32 * 5.0);
-                    ui.rect([x, y, 3.0, 3.0], 1.5, ink);
+                    let x = g[0] + g[2] / 2.0 + 1.0 + ((n % 2) as f32 - 0.5) * apart - dot / 2.0;
+                    let y = g[1] + g[3] / 2.0 + ((n / 2) as f32 - 1.0) * apart - dot / 2.0;
+                    ui.rect([x, y, dot, dot], dot / 2.0, fade(ink, g[2] / 12.0));
                 }
             }
-            // The field pointed at, or in hand, inside its panel.
+            // The field pointed at inside its panel (the one in hand is lit by the panel).
             let lit = match (&self.drag, over) {
-                (Some(Drag::Field { uid, kind, .. }), _) if *uid == s.uid => Some(*kind),
                 (None, Some((uid, Part::Field(kind)))) if uid == s.uid => Some(kind),
                 _ => None,
             };
             if let Some(r) = lit.and_then(|k| s.chip(k)) {
-                ui.rect([r[0] + 1.0, r[1] + 2.0, r[2] - 2.0, r[3] - 4.0], 6.0, 0x1EFF_FFFF);
+                ui.rect([r[0] + 1.0, r[1] + 2.0, r[2] - 2.0, r[3] - 4.0], 6.0, 0x14FF_FFFF);
             }
-            if self.selected.contains(&s.uid) {
-                outline(&mut ui, s.r, 1.5, cx.accent);
-            } else if hovered {
-                outline(&mut ui, s.r, 1.0, HOVERED);
+            // Only several taken together are marked.
+            if self.selected.len() > 1 && self.selected.contains(&s.uid) {
+                outline(&mut ui, s.r, 1.0, fade(cx.accent, 0.8));
             }
         }
         if let Some(join) = self.join {
@@ -270,7 +297,7 @@ impl Editor {
         let done = ui.button_width("Done", None);
         let w = 16.0 + words + 10.0 + plus + if full { 10.0 + done } else { 0.0 } + 8.0;
         let r = [(ui.cx.size[0] - 16.0 - w).max(0.0), ui.cx.size[1] - 64.0 - 52.0, w, 52.0];
-        ui.rect(r, 12.0, kit::GLASS);
+        ui.glass(r, 12.0);
         ui.hit(r, Hit::Plate);
         ui.line([r[0] + 16.0, r[1], words + 1.0, r[3]], WORDS, font, kit::DIM, Align::Left);
         ui.button([r[0] + 26.0 + words, r[1] + 8.0, plus, 36.0], "Add element", Some("plus"), Look::Plain, Hit::OpenAdd);
@@ -282,9 +309,6 @@ impl Editor {
     /// What is under `p`, the topmost first.
     fn over(&self, p: [f32; 2]) -> Option<(u32, Part)> {
         self.seen.iter().rev().filter(|s| !(s.empty && self.mode == Mode::Chat)).find_map(|s| {
-            if s.grip().is_some_and(|g| inside(g, p)) {
-                return Some((s.uid, Part::Body));
-            }
             if !inside(s.r, p) {
                 return None;
             }
@@ -313,7 +337,8 @@ impl Editor {
                         self.menu = Some(Menu::Of(uid, self.beside(uid, menu_size(&lines(e), self.size[1]))));
                     }
                 } else if let (Part::Field(kind), 1) = (part, self.selected.len()) {
-                    self.drag = Some(Drag::Field { uid, kind, from: p, moved: false });
+                    let chip = self.seen.iter().find(|s| s.uid == uid).and_then(|s| s.chip(kind)).unwrap_or([p[0], p[1], 0.0, 0.0]);
+                    self.drag = Some(Drag::Field { uid, kind, from: p, grab: [p[0] - chip[0], p[1] - chip[1]], moved: false });
                 } else {
                     let start = self.seen.iter().filter(|s| self.selected.contains(&s.uid)).map(|s| (s.uid, s.r)).collect();
                     self.drag = Some(Drag::Move { from: p, start, moved: false });
@@ -389,7 +414,7 @@ impl Editor {
             Hit::Reset(uid) => {
                 self.menu = None;
                 if let Some(e) = layout.get(uid) {
-                    (e.size, e.background) = (DEFAULT_SIZE, true);
+                    (e.size, e.background) = (DEFAULT_SIZE, Element::new(e.items.clone(), [0.0; 2], [0.0; 2]).background);
                     e.options.clear();
                     // What isn't on the screen from the start has no place to go back to.
                     let home = Layout::default().placed.into_iter().find(|h| h.has(e.items[0]));
@@ -406,14 +431,14 @@ impl Editor {
         }
     }
 
-    /// A new element in the middle of the screen, under the crosshair.
+    /// A new element, where such things stand: most in the middle of the screen, under the
+    /// crosshair.
     fn place_new(&mut self, layout: &mut Layout, items: Vec<Kind>) {
         self.menu = None;
         if items.is_empty() || items.iter().any(|k| layout.shows(*k)) {
             return;
         }
-        let uid = layout.add(Element::new(items, [0.5, 0.5], [0.0, self.free()]));
-        self.selected = vec![uid];
+        layout.add(Element::placed_as(items, [0.0, self.free()]));
         self.dirty = true;
     }
 
@@ -458,13 +483,13 @@ impl Editor {
                 let start = start.clone();
                 self.follow(layout, &start, p, by, free);
             }
-            Some(Drag::Field { uid, kind, from, moved }) => {
+            Some(Drag::Field { uid, kind, from, grab, moved }) => {
                 if !*moved && !far(*from) {
                     return USED;
                 }
                 *moved = true;
-                let (uid, kind, from) = (*uid, *kind, *from);
-                self.arrange(layout, uid, kind, from, p);
+                let (uid, kind, grab) = (*uid, *kind, *grab);
+                self.arrange(layout, uid, kind, grab, p);
             }
             Some(Drag::Frame { from, to }) => {
                 *to = p;
@@ -482,10 +507,11 @@ impl Editor {
     }
 
     /// A field in hand: moved along its panel, or pulled out of it to stand on its own.
-    fn arrange(&mut self, layout: &mut Layout, uid: u32, kind: Kind, from: [f32; 2], p: [f32; 2]) {
+    fn arrange(&mut self, layout: &mut Layout, uid: u32, kind: Kind, grab: [f32; 2], p: [f32; 2]) {
         let Some(s) = self.seen.iter().find(|s| s.uid == uid) else { return };
         let [x, y, w, h] = s.r;
         if inside([x - TEAR, y - TEAR, w + 2.0 * TEAR, h + 2.0 * TEAR], p) {
+            layout.held = Some(Held { uid, kind, pointer: p, grab });
             let axis = usize::from(s.column);
             let middle = |k: Kind| s.chip(k).map(|r| r[axis] + r[axis + 2] / 2.0);
             let Some(e) = layout.get(uid) else { return };
@@ -501,15 +527,16 @@ impl Editor {
             return;
         }
         let Some(chip) = s.chip(kind) else { return };
+        layout.held = None;
         let Some(e) = layout.get(uid) else { return };
         e.items.retain(|k| *k != kind);
         let mut alone = e.clone();
         alone.items = vec![kind];
         // Kept where it was taken hold of; its size is its old place's until it is drawn.
-        let r = [p[0] - (from[0] - chip[0]), p[1] - (from[1] - chip[1]), chip[2], chip[3]];
+        let r = [p[0] - grab[0], p[1] - grab[1], chip[2], chip[3]];
         alone.put([r[0], r[1]], self.size, [r[2], r[3]]);
         let new = layout.add(alone);
-        self.seen.push(Seen { uid: new, r, chips: vec![(kind, r)], empty: false, joins: true, panel: false, column: false });
+        self.seen.push(Seen { uid: new, r, chips: vec![(kind, r)], empty: false, joins: true, panel: false, column: false, grip: 0.0, ragged: false });
         self.selected = vec![new];
         self.snap.clear();
         self.drag = Some(Drag::Move { from: p, start: vec![(new, r)], moved: true });
@@ -603,6 +630,11 @@ impl Editor {
             self.selected = vec![join.uid];
             self.dirty = true;
         }
+        // One that was only pressed or moved stays unmarked.
+        if self.selected.len() == 1 {
+            self.selected.clear();
+        }
+        layout.held = None;
         self.drag = None;
         self.join = None;
         self.guides = [None; 2];
@@ -610,8 +642,9 @@ impl Editor {
         Outcome { used: std::mem::take(&mut self.held) || self.mode == Mode::Full, close: false }
     }
 
-    /// Esc closes the open menu, then asks to close. The arrows move what is selected (held ones
-    /// repeat) and Delete removes it, but over the chat these are the chat line's.
+    /// Esc closes the open menu, then asks to close. The arrows move what is selected, else what
+    /// is pointed at (held ones repeat), and Delete removes it, but over the chat these are the
+    /// chat line's.
     pub fn key(&mut self, layout: &mut Layout, key: &str, shift: bool) -> Outcome {
         let full = self.mode == Mode::Full;
         if key == kit::ESCAPE {
@@ -629,7 +662,7 @@ impl Editor {
             "key.keyboard.down" => self.nudge(layout, [0.0, step]),
             // A Mac's Delete key is the game's Backspace.
             kit::DELETE | kit::BACKSPACE if self.drag.is_none() => {
-                let gone = std::mem::take(&mut self.selected);
+                let gone = self.meant();
                 self.remove(layout, &gone);
             }
             _ => {}
@@ -637,11 +670,17 @@ impl Editor {
         USED
     }
 
+    /// What a key is about: the several taken together, else the one pointed at.
+    fn meant(&self) -> Vec<u32> {
+        if self.selected.is_empty() { self.over(self.mouse).map(|(uid, _)| uid).into_iter().collect() } else { self.selected.clone() }
+    }
+
     fn nudge(&mut self, layout: &mut Layout, by: [f32; 2]) {
         if self.drag.is_some() {
             return;
         }
-        let start: Vec<(u32, Rect)> = self.seen.iter().filter(|s| self.selected.contains(&s.uid)).map(|s| (s.uid, s.r)).collect();
+        let meant = self.meant();
+        let start: Vec<(u32, Rect)> = self.seen.iter().filter(|s| meant.contains(&s.uid)).map(|s| (s.uid, s.r)).collect();
         if let Some(all) = around(&start) {
             let by = [0, 1].map(|i| (all[i] + by[i]).clamp(0.0, (self.size[i] - all[i + 2]).max(0.0)) - all[i]);
             self.place(layout, &start, by);
@@ -739,6 +778,7 @@ fn settings(ui: &mut Ui<'_, Hit>, e: &Element, [x, y]: [f32; 2]) {
     let lines = lines(e);
     let [w, h] = menu_size(&lines, ui.cx.size[1]);
     ui.rect([x, y, w, h], 12.0, kit::POP);
+    ui.rim([x, y, w, h], 12.0);
     ui.hit([x, y, w, h], Hit::Plate);
     let room = ui.cx.size[1] - 2.0 * MARGIN - 12.0;
     let (mut column, mut at) = (0.0, 0.0f32);
@@ -829,6 +869,7 @@ fn add(ui: &mut Ui<'_, Hit>, layout: &Layout, into: Option<u32>) {
     let size = [col * columns as f32 + 12.0, per as f32 * ROW + 12.0];
     let (x, y) = ((ui.cx.size[0] - 16.0 - size[0]).max(0.0), (bottom - size[1]).max(0.0));
     ui.rect([x, y, size[0], size[1]], 12.0, kit::POP);
+    ui.rim([x, y, size[0], size[1]], 12.0);
     ui.hit([x, y, size[0], size[1]], Hit::Plate);
     for (n, (icon, text, hit)) in rows.into_iter().enumerate() {
         let cell = [x + 6.0 + (n / per) as f32 * col, y + 6.0 + (n % per) as f32 * ROW, col, ROW];

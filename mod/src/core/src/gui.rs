@@ -15,7 +15,7 @@ mod window;
 
 use crate::{
     bind::{Bind, BindMode},
-    kit::{self, bold, ease, fade, medium, Align, Ctx, Field, Look, Rect, Scroll, DIM, FAINT, GLASS, HOVER, INK, POP, S3, SOFT},
+    kit::{self, bold, ease, fade, medium, Align, Ctx, Field, Look, Rect, Scroll, DIM, FAINT, HOVER, INK, POP, S3, SOFT},
     matching,
     module::Category,
     registry::Registry,
@@ -50,7 +50,10 @@ const PAD: f32 = 5.0;
 const TOP: f32 = 84.0;
 /// Kept free under the panels.
 const FOOT: f32 = 20.0;
-const ANIM_MS: f32 = 110.0;
+const ANIM_MS: f32 = 140.0;
+/// How long the menu takes to come, and from how far under its place.
+const APPEAR_MS: f32 = 200.0;
+const RISE: f32 = 12.0;
 /// A press that moves less than this is a click.
 const CLICK: f32 = 4.0;
 const TIP_AFTER_MS: u64 = 450;
@@ -126,6 +129,8 @@ enum Anim {
     Panel(usize),
     Module(usize),
     Switch(usize, usize),
+    /// The plate under the module pointed at.
+    Hover(usize),
 }
 
 /// A button went down on something that can be dragged: a click if it comes up near where it
@@ -170,6 +175,8 @@ pub struct ClickGui {
     anim: HashMap<Anim, f32>,
     dt: f32,
     last_ms: Option<u64>,
+    /// The menu is coming: from when, once a frame has told the time.
+    appear: Option<Option<u64>>,
     /// The module pointed at and since when, for its description.
     hover: Option<(usize, u64)>,
     /// Where the settings' rows start across (set while a panel is drawn).
@@ -247,6 +254,7 @@ impl ClickGui {
             anim: HashMap::new(),
             dt: 0.0,
             last_ms: None,
+            appear: None,
             hover: None,
             row_x: 0.0,
             moved: false,
@@ -272,6 +280,7 @@ impl ClickGui {
         self.guides = [None; 2];
         self.hover = None;
         self.last_ms = None;
+        self.appear = Some(None);
         self.close_asked = false;
         self.editing = false;
         self.profile_asked = None;
@@ -404,7 +413,11 @@ impl ClickGui {
         }
         self.window_frame(&mut ui, r);
         self.hits = ui.hits;
-        ui.draws
+        let Some(since) = self.appear else { return ui.draws };
+        let since = since.unwrap_or(cx.now_ms);
+        let come = ease(cx.now_ms.saturating_sub(since) as f32 / APPEAR_MS);
+        self.appear = (come < 1.0).then_some(Some(since));
+        ui.draws.into_iter().map(|d| d.faded(come).moved([0.0, ((1.0 - come) * RISE).round()])).collect()
     }
 
     fn tools_frame(&mut self, ui: &mut Ui<'_>, screen: [f32; 2], rects: &mut Vec<(Part, Rect, bool)>) {
@@ -422,7 +435,7 @@ impl ClickGui {
 
         // The search.
         let s = at(self, Part::Search, [SEARCH_W + 12.0, 48.0]);
-        ui.rect(s, 14.0, GLASS);
+        ui.glass(s, 14.0);
         ui.hit(s, Hit::Drag(Part::Search));
         self.search.focused = self.typing.is_none() && self.window.is_none();
         ui.field([s[0] + 6.0, s[1] + 6.0, SEARCH_W, 36.0], Some("search"), &self.search, "Search modules and settings", Hit::Search);
@@ -434,7 +447,7 @@ impl ClickGui {
         let widths: Vec<f32> = buttons.iter().map(|(t, i, _)| ui.button_width(t, Some(i))).collect();
         let total = widths.iter().sum::<f32>() + 6.0 * 2.0 + 12.0;
         let g = at(self, Part::Group, [total, 48.0]);
-        ui.rect(g, 14.0, GLASS);
+        ui.glass(g, 14.0);
         ui.hit(g, Hit::Drag(Part::Group));
         let mut x = g[0] + 6.0;
         for ((label, icon, hit), w) in buttons.into_iter().zip(widths) {
@@ -500,8 +513,11 @@ impl ClickGui {
         let least = HEADER + ROW * 3.0;
         let want = (HEADER + total).min((screen[1] - TOP - FOOT).max(least));
         let place = self.panels[p].place;
+        // Only as much as must stay on the screen holds it from the bottom: a folded one goes
+        // down to its head.
+        let kept = if open { want.min(least) } else { HEADER };
         let [x, y] = match place {
-            Some(pl) => pl.at([W, want], screen),
+            Some(pl) => pl.at([W, kept], screen),
             None => slots.at.get(n).copied().unwrap_or([places::GAP, TOP]),
         };
         let cap = match (place, slots.high) {
@@ -516,7 +532,7 @@ impl ClickGui {
         rects.push((Part::Panel(p), panel, cut));
 
         // Header.
-        ui.rect(panel, 12.0, GLASS);
+        ui.glass(panel, 12.0);
         let head = [x, y, W, HEADER];
         ui.hit(head, Hit::Drag(Part::Panel(p)));
         ui.icon(category_icon(cat), [x + 11.0, y + 10.0], 16.0, accent);
@@ -557,7 +573,7 @@ impl ClickGui {
                     if *e < 1.0 {
                         ui.clip(intersect(view, [x, cy, W, shown]));
                     }
-                    ui.rect([x, cy, W, full], 0.0, 0x5700_0000);
+                    ui.rect([x + 4.0, cy, W - 8.0, full], 7.0, 0x4400_0000);
                     let mut sy = cy + rows::SET_TOP;
                     for row in rows {
                         if sy > bottom {
@@ -584,9 +600,18 @@ impl ClickGui {
         let state = r.state(i);
         let over = ui.hover(row) && self.press.is_none();
         let open = self.expanded.contains(&i);
+        // A rounded plate inside the panel: faint under an enabled one, rising under the pointer.
+        let plate = [row[0] + 4.0, row[1] + 1.0, row[2] - 8.0, row[3] - 2.0];
+        if state.on {
+            ui.rect(plate, 6.0, 0x08FF_FFFF);
+        }
         if over {
-            ui.rect(row, 0.0, HOVER);
+            self.anim.entry(Anim::Hover(i)).or_insert(0.4);
             *tip = Some((i, row));
+        }
+        if self.anim.contains_key(&Anim::Hover(i)) {
+            let lit = self.step(Anim::Hover(i), over);
+            ui.rect(plate, 6.0, fade(HOVER, lit));
         }
         let chevron = [row[0] + W - 6.0 - 18.0, row[1] + 3.0, 18.0, 18.0];
         let bind = state.bind.key.as_deref().map(crate::bind::label);
@@ -633,6 +658,7 @@ impl ClickGui {
         }
         let y = row[1].min(screen[1] - th - 8.0).max(8.0);
         ui.rect([x.max(8.0), y, tw, th], 10.0, POP);
+        ui.rim([x.max(8.0), y, tw, th], 10.0);
         for (n, l) in lines.iter().enumerate() {
             ui.text([x.max(8.0) + 12.0, y + 8.0 + n as f32 * step], l, font, SOFT);
         }
@@ -811,7 +837,12 @@ impl ClickGui {
 
     /// `part` dragged so its top left would be `at`: pulled to what is near unless Shift is held.
     fn move_part(&mut self, part: Part, at: [f32; 2]) {
-        let Some((_, rect, _)) = self.rects.iter().find(|(q, ..)| *q == part).copied() else { return };
+        let Some((_, mut rect, _)) = self.rects.iter().find(|(q, ..)| *q == part).copied() else { return };
+        // A column is held by its head and no more of it than must stay on the screen: an open
+        // one grows shorter as it goes down.
+        if let Part::Panel(n) = part {
+            rect[3] = rect[3].min(if self.panels[n].open { HEADER + ROW * 3.0 } else { HEADER });
+        }
         let screen = self.screen;
         let free = |a: usize, v: f32| v.clamp(0.0, (screen[a] - rect[a + 2]).max(0.0));
         let want = [free(0, at[0]), free(1, at[1]), rect[2], rect[3]];
@@ -820,13 +851,17 @@ impl ClickGui {
             ([want[0], want[1]], [None; 2])
         } else {
             let others: Vec<Rect> = self.rects.iter().filter(|(q, ..)| *q != part).map(|(_, rr, _)| *rr).collect();
-            self.snap.apply(want, screen, places::GAP, places::GAP, &others)
+            match part {
+                Part::Panel(_) => self.snap.apply_column(want, screen, places::GAP, places::GAP, &others),
+                _ => self.snap.apply(want, screen, places::GAP, places::GAP, &others),
+            }
         };
         let to = [free(0, to[0]), free(1, to[1])];
         self.guides = guides;
-        let place = Place::of([to[0], to[1], rect[2], rect[3]], screen);
+        let moved = [to[0], to[1], rect[2], rect[3]];
+        let place = Place::of(moved, screen);
         match part {
-            Part::Panel(n) => self.panels[n].place = Some(place),
+            Part::Panel(n) => self.panels[n].place = Some(Place::hung(moved, screen)),
             other => self.tools[other.tool().unwrap_or(0)] = Some(place),
         }
         self.moved = true;

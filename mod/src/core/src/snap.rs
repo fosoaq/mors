@@ -24,8 +24,16 @@ struct Pull {
     to: f32,
     line: f32,
     screen: bool,
-    /// The way out of the screen from a margin: -1 or 1, and everything that way is the margin's.
+    /// The way out of the screen from here: -1 or 1, and everything that way is this place's.
     outward: f32,
+}
+
+fn at_screen(to: f32, line: f32, outward: f32) -> Pull {
+    Pull { to, line, screen: true, outward }
+}
+
+fn beside(to: f32, line: f32) -> Pull {
+    Pull { to, line, screen: false, outward: 0.0 }
 }
 
 impl Snap {
@@ -34,17 +42,71 @@ impl Snap {
     }
 
     /// Where `want` goes, and the lines it is held by (across, down). `margin` is kept from the
-    /// screen's edges and `gap` between neighbours.
+    /// screen's edges and `gap` between neighbours, but what is pushed into an edge goes to the
+    /// very edge.
     pub fn apply(&mut self, want: Rect, screen: [f32; 2], margin: f32, gap: f32, others: &[Rect]) -> ([f32; 2], [Option<f32>; 2]) {
+        let pulls = [0, 1].map(|a| {
+            let (len, size) = (screen[a], want[a + 2]);
+            let mut out = vec![
+                at_screen(0.0, 0.0, -1.0),
+                at_screen(margin, margin, 0.0),
+                at_screen((len - size) / 2.0, len / 2.0, 0.0),
+                at_screen(len - margin - size, len - margin, 0.0),
+                at_screen(len - size, len, 1.0),
+            ];
+            let c = 1 - a;
+            for o in others {
+                // How far apart the two are across the other axis; negative: they stand side by side.
+                let apart = (o[c] - (want[c] + want[c + 2])).max(want[c] - (o[c] + o[c + 2]));
+                let (from, to) = (o[a], o[a] + o[a + 2]);
+                if apart < 0.0 {
+                    out.push(beside(to + gap, to));
+                    out.push(beside(from - gap - size, from));
+                } else if apart <= gap * 2.0 {
+                    out.push(beside(from, from));
+                    out.push(beside(to - size, to));
+                }
+            }
+            out
+        });
+        self.take(want, screen, pulls)
+    }
+
+    /// The same for a column of the module menu, which is tall and lives in a row of others:
+    /// across, the screen's margins and the other columns (in line with one, or a gap beside it);
+    /// down, the top margin, another's top or the room under another. Nothing pulls it to the
+    /// middle or the bottom, which would be in reach all at once with the rest.
+    pub fn apply_column(&mut self, want: Rect, screen: [f32; 2], margin: f32, gap: f32, others: &[Rect]) -> ([f32; 2], [Option<f32>; 2]) {
+        let w = want[2];
+        let mut across = vec![at_screen(margin, margin, -1.0), at_screen(screen[0] - margin - w, screen[0] - margin, 1.0)];
+        let mut down = vec![at_screen(margin, margin, -1.0)];
+        for &[ox, oy, ow, oh] in others {
+            across.extend([beside(ox, ox), beside(ox + ow + gap, ox + ow), beside(ox - gap - w, ox)]);
+            // Over it or under it; beside it.
+            if (ox - want[0]).abs() < w {
+                down.push(beside(oy + oh + gap, oy + oh));
+            } else {
+                down.push(beside(oy, oy));
+            }
+        }
+        self.take(want, screen, [across, down])
+    }
+
+    fn take(&mut self, want: Rect, screen: [f32; 2], mut pulls: [Vec<Pull>; 2]) -> ([f32; 2], [Option<f32>; 2]) {
         let mut at = [want[0], want[1]];
         let mut lines = [None; 2];
         for a in 0..2 {
-            let pulls = pulls(a, want, screen[a], margin, gap, others);
-            let far = |p: &Pull| if (want[a] - p.to) * p.outward > 0.0 { 0.0 } else { (p.to - want[a]).abs() };
-            // What held it still does while it is there and the pointer has not pulled far enough.
+            let room = (screen[a] - want[a + 2]).max(0.0);
+            let pulls = &mut pulls[a];
+            pulls.retain(|p| (-0.5..=room + 0.5).contains(&p.to));
+            let beyond = |p: &Pull| p.outward != 0.0 && (want[a] - p.to) * p.outward >= -0.5;
+            let far = |p: &Pull| if beyond(p) { 0.0 } else { (p.to - want[a]).abs() };
+            // What held it still does while it is there and the pointer has not pulled far enough,
+            // unless the part is pushed past it into an edge.
+            let pushed = pulls.iter().find(|p| beyond(p)).copied();
             let held = self.stuck[a].and_then(|to| pulls.iter().find(|p| (p.to - to).abs() < 0.5 && far(p) <= RELEASE));
-            let took = held.or_else(|| {
-                pulls.iter().filter(|p| far(p) <= CAPTURE).min_by(|x, y| far(x).total_cmp(&far(y)).then(y.screen.cmp(&x.screen)))
+            let took = pushed.or_else(|| {
+                held.copied().or_else(|| pulls.iter().filter(|p| far(p) <= CAPTURE).min_by(|x, y| far(x).total_cmp(&far(y)).then(y.screen.cmp(&x.screen))).copied())
             });
             self.stuck[a] = took.map(|p| p.to);
             if let Some(p) = took {
@@ -54,31 +116,6 @@ impl Snap {
         }
         (at, lines)
     }
-}
-
-fn pulls(a: usize, want: Rect, len: f32, margin: f32, gap: f32, others: &[Rect]) -> Vec<Pull> {
-    let size = want[a + 2];
-    let room = (len - size).max(0.0);
-    let c = 1 - a;
-    let mut out = vec![
-        Pull { to: margin, line: margin, screen: true, outward: -1.0 },
-        Pull { to: (len - size) / 2.0, line: len / 2.0, screen: true, outward: 0.0 },
-        Pull { to: len - margin - size, line: len - margin, screen: true, outward: 1.0 },
-    ];
-    for o in others {
-        // How far apart the two are across the other axis; negative: they stand side by side.
-        let apart = (o[c] - (want[c] + want[c + 2])).max(want[c] - (o[c] + o[c + 2]));
-        let (from, to) = (o[a], o[a] + o[a + 2]);
-        if apart < 0.0 {
-            out.push(Pull { to: to + gap, line: to, screen: false, outward: 0.0 });
-            out.push(Pull { to: from - gap - size, line: from, screen: false, outward: 0.0 });
-        } else if apart <= gap * 2.0 {
-            out.push(Pull { to: from, line: from, screen: false, outward: 0.0 });
-            out.push(Pull { to: to - size, line: to, screen: false, outward: 0.0 });
-        }
-    }
-    out.retain(|p| (-0.5..=room + 0.5).contains(&p.to));
-    out
 }
 
 #[cfg(test)]
@@ -101,7 +138,26 @@ mod tests {
         assert_eq!(put(&mut s, 19.0, 500.0, &[])[0], 19.0, "and does not jump back");
         assert_eq!(put(&mut s, 908.0, 500.0, &[])[0], 910.0, "the middle");
         s.clear();
-        assert_eq!(put(&mut s, 0.0, 500.0, &[])[0], 8.0, "pushed into the edge it stops at the margin");
+        assert_eq!(put(&mut s, 0.0, 500.0, &[])[0], 0.0, "pushed into the edge it goes to the edge");
+        assert_eq!(put(&mut s, 1820.0, 1050.0, &[]), [1820.0, 1050.0], "the very corner");
+        s.clear();
+        assert_eq!(put(&mut s, 12.0, 500.0, &[])[0], 8.0);
+        assert_eq!(put(&mut s, 0.0, 500.0, &[])[0], 0.0, "pushed on past the margin that held it");
+    }
+
+    #[test]
+    fn a_tall_column_is_not_drawn_to_the_middle_or_the_bottom() {
+        let mut s = Snap::default();
+        let other = [300.0, 84.0, 222.0, 600.0];
+        let put = |x: f32, y: f32, s: &mut Snap| s.apply_column([x, y, 222.0, 900.0], SCREEN, 10.0, 10.0, &[other]).0;
+        // The bottom margin would be at 170 and the middle at 90: neither pulls.
+        assert_eq!(put(900.0, 171.0, &mut s), [900.0, 171.0]);
+        assert_eq!(put(900.0, 87.0, &mut s), [900.0, 84.0], "tops in a row");
+        assert_eq!(put(530.0, 87.0, &mut s), [532.0, 84.0], "a gap beside it");
+        s.clear();
+        assert_eq!(s.apply_column([303.0, 690.0, 222.0, 108.0], SCREEN, 10.0, 10.0, &[other]).0, [300.0, 694.0], "in line under it");
+        s.clear();
+        assert_eq!(put(905.0, 1500.0, &mut s), [905.0, 1500.0]);
     }
 
     #[test]

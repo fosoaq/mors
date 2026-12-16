@@ -7,13 +7,27 @@ use ::mors::core::modules::hud;
 use ::mors::core::runtime;
 use horizon_client::hud::HudBatch;
 
-/// What the HUD's components show now.
-fn facts(game: &Game<'_>) -> Facts {
+/// The memory the game takes, asked once a second while the HUD shows it.
+fn memory() -> Option<u64> {
+    thread_local!(static LAST: std::cell::Cell<(u64, Option<u64>)> = const { std::cell::Cell::new((0, None)) });
+    let (at, used) = LAST.get();
+    let now = crate::game::mors_gui::now_ms();
+    if now.saturating_sub(at) < 1000 && used.is_some() {
+        return used;
+    }
+    let used = ::mors::core::memory::used();
+    LAST.set((now, used));
+    used
+}
+
+/// What the HUD's components show now; `editing`: they are being moved.
+fn facts(game: &Game<'_>, editing: bool) -> Facts {
     let hud = runtime::with(|rt| rt.hud(crate::game::mors_gui::now_ms()));
     let player = game.player.as_ref();
     let at = player.map(|p| [p.position.x, p.position.y, p.position.z]);
     let dim = game.dim.id().to_owned();
-    let music = runtime::with(|rt| rt.modules.hud_layout.as_ref().is_some_and(|l| l.shows(Kind::Music)));
+    let shows = |kind| runtime::with(|rt| rt.modules.hud_layout.as_ref().is_some_and(|l| l.shows(kind)));
+    let music = shows(Kind::Music);
     let held = game.held().map(|s| (s.item.to_string(), wear(game, s).map(|(l, m)| (l as f32 / m as f32, l))));
     let mut stacks: Vec<(String, u32)> = Vec::new();
     for s in (0..36).filter_map(|i| game.stack_in(i)).chain(game.offhand.as_ref()) {
@@ -29,9 +43,11 @@ fn facts(game: &Game<'_>) -> Facts {
         modules: hud.modules,
         notices: hud.notices,
         fps: game.fps.round().max(0.0) as u32,
-        // The own entry in the server's player list; a world of one's own answers at once.
+        // As measured here, else the own entry in the server's player list once it is filled; a
+        // world of one's own answers at once.
         ping: match &game.remote {
-            Some(r) => crate::game::remote::mors_watch::tab(game, r.profile).map(|t| t.0.max(0) as u32),
+            Some(r) => runtime::with(|rt| rt.modules.own_ping.filter(|(of, _)| *of == r.profile).map(|(_, ms)| ms))
+                .or_else(|| crate::game::remote::mors_watch::tab(game, r.profile).and_then(|t| u32::try_from(t.0).ok()).filter(|ms| *ms > 0)),
             None => game.player.is_some().then_some(0),
         },
         name: own_name(game),
@@ -74,6 +90,9 @@ fn facts(game: &Game<'_>) -> Facts {
         // A server sends the time every second: three without anything is lag.
         lag: crate::game::remote::mors_misc::silence(game).filter(|s| *s >= 3.0),
         music: if music { crate::game::mors_title::track() } else { None },
+        editing,
+        memory: if shows(Kind::Memory) { memory() } else { None },
+        vanished: if shows(Kind::Vanished) { crate::game::remote::mors_watch::watching(game) } else { Vec::new() },
     }
 }
 
@@ -199,23 +218,27 @@ fn shown(rt: &mut runtime::Runtime) -> bool {
 
 /// Screens the HUD stays on, over everything they draw.
 fn over_screen(game: &Game<'_>) -> bool {
+    game.screen == crate::game::Screen::Chat && game.player.is_some() && game.title.is_none()
+}
+
+/// The inventory and every container show nothing of the HUD.
+fn covered(game: &Game<'_>) -> bool {
     use crate::game::Screen;
-    matches!(game.screen, Screen::Chat | Screen::Inventory | Screen::Creative) && game.player.is_some() && game.title.is_none()
+    matches!(game.screen, Screen::Inventory | Screen::Creative) || game.station.is_some() || game.container.is_some()
 }
 
 /// The HUD while playing: under the game's screens, except those it is drawn over (see [`screen`]).
 pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch) {
     let editing = crate::game::mors_gui::ours(game) && runtime::with(|rt| rt.modules.gui.editing);
-    if editing || over_screen(game) || !runtime::with(shown) {
+    if editing || over_screen(game) || covered(game) || !runtime::with(shown) {
         return;
     }
-    draw(game, batch);
+    draw(game, batch, false);
     let arrows = arrows(game, [batch.width / 2.0, batch.height / 2.0]);
     crate::game::mors_gui::draw_all(game, batch, arrows);
 }
 
-/// Over an open chat or inventory, once the screen has drawn itself: the HUD on top of it, and in
-/// the chat what moves it.
+/// Over an open chat, once the screen has drawn itself: the HUD on top of it, and what moves it.
 pub(in crate::game) fn screen(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2]) {
     let chat = in_chat(game);
     if game.ui.hide_gui || !over_screen(game) || !runtime::with(shown) {
@@ -224,15 +247,15 @@ pub(in crate::game) fn screen(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32
     if chat {
         follow(game, mouse.map(|v| v / crate::game::mors_gui::kit_k()));
     }
-    draw(game, batch);
+    draw(game, batch, chat);
     if chat {
         edit(game, batch, mouse, Mode::Chat);
     }
 }
 
-fn draw(game: &Game<'_>, batch: &mut HudBatch) {
+fn draw(game: &Game<'_>, batch: &mut HudBatch, editing: bool) {
     ensure_layout();
-    let mut facts = facts(game);
+    let mut facts = facts(game, editing);
     let menu = crate::game::mors_gui::ours(game);
     crate::game::mors_gui::with_kit(game, batch, [-1.0, -1.0], |cx, _| components(&mut facts, cx, menu).into_iter().flat_map(|d| d.draws).collect());
 }
@@ -253,7 +276,7 @@ fn follow(game: &Game<'_>, at: [f32; 2]) {
 /// to the HUD already drawn.
 pub(in crate::game) fn edit(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2], mode: Mode) {
     ensure_layout();
-    let mut facts = facts(game);
+    let mut facts = facts(game, true);
     crate::game::mors_gui::with_kit(game, batch, mouse, |cx, _| {
         if mode == Mode::Full {
             follow(game, cx.mouse);

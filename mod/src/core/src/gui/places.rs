@@ -41,6 +41,14 @@ impl Place {
         Place { edge: [x.0, y.0], by: [x.1, y.1] }
     }
 
+    /// The same, but down it is kept from the top: a column, whose height is now one and now
+    /// another, stays where its head was put.
+    pub fn hung(r: Rect, screen: [f32; 2]) -> Place {
+        let mut place = Place::of(r, screen);
+        (place.edge[1], place.by[1]) = (Edge::Start, r[1]);
+        place
+    }
+
     /// The top left of a part of this size, on the screen whatever the screen's size is now.
     pub fn at(&self, size: [f32; 2], screen: [f32; 2]) -> [f32; 2] {
         let axis = |a: usize| {

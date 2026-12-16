@@ -98,7 +98,7 @@ fn saved_and_loaded_with_panels_and_settings() {
     panel.set(&Kind::Ping.choices()[0], "off");
     layout.placed[2].background = false;
     let text = layout.save();
-    assert!(text.starts_with("# mors-hud 3\n"), "{text}");
+    assert!(text.starts_with("# mors-hud 4\n"), "{text}");
     assert!(text.contains("fps,ping,name,server 0 0 10 46 22 on layout=column color=rainbow ping.colors=off\n"), "{text}");
     assert_eq!(Layout::load(&text), layout);
     assert_eq!(Layout::load(""), Layout::default());
@@ -106,7 +106,9 @@ fn saved_and_loaded_with_panels_and_settings() {
 
     // Each component once; only fields share a panel; what makes no sense is left out.
     let odd = Layout::load("# mors-hud 3\nfps,modules,ping 0 0 8 8 99 off color=plaid junk=1 labels=off\nping 1 1 0 0 16 on\nname NaN 0 0 0\nnothing 0 0 0 0\nmodules 0.4 2 3 4\n");
-    assert_eq!(odd.placed.len(), 2, "{odd:?}");
+    // (The list of the vanished moves onto an older file's screen.)
+    assert_eq!(odd.placed.len(), 3, "{odd:?}");
+    assert_eq!(odd.placed[2].items, [Kind::Vanished]);
     assert_eq!(odd.placed[0].items, [Kind::Fps, Kind::Ping]);
     assert_eq!((odd.placed[0].size, odd.placed[0].background), (32, false));
     assert_eq!(odd.placed[0].options, [("labels".to_owned(), "off".to_owned())]);
@@ -118,7 +120,9 @@ fn old_files_keep_their_places_and_get_the_plates() {
     let first = "# mors-hud 1\nwatermark 0 0 4 4\nmodules 1 0 -4 4\nkeystrokes 0.5 1 -60 -30\n";
     for text in [first, first.split_once('\n').unwrap().1] {
         let layout = Layout::load(text);
-        assert_eq!(layout, only(&[(&[Kind::Watermark], [0.0, 0.0], [8.0, 8.0]), (&[Kind::ModuleList], [1.0, 0.0], [-8.0, 8.0]), (&[Kind::Keystrokes], [0.5, 1.0], [-120.0, -60.0])]));
+        let mut kept = only(&[(&[Kind::Watermark], [0.0, 0.0], [8.0, 8.0]), (&[Kind::ModuleList], [1.0, 0.0], [-8.0, 8.0]), (&[Kind::Keystrokes], [0.5, 1.0], [-120.0, -60.0])]);
+        kept.add(vanished_home());
+        assert_eq!(layout, kept);
         assert_eq!(Layout::load(&layout.save()), layout, "moved over once only");
     }
     let second = Layout::load("# mors-hud 2\nfps 0 0 8 8 14 off\nping 0 0 8 40 20 off\n");
@@ -135,7 +139,7 @@ fn a_panel_holds_its_fields_side_by_side_or_in_a_column() {
     assert_eq!(row.chips.iter().map(|c| c.0).collect::<Vec<_>>(), Kind::INFO);
     assert_eq!(row.r[3], 30.0);
     assert!(row.chips.windows(2).all(|w| w[0].1[0] + w[0].1[2] <= w[1].1[0] + 0.5), "one after another: {:?}", row.chips);
-    assert!(matches!(row.draws[0], Draw::Rect { .. }) && matches!(row.draws[1], Draw::Outline { .. }), "a plate with its rim first");
+    assert!(matches!(row.draws[..3], [Draw::Frost { .. }, Draw::Rect { .. }, Draw::Outline { .. }]), "a blurred, tinted plate with its rim first");
 
     e.set(&LAYOUT, "column");
     let column = one(e.clone(), &facts());
@@ -178,15 +182,16 @@ fn the_module_list_is_longest_first_and_keeps_to_its_side() {
     for (ax, right) in [(0.0, false), (1.0, true)] {
         let d = only(&[(&[Kind::ModuleList], [ax, 0.0], [0.0, 0.0])]).frame(&facts, &cx).remove(0);
         assert_eq!(texts(&d.draws), ["WW", "Wi", "iiii"]);
-        let plates: Vec<Rect> = d.draws.iter().filter_map(|d| if let Draw::Rect { r, color: 0xB811_1112, .. } = d { Some(*r) } else { None }).collect();
-        assert_eq!(plates.len(), 3);
-        for (n, p) in plates.iter().enumerate() {
-            assert_eq!((p[1], p[3]), (n as f32 * 22.0, 22.0));
-            let edge = if right { d.r[0] + d.r[2] - (p[0] + p[2]) } else { p[0] - d.r[0] };
-            assert_eq!(edge, 2.0, "up to the bar");
-        }
+        let plates: Vec<&Vec<[f32; 2]>> = d.draws.iter().filter_map(|d| if let Draw::Shape { points, color: 0xB811_1112 } = d { Some(points) } else { None }).collect();
+        assert_eq!(plates.len(), 1, "one plate for all the rows");
+        assert_eq!(d.draws.iter().filter(|d| matches!(d, Draw::Frost { .. })).count(), 3);
+        assert_eq!(d.r[2..], [58.0, 72.0]);
+        // Square against the screen's edges, round away from them.
+        let (edge, inner) = if right { (d.r[0] + d.r[2], d.r[0]) } else { (d.r[0], d.r[0] + d.r[2]) };
+        assert!(plates[0].contains(&[edge, 0.0]) && plates[0].contains(&[inner, 0.0]), "{:?}", plates[0]);
+        assert!(!plates[0].contains(&[inner, 24.0]), "{:?}", plates[0]);
         let bar = d.draws.iter().find_map(|d| if let Draw::Rect { r, color: kit::AMBER, .. } = d { Some(*r) } else { None }).unwrap();
-        assert_eq!(bar, [if right { d.r[0] + d.r[2] - 2.0 } else { d.r[0] }, 0.0, 2.0, 22.0]);
+        assert_eq!(bar, [if right { edge - 2.0 } else { edge }, 0.0, 2.0, 24.0]);
     }
 }
 
@@ -322,7 +327,7 @@ fn dragged_to_the_middle_it_is_held_there_and_freely_with_shift() {
     ed.drag(&mut layout, [5000.0, 5000.0], false);
     ed.release(&mut layout);
     let r = rect(&layout, Kind::Watermark);
-    assert_eq!([r[0] + r[2], r[1] + r[3]], [1910.0, 1070.0], "kept on the screen, at the margin");
+    assert_eq!([r[0] + r[2], r[1] + r[3]], SCREEN, "kept on the screen, in the very corner");
     assert_eq!((layout.placed[0].ax, layout.placed[0].ay), (1.0, 1.0), "kept to the new corner");
 }
 
@@ -360,12 +365,85 @@ fn inside_a_panel_fields_change_places_and_are_pulled_out() {
     assert_eq!(layout.placed[1].items, [Kind::Ping]);
     let r = rect(&layout, Kind::Ping);
     assert!((r[0] + r[2] / 2.0 - 800.0).abs() < 12.0 && (r[1] + r[3] / 2.0 - 600.0).abs() < 8.0, "in hand: {r:?}");
-    // By the dots beside it the whole panel moves.
-    let was = rect(&layout, Kind::Fps);
-    drag(&mut ed, &mut layout, [was[0] - 8.0, was[1] + 15.0], [was[0] + 92.0, was[1] + 115.0], true);
-    let now = rect(&layout, Kind::Fps);
-    assert_eq!([now[0] - was[0], now[1] - was[1]], [100.0, 100.0]);
-    assert_eq!(layout.placed[0].items, [Kind::Name, Kind::Fps], "unchanged inside");
+}
+
+#[test]
+fn a_panel_being_edited_has_dots_inside_to_move_it_by() {
+    let mut layout = only(&[(&[Kind::Fps, Kind::Ping], [0.0, 0.0], [300.0, 300.0])]);
+    let mut ed = Editor::default();
+    let facts = Facts { editing: true, ..facts() };
+    let look = |ed: &mut Editor, layout: &Layout| {
+        let cx = ctx([0.0; 2]);
+        let drawn = layout.frame(&facts, &cx);
+        ed.look(layout, &drawn);
+        ed.frame(layout, &cx, Mode::Full);
+        drawn[0].clone()
+    };
+    let bare = rect(&Layout::new(layout.placed.clone()), Kind::Fps);
+    let was = look(&mut ed, &layout);
+    assert_eq!((was.grip, was.r[2]), (16.0, bare[2] + 16.0), "a place for them inside the plate");
+    assert!(was.chips.iter().all(|c| c.1[0] >= was.r[0] + was.grip - 0.5), "the fields stand clear of them");
+    let from = [was.r[0] + 8.0, was.r[1] + 15.0];
+    ed.press(&mut layout, from, 0);
+    ed.drag(&mut layout, [from[0] + 100.0, from[1] + 100.0], true);
+    look(&mut ed, &layout);
+    ed.release(&mut layout);
+    let now = look(&mut ed, &layout);
+    assert_eq!([now.r[0] - was.r[0], now.r[1] - was.r[1]], [100.0, 100.0]);
+    assert_eq!(layout.placed[0].items, [Kind::Fps, Kind::Ping], "unchanged inside");
+}
+
+#[test]
+fn a_carried_field_follows_the_pointer_and_the_others_glide() {
+    let mut layout = only(&[(&[Kind::Fps, Kind::Ping, Kind::Name], [0.0, 0.0], [300.0, 300.0])]);
+    let mut ed = Editor::default();
+    let facts = Facts { editing: true, ..facts() };
+    let look = |ed: &mut Editor, layout: &Layout, now_ms: u64| {
+        let cx = Ctx { now_ms, ..ctx([0.0; 2]) };
+        let drawn = layout.frame(&facts, &cx);
+        ed.look(layout, &drawn);
+        drawn[0].clone()
+    };
+    let at = |d: &Drawn, what: &str| d.draws.iter().find_map(|d| if let Draw::Type { at, text, .. } = d { (text == what).then_some(at[0]) } else { None }).unwrap();
+    let was = look(&mut ed, &layout, 1000);
+    let name = was.chips.iter().find(|c| c.0 == Kind::Name).unwrap().1;
+    ed.press(&mut layout, middle(name), 0);
+    // A frame at a time, as the game has it: one place further each.
+    ed.drag(&mut layout, [was.r[0] + 20.0, was.r[1] + 15.0], false);
+    look(&mut ed, &layout, 1000);
+    ed.drag(&mut layout, [was.r[0] + 20.0, was.r[1] + 15.0], false);
+    let first = look(&mut ed, &layout, 1016);
+    assert_eq!(layout.placed[0].items, [Kind::Name, Kind::Fps, Kind::Ping]);
+    assert!(at(&first, "RedFern") < at(&was, "RedFern") - 40.0, "in hand at once");
+    assert!(at(&first, "240") < at(&was, "240") + 30.0, "the others are on their way");
+    for now in 1..60 {
+        look(&mut ed, &layout, 1016 + now * 16);
+    }
+    let settled = look(&mut ed, &layout, 3000);
+    assert!(at(&settled, "240") > at(&was, "240") + 40.0, "and arrive");
+}
+
+#[test]
+fn the_logo_stands_without_a_plate_and_the_list_in_the_corner() {
+    let layout = Layout::default();
+    assert!(!layout.placed[0].background);
+    let list = rect(&layout, Kind::ModuleList);
+    assert_eq!([list[0] + list[2], list[1]], [SCREEN[0], 0.0]);
+    // An older file gave the logo a plate by default.
+    let old = Layout::load("# mors-hud 3\nwatermark 0 0 10 10 16 on\nfps 0 0 10 50 16 on\n");
+    assert_eq!((old.placed[0].background, old.placed[1].background), (false, true));
+    assert!(Layout::load("# mors-hud 4\nwatermark 0 0 10 10 16 on\n").placed[0].background, "asked for since");
+    // Added from the menu, the list goes to its corner.
+    let mut layout = only(&[(&[Kind::Fps], [0.0, 0.0], [10.0, 10.0])]);
+    let mut ed = Editor::default();
+    let draws = show(&mut ed, &layout, Mode::Full, [0.0; 2]);
+    ed.press(&mut layout, word(&draws, "Add element"), 0);
+    ed.release(&mut layout);
+    let draws = show(&mut ed, &layout, Mode::Full, [0.0; 2]);
+    ed.press(&mut layout, word(&draws, "Module list"), 0);
+    ed.release(&mut layout);
+    let list = rect(&layout, Kind::ModuleList);
+    assert_eq!([list[0] + list[2], list[1]], [SCREEN[0], 0.0]);
 }
 
 #[test]

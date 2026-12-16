@@ -17,10 +17,13 @@ mod tests;
 pub use editor::{Editor, Mode};
 
 use crate::{
-    kit::{Ctx, Draw, Rect},
+    kit::{Ctx, Draw, Rect, Spring},
     registry::NoticeKind,
 };
-use std::{cell::RefCell, collections::VecDeque};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+};
 
 /// Between an element and the screen's edge.
 pub const MARGIN: f32 = 10.0;
@@ -59,8 +62,10 @@ pub enum Kind {
     Breaking,
     Lag,
     Music,
+    Memory,
     ModuleList,
     Notices,
+    Vanished,
     Radar,
     Compass,
     Potions,
@@ -91,7 +96,7 @@ pub const PADDING: Choice = Choice { key: "padding", label: "Padding", values: &
 pub const LAYOUT: Choice = Choice { key: "layout", label: "Layout", values: &[("row", "Row"), ("column", "Column")] };
 
 impl Kind {
-    pub const ALL: [Kind; 36] = [
+    pub const ALL: [Kind; 38] = [
         Kind::Watermark,
         Kind::Fps,
         Kind::Ping,
@@ -118,8 +123,10 @@ impl Kind {
         Kind::Breaking,
         Kind::Lag,
         Kind::Music,
+        Kind::Memory,
         Kind::ModuleList,
         Kind::Notices,
+        Kind::Vanished,
         Kind::Radar,
         Kind::Compass,
         Kind::Potions,
@@ -161,8 +168,10 @@ impl Kind {
             Kind::Breaking => "breaking",
             Kind::Lag => "lag",
             Kind::Music => "music",
+            Kind::Memory => "memory",
             Kind::ModuleList => "modules",
             Kind::Notices => "notices",
+            Kind::Vanished => "vanished",
             Kind::Radar => "radar",
             Kind::Compass => "compass",
             Kind::Potions => "potions",
@@ -202,8 +211,10 @@ impl Kind {
             Kind::Breaking => "Breaking",
             Kind::Lag => "Lag notifier",
             Kind::Music => "Now playing",
+            Kind::Memory => "Memory",
             Kind::ModuleList => "Module list",
             Kind::Notices => "Notices",
+            Kind::Vanished => "Vanished players",
             Kind::Radar => "Radar",
             Kind::Compass => "Compass",
             Kind::Potions => "Potions",
@@ -221,6 +232,7 @@ impl Kind {
             self,
             Kind::ModuleList
                 | Kind::Notices
+                | Kind::Vanished
                 | Kind::Radar
                 | Kind::Compass
                 | Kind::Potions
@@ -307,7 +319,20 @@ impl PartialEq for Element {
 
 impl Element {
     pub fn new(items: impl Into<Vec<Kind>>, [ax, ay]: [f32; 2], [dx, dy]: [f32; 2]) -> Element {
-        Element { uid: 0, items: items.into(), ax, ay, dx, dy, size: DEFAULT_SIZE, background: true, options: Vec::new() }
+        let items = items.into();
+        // The logo stands on its own, without a plate.
+        let background = items != [Kind::Watermark];
+        Element { uid: 0, items, ax, ay, dx, dy, size: DEFAULT_SIZE, background, options: Vec::new() }
+    }
+
+    /// A new one of these where such things stand: the module list in the top right corner,
+    /// notices in the bottom right one, the rest at `[dx, dy]` from the screen's middle.
+    fn placed_as(items: Vec<Kind>, by: [f32; 2]) -> Element {
+        match items[..] {
+            [Kind::ModuleList] => Element::new(items, [1.0, 0.0], [0.0, 0.0]),
+            [Kind::Notices] => Element::new(items, [1.0, 1.0], [-MARGIN, -MARGIN]),
+            _ => Element::new(items, [0.5, 0.5], by),
+        }
     }
 
     pub fn has(&self, kind: Kind) -> bool {
@@ -434,6 +459,13 @@ pub struct Facts {
     pub lag: Option<f32>,
     /// The track the system's player plays.
     pub music: Option<String>,
+    /// The elements are being moved: what is only for that is shown.
+    pub editing: bool,
+    /// Bytes of memory the game takes.
+    pub memory: Option<u64>,
+    /// Who is watching out of sight: name, gone from the player list (else a spectator), and for
+    /// how many seconds.
+    pub vanished: Vec<(String, bool, Option<u64>)>,
 }
 
 /// An element as it is this frame: its place on the screen, where each of its components is in it,
@@ -444,6 +476,43 @@ pub struct Drawn {
     pub r: Rect,
     pub chips: Vec<(Kind, Rect)>,
     pub draws: Vec<Draw>,
+    /// How wide the place of the dots a panel is moved by is now, at its left.
+    pub grip: f32,
+}
+
+/// A field in the pointer's hand, inside its panel.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    uid: u32,
+    kind: Kind,
+    pointer: [f32; 2],
+    /// Where in the field it was taken hold of.
+    grab: [f32; 2],
+}
+
+/// What moves by itself between frames.
+#[derive(Debug, Default)]
+struct Motion {
+    last: Option<u64>,
+    dt: f32,
+    /// How far the panels' dots are out, 0 to 1.
+    grip: Spring,
+    /// Where each field of a panel is, from the panel's corner.
+    fields: HashMap<(u32, Kind), [Spring; 2]>,
+}
+
+impl Motion {
+    fn tick(&mut self, now: u64, editing: bool) {
+        let out = f32::from(u8::from(editing));
+        match self.last {
+            Some(last) => {
+                self.dt = now.saturating_sub(last) as f32 / 1000.0;
+                self.grip.step(out, 22.0, self.dt);
+            }
+            None => (self.dt, self.grip) = (0.0, Spring::still(out)),
+        }
+        self.last = Some(now);
+    }
 }
 
 /// What is counted over time: clicks and frame rates.
@@ -481,6 +550,11 @@ impl Stats {
     }
 }
 
+/// Where the list of who is watching out of sight stands until it is moved: under the info panel.
+fn vanished_home() -> Element {
+    Element::new([Kind::Vanished], [0.0, 0.0], [MARGIN, MARGIN + 2.0 * (30.0 + GAP)])
+}
+
 /// The elements placed, saved in the data folder (`hud.txt`).
 #[derive(Debug)]
 pub struct Layout {
@@ -488,6 +562,8 @@ pub struct Layout {
     next: u32,
     widths: content::Widths,
     stats: RefCell<Stats>,
+    motion: RefCell<Motion>,
+    held: Option<Held>,
 }
 
 impl Clone for Layout {
@@ -503,21 +579,22 @@ impl PartialEq for Layout {
 }
 
 impl Default for Layout {
-    /// The watermark top left with the info panel under it, the module list top right, notices
-    /// bottom right.
+    /// The watermark top left with the info panel under it, the module list in the top right
+    /// corner, notices bottom right.
     fn default() -> Self {
         Layout::new(vec![
             Element::new([Kind::Watermark], [0.0, 0.0], [MARGIN, MARGIN]),
             Element::new(Kind::INFO, [0.0, 0.0], [MARGIN, MARGIN + 30.0 + GAP]),
-            Element::new([Kind::ModuleList], [1.0, 0.0], [-MARGIN, MARGIN]),
+            Element::new([Kind::ModuleList], [1.0, 0.0], [0.0, 0.0]),
             Element::new([Kind::Notices], [1.0, 1.0], [-MARGIN, -MARGIN]),
+            vanished_home(),
         ])
     }
 }
 
 impl Layout {
     pub fn new(placed: Vec<Element>) -> Layout {
-        let mut layout = Layout { placed: Vec::new(), next: 1, widths: content::Widths::default(), stats: RefCell::default() };
+        let mut layout = Layout { placed: Vec::new(), next: 1, widths: content::Widths::default(), stats: RefCell::default(), motion: RefCell::default(), held: None };
         for e in placed {
             layout.add(e);
         }
@@ -545,7 +622,7 @@ impl Layout {
     }
 
     pub fn save(&self) -> String {
-        let mut out = String::from("# mors-hud 3\n");
+        let mut out = String::from("# mors-hud 4\n");
         if self.placed.is_empty() {
             out.push_str("# empty\n");
         }
@@ -562,7 +639,8 @@ impl Layout {
 
     /// The layout from its file; the default when it says nothing usable. The first version's
     /// places were in the game's GUI pixels, two design pixels each at the usual scale, and it
-    /// knew no sizes; up to the second the text was smaller and had no plate by default.
+    /// knew no sizes; up to the second the text was smaller and had no plate by default; up to the
+    /// third the logo had one.
     pub fn load(text: &str) -> Layout {
         let version = text.lines().find_map(|l| l.strip_prefix("# mors-hud ")?.trim().parse::<u32>().ok()).unwrap_or(1);
         let unit = if version < 2 { 2.0 } else { 1.0 };
@@ -590,7 +668,7 @@ impl Layout {
                 }
                 let background = words.next();
                 if version >= 3 {
-                    e.background = background != Some("off");
+                    e.background = background != Some("off") && (version >= 4 || e.items != [Kind::Watermark]);
                     for (key, value) in words.filter_map(|w| w.split_once('=')) {
                         let known = [COLOR, LABELS, FILL, BORDER, PADDING, LAYOUT].iter().any(|c| c.key == key && c.values.iter().any(|(v, _)| *v == value))
                             || e.items.iter().flat_map(|k| k.choices()).any(|c| c.key == key && c.values.iter().any(|(v, _)| *v == value));
@@ -605,6 +683,10 @@ impl Layout {
         if layout.placed.is_empty() && !text.lines().any(|l| l.trim() == "# empty") {
             return Layout::default();
         }
+        // The vanished had a list of their own until now: it moves onto the HUD.
+        if version < 4 && !layout.placed.is_empty() && !layout.shows(Kind::Vanished) {
+            layout.add(vanished_home());
+        }
         layout
     }
 
@@ -613,6 +695,9 @@ impl Layout {
         self.widths.check(cx);
         let mut stats = self.stats.borrow_mut();
         stats.take(facts, cx.now_ms);
+        let mut motion = self.motion.borrow_mut();
+        motion.tick(cx.now_ms, facts.editing);
+        motion.fields.retain(|(uid, kind), _| self.placed.iter().any(|e| e.uid == *uid && e.has(*kind)));
         self.placed
             .iter()
             .filter_map(|e| {
@@ -620,7 +705,8 @@ impl Layout {
                 if items.is_empty() {
                     return None;
                 }
-                let made = content::content(e, &items, facts, &stats, cx, &self.widths);
+                let held = self.held.filter(|h| facts.editing && h.uid == e.uid);
+                let made = content::content(e, &items, facts, &stats, cx, &self.widths, &mut motion, held);
                 let size = made.size;
                 let at = e.at(cx.size, size);
                 let [x, y] = [0, 1].map(|i| at[i].clamp(0.0, (cx.size[i] - size[i]).max(0.0)).round());
@@ -629,6 +715,7 @@ impl Layout {
                     r: [x, y, size[0], size[1]],
                     chips: made.chips.into_iter().map(|(k, r)| (k, [r[0] + x, r[1] + y, r[2], r[3]])).collect(),
                     draws: made.draws.into_iter().map(|d| d.moved([x, y])).collect(),
+                    grip: made.grip,
                 })
             })
             .collect()

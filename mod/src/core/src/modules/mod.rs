@@ -661,6 +661,8 @@ pub struct States {
     /// The HUD's components (read from `hud.txt` once) and their editor.
     pub hud_layout: Option<crate::hud_layout::Layout>,
     pub hud_editor: crate::hud_layout::Editor,
+    /// The connection's round trip as measured here: the own player's id and milliseconds.
+    pub own_ping: Option<(u128, u32)>,
     /// `.hud` asked for the editor: opened once the chat has closed.
     pub open_editor: bool,
     pub flag_check: flag_check::State,

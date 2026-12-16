@@ -342,6 +342,7 @@ fn cancel(game: &mut Game<'_>) {
 /// After the client's tick (also after Panic: Blink lets its packets go).
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
     live();
+    probe(game);
     release_pongs(game);
     backtrack_release(game);
     let (on, end, pulse, limit) = runtime::with(|rt| {
@@ -511,8 +512,51 @@ pub(in crate::game) fn backtrack_hit(game: &Game<'_>, id: u32) {
     }
 }
 
+thread_local! {
+    /// When the round trip was last asked about.
+    static PROBED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Asks the server for a pong every two seconds, from the first tick on: its own figure in the
+/// player list comes only with its keepalive, some fifteen seconds in. A negative time marks the
+/// question as ours (the game's own are not).
+fn probe(game: &mut Game<'_>) {
+    if game.remote.is_none() || game.player.is_none() || runtime::with(|rt| rt.registry.panicked() || !rt.registry.is_on(::mors::core::modules::hud::ID)) {
+        return;
+    }
+    let now = now_ms();
+    if now.saturating_sub(PROBED.get()) >= 2000 {
+        PROBED.set(now);
+        game.send(S::PingRequest(horizon_protocol::packets::status::Ping { time: -(now as i64) }));
+    }
+}
+
+/// The answer to ours: kept from the game, whose chart would read it as its own.
+fn probed(game: &Game<'_>, time: i64) -> bool {
+    if time >= 0 {
+        return false;
+    }
+    let ms = now_ms().saturating_sub(time.unsigned_abs()).min(60_000) as u32;
+    if let Some(me) = game.remote.as_ref().map(|r| r.profile) {
+        runtime::with(|rt| {
+            let old = rt.modules.own_ping.filter(|(of, _)| *of == me);
+            rt.modules.own_ping = Some((me, old.map_or(ms, |(_, old)| (old + ms).div_ceil(2))));
+        });
+    }
+    true
+}
+
 pub(in crate::game) fn incoming(game: &mut Game<'_>, packet: &C) -> bool {
     use ::mors::core::modules::{no_slot_set, packet_canceller as pc, packet_logger as pl};
+    match packet {
+        C::PongResponse(p) if probed(game, p.time) => return true,
+        // Another server (or a proxy's next one): measured anew.
+        C::Login(_) => {
+            PROBED.set(0);
+            runtime::with(|rt| rt.modules.own_ping = None);
+        }
+        _ => {}
+    }
     let (panicked, slot, cancel_any) = runtime::with(|rt| {
         let r = &rt.registry;
         (r.panicked(), r.is_on(no_slot_set::ID), r.is_on(pc::ID) && !r.list(pc::ID, "incoming").is_empty())

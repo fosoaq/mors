@@ -1,9 +1,10 @@
 //! What each element shows: its size and draws from its own top left, in design pixels at the
 //! text size the player gave it.
 
-use super::{Element, Facts, Kind, Stats, BORDER, COLOR, DEFAULT_SIZE, FILL, LABELS, LAYOUT, PADDING, SAMPLES};
+use super::{Element, Facts, Held, Kind, Motion, Stats, BORDER, COLOR, DEFAULT_SIZE, FILL, LABELS, LAYOUT, PADDING, SAMPLES};
 use crate::{
-    kit::{self, bold, fade, medium, Argb, Ctx, Draw, Font, Rect},
+    kit::{self, bold, fade, medium, Argb, Ctx, Draw, Font, Rect, Spring},
+    paint,
     registry::NoticeKind,
 };
 use std::{cell::RefCell, collections::HashMap};
@@ -16,6 +17,8 @@ const VALUE: Argb = 0xFFFF_FFFF;
 const UNIT: Argb = 0xFF99_9999;
 const DOT: Argb = 0x47FF_FFFF;
 const TRACK: Argb = 0xFF3A_3A42;
+/// The dots a panel is moved by: how wide their place is at the default text size.
+pub(super) const GRIP: f32 = 16.0;
 const GREEN: Argb = 0xFF3D_DC84;
 const YELLOW: Argb = 0xFFFF_C940;
 const RED: Argb = 0xFFFF_5252;
@@ -52,6 +55,7 @@ pub(super) struct Made {
     pub size: [f32; 2],
     pub draws: Vec<Draw>,
     pub chips: Vec<(Kind, Rect)>,
+    pub grip: f32,
 }
 
 /// What a piece of a field's line is, which says how it looks.
@@ -76,6 +80,9 @@ struct Part<'a> {
     e: &'a Element,
     facts: &'a Facts,
     stats: &'a Stats,
+    motion: &'a mut Motion,
+    held: Option<Held>,
+    grip: f32,
     font: Font,
     /// Everything that isn't text grows with it.
     k: f32,
@@ -121,10 +128,22 @@ impl Part<'_> {
             return;
         }
         let color = self.fill();
-        self.rect(r, radius, color);
+        self.backed(r, radius, color, 1.0);
         if self.e.get(&BORDER) == "on" {
             self.out.push(Draw::Outline { r, radius, width: self.px(1.0).max(1.0), color: EDGE });
         }
+    }
+
+    /// A rounded rect over the blurred world.
+    fn backed(&mut self, r: Rect, radius: f32, color: Argb, alpha: f32) {
+        self.out.push(Draw::Frost { r, radius, alpha });
+        self.rect(r, radius, color);
+    }
+
+    /// Where an element of this size will stand.
+    fn origin(&self, size: [f32; 2]) -> [f32; 2] {
+        let at = self.e.at(self.cx.size, size);
+        [0, 1].map(|i| at[i].clamp(0.0, (self.cx.size[i] - size[i]).max(0.0)).round())
     }
 
     fn text_in(&mut self, at: [f32; 2], text: String, font: Font, color: Argb) {
@@ -270,6 +289,10 @@ impl Part<'_> {
                 vec![(pretty(block), Soft), value(format!("{:.0}%", done.clamp(0.0, 1.0) * 100.0))]
             }
             Kind::Lag => vec![(format!("Server silent for {:.1} s", f.lag?), Is(RED))],
+            Kind::Memory => {
+                let mb = f.memory? as f64 / (1024.0 * 1024.0);
+                if mb >= 1024.0 { vec![value(format!("{:.1}", mb / 1024.0)), unit("GB")] } else { vec![value(format!("{mb:.0}")), unit("MB")] }
+            }
             Kind::Music => {
                 let track = f.music.as_ref()?;
                 vec![unit("Playing"), value(kit::elide(track, self.px(280.0), self.strong(), self.cx.width))]
@@ -333,7 +356,8 @@ impl Part<'_> {
         }
     }
 
-    /// The fields side by side or one under another, on one plate.
+    /// The fields side by side or one under another, on one plate. While it is being edited a
+    /// panel of several has its dots at the left, and its fields glide to their places.
     fn panel(&mut self, items: &[Kind]) -> Made {
         let (pad_x, pad_y, gap) = match self.e.get(&PADDING) {
             "compact" => (self.px(7.0), self.px(2.0), self.px(12.0)),
@@ -343,51 +367,80 @@ impl Part<'_> {
         let column = self.e.get(&LAYOUT) == "column" && items.len() > 1;
         let chips: Vec<_> = items.iter().filter_map(|k| self.chip(*k).map(|(p, w)| (*k, p, w))).collect();
         if chips.is_empty() {
-            return Made { size: [0.0; 2], draws: Vec::new(), chips: Vec::new() };
+            return Made { size: [0.0; 2], draws: Vec::new(), chips: Vec::new(), grip: 0.0 };
         }
         let line = self.line();
         let step = line + self.px(2.0);
         let count = chips.len() as f32;
+        let several = self.e.items.len() > 1;
+        let grip = if several { (self.px(GRIP) * self.grip).round() } else { 0.0 };
         let size = if column {
             let widest = chips.iter().map(|c| c.2).fold(0.0, f32::max);
-            [widest + 2.0 * pad_x, count * step - self.px(2.0) + 2.0 * pad_y]
+            [widest + 2.0 * pad_x + grip, count * step - self.px(2.0) + 2.0 * pad_y]
         } else {
-            [chips.iter().map(|c| c.2).sum::<f32>() + gap * (count - 1.0) + 2.0 * pad_x, line + 2.0 * pad_y]
+            [chips.iter().map(|c| c.2).sum::<f32>() + gap * (count - 1.0) + 2.0 * pad_x + grip, line + 2.0 * pad_y]
         };
         self.plate([0.0, 0.0, size[0], size[1]], self.px(8.0));
         // Where it will stand, for colours that run across the screen.
         let left = if self.right { self.cx.size[0] - size[0] } else { 0.0 };
+        // Each field's place, and where it is from that place while it glides or is carried.
         let mut places = Vec::with_capacity(chips.len());
+        let mut fields = Vec::with_capacity(chips.len());
         let mut x = pad_x;
         for (n, (kind, pieces, w)) in chips.into_iter().enumerate() {
-            if column {
+            let home = if column {
                 let y = pad_y + n as f32 * step;
-                let x = if self.right { size[0] - pad_x - w } else { pad_x };
-                places.push((kind, [0.0, y - self.px(1.0), size[0], step]));
-                self.put_chip(kind, pieces, [x, y], left);
+                let x = if self.right { size[0] - grip - pad_x - w } else { pad_x };
+                places.push((kind, [grip, y - self.px(1.0), size[0] - grip, step]));
+                [x, y]
             } else {
                 if n > 0 {
                     let d = self.px(3.0);
-                    self.rect([x + ((gap - d) / 2.0).round(), ((size[1] - d) / 2.0).round(), d, d], d / 2.0, DOT);
+                    self.rect([x + grip + ((gap - d) / 2.0).round(), ((size[1] - d) / 2.0).round(), d, d], d / 2.0, DOT);
                     x += gap;
                 }
                 let from = (x - gap / 2.0).max(0.0);
-                places.push((kind, [from, 0.0, (x + w + gap / 2.0).min(size[0]) - from, size[1]]));
-                self.put_chip(kind, pieces, [x, pad_y], left);
+                let to = (x + w + gap / 2.0).min(size[0] - grip);
+                places.push((kind, [from + grip, 0.0, to - from, size[1]]));
+                let home = [x, pad_y];
                 x += w;
-            }
+                home
+            };
+            fields.push((kind, pieces, w, home));
         }
-        Made { size, draws: std::mem::take(&mut self.out), chips: places }
+        let carried = self.held.filter(|h| fields.iter().any(|f| f.0 == h.kind));
+        // The one carried is drawn over the others.
+        fields.sort_by_key(|f| carried.is_some_and(|h| h.kind == f.0));
+        let origin = self.origin(size);
+        for (kind, pieces, w, home) in fields {
+            let at = if let Some(h) = carried.filter(|h| h.kind == kind) {
+                let most = [(size[0] - grip - w).max(0.0), (size[1] - line).max(0.0)];
+                let at = [0, 1].map(|i| (h.pointer[i] - h.grab[i] - origin[i] - if i == 0 { grip } else { 0.0 }).clamp(0.0, most[i]));
+                self.motion.fields.insert((self.e.uid, kind), at.map(Spring::still));
+                let lit = fade(self.cx.accent, 0.16);
+                self.rect([at[0] + grip - self.px(5.0), at[1] - self.px(2.0), w + self.px(10.0), line + self.px(4.0)], self.px(5.0), lit);
+                at
+            } else if several {
+                let dt = self.motion.dt;
+                let springs = self.motion.fields.entry((self.e.uid, kind)).or_insert_with(|| home.map(Spring::still));
+                [0, 1].map(|i| springs[i].step(home[i], 20.0, dt))
+            } else {
+                home
+            };
+            self.put_chip(kind, pieces, [(at[0] + grip).round(), at[1].round()], left);
+        }
+        Made { size, draws: std::mem::take(&mut self.out), chips: places, grip }
     }
 
-    /// The modules that are on, each on its own plate, with an accent bar along the outer edge.
+    /// The modules that are on, on one plate shaped to their names, with an accent bar along the
+    /// outer edge. Corners lying against the screen's edges are square.
     fn modules(&mut self) -> [f32; 2] {
         let facts = self.facts;
         if facts.modules.is_empty() {
             return [0.0; 2];
         }
         let bar = if self.e.opt("modules.bar", "on") == "on" { self.px(2.0) } else { 0.0 };
-        let (pad, line) = (self.px(7.0), self.line() + self.px(2.0));
+        let (pad, line) = (self.px(8.0), self.line() + self.px(4.0));
         let strong = self.strong();
         let mut names: Vec<(&'static str, f32)> = facts.modules.iter().map(|n| (*n, self.known.of(n, strong, self.cx).ceil())).collect();
         if self.e.opt("modules.sort", "length") == "name" {
@@ -397,27 +450,84 @@ impl Part<'_> {
         }
         let widest = names.iter().map(|n| n.1).fold(0.0, f32::max) + 2.0 * pad + bar;
         let tall = names.len() as f32 * line;
-        let fill = self.fill();
-        for (n, (name, w)) in names.into_iter().enumerate() {
-            let (w, y) = (w + 2.0 * pad, n as f32 * line);
-            let x = if self.right { widest - bar - w } else { bar };
-            if self.e.background {
-                self.rect([x, y, w, line], 0.0, fill);
+        let rows: Vec<Rect> = names
+            .iter()
+            .enumerate()
+            .map(|(n, (_, w))| {
+                let w = w + 2.0 * pad;
+                [if self.right { widest - bar - w } else { bar }, n as f32 * line, w, line]
+            })
+            .collect();
+        let radius = self.px(7.0);
+        // The bar is part of the shape: each row reaches to the outer edge.
+        let shape: Vec<Rect> = rows.iter().map(|r| if self.right { [r[0], r[1], widest - r[0], r[3]] } else { [0.0, r[1], r[0] + r[2], r[3]] }).collect();
+        let origin = self.origin([widest, tall]);
+        let edge = |p: [f32; 2]| (0..2).any(|i| p[i] + origin[i] <= 0.5 || p[i] + origin[i] >= self.cx.size[i] - 0.5);
+        if self.e.background {
+            for (n, r) in shape.iter().enumerate() {
+                // Down into the row it joins, so no notch of sharp world shows between them.
+                let up = if n > 0 && shape[n - 1][2] >= r[2] { radius } else { 0.0 };
+                let down = if shape.get(n + 1).is_some_and(|next| next[2] >= r[2]) { radius } else { 0.0 };
+                self.out.push(Draw::Frost { r: [r[0], r[1] - up, r[2], r[3] + up + down], radius, alpha: 1.0 });
             }
+            let points = paint::round(&paint::stack(&shape), |p| if edge(p) { 0.0 } else { radius }, 0.5);
+            let color = self.fill();
+            self.out.push(Draw::Shape { points, color });
+        }
+        let count = rows.len();
+        for (n, ((name, _), row)) in names.into_iter().zip(rows).enumerate() {
             let color = match self.e.get(&COLOR) {
                 "rainbow" => rainbow(self.cx.now_ms, n as f32 * 24.0),
                 _ => self.ink(0.0),
             };
-            self.text_in([x + pad, y + self.px(1.0)], name.to_owned(), strong, color);
+            self.text_in([row[0] + pad, row[1] + self.px(2.0)], name.to_owned(), strong, color);
             if bar > 0.0 {
                 let color = match self.e.get(&COLOR) {
                     "rainbow" => color,
                     _ => self.cx.accent,
                 };
-                self.rect([if self.right { widest - bar } else { 0.0 }, y, bar, line], 0.0, color);
+                let (x, outer) = if self.right { (widest - bar, widest) } else { (0.0, 0.0) };
+                // Short of a rounded end, which it would stick out of.
+                let top = if n == 0 && !edge([outer, 0.0]) { radius / 2.0 } else { 0.0 };
+                let foot = if n + 1 == count && !edge([outer, tall]) { radius / 2.0 } else { 0.0 };
+                self.rect([x, row[1] + top, bar, line - top - foot], 0.0, color);
             }
         }
         [widest, tall]
+    }
+
+    /// Who is watching out of sight, one under another.
+    fn vanished(&mut self) -> [f32; 2] {
+        let facts = self.facts;
+        if facts.vanished.is_empty() {
+            return [0.0; 2];
+        }
+        let (pad_x, pad_y, step, between) = (self.px(10.0), self.px(5.0), self.line() + self.px(2.0), self.px(12.0));
+        let strong = self.strong();
+        let rows: Vec<(&String, String, Argb, f32, f32)> = facts
+            .vanished
+            .iter()
+            .map(|(name, gone, secs)| {
+                let how = if *gone { "vanished" } else { "spectator" };
+                let how = secs.map_or_else(|| how.to_owned(), |s| format!("{how} {}:{:02}", s / 60, s % 60));
+                let (a, b) = ((self.cx.width)(name, strong).ceil(), self.width(&how).ceil());
+                (name, how, if *gone { RED } else { YELLOW }, a, b)
+            })
+            .collect();
+        let names = rows.iter().map(|r| r.3).fold(0.0, f32::max);
+        let hows = rows.iter().map(|r| r.4).fold(0.0, f32::max);
+        let dot = self.px(5.0);
+        let from = pad_x + dot + self.px(6.0);
+        let size = [from + names + between + hows + pad_x, rows.len() as f32 * step - self.px(2.0) + 2.0 * pad_y];
+        self.plate([0.0, 0.0, size[0], size[1]], self.px(8.0));
+        for (n, (name, how, color, _, b)) in rows.into_iter().enumerate() {
+            let y = pad_y + n as f32 * step;
+            self.rect([pad_x, y + ((self.line() - dot) / 2.0).round(), dot, dot], dot / 2.0, color);
+            let ink = self.ink(0.0);
+            self.text_in([from, y], name.clone(), strong, ink);
+            self.text([size[0] - pad_x - b, y], how, UNIT);
+        }
+        size
     }
 
     fn notices(&mut self) -> [f32; 2] {
@@ -438,7 +548,7 @@ impl Part<'_> {
             let fill = self.fill();
             if self.e.background {
                 let radius = self.px(8.0);
-                self.rect([x, y, w, row], radius, fade(fill, *a));
+                self.backed([x, y, w, row], radius, fade(fill, *a), *a);
                 if self.e.get(&BORDER) == "on" {
                     self.out.push(Draw::Outline { r: [x, y, w, row], radius, width: self.px(1.0).max(1.0), color: fade(EDGE, *a) });
                 }
@@ -741,9 +851,11 @@ fn block(v: f64) -> String {
 
 /// An element's size and its draws; no draws when it has nothing to show now (the size is then
 /// its name's, for the editor to show instead). `items`: the ones of it that are not turned off.
-pub(super) fn content(e: &Element, items: &[Kind], facts: &Facts, stats: &Stats, cx: &Ctx, known: &Widths) -> Made {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn content(e: &Element, items: &[Kind], facts: &Facts, stats: &Stats, cx: &Ctx, known: &Widths, motion: &mut Motion, held: Option<Held>) -> Made {
     let font = medium(e.size);
-    let mut c = Part { cx, known, e, facts, stats, font, k: f32::from(e.size) / f32::from(DEFAULT_SIZE), right: e.right(), out: Vec::new() };
+    let grip = motion.grip.at.clamp(0.0, 1.0);
+    let mut c = Part { cx, known, e, facts, stats, motion, held, grip, font, k: f32::from(e.size) / f32::from(DEFAULT_SIZE), right: e.right(), out: Vec::new() };
     let first = items[0];
     let mut made = if first.field() {
         c.panel(items)
@@ -751,6 +863,7 @@ pub(super) fn content(e: &Element, items: &[Kind], facts: &Facts, stats: &Stats,
         let size = match first {
             Kind::ModuleList => c.modules(),
             Kind::Notices => c.notices(),
+            Kind::Vanished => c.vanished(),
             Kind::Radar => c.radar(),
             Kind::Compass => c.compass(),
             Kind::Potions => c.potions(),
@@ -762,12 +875,12 @@ pub(super) fn content(e: &Element, items: &[Kind], facts: &Facts, stats: &Stats,
             _ => [0.0; 2],
         };
         let chips = vec![(first, [0.0, 0.0, size[0], size[1]])];
-        Made { size, draws: std::mem::take(&mut c.out), chips }
+        Made { size, draws: std::mem::take(&mut c.out), chips, grip: 0.0 }
     };
     if made.draws.is_empty() {
         let name = if items.len() > 1 { "Panel" } else { first.name() };
         let size = [(known.of(name, font, cx) + 2.0 * c.px(10.0)).ceil(), c.line() + 2.0 * c.px(5.0)];
-        made = Made { size, draws: Vec::new(), chips: vec![(first, [0.0, 0.0, size[0], size[1]])] };
+        made = Made { size, draws: Vec::new(), chips: vec![(first, [0.0, 0.0, size[0], size[1]])], grip: 0.0 };
     }
     made
 }

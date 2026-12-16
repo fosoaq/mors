@@ -4,10 +4,10 @@
 use crate::game::Game;
 use ::mors::core::gui::{Draw, Outcome};
 use ::mors::core::hud_layout::{Layout, Mode};
+use ::mors::core::paint;
 use ::mors::core::modules::{click_gui, hud, title_screen};
 use ::mors::core::runtime;
 use horizon_client::hud::HudBatch;
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub(in crate::game) fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -167,53 +167,49 @@ pub(in crate::game) fn ask_editor() {
     runtime::with(|rt| rt.modules.open_editor = true);
 }
 
-/// A rectangle with rounded corners: a cross of rects and four quarter discs (no overlap, so
-/// translucent colours stay even). Drawn `k` times larger and scaled back (k = the GUI scale): the
-/// game snaps arc radii to whole GUI pixels and cuts arcs by GUI length, which at a radius of 3
-/// is a staircase; at the screen's own pixels the curve is smooth.
-fn rounded(game: &Game<'_>, batch: &mut HudBatch, [x, y, w, h]: [f32; 4], radius: f32, color: u32) {
-    let r = radius.min(w / 2.0).min(h / 2.0).max(0.0);
-    if r < 0.5 {
-        game.native_fill(batch, [x, y, w, h], color);
+/// Smooth triangles (`paint`) in one colour, each corner's alpha a share of the colour's.
+fn smooth(game: &Game<'_>, batch: &mut HudBatch, triangles: &[paint::Triangle], color: u32) {
+    let [a, red, green, blue] = color.to_be_bytes();
+    if a == 0 {
         return;
     }
-    let k = batch.scale.max(1.0);
-    let start = batch.vertices.len();
-    let [x, y, w, h, r] = [x, y, w, h, r].map(|v| v * k);
-    game.native_fill(batch, [x + r, y, w - 2.0 * r, h], color);
-    game.native_fill(batch, [x, y + r, r, h - 2.0 * r], color);
-    game.native_fill(batch, [x + w - r, y + r, r, h - 2.0 * r], color);
-    let atlas = &game.gui.atlas;
-    // The batch's own colours are ABGR (`hud::rgba`), unlike `native_fill`'s ARGB.
-    let [a, red, green, blue] = color.to_be_bytes();
-    let abgr = horizon_client::hud::rgba(red, green, blue, a);
-    // Radians from up, clockwise.
-    batch.fill_arc(atlas, [x + r, y + r], [0.0, r], [3.0 * FRAC_PI_2, TAU], abgr);
-    batch.fill_arc(atlas, [x + w - r, y + r], [0.0, r], [0.0, FRAC_PI_2], abgr);
-    batch.fill_arc(atlas, [x + w - r, y + h - r], [0.0, r], [FRAC_PI_2, PI], abgr);
-    batch.fill_arc(atlas, [x + r, y + h - r], [0.0, r], [PI, 3.0 * FRAC_PI_2], abgr);
-    batch.scale_since(start, 0.0, 0.0, 1.0 / k, 1.0 / k);
+    for t in triangles {
+        let start = batch.vertices.len();
+        batch.fill_triangle(&game.gui.atlas, t.map(|v| v.at), 0);
+        // The batch's own colours are ABGR (`hud::rgba`), unlike `native_fill`'s ARGB.
+        let [a, b, c] = t.map(|v| horizon_client::hud::rgba(red, green, blue, (f32::from(a) * v.alpha).round() as u8));
+        // `fill_triangle` writes a, b, c, a, c, c.
+        for (v, color) in batch.vertices[start..].iter_mut().zip([a, b, c, a, c, c]) {
+            v.color = color;
+        }
+    }
 }
 
-/// The rim of a rounded rect, `width` thick, inside it; at the screen's own pixels, as `rounded`.
-fn rim(game: &Game<'_>, batch: &mut HudBatch, [x, y, w, h]: [f32; 4], radius: f32, width: f32, color: u32) {
-    let k = batch.scale.max(1.0);
-    let start = batch.vertices.len();
-    let [x, y, w, h] = [x, y, w, h].map(|v| (v * k).round());
-    let t = (width * k).round().max(1.0).min(w / 2.0).min(h / 2.0);
-    let r = (radius * k).max(t).min(w / 2.0).min(h / 2.0);
-    game.native_fill(batch, [x + r, y, w - 2.0 * r, t], color);
-    game.native_fill(batch, [x + r, y + h - t, w - 2.0 * r, t], color);
-    game.native_fill(batch, [x, y + r, t, h - 2.0 * r], color);
-    game.native_fill(batch, [x + w - t, y + r, t, h - 2.0 * r], color);
-    let atlas = &game.gui.atlas;
-    let [a, red, green, blue] = color.to_be_bytes();
-    let abgr = horizon_client::hud::rgba(red, green, blue, a);
-    batch.fill_arc(atlas, [x + r, y + r], [r - t, r], [3.0 * FRAC_PI_2, TAU], abgr);
-    batch.fill_arc(atlas, [x + w - r, y + r], [r - t, r], [0.0, FRAC_PI_2], abgr);
-    batch.fill_arc(atlas, [x + w - r, y + h - r], [r - t, r], [FRAC_PI_2, PI], abgr);
-    batch.fill_arc(atlas, [x + r, y + h - r], [r - t, r], [PI, 3.0 * FRAC_PI_2], abgr);
-    batch.scale_since(start, 0.0, 0.0, 1.0 / k, 1.0 / k);
+/// `r` with its sides on whole screen pixels (`px` GUI pixels each), so they stay sharp.
+fn on_pixels([x, y, w, h]: [f32; 4], px: f32) -> [f32; 4] {
+    let at = |v: f32| (v / px).round() * px;
+    let (left, top) = (at(x), at(y));
+    [left, top, at(x + w) - left, at(y + h) - top]
+}
+
+/// A rectangle with rounded corners, its curves smoothed.
+fn rounded(game: &Game<'_>, batch: &mut HudBatch, r: [f32; 4], radius: f32, color: u32) {
+    let radius = radius.min(r[2] / 2.0).min(r[3] / 2.0).max(0.0);
+    if radius < 0.5 {
+        game.native_fill(batch, r, color);
+        return;
+    }
+    let px = 1.0 / batch.scale.max(1.0);
+    smooth(game, batch, &paint::fill(&paint::rect(on_pixels(r, px), radius, px), px), color);
+}
+
+/// The rim of a rounded rect, `width` thick, inside it.
+fn rim(game: &Game<'_>, batch: &mut HudBatch, r: [f32; 4], radius: f32, width: f32, color: u32) {
+    let px = 1.0 / batch.scale.max(1.0);
+    let r = on_pixels(r, px);
+    let width = (width / px).round().max(1.0) * px;
+    let radius = radius.min(r[2] / 2.0).min(r[3] / 2.0).max(0.0);
+    smooth(game, batch, &paint::stroke(&paint::rect(r, radius, px), width, px), color);
 }
 
 /// An item's icon, `scale` times its 16 GUI pixels.
@@ -324,6 +320,12 @@ pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Ve
         match d {
             Draw::Rect { r, radius, color } => rounded(game, batch, r, radius, color),
             Draw::Outline { r, radius, width, color } => rim(game, batch, r, radius, width, color),
+            Draw::Shape { points, color } => {
+                let px = 1.0 / batch.scale.max(1.0);
+                smooth(game, batch, &paint::fill(&points, px), color);
+            }
+            // The blur behind a plate takes a newer Horizon than this one.
+            Draw::Frost { .. } => {}
             Draw::Text { at, text, color } => game.native_text(batch, &text, at, color, false),
             Draw::Label { at, text, color, scale, shadow } => {
                 let start = batch.vertices.len();
@@ -696,7 +698,8 @@ pub(in crate::game) fn blur(game: &Game<'_>, radius: &mut Option<f32>) {
     }
     let ask = runtime::with(|rt| {
         let r = &rt.registry;
-        (!rt.modules.gui.editing && r.is_on(bl::ID) && r.bool(bl::ID, "menu")).then(|| r.float(bl::ID, "radius") as f32)
+        // The menu's own blur is not the module's to turn on: only to turn off.
+        (!rt.modules.gui.editing && !r.panicked() && r.bool(bl::ID, "menu")).then(|| r.float(bl::ID, "radius") as f32)
     });
     if let Some(r) = ask {
         *radius = Some(r.clamp(1.0, 64.0));

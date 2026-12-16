@@ -315,7 +315,18 @@ fn flash(game: &Game<'_>, batch: &mut HudBatch) {
     game.native_text(batch, &f.text, [x, y], 0xFF00_0000 | rgb, false);
 }
 
-/// The HUD: the flash, and the list in the top left corner.
+/// Who is watching out of sight, for the HUD's element.
+pub(in crate::game) fn watching(game: &Game<'_>) -> Vec<(String, bool, Option<u64>)> {
+    if !on() || game.remote.is_none() || !setting("list") {
+        return Vec::new();
+    }
+    let (now, tab) = (now(), setting("vanished"));
+    let lines = runtime::with(|rt| rt.modules.anti_vanish.tracker.lines(now, tab));
+    lines.into_iter().take(LINES).map(|l| (l.name, l.vanished, l.secs)).collect()
+}
+
+/// The flash, and the list in the top left corner while the HUD (which has the list as an element
+/// of its own) is off.
 pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut Corners) {
     if !on() || game.remote.is_none() || game.player.is_none() {
         return;
@@ -323,7 +334,7 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut 
     if setting("flash") {
         flash(game, batch);
     }
-    if !setting("list") {
+    if !setting("list") || runtime::with(|rt| rt.registry.is_on(::mors::core::modules::hud::ID)) {
         return;
     }
     let now = now();

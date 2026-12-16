@@ -12,8 +12,10 @@ pub type Rect = [f32; 4];
 
 // The look. Graphite, three raised shades instead of borders, one accent.
 pub const BG: Argb = 0xF40D_0D10;
-/// Panels over the world: the game's blur shows through a little.
-pub const GLASS: Argb = 0xDB0D_0D10;
+/// Panels over the world: it shows through a little.
+pub const GLASS: Argb = 0xD111_1112;
+/// The hairline round a panel.
+pub const RIM: Argb = 0x16FF_FFFF;
 pub const S1: Argb = 0xFF16_161A;
 pub const S2: Argb = 0xFF1F_1F24;
 pub const S3: Argb = 0xFF29_292F;
@@ -84,6 +86,10 @@ impl Font {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Draw {
     Rect { r: Rect, radius: f32, color: Argb },
+    /// A filled outline, clockwise (`paint` makes them).
+    Shape { points: Vec<[f32; 2]>, color: Argb },
+    /// The world behind this rounded rect blurred, `alpha` of the way; drawn under everything.
+    Frost { r: Rect, radius: f32, alpha: f32 },
     /// The rim of a rounded rect, `width` thick, inside it.
     Outline { r: Rect, radius: f32, width: f32, color: Argb },
     /// The game's own font, in GUI pixels (the title's and the HUD's older parts).
@@ -119,6 +125,8 @@ impl Draw {
         let q = |r: Rect| [r[0] * k + by[0], r[1] * k + by[1], r[2] * k, r[3] * k];
         match self {
             Draw::Rect { r, radius, color } => Draw::Rect { r: q(r), radius: radius * k, color },
+            Draw::Shape { points, color } => Draw::Shape { points: points.into_iter().map(p).collect(), color },
+            Draw::Frost { r, radius, alpha } => Draw::Frost { r: q(r), radius: radius * k, alpha },
             Draw::Outline { r, radius, width, color } => Draw::Outline { r: q(r), radius: radius * k, width: width * k, color },
             Draw::Text { at, text, color } => Draw::Text { at: p(at), text, color },
             Draw::Type { at, text, size, weight, color } => Draw::Type { at: p(at), text, size: size * k, weight, color },
@@ -133,6 +141,24 @@ impl Draw {
             Draw::Picture { name, quad, uv, tint } => Draw::Picture { name, quad: quad.map(p), uv, tint },
             Draw::Triangle { points, colors } => Draw::Triangle { points: points.map(p), colors },
         }
+    }
+
+    /// The same draw with `a` of its opacity.
+    pub fn faded(mut self, a: f32) -> Draw {
+        match &mut self {
+            Draw::Rect { color, .. }
+            | Draw::Shape { color, .. }
+            | Draw::Outline { color, .. }
+            | Draw::Text { color, .. }
+            | Draw::Type { color, .. }
+            | Draw::Icon { color, .. }
+            | Draw::Label { color, .. }
+            | Draw::Picture { tint: color, .. } => *color = fade(*color, a),
+            Draw::Frost { alpha, .. } => *alpha *= a.clamp(0.0, 1.0),
+            Draw::Triangle { colors, .. } => *colors = colors.map(|c| fade(c, a)),
+            Draw::Clip(_) | Draw::Unclip | Draw::Item { .. } | Draw::Stack { .. } | Draw::Head { .. } | Draw::Skin { .. } => {}
+        }
+        self
     }
 
     /// The same draw, `by` further right and down.
@@ -184,6 +210,33 @@ pub struct Ctx<'a> {
 
 pub fn inside(r: Rect, p: [f32; 2]) -> bool {
     p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3]
+}
+
+/// A value drawn to where it should be, fast at first and without overshooting.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spring {
+    pub at: f32,
+    pub speed: f32,
+}
+
+impl Spring {
+    pub fn still(at: f32) -> Spring {
+        Spring { at, speed: 0.0 }
+    }
+
+    /// `dt` seconds towards `to`; the larger `pull`, the sooner there.
+    pub fn step(&mut self, to: f32, pull: f32, dt: f32) -> f32 {
+        let dt = dt.clamp(0.0, 0.1);
+        let off = self.at - to;
+        let push = (self.speed + pull * off) * dt;
+        let keep = (-pull * dt).exp();
+        self.speed = (self.speed - pull * push) * keep;
+        self.at = to + (off + push) * keep;
+        if (self.at - to).abs() < 0.01 && self.speed.abs() < 0.1 {
+            *self = Spring::still(to);
+        }
+        self.at
+    }
 }
 
 pub fn ease(t: f32) -> f32 {
@@ -263,6 +316,17 @@ impl<'a, H: Clone> Ui<'a, H> {
 
     pub fn rect(&mut self, r: Rect, radius: f32, color: Argb) {
         self.draws.push(Draw::Rect { r, radius, color });
+    }
+
+    /// A panel over the world: blurred behind, tinted, with its hairline.
+    pub fn glass(&mut self, r: Rect, radius: f32) {
+        self.draws.push(Draw::Frost { r, radius, alpha: 1.0 });
+        self.rect(r, radius, GLASS);
+        self.rim(r, radius);
+    }
+
+    pub fn rim(&mut self, r: Rect, radius: f32) {
+        self.draws.push(Draw::Outline { r, radius, width: 1.0, color: RIM });
     }
 
     /// Cuts what follows to `r`. Clips do not nest.

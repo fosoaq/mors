@@ -77,7 +77,7 @@ fn left_click_toggles_right_click_unfolds_and_a_bind_is_taken_from_a_key() {
 }
 
 #[test]
-fn an_enabled_module_has_accent_text_and_no_background() {
+fn an_enabled_module_has_accent_text_and_the_pointed_one_a_plate() {
     let (mut g, mut r) = gui_and_registry();
     frame(&mut g, &r);
     let i = r.infos().map(|(i, _)| i).find(|i| !r.state(*i).on && g.hits.iter().any(|(_, h)| *h == Hit::Module(*i))).unwrap();
@@ -87,10 +87,14 @@ fn an_enabled_module_has_accent_text_and_no_background() {
     r.toggle(i);
     let d = frame(&mut g, &r);
     assert!(texts(&d).contains(&(name, ACCENT)), "on: accent text");
-    assert!(!d.iter().any(|d| matches!(d, Draw::Rect { r, .. } if *r == row)), "the row has no plate while the pointer is elsewhere");
-    // Pointed at, a faint plate shows, whatever the state.
-    let d = frame_at(&mut g, &r, [1920.0, 1080.0], centre(row), 5000);
-    assert!(d.iter().any(|d| matches!(d, Draw::Rect { r, color, .. } if *r == row && *color == kit::HOVER)));
+    // Its plate is inside the row, rounded.
+    let plate = [row[0] + 4.0, row[1] + 1.0, row[2] - 8.0, row[3] - 2.0];
+    let plates = |d: &[Draw]| d.iter().filter_map(|d| if let Draw::Rect { r, color, .. } = d { (*r == plate).then_some(*color) } else { None }).collect::<Vec<_>>();
+    assert_eq!(plates(&d), [0x08FF_FFFF], "an enabled one has a faint plate of its own");
+    // Pointed at, a brighter one rises over it.
+    frame_at(&mut g, &r, [1920.0, 1080.0], centre(row), 5000);
+    let d = frame_at(&mut g, &r, [1920.0, 1080.0], centre(row), 5400);
+    assert_eq!(plates(&d), [0x08FF_FFFF, kit::HOVER]);
 }
 
 #[test]
