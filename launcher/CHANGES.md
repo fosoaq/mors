@@ -1,3 +1,7 @@
+## 0.9.2
+
+- An account without a skin of its own shows a head instead of a placeholder in the account list and at the top of the window.
+
 ## 0.9.1
 
 - Signing in and switching accounts no longer go through the proxy: a proxy that blocks Microsoft's addresses made the launcher say it could not reach Microsoft. Only connections to game servers use the proxy.

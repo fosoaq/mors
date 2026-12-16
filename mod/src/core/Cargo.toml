@@ -1,6 +1,6 @@
 [package]
 name = "mors-core"
-version = "0.18.1"
+version = "0.19.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
@@ -8,3 +8,6 @@ description = "Mors' core, free of game types: modules, settings, binds, command
 
 # No dependencies: the launcher builds the mod from these files alone.
 [dependencies]
+
+[profile.test]
+opt-level = 3
