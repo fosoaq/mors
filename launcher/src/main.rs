@@ -124,6 +124,8 @@ fn main() {
     // Before anything starts: what the game gets its console from.
     #[cfg(windows)]
     mors_launcher::console::attach();
+    // What is out is asked now, while the window is being made: the first check takes the answer.
+    mors_launcher::flow::check_early(&mors_launcher::home::Home::locate());
     gpui_platform::application().with_assets(Assets).run(|cx: &mut App| {
         cx.text_system()
             .add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect())
@@ -133,7 +135,10 @@ fn main() {
         cx.on_window_closed(|cx: &mut App, _| cx.quit()).detach();
         // A downloaded launcher goes in as this one closes, so the next start is the new one.
         cx.on_app_quit(|_| {
-            mors_launcher::selfupdate::apply_on_quit(&mors_launcher::home::Home::locate());
+            // A picture of the window replaces nothing.
+            if std::env::var_os("MORS_LAUNCHER_SHOT").is_none() {
+                mors_launcher::selfupdate::apply_on_quit(&mors_launcher::home::Home::locate());
+            }
             async {}
         })
         .detach();
@@ -194,6 +199,23 @@ fn main() {
                                     gpui::PlatformInput::Scroll(gpui::ScrollEvent { position, delta: gpui::ScrollDelta::Lines(gpui::point(0., lines)), modifiers, ..Default::default() }),
                                     cx,
                                 );
+                            }
+                        } else if let Some(path) = step.strip_prefix("drag:") {
+                            // "drag:x,y,x2,y2[,clicks]": pressed at the first point, moved, let go at the second.
+                            let n: Vec<f32> = path.split(',').map(|v| v.trim().parse().unwrap_or(0.)).collect();
+                            if let [x, y, x2, y2, rest @ ..] = n.as_slice() {
+                                let (x, y, x2, y2) = (*x, *y, *x2, *y2);
+                                let clicks = rest.first().map_or(1, |c| *c as usize);
+                                let modifiers = gpui::Modifiers::default();
+                                let (from, to) = (gpui::point(px(x), px(y)), gpui::point(px(x2), px(y2)));
+                                window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: from, pressed_button: None, modifiers }), cx);
+                                let _ = window.draw(cx);
+                                window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button: gpui::MouseButton::Left, position: from, modifiers, click_count: clicks, first_mouse: false }), cx);
+                                for k in 1..=8 {
+                                    let at = gpui::point(px(x + (x2 - x) * k as f32 / 8.), px(y + (y2 - y) * k as f32 / 8.));
+                                    window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: Some(gpui::MouseButton::Left), modifiers }), cx);
+                                }
+                                window.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button: gpui::MouseButton::Left, position: to, modifiers, click_count: clicks }), cx);
                             }
                         } else if let Some((x, y)) = step.split_once(',') {
                             let position = gpui::point(px(x.trim().parse().unwrap_or(0.)), px(y.trim().parse().unwrap_or(0.)));

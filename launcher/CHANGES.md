@@ -1,3 +1,16 @@
+## 0.9.8
+
+- One update instead of two: when a release brings a new game and a new launcher, both download by themselves, the small launcher first, and a single chip in the window's bar shows how far the whole update is. Its panel names each part and links what is new in it. The sidebar card is gone.
+- "Restart to update" works at any time: downloads now resume where they stopped, so restarting while the game still downloads loses nothing.
+- New releases are found in a fraction of a second, and the check starts before the window opens. The launcher looks every minute while open and again when you come back to it, without using GitHub's request limit.
+- Play is never held up: a press during the start or while an update installs plays as soon as it can.
+- Versions has a Launcher tab with what every launcher version changed, at any time and offline.
+- A soft sound once an update that came out while the launcher is open is ready. Never on start, never during a game; Settings → Updates turns it off.
+- Windows and Linux: the account and Settings sit on the left of the window's bar, away from the window buttons. Linux desktops that leave the window frame to the app now get window buttons and resizable edges.
+- Screenshots appear as soon as they are taken, and the gallery scrolls through all of them without a "Show more" button.
+- The log shows every line, not only the last 400. Text can be selected with the mouse (double click a word, triple click a line) and copied with the system's shortcut. The wheel scrolls the page until the whole log is in view, then the log.
+- Switching between Screenshots, Log and Build no longer moves the buttons.
+
 ## 0.9.7
 
 - Updated the Profiles module catalog for the Stealth Tunnel speed settings (stretch length, sprint, blocks per tick, place delay) and its hazard marks.

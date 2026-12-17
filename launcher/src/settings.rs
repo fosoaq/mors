@@ -97,6 +97,8 @@ pub struct Settings {
     pub mors_on: bool,
     /// A newer launcher downloads by itself and goes in when the launcher is closed.
     pub launcher_auto: bool,
+    /// A soft sound once an update that came out while the launcher is open is ready.
+    pub update_sound: bool,
     /// The launcher's version at its last start: a higher one now means it was updated.
     pub launcher_seen: Option<String>,
     /// The version an update of the launcher brought, said until read or put away.
@@ -133,6 +135,7 @@ impl Default for Settings {
             profiles_auto: true,
             mors_on: true,
             launcher_auto: true,
+            update_sound: true,
             launcher_seen: None,
             launcher_news: None,
             launcher_apply_error: None,

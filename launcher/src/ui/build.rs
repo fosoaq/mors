@@ -12,19 +12,50 @@ use mors_launcher::{
 use std::{io::Write, path::PathBuf, time::Instant};
 
 /// A build's state, from its start until the player dismisses its result.
-#[derive(Default)]
 pub struct NativeBuild {
     pub running: bool,
     pub step: Option<Step>,
     /// Whether this build began with the mod tools' download (its steps are four, not two).
     pub with_tools: bool,
     pub bytes: Option<(u64, u64)>,
-    pub lines: Vec<String>,
+    pub pane: super::log::LogPane,
     pub log_file: Option<PathBuf>,
     pub result: Option<Result<Report, String>>,
     pub then_play: bool,
     pub started: Option<Instant>,
-    pub scroll: gpui::ScrollHandle,
+}
+
+impl Default for NativeBuild {
+    fn default() -> Self {
+        NativeBuild {
+            running: false,
+            step: None,
+            with_tools: false,
+            bytes: None,
+            pane: super::log::LogPane::new(build_level),
+            log_file: None,
+            result: None,
+            then_play: false,
+            started: None,
+        }
+    }
+}
+
+/// A build line's weight, by its words.
+fn build_level(line: &str) -> mors_launcher::game::Level {
+    let low = line.to_lowercase();
+    if low.contains("error") || low.contains("failed") {
+        mors_launcher::game::Level::Error
+    } else if low.contains("warning") {
+        mors_launcher::game::Level::Warn
+    } else {
+        mors_launcher::game::Level::Info
+    }
+}
+
+/// Whether the window may close now; with a build under way it asks first.
+pub fn may_close() -> bool {
+    !BUILDING.load(std::sync::atomic::Ordering::SeqCst) || CLOSE_OK.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 const KEPT_LOGS: usize = 10;
@@ -86,7 +117,7 @@ impl Launcher {
 
     /// Whether the build panel (Play's Build tab) has anything to show.
     pub fn has_build_log(&self) -> bool {
-        self.nb.running || !self.nb.lines.is_empty() || self.nb.result.is_some()
+        self.nb.running || !self.nb.pane.is_empty() || self.nb.result.is_some()
     }
 
     /// The window is being closed while a build runs: the build would stop half way. Nothing is
@@ -108,6 +139,7 @@ impl Launcher {
     pub fn show_build_log(&mut self, cx: &mut Context<Self>) {
         self.set_page(Page::Play);
         self.play_tab = PlayTab::Build;
+        self.show_whole_log();
         cx.notify();
     }
 
@@ -169,13 +201,15 @@ impl Launcher {
         let file = logs.join(format!("build-{stamp}.log"));
         prune_logs(&logs);
         BUILDING.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut pane = std::mem::replace(&mut self.nb.pane, super::log::LogPane::new(build_level));
+        pane.clear();
         self.nb = NativeBuild {
             running: true,
             with_tools: !native::sdk_present(&home, &horizon),
             then_play,
             started: Some(Instant::now()),
             log_file: Some(file.clone()),
-            scroll: self.nb.scroll.clone(),
+            pane,
             ..Default::default()
         };
         let (tx, rx) = async_channel::unbounded::<Update>();
@@ -188,13 +222,7 @@ impl Launcher {
                             this.nb.bytes = None;
                         }
                         Update::Bytes(d, t) => this.nb.bytes = Some((d, t)),
-                        Update::Line(l) => {
-                            this.nb.lines.push(l);
-                            if this.nb.lines.len() > 5000 {
-                                this.nb.lines.remove(0);
-                            }
-                            this.nb.scroll.scroll_to_bottom();
-                        }
+                        Update::Line(l) => this.nb.pane.push(vec![l]),
                     }
                     cx.notify();
                 });
@@ -225,7 +253,7 @@ impl Launcher {
                 this.nb.running = false;
                 BUILDING.store(false, std::sync::atomic::Ordering::SeqCst);
                 if let Err(e) = &result {
-                    this.nb.lines.push(format!("The build failed: {e}"));
+                    this.nb.pane.push(vec![format!("The build failed: {e}")]);
                 }
                 let play_after = this.nb.then_play && result.is_ok();
                 this.nb.result = Some(result);
@@ -319,48 +347,8 @@ impl Launcher {
         })
     }
 
-    /// Play's Build tab: the build's own lines, following them while it runs.
-    pub fn build_log_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let rows: Vec<_> = self
-            .nb
-            .lines
-            .iter()
-            .rev()
-            .take(600)
-            .rev()
-            .map(|l| {
-                let bad = l.to_lowercase().contains("error") || l.contains("failed");
-                div().w_full().text_color(rgb(if bad { BAD } else { DIM })).child(l.clone())
-            })
-            .collect();
-        let scroll = self.nb.scroll.clone();
-        let empty = rows.is_empty();
-        let _ = cx;
-        div()
-            .id("build-log")
-            .flex_1()
-            .min_h(px(0.))
-            .rounded(px(12.))
-            .bg(rgb(S1()))
-            .px(px(16.))
-            .py(px(12.))
-            .font_family(MONO)
-            .text_size(px(11.5))
-            .line_height(px(19.))
-            .overflow_y_scroll()
-            .track_scroll(&scroll)
-            .on_scroll(cx.listener(|this, _: &gpui::ScrollEvent, _, cx| {
-                cx.stop_propagation();
-                this.page_pin = Some(this.page_rest);
-            }))
-            .when(empty, |d| d.child(text(12.5, FAINT).font_family(UI).child(t("The build's lines show here."))))
-            .children(rows)
-            .into_any_element()
-    }
-
     /// The Build tab's buttons: copy, the whole log, its folder.
     pub fn build_log_tools(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let all = self.nb.lines.join("\n");
         let file = self.nb.log_file.clone();
         let folder = file.as_ref().and_then(|f| f.parent().map(|p| p.to_path_buf()));
         let file2 = file.clone();
@@ -368,8 +356,8 @@ impl Launcher {
             .flex()
             .items_center()
             .gap(px(2.))
-            .child(link("build-copy", t("Copy")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(all.clone()));
+            .child(link("build-copy", t("Copy")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(this.nb.pane.copied()));
                 this.toast(tr("Copied to the clipboard.").into_owned());
             })))
             .child(link("build-open", t("Open the whole log")).on_click(move |_: &ClickEvent, _, cx| {

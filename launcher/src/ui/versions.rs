@@ -8,6 +8,7 @@ use mors_launcher::{
     content::{self, Block},
     flow, github, manifest,
     i18n::{self, tr, trf},
+    selfupdate::{self, VERSION},
 };
 
 /// What a release is to this computer.
@@ -34,51 +35,20 @@ impl Launcher {
     }
 
     pub fn versions_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let releases = self.listed_releases();
-        let selected = self.release_selected.clone().or_else(|| releases.first().map(|r| r.tag_name.clone()));
-        let mut list = div().id("rel-list").flex().flex_col().gap(px(4.)).overflow_y_scroll().flex_1().min_h(px(0.)).pb(px(20.));
-        for (n, r) in releases.iter().enumerate() {
-            let tag = r.tag_name.clone();
-            let version = r.version().unwrap_or(&r.tag_name).to_owned();
-            let on = selected.as_deref() == Some(&r.tag_name);
-            let is = self.release_state(r, n == 0 && !self.releases.is_empty());
-            let chip = match is {
-                Is::Active => Some((t("Selected|version"), ACCENT)),
-                Is::Installed => Some((t("Installed"), DIM)),
-                Is::New => Some((t("New"), GOOD)),
-                Is::Older => None,
-            };
-            list = list.child(
-                div()
-                    .id(gpui::ElementId::Name(format!("rel-{tag}").into()))
-                    .px(px(12.))
-                    .py(px(10.))
-                    .rounded(px(11.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .cursor_pointer()
-                    .when(on, |d| d.bg(rgb(S2())))
-                    .hover(|s| s.bg(rgb(S2())))
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(text(14., if on { INK } else { DIM }).font_weight(FontWeight::SEMIBOLD).child(format!("Mors {version}")))
-                            .child(text(11.5, FAINT).child(short_date(r.published_at.as_deref()))),
-                    )
-                    .children(chip.map(|(w, c)| {
-                        div().px(px(8.)).py(px(2.)).rounded(px(6.)).bg(dim_rgba(c, 0x22)).text_size(px(11.)).text_color(rgb(c)).child(w)
-                    }))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.release_selected = Some(tag.clone());
-                        this.read_notes(&tag);
-                        cx.notify();
-                    })),
-            );
-        }
+        let (list, main) = if self.launcher_notes { self.launcher_versions(cx) } else { self.mors_versions(cx) };
+        // Mors' releases, or the launcher's own: one place for every "What's new".
+        let which = div()
+            .flex()
+            .gap(px(2.))
+            .px(px(4.))
+            .child(tab("ver-mors", t("Mors|versions"), !self.launcher_notes).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.launcher_notes = false;
+                cx.notify();
+            })))
+            .child(tab("ver-launcher", t("Launcher"), self.launcher_notes).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.launcher_notes = true;
+                cx.notify();
+            })));
         let side = div()
             .w(px(280.))
             .flex_none()
@@ -110,7 +80,127 @@ impl Launcher {
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.check_by_hand(cx))),
                     ),
             )
+            .child(which)
             .child(list);
+        div().size_full().flex().child(side).child(div().id("rel-main").flex_1().min_w(px(0.)).h_full().overflow_y_scroll().pl(px(14.)).pr(px(36.)).pt(px(24.)).pb(px(30.)).child(main))
+    }
+
+    /// The list of a row each, the page's way to choose.
+    fn version_row(&self, id: String, name: String, when: String, on: bool, chip: Option<(SharedString, u32)>) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(gpui::ElementId::Name(id.into()))
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(px(11.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .cursor_pointer()
+            .when(on, |d| d.bg(rgb(S2())))
+            .hover(|s| s.bg(rgb(S2())))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(text(14., if on { INK } else { DIM }).font_weight(FontWeight::SEMIBOLD).child(name))
+                    .when(!when.is_empty(), |d| d.child(text(11.5, FAINT).child(when))),
+            )
+            .children(chip.map(|(w, c)| div().px(px(8.)).py(px(2.)).rounded(px(6.)).bg(dim_rgba(c, 0x22)).text_size(px(11.)).text_color(rgb(c)).child(w)))
+    }
+
+    /// The launcher's versions: a newer one out first, then every one this launcher knows the
+    /// changes of, its own on top. Nothing here needs the network but the newer one's notes.
+    fn launcher_versions(&mut self, cx: &mut Context<Self>) -> (gpui::AnyElement, gpui::AnyElement) {
+        let newer = self.newer_launcher();
+        let selected = self.launcher_selected.clone().unwrap_or_else(|| VERSION.to_owned());
+        let mut list = div().id("launcher-list").flex().flex_col().gap(px(4.)).overflow_y_scroll().flex_1().min_h(px(0.)).pb(px(20.));
+        // This one and older from its own changes (a newer one's are in its release's notes).
+        let known = selfupdate::versions().into_iter().filter(|v| !selfupdate::newer(v));
+        for v in newer.iter().map(String::as_str).chain(known) {
+            let chip = if Some(v) == newer.as_deref() {
+                Some((t("New"), GOOD))
+            } else if v == VERSION {
+                Some((t("Current|launcher"), ACCENT))
+            } else {
+                None
+            };
+            let pick = (v != VERSION).then(|| v.to_owned());
+            list = list.child(self.version_row(format!("lv-{v}"), trf("Launcher {v}", &[("v", v)]), String::new(), v == selected, chip).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.launcher_selected = pick.clone();
+                    cx.notify();
+                },
+            )));
+        }
+        let is_new = newer.as_deref() == Some(selected.as_str());
+        let notes = if is_new {
+            // A newer one's notes are in the notes of the release that brings it.
+            let tag = self.own_offer_tag();
+            self.releases.iter().find(|r| Some(&r.tag_name) == tag.as_ref()).and_then(|r| selfupdate::notes_in(r.body.as_deref()?, &selected))
+        } else {
+            selfupdate::changes_in(&selected)
+        };
+        let (pill, color) = if is_new { (t("New"), GOOD) } else if selected == VERSION { (t("Current|launcher"), ACCENT) } else { (t("Earlier|launcher"), FAINT) };
+        let words = is_new.then(|| self.launcher_words()).flatten();
+        let header = div()
+            .p(px(22.))
+            .rounded(px(16.))
+            .bg(rgb(S1()))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(22.)).text_color(rgb(INK)).child(trf("Launcher {v}", &[("v", &selected)])))
+                    .child(div().px(px(9.)).py(px(3.)).rounded(px(7.)).bg(dim_rgba(color, 0x22)).text_size(px(12.)).text_color(rgb(color)).child(pill)),
+            )
+            .child(text(12.5, DIM).line_height(px(18.)).child(match (&words, selected == VERSION) {
+                (Some(w), _) => w.line.clone(),
+                (None, true) => t("The launcher you are using now."),
+                (None, false) => t("An earlier launcher: what it brought."),
+            }))
+            .children(words.and_then(|w| w.progress).map(|s| progress(s, 300.)));
+        let notes = match notes {
+            Some(blocks) if !blocks.is_empty() => notes_column(blocks),
+            _ => div().child(text(13., DIM).child(t("No notes for this version."))),
+        };
+        let main = div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .max_w(px(760.))
+            .child(header)
+            .child(div().p(px(22.)).rounded(px(16.)).bg(rgb(S1())).flex().flex_col().gap(px(12.)).child(text(13., FAINT).font_weight(FontWeight::MEDIUM).child(t("What's new"))).child(notes));
+        (list.into_any_element(), main.into_any_element())
+    }
+
+    fn mors_versions(&mut self, cx: &mut Context<Self>) -> (gpui::AnyElement, gpui::AnyElement) {
+        let releases = self.listed_releases();
+        let selected = self.release_selected.clone().or_else(|| releases.first().map(|r| r.tag_name.clone()));
+        let mut list = div().id("rel-list").flex().flex_col().gap(px(4.)).overflow_y_scroll().flex_1().min_h(px(0.)).pb(px(20.));
+        for (n, r) in releases.iter().enumerate() {
+            let tag = r.tag_name.clone();
+            let version = r.version().unwrap_or(&r.tag_name).to_owned();
+            let on = selected.as_deref() == Some(&r.tag_name);
+            let is = self.release_state(r, n == 0 && !self.releases.is_empty());
+            let chip = match is {
+                Is::Active => Some((t("Selected|version"), ACCENT)),
+                Is::Installed => Some((t("Installed"), DIM)),
+                Is::New => Some((t("New"), GOOD)),
+                Is::Older => None,
+            };
+            let when = short_date(r.published_at.as_deref());
+            list = list.child(self.version_row(format!("rel-{tag}"), format!("Mors {version}"), when, on, chip).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.release_selected = Some(tag.clone());
+                this.read_notes(&tag);
+                cx.notify();
+            })));
+        }
         let main = match selected.as_deref().and_then(|s| releases.iter().position(|r| r.tag_name == s)) {
             None => div()
                 .pt(px(40.))
@@ -122,7 +212,7 @@ impl Launcher {
                 .into_any_element(),
             Some(i) => self.release_view(releases[i].clone(), i == 0 && !self.releases.is_empty(), cx).into_any_element(),
         };
-        div().size_full().flex().child(side).child(div().id("rel-main").flex_1().min_w(px(0.)).h_full().overflow_y_scroll().pl(px(14.)).pr(px(36.)).pt(px(24.)).pb(px(30.)).child(main))
+        (list.into_any_element(), main)
     }
 
     /// The line of the update check: when it last looked; while the player's own check runs, the
@@ -158,8 +248,10 @@ impl Launcher {
                 .into_any_element(),
             _ => {
                 let checked: SharedString = match self.checked {
+                    Some(at) if self.offline => trf("No connection · checked {when}", &[("when", &super::play::ago(std::time::SystemTime::now() - at.elapsed()))]).into(),
                     Some(at) => trf("Checked {when}", &[("when", &super::play::ago(std::time::SystemTime::now() - at.elapsed()))]).into(),
-                    None => t("Checking every five minutes"),
+                    None if self.offline => t("No connection to GitHub"),
+                    None => t("Checking every minute"),
                 };
                 line().child(text(11.5, FAINT).child(checked)).into_any_element()
             }
@@ -227,7 +319,7 @@ impl Launcher {
         } else {
             self.updating.as_ref().filter(|u| u.version == version).map(|u| {
                 let share = (u.total > 0 && !u.unpacking).then(|| u.done as f32 / u.total as f32);
-                (super::play::updating_words(u), share)
+                (updating_words(u), share)
             })
         };
         let waits = pending && coming.is_none() && !self.offers_update() && self.waiting.as_deref() == Some(version.as_str()) && self.update_failed.is_none();
@@ -461,4 +553,15 @@ fn local_time(when: std::time::SystemTime) -> (i64, i64, i64, i64, i64) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
     (y, m, d, rem / 3600, rem % 3600 / 60)
+}
+
+/// How far the download of a newer release is, in words.
+fn updating_words(u: &super::Updating) -> String {
+    if u.unpacking {
+        trf("Unpacking Mors {v}…", &[("v", &u.version)])
+    } else if u.total > 0 {
+        trf("Downloading Mors {v} · {done} of {total} MB", &[("v", &u.version), ("done", &super::play::mb(u.done)), ("total", &super::play::mb(u.total))])
+    } else {
+        trf("Downloading Mors {v}…", &[("v", &u.version)])
+    }
 }

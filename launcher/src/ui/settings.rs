@@ -37,6 +37,7 @@ enum Row {
     WhilePlaying,
     AutoInstall,
     LauncherAuto,
+    UpdateSound,
     Launcher,
     ProfilesAuto,
     KeepVersions,
@@ -65,7 +66,7 @@ enum Row {
 }
 
 impl Row {
-    const ALL: [Row; 29] = [
+    const ALL: [Row; 30] = [
         Row::Language,
         Row::WhilePlaying,
         Row::AutoInstall,
@@ -74,6 +75,7 @@ impl Row {
         Row::KeepVersions,
         Row::Prune,
         Row::Launcher,
+        Row::UpdateSound,
         Row::CheckNow,
         Row::GameWindow,
         Row::GameSize,
@@ -101,7 +103,7 @@ impl Row {
         match self {
             Row::Language | Row::WhilePlaying => 0,
             Row::HoleLayout | Row::HoleArt | Row::WholePage | Row::TitleSize | Row::Palette => 1,
-            Row::AutoInstall | Row::LauncherAuto | Row::Launcher | Row::ProfilesAuto | Row::KeepVersions | Row::Prune | Row::CheckNow => 2,
+            Row::AutoInstall | Row::LauncherAuto | Row::UpdateSound | Row::Launcher | Row::ProfilesAuto | Row::KeepVersions | Row::Prune | Row::CheckNow => 2,
             Row::GameWindow | Row::GameSize | Row::GameArgs | Row::Architecture | Row::Wrapper | Row::Env | Row::PreLaunch | Row::PostExit | Row::Shortcut => 3,
             Row::Disk | Row::CacheLimit | Row::Folder => 4,
             Row::Ping | Row::Collection => 5,
@@ -115,11 +117,12 @@ impl Row {
             Row::WhilePlaying => ("While the game runs", "What the launcher's window does"),
             Row::AutoInstall => ("Install new versions of Mors by themselves", "While the launcher is open: downloaded beside the game, installed once it is closed"),
             Row::LauncherAuto => ("Update the launcher by itself", "Downloaded in the background, installed when you close the launcher"),
+            Row::UpdateSound => ("Sound when an update is ready", "Once, soft, while the launcher is open; never during a game"),
             Row::Launcher => ("Launcher version", "A newer launcher: its download, installing it, what changed"),
             Row::ProfilesAuto => ("Keep the profiles from Mors up to date", "A profile you changed is never overwritten"),
             Row::KeepVersions => ("Versions kept after an update", "The one in use is always kept"),
             Row::Prune => ("Delete old game builds", "Horizon's program removes builds no one uses after an install"),
-            Row::CheckNow => ("Check for updates now", "The launcher also checks every five minutes"),
+            Row::CheckNow => ("Check for updates now", "The launcher also checks every minute, and when you come back to it"),
             Row::GameArgs => ("Game arguments", "Passed to the game as they are; Enter saves"),
             Row::Architecture => ("Game architecture", "Auto picks your computer's own"),
             Row::Wrapper => ("Wrapper command", "The game runs through it, for example nice -n 5; Enter saves"),
@@ -514,6 +517,18 @@ impl Launcher {
                         this.settings.launcher_auto = !this.settings.launcher_auto;
                         this.save_settings();
                         this.launcher_step(cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            ),
+            Row::UpdateSound => line(
+                switch("s-update-sound", self.settings.update_sound)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.settings.update_sound = !this.settings.update_sound;
+                        if this.settings.update_sound {
+                            mors_launcher::sound::update_ready(&this.home);
+                        }
+                        this.save_settings();
                         cx.notify();
                     }))
                     .into_any_element(),

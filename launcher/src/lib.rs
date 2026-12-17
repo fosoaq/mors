@@ -36,6 +36,7 @@ pub mod selfupdate;
 pub mod settings;
 pub mod shortcut;
 pub mod skins;
+pub mod sound;
 pub mod stats;
 pub mod update;
 

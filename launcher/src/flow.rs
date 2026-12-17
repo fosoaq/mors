@@ -94,8 +94,8 @@ pub enum Event {
     Code(String, String),
     /// The Microsoft account the game starts with, if any.
     Account(Option<String>),
-    /// The newest release's Mors version, and whether it is on the computer.
-    Release { version: String, installed: bool },
+    /// The newest release's Mors version, whether it is on the computer, and its package's bytes.
+    Release { version: String, installed: bool, size: u64 },
     /// Mors as installed now.
     Installed(Option<String>),
     /// The game started (true) or ended (false).
@@ -116,7 +116,6 @@ pub enum Event {
     SignInPid(Option<u32>),
     /// Mors' releases, newest first.
     Releases(Vec<github::Release>),
-    /// A newer launcher is downloaded and waits here: its version and where it is.
     /// The newest release names a newer launcher, or none.
     Launcher(Option<Box<crate::selfupdate::Offer>>),
     /// Mors' signed first-party optional mods index, and any installed ones updated in the background.
@@ -243,33 +242,127 @@ pub fn remove_account(home: &Home, tx: &Tx, id: &str) {
     say(tx, Event::Done(result));
 }
 
-/// The newest release and the whole list, asked of GitHub at once: the window's check on start
-/// and while it is open.
+/// What is out, asked of GitHub: one small signed file says it. Everything else the window shows
+/// about releases comes by [`refresh`], which this answer never waits for.
 pub fn check(home: &Home, tx: &Tx) {
-    let result = (|| {
-        let local_cli = cli(home);
-        let (release, manifest) = std::thread::scope(|s| {
-            let list = s.spawn(|| github::releases().map(|l| say(tx, Event::Releases(l))));
-            let mods_sync = s.spawn(|| {
-                if let Ok((index, updated)) = crate::first_party::sync_installed(home, local_cli.as_ref()) {
-                    say(tx, Event::FirstPartyMods { index, updated });
-                }
-            });
-            let found = newest(home, tx);
-            let _ = mods_sync.join();
-            list.join().unwrap_or_else(|_| Err("The release list did not read.".into()))?;
-            found
-        })?;
-        // A newer launcher in the same signed manifest is only named here: the window downloads
-        // it by itself, so this answer never waits for it.
-        let offer = manifest
-            .launcher
-            .filter(|l| crate::selfupdate::newer(&l.version))
-            .map(|launcher| Box::new(crate::selfupdate::Offer { release, launcher }));
-        say(tx, Event::Launcher(offer));
-        Ok(())
-    })();
+    let result = newest(home, tx).map(|(release, manifest)| say(tx, Event::Launcher(offer(release, &manifest))));
     say(tx, Event::Done(result));
+}
+
+/// The launcher a release names, when it is newer than this one.
+fn offer(release: github::Release, manifest: &manifest::Manifest) -> Option<Box<crate::selfupdate::Offer>> {
+    let launcher = manifest.launcher.clone().filter(|l| crate::selfupdate::newer(&l.version))?;
+    Some(Box::new(crate::selfupdate::Offer { release, launcher }))
+}
+
+/// The slower rest: every release with its notes, and Mors' own mods (a newer one of an
+/// installed mod downloads here).
+pub fn refresh(home: &Home, tx: &Tx) {
+    let local_cli = cli(home);
+    let result = std::thread::scope(|s| {
+        let mods = s.spawn(|| {
+            if let Ok((index, updated)) = crate::first_party::sync_installed(home, local_cli.as_ref()) {
+                say(tx, Event::FirstPartyMods { index, updated });
+            }
+        });
+        let list = github::releases(home).map(|l| say(tx, Event::Releases(l)));
+        let _ = mods.join();
+        list
+    });
+    say(tx, Event::Done(result));
+}
+
+/// What the last check found, kept as it came: signed, and verified again when read.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Known {
+    tag: String,
+    manifest: String,
+    signature: String,
+}
+
+impl Known {
+    fn path(home: &Home) -> std::path::PathBuf {
+        home.root.join("newest.json")
+    }
+
+    fn read(home: &Home) -> Option<Known> {
+        serde_json::from_slice(&fs::read(Known::path(home)).ok()?).ok()
+    }
+
+    fn write(&self, home: &Home) {
+        let partial = home.root.join("newest.partial");
+        let _ = fs::create_dir_all(&home.root);
+        if let Ok(text) = serde_json::to_vec(self) {
+            let _ = fs::write(&partial, text).and_then(|()| fs::rename(&partial, Known::path(home)));
+        }
+    }
+
+    fn verified(&self) -> Result<manifest::Manifest, String> {
+        let manifest = manifest::verify(self.manifest.as_bytes(), &self.signature, manifest::PUBLIC_KEY)?;
+        if manifest.platform != manifest::platform() {
+            return Err(format!("The release is for {}, not {}.", manifest.platform, manifest::platform()));
+        }
+        Ok(manifest)
+    }
+}
+
+/// What the last check found, from this computer alone: the newest Mors as [`Event::Release`] and
+/// [`Event::Launcher`] say it. The window starts with it, before GitHub has answered.
+pub fn known(home: &Home) -> Option<[Event; 2]> {
+    let known = Known::read(home)?;
+    let manifest = known.verified().ok()?;
+    let release = manifest.release(&known.tag);
+    Some([found(home, &manifest), Event::Launcher(offer(release, &manifest))])
+}
+
+fn found(home: &Home, manifest: &manifest::Manifest) -> Event {
+    // On the computer at all, selected or not: selecting an older one is not an update.
+    let installed = home.load().installed().any(|c| c.sha256 == manifest.package.sha256 && c.present(home));
+    Event::Release { version: manifest.version.clone(), installed, size: manifest.package.size }
+}
+
+type Newest = Result<(github::Release, manifest::Manifest), String>;
+
+/// The question asked before the window was there ([`check_early`]): the first check takes its answer.
+static EARLY: std::sync::Mutex<Option<std::thread::JoinHandle<Newest>>> = std::sync::Mutex::new(None);
+
+/// Asks for the newest release while the window is still being made.
+pub fn check_early(home: &Home) {
+    let home = home.clone();
+    *EARLY.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::thread::spawn(move || ask_newest(&home)));
+}
+
+/// The newest release and its verified manifest. GitHub names the tag; the manifest is compared
+/// with the one the last check kept, so with nothing new its signature isn't fetched again.
+fn ask_newest(home: &Home) -> Newest {
+    let name = manifest::name(manifest::platform());
+    let tag = github::latest_tag(&name)?;
+    let kept = Known::read(home).filter(|k| k.tag == tag);
+    if let Some(kept) = kept {
+        if github::fetch_named(&tag, &name)? == kept.manifest.as_bytes() {
+            if let Ok(manifest) = kept.verified() {
+                return Ok((manifest.release(&tag), manifest));
+            }
+        }
+    }
+    let known = fetch_known(&tag, &name)?;
+    let manifest = known.verified()?;
+    known.write(home);
+    Ok((manifest.release(&tag), manifest))
+}
+
+/// The manifest of the release tagged `tag` and its signature, both at once.
+fn fetch_known(tag: &str, name: &str) -> Result<Known, String> {
+    let (bytes, signature) = std::thread::scope(|s| {
+        let signature = s.spawn(|| github::fetch_named(tag, &format!("{name}.minisig")));
+        let bytes = github::fetch_named(tag, name);
+        (bytes, signature.join().unwrap_or_else(|_| Err("The release's signature did not download.".into())))
+    });
+    Ok(Known {
+        tag: tag.to_owned(),
+        manifest: String::from_utf8(bytes?).map_err(|_| "The release's manifest is not text.".to_string())?,
+        signature: String::from_utf8(signature?).map_err(|_| "The release's signature is not text.".to_string())?,
+    })
 }
 
 /// Downloads the launcher `offer` names, beside whatever else runs.
@@ -289,45 +382,25 @@ pub fn download_launcher(home: &Home, tx: &Tx, offer: &crate::selfupdate::Offer,
 }
 
 /// The newest release's verified manifest, and the release.
-fn newest(home: &Home, tx: &Tx) -> Result<(github::Release, manifest::Manifest), String> {
+fn newest(home: &Home, tx: &Tx) -> Newest {
     chosen(home, tx, None)
 }
 
 /// A release (the newest, or the one tagged `tag`) and its verified manifest.
-pub(crate) fn chosen(
-    home: &Home,
-    tx: &Tx,
-    tag: Option<&str>,
-) -> Result<(github::Release, manifest::Manifest), String> {
-    let release = match tag {
-        None => {
-            say(tx, Event::Status("Looking for the newest Mors…".into()));
-            github::latest()?
-        }
-        Some(tag) => match github::releases()?.into_iter().find(|r| r.tag_name == tag) {
-            Some(release) => release,
-            None => github::release_by_tag(tag)?,
-        },
+pub(crate) fn chosen(home: &Home, tx: &Tx, tag: Option<&str>) -> Newest {
+    let Some(tag) = tag else {
+        say(tx, Event::Status("Looking for the newest Mors…".into()));
+        let early = EARLY.lock().unwrap_or_else(|e| e.into_inner()).take();
+        // One that failed before the window was there gets a second try now.
+        let (release, manifest) = match early.and_then(|job| job.join().ok()) {
+            Some(Ok(found)) => found,
+            _ => ask_newest(home)?,
+        };
+        say(tx, found(home, &manifest));
+        return Ok((release, manifest));
     };
-    let name = manifest::name(manifest::platform());
-    let (file, signed) = (release.asset(&name)?, release.asset(&format!("{name}.minisig"))?);
-    let (bytes, signature) = std::thread::scope(|s| {
-        let signature = s.spawn(|| github::fetch(signed));
-        let bytes = github::fetch(file);
-        (bytes, signature.join().unwrap_or_else(|_| Err("The release's signature did not download.".into())))
-    });
-    let (bytes, signature) = (bytes?, signature?);
-    let signature = String::from_utf8(signature).map_err(|_| "The release's signature is not text.".to_string())?;
-    let manifest = manifest::verify(&bytes, &signature, manifest::PUBLIC_KEY)?;
-    if manifest.platform != manifest::platform() {
-        return Err(format!("The release is for {}, not {}.", manifest.platform, manifest::platform()));
-    }
-    if tag.is_none() {
-        // On the computer at all, selected or not: selecting an older one is not an update.
-        let installed = home.load().installed().any(|c| c.sha256 == manifest.package.sha256 && c.present(home));
-        say(tx, Event::Release { version: manifest.version.clone(), installed });
-    }
-    Ok((release, manifest))
+    let manifest = fetch_known(tag, &manifest::name(manifest::platform()))?.verified()?;
+    Ok((manifest.release(tag), manifest))
 }
 
 /// Installs or updates Mors and the program that plays it.
@@ -342,7 +415,9 @@ pub fn install_tag(home: &Home, tx: &Tx, tag: &str) {
     say(tx, Event::Done(result));
 }
 
-pub(crate) fn download(release: &github::Release, file: &manifest::FileRef, dest: &Path, tx: &Tx) -> Result<(), String> {
+/// `before` and `all`: the bytes of this step's earlier files and of all of them, so its progress
+/// runs once from nothing to the end.
+pub(crate) fn download(release: &github::Release, file: &manifest::FileRef, dest: &Path, tx: &Tx, (before, all): (u64, u64)) -> Result<(), String> {
     let asset = release.asset(&file.file)?;
     if asset.size != file.size {
         return Err(format!("{} is not the size the manifest names.", file.file));
@@ -350,9 +425,9 @@ pub(crate) fn download(release: &github::Release, file: &manifest::FileRef, dest
     let label = file.file.clone();
     let mut last = 0u64;
     let sha = github::download(asset, dest, &mut |done, total| {
-        if done - last >= 1 << 20 || done == total {
+        if done < last || done - last >= 1 << 20 || done == total {
             last = done;
-            say(tx, Event::Progress(label.clone(), done, total));
+            say(tx, Event::Progress(label.clone(), before + done, all));
         }
     })?;
     if sha != file.sha256 {
@@ -370,12 +445,10 @@ fn install_steps(home: &Home, tx: &Tx, tag: Option<&str>) -> Result<(), String> 
     let version = update::apply(home, tx, &area)?;
     say(tx, Event::Installed(Some(version.clone())));
     if tag.is_none() {
-        say(tx, Event::Release { version, installed: true });
+        say(tx, Event::Release { version, installed: true, size: release.manifest.package.size });
     } else {
         // Whether the newest is on the computer, after an older one went in.
-        if let Err(e) = newest(home, tx) {
-            say(tx, Event::Log(format!("{}: {e}", release.release)));
-        }
+        say_known(home, tx);
     }
     say(tx, Event::Status("Mors is installed.".into()));
     Ok(())
@@ -390,8 +463,8 @@ pub fn download_update(home: &Home, tx: &Tx) {
 /// Puts the downloaded release into place.
 pub fn apply_update(home: &Home, tx: &Tx) {
     let result = nothing_runs(home).and_then(|()| update::apply(home, tx, &update::Area::background(home))).map(|version| {
-        say(tx, Event::Installed(Some(version.clone())));
-        say(tx, Event::Release { version, installed: true });
+        say(tx, Event::Installed(Some(version)));
+        say_known(home, tx);
     });
     say(tx, Event::Done(result));
 }
@@ -435,11 +508,15 @@ fn swap(home: &Home, tx: &Tx, version: &str) -> Result<(), String> {
     }
     home.save(&state).map_err(|e| e.to_string())?;
     say(tx, Event::Installed(Some(version.to_owned())));
-    // Whether the newest is the one installed: no news without GitHub, the switch is done.
-    if let Err(e) = newest(home, tx) {
-        say(tx, Event::Log(e));
-    }
+    say_known(home, tx);
     Ok(())
+}
+
+/// Whether the newest release the last check found is on the computer now.
+fn say_known(home: &Home, tx: &Tx) {
+    if let Some([release, _]) = known(home) {
+        say(tx, release);
+    }
 }
 
 /// A second game while the first runs: selects the kept `version`, then starts it beside the

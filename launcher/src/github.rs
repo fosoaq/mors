@@ -1,8 +1,8 @@
 //! Mors' releases and repository files on GitHub, read without any token: the API only for the
 //! release lists, files through their public download addresses.
 
-use crate::net;
-use serde::Deserialize;
+use crate::{home::Home, net};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -14,7 +14,7 @@ use std::{
 pub const REPO: &str = "fosoaq/mors";
 const UA: &str = "mors-launcher";
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Asset {
     #[serde(default)]
     pub id: u64,
@@ -26,7 +26,7 @@ pub struct Asset {
     pub browser_download_url: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Release {
     pub tag_name: String,
     pub assets: Vec<Asset>,
@@ -91,7 +91,11 @@ fn refusal(code: u16) -> String {
 }
 
 fn call(request: ureq::Request) -> Result<ureq::Response, String> {
-    match request.call() {
+    answer_of(request.call())
+}
+
+fn answer_of(answer: Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, String> {
+    match answer {
         Ok(response) => Ok(response),
         Err(ureq::Error::Status(code, response)) if (300..400).contains(&code) => Ok(response),
         Err(ureq::Error::Status(code, _)) => Err(refusal(code)),
@@ -99,27 +103,81 @@ fn call(request: ureq::Request) -> Result<ureq::Response, String> {
     }
 }
 
-pub fn latest() -> Result<Release, String> {
+/// The address of a release's file.
+pub fn asset_url(tag: &str, name: &str) -> String {
+    format!("https://github.com/{REPO}/releases/download/{tag}/{name}")
+}
+
+/// The newest release's tag, from where GitHub's `releases/latest` address for its file `name`
+/// leads: one small answer, outside the API and its limit of requests.
+pub fn latest_tag(name: &str) -> Result<String, String> {
+    let url = format!("https://github.com/{REPO}/releases/latest/download/{name}");
+    let response = call(agent()?.get(&url).set("User-Agent", UA))?;
+    response.header("Location").and_then(tag_in).ok_or_else(|| format!("Nothing of {REPO} was found: there is no release yet."))
+}
+
+/// `…/releases/download/<tag>/<file>` → the tag.
+fn tag_in(location: &str) -> Option<String> {
+    let tag = location.split_once(&format!("/{REPO}/releases/download/"))?.1.split('/').next()?;
+    (!tag.is_empty() && tag.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))).then(|| tag.to_owned())
+}
+
+/// A small file of the release tagged `tag`, whole, in memory.
+pub fn fetch_named(tag: &str, name: &str) -> Result<Vec<u8>, String> {
+    if tag.is_empty() || !tag.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)) {
+        return Err(format!("There is no release {tag}."));
+    }
     let agent = agent()?;
-    let response = call(api(&agent, &format!("https://api.github.com/repos/{REPO}/releases/latest")))?;
-    response
-        .into_json()
-        .map_err(|e| format!("GitHub's release list did not read: {e}"))
+    let first = match agent.get(&asset_url(tag, name)).set("User-Agent", UA).call() {
+        Err(ureq::Error::Status(404, _)) => return Err(format!("Release {tag} has no file {name}.")),
+        answer => answer_of(answer)?,
+    };
+    let mut bytes = Vec::new();
+    follow_redirect(&agent, first, 0)?.into_reader().take(1 << 20).read_to_end(&mut bytes).map_err(|e| format!("{name}: {e}"))?;
+    Ok(bytes)
+}
+
+/// The release list as GitHub last gave it, with its mark (ETag): the same list is not sent again.
+#[derive(Serialize, Deserialize)]
+struct KeptList {
+    etag: String,
+    list: Vec<Release>,
+}
+
+fn kept_list(home: &Home) -> Option<KeptList> {
+    serde_json::from_slice(&fs::read(home.root.join("releases.json")).ok()?).ok()
+}
+
+/// The releases and their notes as last read, for the window's start and for no network.
+pub fn kept_releases(home: &Home) -> Vec<Release> {
+    kept_list(home).map(|k| k.list).unwrap_or_default()
 }
 
 /// Mors' releases, newest first (drafts, prereleases and other tags such as `deps` left out).
-pub fn releases() -> Result<Vec<Release>, String> {
+pub fn releases(home: &Home) -> Result<Vec<Release>, String> {
     let agent = agent()?;
-    let response = call(api(&agent, &format!("https://api.github.com/repos/{REPO}/releases?per_page=50")))?;
+    let kept = kept_list(home);
+    let mut request = api(&agent, &format!("https://api.github.com/repos/{REPO}/releases?per_page=50"));
+    if let Some(k) = &kept {
+        request = request.set("If-None-Match", &k.etag);
+    }
+    let response = call(request)?;
+    if response.status() == 304 {
+        return Ok(kept.map(|k| k.list).unwrap_or_default());
+    }
+    let etag = response.header("ETag").map(str::to_owned);
     let all: Vec<Release> = response.into_json().map_err(|e| format!("GitHub's release list did not read: {e}"))?;
     let mut list: Vec<Release> = all.into_iter().filter(|r| !r.draft && !r.prerelease && r.version().is_some()).collect();
     list.sort_by_key(|r| std::cmp::Reverse(version_key(r.version().unwrap_or(""))));
+    if let Some(etag) = etag {
+        let keep = KeptList { etag, list };
+        if let Ok(text) = serde_json::to_vec(&keep) {
+            let partial = home.root.join("releases.partial");
+            let _ = fs::write(&partial, text).and_then(|()| fs::rename(&partial, home.root.join("releases.json")));
+        }
+        return Ok(keep.list);
+    }
     Ok(list)
-}
-
-/// The release tagged `tag`, a prerelease too (`releases` lists only the finished ones).
-pub fn release_by_tag(tag: &str) -> Result<Release, String> {
-    release_by_tag_in(REPO, tag)
 }
 
 /// Validates `owner/repo`.
@@ -162,45 +220,45 @@ pub fn raw(path: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The asset's file, through its public download address (no API call, so no rate limit).
-fn open(asset: &Asset) -> Result<ureq::Response, String> {
+/// The asset's file from byte `from` on, through its public download address (no API call, so no
+/// rate limit).
+fn open(asset: &Asset, from: u64) -> Result<ureq::Response, String> {
     if !asset.browser_download_url.starts_with("https://github.com/") {
         return Err(format!("{} has no download address on GitHub.", asset.name));
     }
+    open_url(&asset.browser_download_url, from)
+}
+
+fn open_url(url: &str, from: u64) -> Result<ureq::Response, String> {
     let agent = agent()?;
-    let first = call(agent.get(&asset.browser_download_url).set("User-Agent", UA))?;
-    follow_redirect(&agent, first)
+    let first = call(agent.get(url).set("User-Agent", UA))?;
+    follow_redirect(&agent, first, from)
 }
 
-fn follow_redirect(agent: &ureq::Agent, first: ureq::Response) -> Result<ureq::Response, String> {
-    if !(300..400).contains(&first.status()) {
-        return Ok(first);
+fn follow_redirect(agent: &ureq::Agent, first: ureq::Response, from: u64) -> Result<ureq::Response, String> {
+    let mut response = first;
+    for _ in 0..3 {
+        if !(300..400).contains(&response.status()) {
+            break;
+        }
+        let location = response.header("Location").ok_or("GitHub's download redirect named no address.")?.to_owned();
+        let mut request = agent.get(&location).set("User-Agent", UA);
+        if from > 0 {
+            request = request.set("Range", &format!("bytes={from}-")).set("Accept-Encoding", "identity");
+        }
+        response = match request.call() {
+            Ok(response) => response,
+            Err(ureq::Error::Status(code, _)) => return Err(format!("The download answered {code}.")),
+            Err(e) => return Err(format!("The download broke off: {e}")),
+        };
     }
-    let location = first
-        .header("Location")
-        .ok_or("GitHub's download redirect named no address.")?
-        .to_owned();
-    match agent.get(&location).set("User-Agent", UA).call() {
-        Ok(response) => Ok(response),
-        Err(ureq::Error::Status(code, _)) => Err(format!("The download answered {code}.")),
-        Err(e) => Err(format!("The download broke off: {e}")),
-    }
+    Ok(response)
 }
 
-/// A small asset, whole, in memory.
-pub fn fetch(asset: &Asset) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    open(asset)?
-        .into_reader()
-        .take(16 << 20)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("{}: {e}", asset.name))?;
-    Ok(bytes)
-}
-
-/// Downloads `asset` to `dest` and returns its SHA-256 (hex). `progress(done, total)`.
+/// Downloads `asset` to `dest` and returns its SHA-256 (hex). `progress(done, total)`. What an
+/// earlier try brought is kept: the download goes on from there.
 pub fn download(asset: &Asset, dest: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<String, String> {
-    stream_to_file(open(asset)?, &asset.name, asset.size, dest, progress)
+    to_file(&|from| open(asset, from), &asset.name, asset.size, dest, progress)
 }
 
 /// Downloads a public GitHub release URL (following one redirect without sending any token) to `dest`.
@@ -211,14 +269,16 @@ pub fn download_public(
     dest: &Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<String, String> {
-    let agent = agent()?;
-    let first = call(agent.get(url).set("User-Agent", UA))?;
-    let response = follow_redirect(&agent, first)?;
-    stream_to_file(response, name, expected_size, dest, progress)
+    to_file(&|from| open_url(url, from), name, expected_size, dest, progress)
 }
 
-fn stream_to_file(
-    response: ureq::Response,
+/// Where a download that broke off waits for its rest.
+pub fn partial_of(dest: &Path) -> std::path::PathBuf {
+    dest.with_extension("partial")
+}
+
+fn to_file(
+    open: &dyn Fn(u64) -> Result<ureq::Response, String>,
     name: &str,
     total_size: u64,
     dest: &Path,
@@ -227,12 +287,36 @@ fn stream_to_file(
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let partial = dest.with_extension("partial");
-    let mut out = fs::File::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
-    let mut reader = response.into_reader();
+    // Down already (the launcher closed while it was being unpacked).
+    if fs::metadata(dest).is_ok_and(|m| m.is_file() && m.len() == total_size) {
+        progress(total_size, total_size);
+        return sha256_file(dest);
+    }
+    let partial = partial_of(dest);
+    let have = fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+    let from = if have < total_size { have } else { 0 };
+    let response = open(from)?;
+    // Only the rest, when the server gives just that; else from the start.
+    let goes_on = from > 0 && response.status() == 206;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
     let mut done = 0u64;
+    let mut out = if goes_on {
+        let mut kept = fs::File::open(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
+        loop {
+            let n = kept.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            done += n as u64;
+        }
+        fs::OpenOptions::new().append(true).open(&partial)
+    } else {
+        fs::File::create(&partial)
+    }
+    .map_err(|e| format!("{}: {e}", partial.display()))?;
+    let mut reader = response.into_reader();
     loop {
         let n = reader
             .read(&mut buf)
@@ -247,6 +331,9 @@ fn stream_to_file(
     }
     out.sync_all().map_err(|e| e.to_string())?;
     drop(out);
+    if done < total_size {
+        return Err(format!("The download of {name} broke off: {done} of {total_size} bytes came."));
+    }
     fs::rename(&partial, dest).map_err(|e| e.to_string())?;
     Ok(hex(&hasher.finalize()))
 }
@@ -271,10 +358,90 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod version_tests {
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
     #[test]
     fn versions_order_as_numbers() {
-        assert!(super::version_key("0.13.1") > super::version_key("0.9.0"));
-        assert!(super::version_key("0.10.0") > super::version_key("0.9.9"));
+        assert!(version_key("0.13.1") > version_key("0.9.0"));
+        assert!(version_key("0.10.0") > version_key("0.9.9"));
+    }
+
+    #[test]
+    fn the_newest_tag_is_in_the_address_github_names() {
+        let at = |tag: &str| tag_in(&format!("https://github.com/{REPO}/releases/download/{tag}/manifest-linux-x64.json"));
+        assert_eq!(at("mors-v0.19.7").as_deref(), Some("mors-v0.19.7"));
+        assert_eq!(at("a b"), None);
+        assert_eq!(tag_in("https://github.com/someone/else/releases/download/v1/x"), None);
+    }
+
+    /// A server that sends `body`, or its end when asked for a range; the ranges it was asked for.
+    fn server(body: &'static [u8], ranges: bool, answers: usize) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let job = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for _ in 0..answers {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let mut b = [0u8];
+                    s.read_exact(&mut b).unwrap();
+                    head.push(b[0]);
+                }
+                let head = String::from_utf8(head).unwrap().to_lowercase();
+                let from = head.lines().find_map(|l| l.strip_prefix("range: bytes=")).map(|r| r.trim_end_matches('-').parse::<usize>().unwrap());
+                asked.push(format!("{from:?}"));
+                let (status, part) = match from {
+                    Some(n) if ranges => ("206 Partial Content", &body[n..]),
+                    _ => ("200 OK", body),
+                };
+                write!(s, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", part.len()).unwrap();
+                s.write_all(part).unwrap();
+            }
+            asked
+        });
+        (url, job)
+    }
+
+    #[test]
+    fn a_broken_download_goes_on_from_where_it_stopped() {
+        let dir = std::env::temp_dir().join(format!("mors-resume-{}", std::process::id()));
+        for ranges in [true, false] {
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let body = b"the whole archive";
+            let dest = dir.join("x.gz");
+            fs::write(partial_of(&dest), &body[..6]).unwrap();
+            let (url, job) = server(body, ranges, 1);
+            let get = |from: u64| {
+                let r = ureq::get(&url);
+                let r = if from > 0 { r.set("Range", &format!("bytes={from}-")) } else { r };
+                r.call().map_err(|e| e.to_string())
+            };
+            let mut seen = Vec::new();
+            let sha = to_file(&get, "x", body.len() as u64, &dest, &mut |d, _| seen.push(d)).unwrap();
+            assert_eq!(sha, hex(&Sha256::digest(body)));
+            assert_eq!(fs::read(&dest).unwrap(), body);
+            assert_eq!(*seen.last().unwrap(), body.len() as u64);
+            assert_eq!(job.join().unwrap(), ["Some(6)"]);
+            // Whole already: nothing is asked again.
+            assert_eq!(to_file(&|_| Err("asked".into()), "x", body.len() as u64, &dest, &mut |_, _| ()).unwrap(), sha);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_short_download_is_no_download() {
+        let dir = std::env::temp_dir().join(format!("mors-short-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (url, job) = server(b"half", true, 1);
+        let dest = dir.join("x.gz");
+        let got = to_file(&|_| ureq::get(&url).call().map_err(|e| e.to_string()), "x", 8, &dest, &mut |_, _| ());
+        assert!(got.is_err() && !dest.exists());
+        assert_eq!(fs::read(partial_of(&dest)).unwrap(), b"half", "kept for the next try");
+        job.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 }

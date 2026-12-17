@@ -7,6 +7,7 @@ mod accounts;
 mod build;
 mod field;
 mod launcher_update;
+mod log;
 mod mods;
 mod pages;
 mod play;
@@ -15,13 +16,14 @@ mod proxies;
 mod settings;
 pub mod shot;
 mod theme;
+mod updates;
 mod versions;
 mod wardrobe;
 
 use field::Field;
 use gpui::{
     div, img, prelude::*, px, rgb, AnyWindowHandle, App, ClickEvent, Context, FocusHandle, FontWeight, Image,
-    ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Window, WindowControlArea,
+    ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, ResizeEdge, SharedString, Window, WindowControlArea,
 };
 use mors_launcher::{
     cli::{Account, Instance},
@@ -46,8 +48,14 @@ pub const STATS_LINK: &str = "https://playhorizon.dev/stats";
 pub const TITLE_H: f32 = 52.;
 pub const SIDE_W: f32 = 196.;
 
-/// How often the window asks GitHub for a new Mors while it is open.
-const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
+/// How often the window asks GitHub for a new Mors while it is open: one small file outside
+/// GitHub's API, so often costs nothing. Less often beside a running game.
+const CHECK_EVERY: Duration = Duration::from_secs(60);
+const CHECK_PLAYING: Duration = Duration::from_secs(5 * 60);
+/// Coming back to the window asks at once, unless it has just been asked.
+const CHECK_AGAIN: Duration = Duration::from_secs(15);
+/// How often the slower rest is read (the release list, Mors' own mods), and a failed download tried again.
+const REFRESH_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How often the player counts are asked.
 const COUNT_EVERY: Duration = Duration::from_secs(60);
 
@@ -110,6 +118,8 @@ pub enum Menu {
     Account,
     Version,
     More,
+    /// The update's panel, under its chip.
+    Update,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -202,8 +212,27 @@ pub struct Launcher {
     pub heads_asked: std::collections::HashSet<String>,
     pub installed: Option<String>,
     pub newest: Option<(String, bool)>,
+    /// The newest release's package, in bytes.
+    pub newest_size: u64,
+    /// GitHub has answered in this run: until then the newest is what the last run knew, good
+    /// enough to show but not to start a download by.
+    pub answered: bool,
+    /// The window's own check failed (no connection): said quietly where the check is.
+    pub offline: bool,
+    /// When the window last asked, and when it last read the slower rest.
+    pub asked_at: Option<Instant>,
+    pub refreshed: Option<Instant>,
+    /// An update came out while the window was open: it gets a sound once it is ready.
+    pub update_fresh: bool,
+    /// The start's look at this computer is under way.
+    pub looking: bool,
+    /// Play was pressed while that look or an update going in had the launcher: it starts right after.
+    pub play_wanted: bool,
     pub releases: Vec<github::Release>,
     pub release_selected: Option<String>,
+    /// The Versions page shows the launcher's own changes, and those of this version (None: this one).
+    pub launcher_notes: bool,
+    pub launcher_selected: Option<String>,
     /// Other installed versions of Mors (besides the one in use).
     pub kept: Vec<String>,
     /// The version a step works on now and what it does (Versions shows its progress there).
@@ -241,9 +270,8 @@ pub struct Launcher {
 
     pub play_tab: PlayTab,
     pub shots: Vec<game::Shot>,
-    /// Screenshot → its small copy for the grid.
-    pub thumbs: HashMap<std::path::PathBuf, std::path::PathBuf>,
-    pub shots_shown: usize,
+    /// Screenshots' small copies for the grid.
+    pub thumbs: play::Thumbs,
     pub viewer: Option<usize>,
     pub viewer_zoom: f32,
     pub viewer_pan: (f32, f32),
@@ -256,18 +284,19 @@ pub struct Launcher {
     pub signing: Option<u32>,
     /// A sign-in the player asked for is under way.
     pub signing_in: bool,
-    pub log: Vec<String>,
+    pub log: log::LogPane,
+    /// The game's log file as it is followed; None while a starting game has not written its own yet.
+    pub log_tail: Option<game::LogTail>,
+    /// When the game that has not written its log yet was started.
+    pub log_since: Option<std::time::SystemTime>,
+    /// The file is being read (its follower is away on that).
+    pub log_reading: bool,
     pub log_level: LogLevel,
     pub log_search: Field,
-    pub log_follow: bool,
-    pub log_scroll: gpui::ScrollHandle,
     /// The native mods' build: its progress, log and result.
     pub nb: build::NativeBuild,
-    /// The Play page's own scroll, and where it stood when the wheel turned over the log: the
-    /// page's own handler runs after the log's and would move too, so the place is put back.
+    /// The Play page's own scroll.
     pub page_scroll: gpui::ScrollHandle,
-    pub page_pin: Option<gpui::Point<gpui::Pixels>>,
-    pub page_rest: gpui::Point<gpui::Pixels>,
     pub toast: Option<(String, Instant)>,
     /// A newer launcher: out, coming down, waiting, or just come in.
     pub own: launcher_update::SelfUpdate,
@@ -348,7 +377,7 @@ impl Launcher {
         // Closing the window while mods build would stop the build half way: ask first.
         let me = cx.entity();
         window.on_window_should_close(cx, move |_, cx| {
-            if !build::BUILDING.load(std::sync::atomic::Ordering::SeqCst) || build::CLOSE_OK.load(std::sync::atomic::Ordering::SeqCst) {
+            if build::may_close() {
                 return true;
             }
             me.update(cx, |this, cx| {
@@ -430,8 +459,18 @@ impl Launcher {
             heads_asked: Default::default(),
             installed: None,
             newest: None,
+            newest_size: 0,
+            answered: false,
+            offline: false,
+            asked_at: None,
+            refreshed: None,
+            update_fresh: false,
+            looking: false,
+            play_wanted: false,
             releases: Vec::new(),
             release_selected: None,
+            launcher_notes: false,
+            launcher_selected: None,
             kept: Vec::new(),
             version_job: None,
             version_error: None,
@@ -454,8 +493,7 @@ impl Launcher {
             found: None,
             play_tab: PlayTab::Shots,
             shots: Vec::new(),
-            thumbs: HashMap::new(),
-            shots_shown: 12,
+            thumbs: Default::default(),
             viewer: None,
             viewer_zoom: 1.,
             viewer_pan: (0., 0.),
@@ -464,15 +502,14 @@ impl Launcher {
             shot_aspect: 16. / 9.,
             signing: None,
             signing_in: false,
-            log: Vec::new(),
+            log: log::LogPane::new(game::level),
+            log_tail: None,
+            log_since: None,
+            log_reading: false,
             log_level: LogLevel::All,
             log_search: Field::new(cx, "Search the log", false),
-            log_follow: true,
-            log_scroll: Default::default(),
             nb: Default::default(),
             page_scroll: Default::default(),
-            page_pin: None,
-            page_rest: Default::default(),
             toast: None,
             own: Default::default(),
             settings_menu: None,
@@ -491,7 +528,14 @@ impl Launcher {
         this.launcher_update_start(used_before);
         let thumbs = this.home.root.join("thumbs");
         cx.background_executor().spawn(async move { game::clean_thumbs(&thumbs) }).detach();
-        this.kept = this.home.load().kept.into_iter().map(|k| k.version).collect();
+        // What this computer knows, before the first frame: the installed versions, what the last
+        // check found, the releases and their notes.
+        this.reread_installed();
+        this.releases = github::kept_releases(&this.home);
+        for event in flow::known(&this.home).into_iter().flatten() {
+            this.apply(event, cx);
+        }
+        this.reload_shared(cx);
         this.sessions = flow::running_entries(&this.home).into_iter().map(LiveSession::from_entry).collect();
         this.playing = !this.sessions.is_empty();
         this.pid = this.sessions.first().map(|s| s.pid);
@@ -506,6 +550,13 @@ impl Launcher {
         // Discover's catalogue gets ready meanwhile.
         this.registry_load(cx);
         this.timers(cx);
+        this.watch_play_page(cx);
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && this.asked_at.is_none_or(|at| at.elapsed() > CHECK_AGAIN) {
+                this.check_now(cx);
+            }
+        })
+        .detach();
         this
     }
 
@@ -565,6 +616,8 @@ impl Launcher {
                 self.wardrobe.tab = wardrobe::WardrobeTab::Shop;
             }
             "versions" => self.page = Page::Versions,
+            "launcher-versions" => self.open_launcher_notes(None),
+            "update" => self.menu = Menu::Update,
             "log" => self.play_tab = PlayTab::Log,
             "account-menu" => self.menu = Menu::Account,
             "more" => self.menu = Menu::More,
@@ -601,7 +654,7 @@ impl Launcher {
         cx.notify();
     }
 
-    /// The quiet checks while the window is open: counts every minute, a new Mors every five.
+    /// The quiet checks while the window is open: counts every minute, a new Mors as often.
     fn timers(&mut self, cx: &mut Context<Self>) {
         // The shared folder, twice a second, off this thread: only a change brings the window to read it.
         cx.spawn(async move |this, cx| {
@@ -627,8 +680,6 @@ impl Launcher {
                 .update(cx, |this, cx| {
                     this.playing_now = now.or(this.playing_now);
                     this.on_smp = smp.or(this.on_smp);
-                    this.refresh_shots();
-                    this.make_thumbs(cx);
                     cx.notify();
                 })
                 .is_err()
@@ -640,7 +691,13 @@ impl Launcher {
         .detach();
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(CHECK_EVERY).await;
-            if this.update(cx, |this, cx| this.check_now(cx)).is_err() {
+            let due = |this: &mut Self, cx: &mut Context<Self>| {
+                let every = if this.playing { CHECK_PLAYING } else { CHECK_EVERY };
+                if this.asked_at.is_none_or(|at| at.elapsed() + Duration::from_secs(1) >= every) {
+                    this.check_now(cx);
+                }
+            };
+            if this.update(cx, due).is_err() {
                 break;
             }
         })
@@ -706,6 +763,7 @@ impl Launcher {
             return;
         }
         self.checking = true;
+        self.asked_at = Some(Instant::now());
         self.found = None;
         self.update_failed = None;
         self.launcher_retry_download();
@@ -731,7 +789,7 @@ impl Launcher {
                 let found = match result {
                     Err(e) => Found::Failed(tr(&e).into_owned()),
                     Ok(()) => {
-                        this.checked = Some(Instant::now());
+                        this.heard();
                         let mors = match &this.newest {
                             Some((v, false)) => Some(v.clone()),
                             _ => None,
@@ -750,6 +808,7 @@ impl Launcher {
                 this.found = Some((found, Instant::now()));
                 if answered {
                     this.after_check(cx);
+                    this.refresh_lists(cx);
                 }
                 cx.notify();
             });
@@ -761,48 +820,72 @@ impl Launcher {
 
     /// Asks GitHub for a new Mors now, without a word (the window's own check).
     pub fn check_now(&mut self, cx: &mut Context<Self>) {
-        // While the game runs too: a new release can come down beside it.
-        if self.busy && !self.playing {
-            return;
+        self.asked_at = Some(Instant::now());
+        // What failed gets another try with the slower rest, not at every look.
+        if self.refreshed.is_none_or(|at| at.elapsed() > REFRESH_EVERY) {
+            self.update_failed = None;
+            self.launcher_retry_download();
+            self.profiles_sync(cx);
         }
-        self.update_failed = None;
-        self.launcher_retry_download();
-        self.quiet(cx, flow::check);
-        self.profiles_sync(cx);
-    }
-
-    pub fn refresh_shots(&mut self) {
-        if let Some(i) = &self.instance {
-            self.shots = game::screenshots(&i.home);
-            if let Some(a) = self.shots.first().and_then(|s| game::aspect(&s.path)) {
-                self.shot_aspect = a.clamp(1., 3.5);
-            }
-        }
-    }
-
-    /// Small copies of the screenshots the grid shows, made in the background.
-    pub fn make_thumbs(&mut self, cx: &mut Context<Self>) {
-        let todo: Vec<game::Shot> =
-            self.shots.iter().take(self.shots_shown + 6).filter(|s| !self.thumbs.contains_key(&s.path)).cloned().collect();
-        if todo.is_empty() {
-            return;
-        }
-        let cache = self.home.root.join("thumbs");
+        let (tx, rx) = async_channel::unbounded();
+        let home = self.home.clone();
+        std::thread::spawn(move || flow::check(&home, &tx));
         cx.spawn(async move |this, cx| {
-            for shot in todo {
-                let cache = cache.clone();
-                let path = shot.path.clone();
-                let made = cx.background_executor().spawn(async move { game::thumb(&cache, &shot) }).await;
-                if let Some(t) = made {
-                    if this
-                        .update(cx, |this, cx| {
-                            this.thumbs.insert(path, t);
-                            cx.notify();
-                        })
-                        .is_err()
-                    {
-                        break;
+            while let Ok(event) = rx.recv().await {
+                let done = matches!(event, Event::Done(_));
+                let alive = this.update(cx, |this, cx| {
+                    match event {
+                        Event::Done(Ok(())) => {
+                            this.heard();
+                            this.after_check(cx);
+                            this.refresh_lists(cx);
+                        }
+                        // No connection is nothing to interrupt the player with: the check's line says it.
+                        Event::Done(Err(_)) => {
+                            this.offline = true;
+                            this.after_check(cx);
+                        }
+                        Event::Status(_) => {}
+                        event => this.apply(event, cx),
                     }
+                    cx.notify();
+                });
+                if done || alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// GitHub answered a check.
+    fn heard(&mut self) {
+        self.checked = Some(Instant::now());
+        (self.answered, self.offline) = (true, false);
+    }
+
+    /// Reads the release list and Mors' own mods again: now and then, and once a release is out
+    /// that the list doesn't hold yet.
+    fn refresh_lists(&mut self, cx: &mut Context<Self>) {
+        let missing = self.newest.as_ref().is_some_and(|(v, _)| !self.releases.iter().any(|r| r.version() == Some(v)));
+        if !missing && self.refreshed.is_some_and(|at| at.elapsed() < REFRESH_EVERY) {
+            return;
+        }
+        self.refreshed = Some(Instant::now());
+        let (tx, rx) = async_channel::unbounded();
+        let home = self.home.clone();
+        std::thread::spawn(move || flow::refresh(&home, &tx));
+        cx.spawn(async move |this, cx| {
+            while let Ok(event) = rx.recv().await {
+                if matches!(event, Event::Done(_)) {
+                    break;
+                }
+                let alive = this.update(cx, |this, cx| {
+                    this.apply(event, cx);
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    break;
                 }
             }
         })
@@ -812,8 +895,9 @@ impl Launcher {
     /// What this computer knows, then GitHub's answer beside it: Play never waits for the
     /// network.
     fn first_look(&mut self, cx: &mut Context<Self>) {
+        self.looking = true;
         self.start(cx, flow::look);
-        self.quiet(cx, flow::check);
+        self.check_now(cx);
     }
 
     /// Runs `step` on a worker thread and shows what it reports; one at a time.
@@ -845,9 +929,6 @@ impl Launcher {
                     .update(cx, |this, cx| {
                         match event {
                             Event::Done(result) if !main => {
-                                if result.is_ok() {
-                                    this.checked = Some(Instant::now());
-                                }
                                 if let Err(e) = result {
                                     this.toast(e);
                                 }
@@ -877,7 +958,7 @@ impl Launcher {
         }
     }
 
-    fn situation(&self) -> update::Situation<'_> {
+    pub fn situation(&self) -> update::Situation<'_> {
         let pending = self.pending();
         update::Situation {
             pending,
@@ -929,6 +1010,11 @@ impl Launcher {
     /// After anything that may change what is out or what is installed: takes the newer
     /// release's next step, if it is time for one.
     pub fn after_check(&mut self, cx: &mut Context<Self>) {
+        self.next_update_step(cx);
+        self.update_sound();
+    }
+
+    fn next_update_step(&mut self, cx: &mut Context<Self>) {
         if !self.busy {
             self.reread_installed();
         }
@@ -951,7 +1037,10 @@ impl Launcher {
             // Not while the player's own install of it runs.
             update::Next::Download => {
                 let by_hand = self.busy && self.version_job.as_ref().is_some_and(|(v, _)| Some(v.as_str()) == self.pending());
-                if !by_hand {
+                // One at a time, the small one first: the launcher's takes seconds, and calls this
+                // again when it is over.
+                let in_turn = !self.launcher_downloading() && (self.answered || self.update_asked.is_some());
+                if !by_hand && in_turn {
                     self.start_update(cx);
                 }
             }
@@ -1084,11 +1173,9 @@ impl Launcher {
 
     fn apply(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
-            Event::Log(line) => {
-                self.log.push(line);
-                let extra = self.log.len().saturating_sub(5000);
-                self.log.drain(..extra);
-            }
+            // While the game writes its own log, the tab follows that file.
+            Event::Log(_) if self.playing && (self.log_tail.is_some() || self.log_reading) => {}
+            Event::Log(line) => self.log.push(vec![line]),
             Event::Status(s) => self.status = s,
             Event::Progress(what, done, total) => self.progress = Some((what, done, total)),
             Event::Code(link, code) => {
@@ -1115,21 +1202,25 @@ impl Launcher {
             Event::Instance(i) => {
                 let first = self.instance.is_none();
                 self.instance = Some(i);
-                self.refresh_shots();
-                self.make_thumbs(cx);
                 if first {
                     self.profiles_reload();
                     self.profiles_sync(cx);
-                }
-                if first && self.log.is_empty() {
-                    if let Some(i) = &self.instance {
-                        self.log = game::read_log(&i.home, 5000);
+                    if self.log_since.is_none() {
+                        self.log_tail = self.instance.as_ref().map(|i| game::LogTail::new(&i.home));
                     }
                 }
             }
-            Event::Release { version, installed } => self.newest = Some((version, installed)),
+            Event::Release { version, installed, size } => {
+                let new = self.newest.as_ref().is_none_or(|(v, _)| *v != version) && !installed;
+                self.update_fresh |= new && self.answered;
+                (self.newest, self.newest_size) = (Some((version, installed)), size);
+            }
             Event::Releases(list) => self.releases = list,
-            Event::Launcher(offer) => self.launcher_offer(offer, cx),
+            Event::Launcher(offer) => {
+                let new = offer.as_ref().is_some_and(|o| self.newer_launcher().as_deref() != Some(&o.launcher.version));
+                self.update_fresh |= new && self.answered;
+                self.launcher_offer(offer, cx);
+            }
             Event::FirstPartyMods { index, updated } => {
                 self.mods.first_party = index;
                 if !updated.is_empty() {
@@ -1160,7 +1251,7 @@ impl Launcher {
                 self.starting_account = None;
                 self.played = true;
                 if first {
-                    self.log.clear();
+                    self.log_restarts();
                     self.since = Some(Instant::now());
                     self.window_while_playing(true, cx);
                 }
@@ -1176,7 +1267,7 @@ impl Launcher {
                     self.playing = true;
                     self.starting = false;
                     self.since = Some(Instant::now());
-                    self.log.clear();
+                    self.log_restarts();
                     self.window_while_playing(true, cx);
                 } else if !p && self.sessions.is_empty() {
                     self.playing = false;
@@ -1186,6 +1277,7 @@ impl Launcher {
             }
             Event::Done(result) => {
                 self.busy = false;
+                self.looking = false;
                 self.starting = false;
                 self.progress = None;
                 self.code = None;
@@ -1200,6 +1292,11 @@ impl Launcher {
                 self.after_check(cx);
                 if std::mem::take(&mut self.played) {
                     self.check_now(cx);
+                }
+                // Play was pressed meanwhile: now, with the update in place if one was going in.
+                if self.play_wanted && !self.busy {
+                    self.play_wanted = false;
+                    self.press_primary(cx);
                 }
             }
         }
@@ -1260,7 +1357,7 @@ impl Launcher {
         self.page = page;
         self.menu = Menu::None;
         self.viewer = None;
-        if page == Page::Versions {
+        if page == Page::Versions && !self.launcher_notes {
             let shown = self.release_selected.clone().or_else(|| self.releases.first().map(|r| r.tag_name.clone()));
             if let Some(tag) = shown {
                 self.read_notes(&tag);
@@ -1271,8 +1368,6 @@ impl Launcher {
     pub fn close_top(&mut self) -> bool {
         if self.ask.is_some() {
             self.ask = None;
-        } else if self.own.sheet.is_some() {
-            self.own.sheet = None;
         } else if self.viewer.is_some() {
             self.viewer = None;
         } else if self.code.is_some() {
@@ -1297,10 +1392,14 @@ impl Launcher {
             self.mods.menu = None;
             self.mods.drop = None;
             self.mods.mors_menu = false;
+        } else if self.menu == Menu::Update {
+            self.close_update_panel();
         } else if self.menu != Menu::None {
             self.menu = Menu::None;
         } else if self.settings_open {
             self.settings_open = false;
+        } else if self.open_pane().is_some_and(|p| p.deselect()) {
+            // The log's selection goes first.
         } else if self.page != Page::Play {
             self.page = Page::Play;
         } else {
@@ -1394,7 +1493,21 @@ impl Launcher {
             "l" if cmd => {
                 self.set_page(Page::Play);
                 self.play_tab = PlayTab::Log;
+                self.show_whole_log();
                 cx.notify();
+            }
+            // The system's own keys on the log (and the same keys of a Russian layout); a field
+            // with the caret in it keeps them.
+            "c" | "с" if cmd && self.focus.is_focused(window) => {
+                if let Some(text) = self.open_pane().and_then(|p| p.selected()) {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                }
+            }
+            "a" | "ф" if cmd && self.focus.is_focused(window) => {
+                if let Some(pane) = self.open_pane() {
+                    pane.select_all();
+                    cx.notify();
+                }
             }
             n if cmd && n.len() == 1 && ("1"..="8").contains(&n) => {
                 let i = n.parse::<usize>().unwrap() - 1;
@@ -1428,8 +1541,8 @@ impl Launcher {
 
     // ---------- the frame ----------
 
-    /// The window's own bar: the window buttons, then the account and Settings on the right. Dragging
-    /// it moves the window.
+    /// The window's own bar. The account and Settings stand across from the window's buttons: on the
+    /// right on macOS, on the left elsewhere; the update's chip between. Dragging it moves the window.
     fn title_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let account = self.shared_current().cloned();
         let chip = div()
@@ -1476,7 +1589,34 @@ impl Launcher {
             })),
         };
         let full = window.is_fullscreen();
-        div()
+        let gear = tip(
+            div()
+                .id("settings-gear")
+                .size(px(30.))
+                .flex_none()
+                .rounded(px(8.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .occlude()
+                .when(self.settings_open, |d| d.bg(rgb(S2())))
+                .hover(|s| s.bg(rgb(S2())))
+                .child(icon("gear", 17., if self.settings_open { INK } else { DIM }))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.settings_open = !this.settings_open;
+                    this.menu = Menu::None;
+                    cx.notify();
+                })),
+            t(if cfg!(target_os = "macos") { "Settings · ⌘," } else { "Settings · Ctrl+," }),
+        );
+        let update = self.update_chip_view(cx);
+        // Windows moves the window itself, by the parts marked for it (`start_window_move` does
+        // nothing there); what is pressed beside them covers them.
+        let drag = || div().flex_1().h_full().window_control_area(WindowControlArea::Drag);
+        let left = account_on_left();
+        let bar = div()
             .id("title-bar")
             .absolute()
             .top_0()
@@ -1486,7 +1626,8 @@ impl Launcher {
             .bg(rgb(CHROME()))
             .flex()
             .items_center()
-            .pl(px(if cfg!(target_os = "macos") && !full { 88. } else { 16. }))
+            // On the left the account's head stands over the pages' icons.
+            .pl(px(if left { 14. } else if !full { 88. } else { 16. }))
             .pr(px(14. + window_buttons_width(window)))
             .on_mouse_down(MouseButton::Left, |ev: &MouseDownEvent, window, _| {
                 if ev.click_count == 2 {
@@ -1494,35 +1635,13 @@ impl Launcher {
                 } else {
                     window.start_window_move();
                 }
-            })
-            // Windows moves the window itself, by the parts marked for it (`start_window_move` does
-            // nothing there); what is pressed beside them covers them.
-            .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
-            .child(chip.occlude())
-            .child(
-                tip(
-                    div()
-                        .id("settings-gear")
-                        .ml(px(4.))
-                        .size(px(30.))
-                        .rounded(px(8.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .occlude()
-                        .when(self.settings_open, |d| d.bg(rgb(S2())))
-                        .hover(|s| s.bg(rgb(S2())))
-                        .child(icon("gear", 17., if self.settings_open { INK } else { DIM }))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.settings_open = !this.settings_open;
-                            this.menu = Menu::None;
-                            cx.notify();
-                        })),
-                    t("Settings · ⌘,"),
-                ),
-            )
+            });
+        let chip = chip.flex_none().occlude();
+        if left {
+            bar.child(chip).child(gear.ml(px(4.))).child(drag()).children(update)
+        } else {
+            bar.child(drag()).children(update.map(|u| div().mr(px(8.)).child(u))).child(chip).child(gear.ml(px(4.)))
+        }
     }
 
     /// The pages, on the left: an icon and a name each.
@@ -1562,7 +1681,7 @@ impl Launcher {
                             this.set_page(p);
                             cx.notify();
                         })),
-                    format!("⌘{}", n + 1),
+                    format!("{}{}", if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" }, n + 1),
                 )
             })
             .collect::<Vec<_>>();
@@ -1581,7 +1700,6 @@ impl Launcher {
             .gap(px(2.))
             .children(items)
             .child(div().flex_1())
-            .children(self.launcher_card(cx))
             .children(self.horizon_live(cx))
     }
 
@@ -1916,11 +2034,27 @@ pub fn sheet(width: f32) -> gpui::Div {
         .gap(px(12.))
 }
 
-/// Windows draws no buttons on a window with our own bar: the launcher does. (Pictures made on
-/// another system can show them: MORS_LAUNCHER_WINDOW_BUTTONS.)
+/// The account and Settings at the bar's left, away from the window's buttons on the right:
+/// everywhere but on macOS, whose buttons are on the left. (Pictures made on a Mac can show the
+/// other systems' bar: MORS_LAUNCHER_WINDOW_BUTTONS.)
+fn account_on_left() -> bool {
+    !cfg!(target_os = "macos") || other_system_shot()
+}
+
+fn other_system_shot() -> bool {
+    cfg!(feature = "shot") && std::env::var_os("MORS_LAUNCHER_WINDOW_BUTTONS").is_some()
+}
+
+/// Windows draws no buttons on a window with our own bar, and a Linux desktop that leaves the frame
+/// to its windows (GNOME on Wayland) draws none at all: there the launcher does.
 fn own_window_buttons(window: &Window) -> bool {
-    let wanted = cfg!(windows) || (cfg!(feature = "shot") && std::env::var_os("MORS_LAUNCHER_WINDOW_BUTTONS").is_some());
+    let wanted = cfg!(windows) || other_system_shot() || own_frame(window);
     wanted && !window.is_fullscreen()
+}
+
+/// Whether the window has to be its own frame (Linux): its buttons, and edges to size it by.
+fn own_frame(window: &Window) -> bool {
+    cfg!(target_os = "linux") && matches!(window.window_decorations(), gpui::Decorations::Client { .. })
 }
 
 const WINDOW_BUTTON_W: f32 = 46.;
@@ -1935,8 +2069,8 @@ pub(crate) fn window_buttons_width(window: &Window) -> f32 {
 }
 
 /// Minimize, maximize and close. Windows itself does what they say: each is only marked as that part
-/// of the window.
-fn window_buttons(window: &Window) -> Option<gpui::Div> {
+/// of the window. On Linux the press does it.
+fn window_buttons(window: &Window, cx: &mut Context<Launcher>) -> Option<gpui::Div> {
     if !own_window_buttons(window) {
         return None;
     }
@@ -1951,6 +2085,21 @@ fn window_buttons(window: &Window) -> Option<gpui::Div> {
             .occlude()
             .window_control_area(area)
             .hover(move |s| s.bg(rgb(hover)))
+            .when(cfg!(target_os = "linux"), |d| {
+                d.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| match area {
+                    WindowControlArea::Min => window.minimize_window(),
+                    WindowControlArea::Max => window.zoom_window(),
+                    // As the system's own close: a build under way asks first.
+                    _ => {
+                        if build::may_close() {
+                            window.remove_window();
+                        } else {
+                            this.ask_close_during_build();
+                            cx.notify();
+                        }
+                    }
+                }))
+            })
             .child(icon(name, size, INK))
     };
     Some(
@@ -1964,6 +2113,31 @@ fn window_buttons(window: &Window) -> Option<gpui::Div> {
             // Windows' own red for close.
             .child(button("window-close", "x", 15., WindowControlArea::Close, 0xc42b1c)),
     )
+}
+
+/// A window that is its own frame is sized by its edges: thin strips along them, corners over them.
+fn resize_edges(window: &Window) -> Vec<gpui::Stateful<gpui::Div>> {
+    if !own_frame(window) || window.is_fullscreen() || window.is_maximized() {
+        return Vec::new();
+    }
+    const EDGE: f32 = 5.;
+    const CORNER: f32 = 12.;
+    let strip = |id: &'static str, edge: ResizeEdge| {
+        div().id(id).absolute().occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            cx.stop_propagation();
+            window.start_window_resize(edge);
+        })
+    };
+    vec![
+        strip("edge-t", ResizeEdge::Top).top_0().left_0().w_full().h(px(EDGE)).cursor_ns_resize(),
+        strip("edge-b", ResizeEdge::Bottom).bottom_0().left_0().w_full().h(px(EDGE)).cursor_ns_resize(),
+        strip("edge-l", ResizeEdge::Left).top_0().left_0().h_full().w(px(EDGE)).cursor_ew_resize(),
+        strip("edge-r", ResizeEdge::Right).top_0().right_0().h_full().w(px(EDGE)).cursor_ew_resize(),
+        strip("edge-tl", ResizeEdge::TopLeft).top_0().left_0().size(px(CORNER)).cursor_nwse_resize(),
+        strip("edge-tr", ResizeEdge::TopRight).top_0().right_0().size(px(EDGE)).cursor_nesw_resize(),
+        strip("edge-bl", ResizeEdge::BottomLeft).bottom_0().left_0().size(px(CORNER)).cursor_nesw_resize(),
+        strip("edge-br", ResizeEdge::BottomRight).bottom_0().right_0().size(px(CORNER)).cursor_nwse_resize(),
+    ]
 }
 
 /// Everything under an open menu or sheet: a click on it closes the top one.
@@ -2026,7 +2200,10 @@ impl Render for Launcher {
         }
         if self.menu == Menu::Account {
             root = root
-                .child(div().absolute().top(px(TITLE_H - 2.)).right(px(44. + window_buttons_width(window))).child(self.account_menu(cx)));
+                .child({
+                    let place = div().absolute().top(px(TITLE_H - 2.));
+                    if account_on_left() { place.left(px(10.)) } else { place.right(px(44.)) }.child(self.account_menu(cx))
+                });
         }
         if self.settings_open {
             root = root.child(scrim("settings-scrim", true, cx)).child(self.settings_panel(window, cx));
@@ -2052,15 +2229,10 @@ impl Render for Launcher {
         if self.viewer.is_some() {
             root = root.child(self.viewer_view(window, cx));
         }
-        if let Some(sheet) = self.launcher_sheet(cx) {
-            root = root
-                .child(scrim("changes-scrim", true, cx))
-                .child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(sheet));
-        }
         if self.ask.is_some() {
             root = root.child(scrim("ask-scrim", true, cx)).children(self.ask_sheet(cx));
         }
         // Last: no sheet or screenshot may cover them.
-        root.children(self.toast_view()).children(window_buttons(window))
+        root.children(self.toast_view()).children(window_buttons(window, cx)).children(resize_edges(window))
     }
 }

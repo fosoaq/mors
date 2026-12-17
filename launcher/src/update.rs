@@ -65,14 +65,18 @@ pub fn stage(home: &Home, tx: &Tx, tag: Option<&str>, area: &Area) -> Result<Sta
     fs::create_dir_all(&area.downloads).map_err(|e| format!("{}: {e}", area.downloads.display()))?;
     // Horizon's launcher program.
     let cli_ok = state.cli.as_ref().is_some_and(|c| c.sha256 == manifest.cli.archive.sha256 && c.present());
+    let mors_ok = already(home, &state, &manifest.package.sha256).is_some();
+    let program = if cli_ok { 0 } else { manifest.cli.archive.size };
+    let all = program + if mors_ok { 0 } else { manifest.package.size };
+    forget_older(&area.downloads, &manifest);
     if !cli_ok {
-        stage_program(&release, &manifest, tx, area)?;
+        stage_program(&release, &manifest, tx, area, all)?;
     }
     // Mors: the base and the native build.
-    if already(home, &state, &manifest.package.sha256).is_none() {
+    if !mors_ok {
         say(tx, Event::Status(format!("Downloading Mors {}…", manifest.version)));
         let file = area.downloads.join(&manifest.package.file);
-        flow::download(&release, &manifest.package, &file, tx)?;
+        flow::download(&release, &manifest.package, &file, tx, (program, all))?;
         say(tx, Event::Status("Unpacking…".into()));
         archive::unpack(&file, &area.dir)?;
         let _ = fs::remove_file(&file);
@@ -90,12 +94,25 @@ pub fn stage(home: &Home, tx: &Tx, tag: Option<&str>, area: &Area) -> Result<Sta
     Ok(ready)
 }
 
+/// Half a download is kept to go on with; one of a release that is no longer wanted goes.
+fn forget_older(downloads: &std::path::Path, manifest: &Manifest) {
+    let wanted = [&manifest.package, &manifest.cli.archive].map(|f| downloads.join(&f.file)).map(|f| (github::partial_of(&f), f));
+    for e in fs::read_dir(downloads).into_iter().flatten().flatten() {
+        let path = e.path();
+        let name = e.file_name().to_string_lossy().into_owned();
+        let ours = (name.starts_with("mors-") && !name.starts_with("mors-sdk-")) || name.starts_with("horizon-launcher-");
+        if ours && path.is_file() && !wanted.iter().any(|(p, f)| *p == path || *f == path) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 /// Downloads and unpacks Horizon's launcher program into `area`.
-fn stage_program(release: &github::Release, manifest: &Manifest, tx: &Tx, area: &Area) -> Result<(), String> {
+fn stage_program(release: &github::Release, manifest: &Manifest, tx: &Tx, area: &Area, all: u64) -> Result<(), String> {
     say(tx, Event::Status(format!("Downloading Horizon's launcher {}…", manifest.cli.version)));
     fs::create_dir_all(&area.downloads).map_err(|e| format!("{}: {e}", area.downloads.display()))?;
     let file = area.downloads.join(&manifest.cli.archive.file);
-    flow::download(release, &manifest.cli.archive, &file, tx)?;
+    flow::download(release, &manifest.cli.archive, &file, tx, (0, all))?;
     let dir = area.dir.join("cli");
     archive::unpack(&file, &dir)?;
     let _ = fs::remove_file(&file);
@@ -132,7 +149,7 @@ pub fn program(home: &Home, tx: &Tx) -> Result<(), String> {
     // Its own folder: an install's area may hold a download that waits.
     let area = Area { dir: home.root.join(".mors-program"), downloads: home.downloads().join("program") };
     remove_inside(&home.root, &area.dir).map_err(|e| e.to_string())?;
-    stage_program(&release, &manifest, tx, &area)?;
+    stage_program(&release, &manifest, tx, &area, manifest.cli.archive.size)?;
     place_program(home, &mut home.reconcile(), &manifest, &area)?;
     remove_inside(&home.root, &area.dir).map_err(|e| e.to_string())
 }

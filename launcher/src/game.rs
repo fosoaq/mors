@@ -40,6 +40,12 @@ pub fn screenshots(instance_home: &Path) -> Vec<Shot> {
     shots
 }
 
+/// When the instance's screenshots folder last gained or lost a file: one look at the folder, so
+/// it can be asked often.
+pub fn screenshots_stamp(instance_home: &Path) -> Option<SystemTime> {
+    fs::metadata(instance_home.join("screenshots")).and_then(|m| m.modified()).ok()
+}
+
 /// A screenshot's width over its height, read from its header (None: not a picture).
 pub fn aspect(path: &Path) -> Option<f32> {
     let (w, h) = image::image_dimensions(path).ok()?;
@@ -55,7 +61,7 @@ pub fn thumb(cache: &Path, shot: &Shot) -> Option<PathBuf> {
         return Some(out);
     }
     let picture = image::open(&shot.path).ok()?;
-    let small = if picture.width() > 1280 { picture.resize(1280, 1280, image::imageops::FilterType::Triangle) } else { picture };
+    let small = if picture.width() > 1280 { picture.thumbnail(1280, 1280) } else { picture };
     let small = small.to_rgb8();
     fs::create_dir_all(cache).ok()?;
     small.save_with_format(&out, image::ImageFormat::Jpeg).ok()?;
@@ -102,14 +108,45 @@ pub fn wrote_log_since(instance_home: &Path, then: std::time::SystemTime) -> boo
     fs::metadata(log_path(instance_home)).and_then(|m| m.modified()).is_ok_and(|at| at >= then)
 }
 
-/// The last `max` lines of the instance's log.
-pub fn read_log(instance_home: &Path, max: usize) -> Vec<String> {
-    let Ok(bytes) = fs::read(log_path(instance_home)) else {
-        return Vec::new();
-    };
-    let text = String::from_utf8_lossy(&bytes);
-    let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(max)..].iter().map(|l| l.to_string()).collect()
+/// The instance's log followed as it grows: each read gives only the lines written since the last.
+pub struct LogTail {
+    path: PathBuf,
+    at: u64,
+    /// The end of the file that is not a whole line yet.
+    half: Vec<u8>,
+    /// The file's first bytes: others mean the game started a new log.
+    head: Vec<u8>,
+}
+
+impl LogTail {
+    pub fn new(instance_home: &Path) -> LogTail {
+        LogTail { path: log_path(instance_home), at: 0, half: Vec::new(), head: Vec::new() }
+    }
+
+    /// The new lines, and whether they are a whole new log (the first read, or the game started
+    /// again). None: nothing new.
+    pub fn read(&mut self) -> Option<(bool, Vec<String>)> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = fs::File::open(&self.path).ok()?;
+        let len = file.metadata().ok()?.len();
+        if len == self.at && self.at > 0 {
+            return None;
+        }
+        let mut head = vec![0u8; self.head.len().max(64).min(len as usize)];
+        file.read_exact(&mut head).ok()?;
+        let whole = self.at == 0 || len < self.at || !head.starts_with(&self.head);
+        if whole {
+            (self.at, self.half) = (0, Vec::new());
+            self.head = head;
+        }
+        file.seek(SeekFrom::Start(self.at)).ok()?;
+        let mut bytes = std::mem::take(&mut self.half);
+        self.at += file.read_to_end(&mut bytes).ok()? as u64;
+        let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        self.half = bytes.split_off(end);
+        let lines: Vec<String> = String::from_utf8_lossy(&bytes).lines().map(str::to_owned).collect();
+        (whole || !lines.is_empty()).then_some((whole, lines))
+    }
 }
 
 /// A skin's head (face and hat layer), 8×8 scaled to 64×64 without smoothing, as PNG bytes.
@@ -258,6 +295,25 @@ mod tests {
         assert_eq!(level("[10:00:00] [main/ERROR]: crashed"), Level::Error);
         assert_eq!(level("[10:00:00] [main/INFO]: hello"), Level::Info);
         assert_eq!(level("thread 'main' panicked at src/x.rs"), Level::Error);
+    }
+
+    #[test]
+    fn the_log_is_read_as_it_grows() {
+        let dir = std::env::temp_dir().join(format!("mors-tail-{}", std::process::id()));
+        fs::create_dir_all(dir.join("logs")).unwrap();
+        let write = |text: &str| fs::write(log_path(&dir), text).unwrap();
+        let some = |whole: bool, lines: &[&str]| Some((whole, lines.iter().map(|l| l.to_string()).collect::<Vec<_>>()));
+        let mut tail = LogTail::new(&dir);
+        write("one\ntwo\nthr");
+        assert_eq!(tail.read(), some(true, &["one", "two"]));
+        assert_eq!(tail.read(), None);
+        write("one\ntwo\nthree\nfour\n");
+        assert_eq!(tail.read(), some(false, &["three", "four"]), "a half line waits for its end");
+        write("another run, longer than the one before\n");
+        assert_eq!(tail.read(), some(true, &["another run, longer than the one before"]));
+        write("short\n");
+        assert_eq!(tail.read(), some(true, &["short"]));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

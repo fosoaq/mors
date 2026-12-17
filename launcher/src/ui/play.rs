@@ -1,7 +1,7 @@
 //! The Play page: the version, the time played and who plays now, the button that knows the next
 //! step, then the screenshots and the game's log.
 
-use super::{field::Key, t, theme::*, Ask, Launcher, LogLevel, Menu, Page, PlayTab, SIDE_W, TITLE_H};
+use super::{field::Key, log::Which, t, theme::*, Ask, Launcher, LogLevel, Menu, Page, PlayTab, SIDE_W, TITLE_H};
 use gpui::{
     div, img, prelude::*, px, rgb, Animation, AnimationExt, ClickEvent, Context, FontWeight, KeyDownEvent, ObjectFit,
     SharedString, Window,
@@ -12,7 +12,11 @@ use mors_launcher::{
     i18n::{self, tr, trf},
     settings::{GameWindow, HoleLayout},
 };
-use std::time::{Duration, SystemTime};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    time::{Duration, Instant, SystemTime},
+};
 
 /// The black hole's pictures (NASA SVS 14576, public domain): id, name, the JPEG. 3440×1720 views
 /// out of the 8K 360° frames (Plunge frames 800 and 400, FlyBy_Rectilinear_01787), drawn at twice
@@ -54,13 +58,67 @@ fn fade(angle: f32, from: u8, to: u8, start: f32, end: f32) -> gpui::Background 
 /// MORS in Morse: −− −−− ·−· ··· (true = dash), a gap between letters.
 const MORSE: &[&[bool]] = &[&[true, true], &[true, true, true], &[false, true, false], &[false, false, false]];
 
-/// What the Play page holds besides its picture, above and under the log; the log's least height.
+/// What the Play page holds besides its picture above the tabs (the buttons and the line under
+/// them), and the tabs' own row with its room. A log that fits in what the window has left under
+/// them takes that; else it takes the window whole, less the tabs, once the page is scrolled to it.
 const LOG_ABOVE: f32 = 186.;
-const LOG_MIN: f32 = 240.;
+const TABS_ROW: f32 = 36.;
+const TABS_ABOVE: f32 = 34.;
+const TABS_BELOW: f32 = 14.;
+const PAGE_FOOT: f32 = 28.;
+const LOG_FITS: f32 = 440.;
+const LOG_MIN: f32 = 300.;
+/// How often the page looks for new screenshots and log lines.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// After the screenshots folder changed, it is read again for this long: a picture being written
+/// grows after its name is there.
+const SETTLE: Duration = Duration::from_secs(5);
+/// Small copies made at once.
+const MAKERS: usize = 4;
+
+/// Megabytes, as the window writes them.
+pub fn mb(bytes: u64) -> String {
+    format!("{:.0}", bytes as f64 / 1e6)
+}
+
+/// The screenshots' small copies: made when their row comes near the view, the rows in view first,
+/// a few at once; let go of by the window when their row is far away.
+#[derive(Default)]
+pub struct Thumbs {
+    /// A screenshot → its size when its copy was made, and the copy.
+    made: HashMap<PathBuf, (u64, PathBuf)>,
+    making: HashSet<PathBuf>,
+    /// Copies that could not be made (a picture still being written): its size, tries, when.
+    failed: HashMap<PathBuf, (u64, u8, Instant)>,
+    /// What the view wants now, nearest first.
+    wanted: Vec<game::Shot>,
+    /// The copies the window holds in memory.
+    held: HashSet<PathBuf>,
+    /// The screenshots folder's stamp when last read, and until when it is read again anyway.
+    stamp: Option<SystemTime>,
+    settle: Option<Instant>,
+    reading: bool,
+    /// Where the grid stood on the page at the last frame.
+    grid_top: std::rc::Rc<std::cell::Cell<f32>>,
+}
+
+impl Thumbs {
+    fn of(&self, shot: &game::Shot) -> Option<PathBuf> {
+        self.made.get(&shot.path).filter(|(size, _)| *size == shot.size).map(|(_, t)| t.clone())
+    }
+}
 
 impl Launcher {
     pub fn press_primary(&mut self, cx: &mut Context<Self>) {
-        if self.busy || self.nb.running || self.starting_account.is_some() {
+        if self.nb.running || self.starting_account.is_some() {
+            return;
+        }
+        if self.busy {
+            // The start's look, or an update going in: a moment. Play comes right after.
+            if self.looking || self.applying.is_some() {
+                self.play_wanted = true;
+                cx.notify();
+            }
             return;
         }
         if self.installed.is_none() {
@@ -118,8 +176,16 @@ impl Launcher {
         }
     }
 
+    /// Until the start's look answers, an account in the shared list is taken to be one that plays.
+    fn account_likely(&self) -> bool {
+        self.has_playable_account() || (self.looking && !self.sh.accounts.list.is_empty())
+    }
+
     /// The button and what it says now.
     fn primary_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if self.play_wanted {
+            return quiet_big("primary").child(morse()).into_any_element();
+        }
         if self.nb.running {
             return quiet_big("primary").text_size(px(13.5)).child(t("Building…")).into_any_element();
         }
@@ -129,7 +195,7 @@ impl Launcher {
             }
             return quiet_big("primary").text_size(px(13.5)).child(status_words(&self.status)).into_any_element();
         }
-        if self.busy {
+        if self.busy && !self.looking && self.applying.is_none() {
             let label = if self.status.is_empty() { t("Working…") } else { status_words(&self.status) };
             return quiet_big("primary").text_size(px(13.5)).child(label).into_any_element();
         }
@@ -137,7 +203,7 @@ impl Launcher {
             t("Install")
         } else if self.offers_update() {
             t("Update")
-        } else if !self.has_playable_account() {
+        } else if !self.account_likely() {
             t("Sign in with Microsoft")
         } else if self.sessions.is_empty() && !self.pending_native().is_empty() {
             t("Build and play")
@@ -242,7 +308,7 @@ impl Launcher {
         if let Some(status) = self.build_status(300., cx) {
             return status;
         }
-        if self.has_playable_account() && !self.offers_update() {
+        if self.account_likely() && !self.offers_update() {
             if let Some(line) = self.pending_line(cx) {
                 return line;
             }
@@ -257,8 +323,16 @@ impl Launcher {
         if let Some(v) = &self.applying {
             return on_its_way(trf("Installing Mors {v}…", &[("v", v)]));
         }
-        if let Some(words) = self.updating.as_ref().map(updating_words) {
-            return on_its_way(words);
+        // How far it is, the window's bar says; here, what it means for Play.
+        let coming = self.updating.as_ref().map(|u| u.version.clone()).or_else(|| {
+            let s = self.situation();
+            s.pending.filter(|_| s.allowed() && s.waiting != s.pending && !s.failed && self.answered).map(str::to_owned)
+        });
+        if let Some(v) = coming {
+            return on_its_way(match &self.installed {
+                Some(cur) => trf("Mors {v} is on its way. Play starts {cur} until it is in.", &[("v", &v), ("cur", cur)]),
+                None => trf("Mors {v} is on its way.", &[("v", &v)]),
+            });
         }
         let row = || div().flex().items_center().gap(px(2.));
         let notes = |id: &'static str, version: String, cx: &mut Context<Self>| {
@@ -284,7 +358,7 @@ impl Launcher {
             let size = self.releases.iter().find(|r| r.version() == Some(new.as_str())).and_then(|r| r.package_size(manifest::platform()));
             let mut words = trf("Mors {new} is out.", &[("new", &new)]);
             if let Some(size) = size.filter(|_| self.offers_update() && self.waiting.is_none()) {
-                words = format!("{words} {}", trf("{size} MB to download.", &[("size", &format!("{:.0}", size as f64 / 1e6))]));
+                words = format!("{words} {}", trf("{size} MB to download.", &[("size", &mb(size))]));
             }
             let mut line = row().child(text(12.5, DIM).mr(px(6.)).child(words)).child(notes("notes-new", new, cx));
             if self.offers_update() {
@@ -401,18 +475,12 @@ impl Launcher {
             .child(icon_tab("tab-shots", "image", t("Screenshots"), self.play_tab == PlayTab::Shots).on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     this.play_tab = PlayTab::Shots;
-                    this.refresh_shots();
                     cx.notify();
                 },
             )))
             .child(icon_tab("tab-log", "scroll-text", t("Log"), self.play_tab == PlayTab::Log).on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     this.play_tab = PlayTab::Log;
-                    if !this.playing {
-                        if let Some(i) = &this.instance {
-                            this.log = game::read_log(&i.home, 5000);
-                        }
-                    }
                     cx.notify();
                 },
             )))
@@ -466,29 +534,22 @@ impl Launcher {
                 .child(div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(title)).line_height(px(title * 1.15)).text_color(rgb(INK)).child(name))
                 .child(text(13.5, DIM).child(t("A client for Horizon"))),
         );
-        // The log scrolls by itself, so it takes what the window has left under the tabs (the
-        // buttons, the tabs and the page's foot are `LOG_ABOVE`), never less than a few lines.
+        // A log that fits under the tabs takes the room left there; else the window whole, once the
+        // page is scrolled to it. The screenshots' grid is at least as tall, so the tabs stand in
+        // the same place whichever is open.
+        let rest = page_h - hero_h - LOG_ABOVE - TABS_ABOVE - TABS_ROW - TABS_BELOW - PAGE_FOOT;
+        let tall = if rest >= LOG_FITS { rest } else { (page_h - TABS_ROW - TABS_BELOW - PAGE_FOOT - 16.).max(LOG_MIN) };
         let below = match self.play_tab {
-            PlayTab::Shots => self.shots_view(window, cx).into_any_element(),
-            PlayTab::Log => {
-                let left = (page_h - hero_h - LOG_ABOVE).max(LOG_MIN);
-                div().h(px(left)).flex().flex_col().child(self.log_view(window, cx)).into_any_element()
-            }
-            PlayTab::Build => {
-                let left = (page_h - hero_h - LOG_ABOVE).max(LOG_MIN);
-                div().h(px(left)).flex().flex_col().child(self.build_log_view(cx)).into_any_element()
-            }
+            PlayTab::Shots => self.shots_view(tall, page_h, window, cx).into_any_element(),
+            PlayTab::Log => self.log_view(tall, cx),
+            PlayTab::Build => self.log_panel(Which::Build, tall, t("The build's lines show here."), cx),
         };
-        if let Some(at) = self.page_pin.take() {
-            self.page_scroll.set_offset(at);
-        }
-        self.page_rest = self.page_scroll.offset();
         let content = div()
             .id("play-page")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
-            .pb(px(28.))
+            .pb(px(PAGE_FOOT))
             .flex()
             .flex_col()
             .child(hero)
@@ -518,16 +579,19 @@ impl Launcher {
                     .child(self.under_button(cx)),
             )
             .child(
+                // One height for every tab's tools, so nothing moves when the tab changes.
                 div()
                     .px(px(44.))
-                    .mt(px(34.))
-                    .mb(px(14.))
+                    .mt(px(TABS_ABOVE))
+                    .mb(px(TABS_BELOW))
+                    .h(px(TABS_ROW))
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(px(16.))
-                    .child(tabs)
+                    .child(tabs.flex_none())
                     .child(div().flex_1())
-                    .child(header_right),
+                    .child(div().flex_none().flex().items_center().child(header_right)),
             )
             .child(div().px(px(44.)).child(below));
         // Behind the whole page: the picture stays while the page scrolls over it.
@@ -566,9 +630,10 @@ impl Launcher {
         ((content / 460.).round() as usize).clamp(3, 6)
     }
 
-    fn shots_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn shots_view(&mut self, least: f32, page_h: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.shots.is_empty() {
             return div()
+                .min_h(px(least))
                 .pt(px(10.))
                 .child(text(13., FAINT).child(t("No screenshots yet. Press F2 in the game.")))
                 .into_any_element();
@@ -577,49 +642,231 @@ impl Launcher {
         let gap = 10.;
         let content = f32::from(window.viewport_size().width) - SIDE_W - 88.;
         let cell_h = ((content - gap * (cols as f32 - 1.)) / cols as f32 / self.shot_aspect).floor();
-        // Whole rows only.
-        let shown = self.shots_shown.div_ceil(cols).max(1) * cols;
-        let shown = shown.min(self.shots.len());
-        let cells = self.shots.iter().take(shown).enumerate().map(|(i, s)| {
-            let picture = self.thumbs.get(&s.path).cloned();
-            div()
-                .id(("shot", i))
-                .h(px(cell_h))
-                .rounded(px(10.))
-                .overflow_hidden()
-                .bg(rgb(S2()))
-                .cursor_pointer()
-                .hover(|s| s.opacity(0.85))
-                .when_some(picture, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Contain)))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.viewer = Some(i);
-                    this.viewer_zoom = 1.;
-                    this.viewer_pan = (0., 0.);
-                    cx.notify();
-                }))
-        }).collect::<Vec<_>>();
-        let rest = self.shots.len() - shown;
-        let more = cols * 4;
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(div().grid().grid_cols(cols as u16).gap(px(gap)).children(cells))
-            .when(rest > 0, |d| {
-                d.child(
-                    div().flex().child(
-                        button("shots-more", trf("Show {count} more", &[("count", &rest.min(more).to_string())])).on_click(cx.listener(
-                            move |this, _: &ClickEvent, window, cx| {
-                                let cols = this.shot_cols(window);
-                                this.shots_shown = this.shots_shown.div_ceil(cols) * cols + cols * 4;
-                                this.make_thumbs(cx);
-                                cx.notify();
-                            },
-                        )),
-                    ),
-                )
+        let row_h = cell_h + gap;
+        let rows = self.shots.len().div_ceil(cols);
+        // Only the rows near the view are drawn; the grid keeps its whole height, so the page
+        // scrolls through all of them without a "more" to press.
+        let seen = -f32::from(self.page_scroll.offset().y) - self.thumbs.grid_top.get();
+        let row_at = |y: f32| (y / row_h).floor().clamp(0., rows as f32) as usize;
+        let drawn = row_at(seen - page_h * 0.5)..(row_at(seen + page_h * 1.5) + 1).min(rows);
+        let near = row_at(seen - page_h * 2.)..(row_at(seen + page_h * 3.) + 1).min(rows);
+        // Wanted: what is in view first, then below it, then above.
+        let in_view = row_at(seen)..(row_at(seen + page_h) + 1).min(rows);
+        let order = in_view.clone().chain(in_view.end..near.end).chain((near.start..in_view.start).rev());
+        let count = self.shots.len();
+        self.thumbs.wanted = order.flat_map(|r| r * cols..((r + 1) * cols).min(count)).map(|i| self.shots[i].clone()).collect();
+        self.make_thumbs(cx);
+        self.let_go_of_thumbs(near.start * cols..(near.end * cols).min(count), cx);
+        let cells = (drawn.start * cols..(drawn.end * cols).min(count))
+            .map(|i| {
+                let s = &self.shots[i];
+                let picture = self.thumbs.of(s);
+                div()
+                    .id(gpui::ElementId::Name(format!("shot-{}", s.name).into()))
+                    .h(px(cell_h))
+                    .rounded(px(10.))
+                    .overflow_hidden()
+                    .bg(rgb(S2()))
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.85))
+                    .when_some(picture, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Contain)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.viewer = Some(i);
+                        this.viewer_zoom = 1.;
+                        this.viewer_pan = (0., 0.);
+                        cx.notify();
+                    }))
             })
+            .collect::<Vec<_>>();
+        let grid_top = self.thumbs.grid_top.clone();
+        let page = self.page_scroll.clone();
+        div()
+            .relative()
+            .h(px(rows as f32 * row_h - gap))
+            .min_h(px(least))
+            .child(
+                // Where the grid stands in the page, for the next frame's rows.
+                gpui::canvas(move |bounds, _, _| grid_top.set(f32::from(bounds.top() - page.bounds().top() - page.offset().y)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(drawn.start as f32 * row_h))
+                    .grid()
+                    .grid_cols(cols as u16)
+                    .gap(px(gap))
+                    .children(cells),
+            )
             .into_any_element()
+    }
+
+    /// Makes the small copies the view wants, a few at once.
+    fn make_thumbs(&mut self, cx: &mut Context<Self>) {
+        let cache = self.home.root.join("thumbs");
+        while self.thumbs.making.len() < MAKERS {
+            let next = self.thumbs.wanted.iter().find(|s| {
+                self.thumbs.of(s).is_none()
+                    && !self.thumbs.making.contains(&s.path)
+                    // One being written is tried again a few times as it grows.
+                    && self.thumbs.failed.get(&s.path).is_none_or(|(size, tries, at)| *size != s.size || (*tries < 6 && at.elapsed() > Duration::from_millis(700)))
+            });
+            let Some(shot) = next.cloned() else { break };
+            self.thumbs.making.insert(shot.path.clone());
+            let cache = cache.clone();
+            cx.spawn(async move |this, cx| {
+                let made = cx
+                    .background_executor()
+                    .spawn({
+                        let shot = shot.clone();
+                        async move { game::thumb(&cache, &shot) }
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.thumbs.making.remove(&shot.path);
+                    match made {
+                        Some(t) => {
+                            this.thumbs.failed.remove(&shot.path);
+                            this.thumbs.made.insert(shot.path.clone(), (shot.size, t));
+                        }
+                        None => {
+                            let tries = this.thumbs.failed.get(&shot.path).filter(|f| f.0 == shot.size).map_or(0, |f| f.1);
+                            this.thumbs.failed.insert(shot.path.clone(), (shot.size, tries + 1, Instant::now()));
+                        }
+                    }
+                    this.make_thumbs(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Frees the pictures of rows far from the view: a long gallery doesn't fill the memory.
+    fn let_go_of_thumbs(&mut self, near: std::ops::Range<usize>, cx: &mut Context<Self>) {
+        let keep: HashSet<PathBuf> = self.shots[near].iter().filter_map(|s| self.thumbs.of(s)).collect();
+        for gone in self.thumbs.held.difference(&keep) {
+            gpui::ImageSource::from(gone.clone()).remove_asset(cx);
+        }
+        self.thumbs.held = keep;
+    }
+
+    /// Reads the screenshots folder in the background; the viewer stays on the picture it shows.
+    pub fn read_shots(&mut self, cx: &mut Context<Self>) {
+        let Some(home) = self.instance.as_ref().map(|i| i.home.clone()) else { return };
+        if self.thumbs.reading {
+            return;
+        }
+        self.thumbs.reading = true;
+        cx.spawn(async move |this, cx| {
+            let (shots, aspect) = cx
+                .background_executor()
+                .spawn(async move {
+                    let shots = game::screenshots(&home);
+                    let aspect = shots.first().and_then(|s| game::aspect(&s.path));
+                    (shots, aspect)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.thumbs.reading = false;
+                if shots == this.shots {
+                    return;
+                }
+                let open = this.viewer.and_then(|i| this.shots.get(i)).map(|s| s.path.clone());
+                this.viewer = match open {
+                    Some(p) => shots.iter().position(|s| s.path == p).or((!shots.is_empty()).then(|| 0)),
+                    None => None,
+                };
+                this.shots = shots;
+                if let Some(a) = aspect {
+                    this.shot_aspect = a.clamp(1., 3.5);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Twice a second: new screenshots, and new lines of the game's log while it is shown or the
+    /// game runs. Each look is a file's stamp; only a change reads more.
+    pub fn watch_play_page(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(LOOK_EVERY).await;
+            let Ok(look) = this.update(cx, |this, _| this.instance.as_ref().map(|i| (i.home.clone(), this.thumbs.stamp))) else { break };
+            let Some((home, stamp_was)) = look else { continue };
+            let stamp = cx
+                .background_executor()
+                .spawn({
+                    let home = home.clone();
+                    async move { game::screenshots_stamp(&home) }
+                })
+                .await;
+            let alive = this.update(cx, |this, cx| {
+                if stamp != stamp_was {
+                    this.thumbs.stamp = stamp;
+                    this.thumbs.settle = Some(Instant::now() + SETTLE);
+                }
+                if this.thumbs.settle.is_some_and(|until| Instant::now() < until) {
+                    this.read_shots(cx);
+                }
+                this.follow_log(&home, cx);
+            });
+            if alive.is_err() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// A game starts: its log takes the tab once it writes one; until then the program's words.
+    pub fn log_restarts(&mut self) {
+        self.log.clear();
+        self.log_tail = None;
+        self.log_since = Some(SystemTime::now());
+    }
+
+    /// Reads what the game's log gained, in the background.
+    fn follow_log(&mut self, home: &std::path::Path, cx: &mut Context<Self>) {
+        if self.log_tail.is_none() {
+            if self.log_reading || !self.log_since.is_some_and(|at| game::wrote_log_since(home, at)) {
+                return;
+            }
+            self.log_tail = Some(game::LogTail::new(home));
+        }
+        let shown = self.page == Page::Play && self.play_tab == PlayTab::Log;
+        if !(shown || self.playing) || self.log.held() {
+            return;
+        }
+        let Some(mut tail) = self.log_tail.take() else { return };
+        self.log_reading = true;
+        cx.spawn(async move |this, cx| {
+            let (tail, read) = cx
+                .background_executor()
+                .spawn(async move {
+                    let read = tail.read();
+                    (tail, read)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.log_reading = false;
+                this.log_tail = Some(tail);
+                match read {
+                    Some((true, lines)) => this.log.set(lines),
+                    Some((false, lines)) => this.log.push(lines),
+                    None => return,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The page scrolled down to the log, whole in view (the shortcut and "Show log").
+    pub fn show_whole_log(&mut self) {
+        self.page_scroll.scroll_to_bottom();
     }
 
     /// A screenshot over the whole window: the wheel zooms about the pointer, dragging moves it,
@@ -833,12 +1080,9 @@ impl Launcher {
             let _ = this.update(cx, |this, cx| {
                 match r {
                     Ok(()) => {
-                        this.refresh_shots();
-                        if this.shots.is_empty() {
-                            this.viewer = None;
-                        } else {
-                            this.viewer = Some(i.min(this.shots.len() - 1));
-                        }
+                        this.shots.retain(|s| s.path != shot.path);
+                        this.viewer = (!this.shots.is_empty()).then(|| i.min(this.shots.len() - 1));
+                        this.read_shots(cx);
                         this.toast(tr("The screenshot is in the trash.").into_owned());
                     }
                     Err(e) => this.toast(e),
@@ -849,37 +1093,26 @@ impl Launcher {
         .detach();
     }
 
-    fn visible_log(&self) -> Vec<(Level, String)> {
-        let floor = match self.log_level {
-            LogLevel::All => Level::Info,
-            LogLevel::Warnings => Level::Warn,
-            LogLevel::Errors => Level::Error,
-        };
-        let q = self.log_search.text.to_lowercase();
-        self.log
-            .iter()
-            .map(|l| (game::level(l), l))
-            .filter(|(lv, l)| *lv >= floor && (q.is_empty() || l.to_lowercase().contains(&q)))
-            .map(|(lv, l)| (lv, l.clone()))
-            .collect()
-    }
-
     fn log_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let warns = self.log.iter().filter(|l| game::level(l) == Level::Warn).count();
-        let errs = self.log.iter().filter(|l| game::level(l) == Level::Error).count();
-        let lv = |this: &Launcher, id: &'static str, label: SharedString, level: LogLevel, cx: &mut Context<Self>| {
-            tab(id, label, this.log_level == level).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.log_level = level;
-                cx.notify();
-            }))
+        let (warns, errs) = (self.log.warnings, self.log.errors);
+        // The count has a place of its own wide enough for it: a new warning moves nothing.
+        let lv = |this: &Launcher, id: &'static str, label: SharedString, count: Option<usize>, level: LogLevel, cx: &mut Context<Self>| {
+            let count = count.map(|n| if n > 9999 { "9999+".to_owned() } else { n.to_string() });
+            tab(id, label, this.log_level == level)
+                .children(count.map(|n| div().min_w(px(30.)).text_color(rgb(FAINT)).child(n)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.log_level = level;
+                    this.filter_log();
+                    cx.notify();
+                }))
         };
         div()
             .flex()
             .items_center()
             .gap(px(2.))
-            .child(lv(self, "lv-all", t("All"), LogLevel::All, cx))
-            .child(lv(self, "lv-warn", format!("{} {warns}", tr("Warnings")).into(), LogLevel::Warnings, cx))
-            .child(lv(self, "lv-err", format!("{} {errs}", tr("Errors")).into(), LogLevel::Errors, cx))
+            .child(lv(self, "lv-all", t("All"), None, LogLevel::All, cx))
+            .child(lv(self, "lv-warn", t("Warnings"), Some(warns), LogLevel::Warnings, cx))
+            .child(lv(self, "lv-err", t("Errors"), Some(errs), LogLevel::Errors, cx))
             .child(
                 div().ml(px(10.)).w(px(200.)).child(
                     self.log_search
@@ -890,6 +1123,7 @@ impl Launcher {
                         }))
                         .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                             if let Key::Changed | Key::Enter = this.log_search.key(ev, cx) {
+                                this.filter_log();
                                 cx.stop_propagation();
                             }
                             cx.notify();
@@ -908,83 +1142,30 @@ impl Launcher {
             })
     }
 
-    fn log_view(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.playing {
-            let launched = self.since.map(|s| std::time::SystemTime::now() - s.elapsed());
-            if let Some(i) = self.instance.as_ref().filter(|i| launched.is_some_and(|at| game::wrote_log_since(&i.home, at))) {
-                let fresh = game::read_log(&i.home, 5000);
-                if !fresh.is_empty() {
-                    self.log = fresh;
-                }
-            }
-        }
-        let lines = self.visible_log();
-        let empty = lines.is_empty();
-        let shown: Vec<_> = lines.iter().rev().take(400).rev().cloned().collect();
-        let all_text = lines.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n");
-        let save_text = all_text.clone();
+    /// The game's log with what the filter and the search leave of it.
+    fn filter_log(&mut self) {
+        let floor = match self.log_level {
+            LogLevel::All => Level::Info,
+            LogLevel::Warnings => Level::Warn,
+            LogLevel::Errors => Level::Error,
+        };
+        let query = self.log_search.text.clone();
+        self.log.filter(floor, &query);
+    }
+
+    fn log_view(&mut self, height: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let empty = if self.log.is_empty() { t("The game's log shows here as soon as it starts.") } else { t("No line matches. Clear the search or pick All.") };
         let log_file = self.instance.as_ref().map(|i| game::log_path(&i.home));
-        let rows = shown.into_iter().map(|(lv, l)| {
-            // A long line wraps: the panel scrolls only up and down.
-            div()
-                .w_full()
-                .text_color(rgb(match lv {
-                    Level::Error => BAD,
-                    Level::Warn => WARN,
-                    Level::Info => DIM,
-                }))
-                .child(l)
-        });
-        // The window's own, so a redraw leaves the place the player scrolled to.
-        let scroll = self.log_scroll.clone();
-        if self.log_follow {
-            scroll.scroll_to_bottom();
-        }
+        // The panel takes the room the row under it leaves.
+        let panel = self.log_panel(Which::Game, height - 44., empty, cx);
         div()
-            .flex_1()
-            .min_h(px(0.))
             .flex()
             .flex_col()
             .gap(px(10.))
+            .child(panel)
             .child(
                 div()
-                    .id("log")
-                    .flex_1()
-                    .min_h(px(0.))
-                    .rounded(px(12.))
-                    .bg(rgb(S1()))
-                    .px(px(16.))
-                    .py(px(12.))
-                    .font_family(MONO)
-                    .text_size(px(11.5))
-                    .line_height(px(19.))
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll)
-                    // The wheel turned up: the player is reading, so following stops.
-                    .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
-                        // The log takes the wheel: the page behind it must not move with it.
-                        cx.stop_propagation();
-                        this.page_pin = Some(this.page_rest);
-                        let up = match ev.delta {
-                            gpui::ScrollDelta::Lines(p) => p.y > 0.,
-                            gpui::ScrollDelta::Pixels(p) => f32::from(p.y) > 0.,
-                        };
-                        if up && this.log_follow {
-                            this.log_follow = false;
-                            cx.notify();
-                        }
-                    }))
-                    .when(empty, |d| {
-                        d.child(text(12.5, FAINT).font_family(UI).child(if self.log.is_empty() {
-                            t("The game's log shows here as soon as it starts.")
-                        } else {
-                            t("No line matches. Clear the search or pick All.")
-                        }))
-                    })
-                    .children(rows),
-            )
-            .child(
-                div()
+                    .h(px(34.))
                     .flex()
                     .items_center()
                     .gap(px(2.))
@@ -993,19 +1174,25 @@ impl Launcher {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(switch("follow", self.log_follow).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.log_follow = !this.log_follow;
+                            .child(switch("follow", self.log.following()).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                let on = !this.log.following();
+                                this.log.follow(on);
                                 cx.notify();
                             })))
                             .child(text(12.5, DIM).child(t("Follow new lines"))),
                     )
                     .child(div().flex_1())
-                    .child(link("log-copy", t("Copy")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(all_text.clone()));
+                    .child(text(12., FAINT).mr(px(10.)).child(if cfg!(target_os = "macos") {
+                        t("Select with the mouse, ⌘C copies")
+                    } else {
+                        t("Select with the mouse, Ctrl+C copies")
+                    }))
+                    .child(link("log-copy", t("Copy")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(this.log.copied()));
                         this.toast(tr("Copied to the clipboard.").into_owned());
                     })))
-                    .child(link("log-save", t("Save…")).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        let text_ = save_text.clone();
+                    .child(link("log-save", t("Save…")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        let text_ = this.log.copied();
                         let dir = dirs_downloads();
                         let rx = cx.prompt_for_new_path(&dir, Some("mors-latest.log"));
                         cx.spawn(async move |this, cx| {
@@ -1029,6 +1216,7 @@ impl Launcher {
                         d.child(link("log-open", t("Open file")).on_click(move |_: &ClickEvent, _, cx| cx.open_with_system(&f)))
                     }),
             )
+            .into_any_element()
     }
 
     /// Uploads the log to mclo.gs (after the player asked), the link copied.
@@ -1198,20 +1386,6 @@ fn morse_in(color: u32) -> gpui::Div {
     row
 }
 
-
-/// How far the download of a newer release is, in words.
-pub fn updating_words(u: &super::Updating) -> String {
-    if u.unpacking {
-        trf("Unpacking Mors {v}…", &[("v", &u.version)])
-    } else if u.total > 0 {
-        trf(
-            "Downloading Mors {v} · {done} of {total} MB",
-            &[("v", &u.version), ("done", &format!("{:.0}", u.done as f64 / 1e6)), ("total", &format!("{:.0}", u.total as f64 / 1e6))],
-        )
-    } else {
-        trf("Downloading Mors {v}…", &[("v", &u.version)])
-    }
-}
 
 pub fn ago(when: SystemTime) -> String {
     let secs = SystemTime::now().duration_since(when).map(|d| d.as_secs()).unwrap_or(0);

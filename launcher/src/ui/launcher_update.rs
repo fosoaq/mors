@@ -1,11 +1,10 @@
-//! A newer launcher, as the player meets it: a card at the foot of the pages' column (and a row in
-//! Settings → Updates) that says it is out, downloading, ready or why it did not go in, and after
-//! the update that the launcher was updated, with what changed.
+//! A newer launcher: its download, going in, and the row in Settings → Updates that says it is out,
+//! downloading, ready or why it did not go in. The update as a whole, with the game's, is in
+//! `updates`.
 
-use super::{sheet, t, theme::*, Launcher, REPO_LINK, SIDE_W};
-use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, SharedString};
+use super::{t, theme::*, Launcher};
+use gpui::{div, prelude::*, px, ClickEvent, Context, SharedString};
 use mors_launcher::{
-    content,
     flow::{self, Event},
     i18n::{tr, trf},
     selfupdate::{self, Offer, Phase, RestartError, Staged, VERSION},
@@ -25,8 +24,6 @@ pub struct SelfUpdate {
     failed: Option<Failure>,
     /// It can't replace itself where it is.
     blocked: bool,
-    /// "What's new" over the window: the version and its notes.
-    pub sheet: Option<(String, Vec<content::Block>)>,
 }
 
 #[derive(Clone)]
@@ -40,20 +37,19 @@ enum Failure {
 
 /// What the player can press about it.
 #[derive(Clone, Copy)]
-enum Act {
+pub enum Act {
     Download,
     Restart,
     Retry,
 }
 
 /// The words of one state: what happened, what comes next, and the way on.
-struct Words {
-    icon: &'static str,
-    color: u32,
-    title: SharedString,
-    line: SharedString,
-    progress: Option<f32>,
-    act: Option<(Act, SharedString)>,
+pub struct Words {
+    pub color: u32,
+    pub title: SharedString,
+    pub line: SharedString,
+    pub progress: Option<f32>,
+    pub act: Option<(Act, SharedString)>,
 }
 
 fn megabytes(n: u64) -> String {
@@ -115,8 +111,23 @@ impl Launcher {
         }
     }
 
+    /// The tag of the release that names the newer launcher.
+    pub fn own_offer_tag(&self) -> Option<String> {
+        self.own.offer.as_ref().map(|o| o.release.tag_name.clone())
+    }
+
     pub fn launcher_downloading(&self) -> bool {
         self.own.download.is_some()
+    }
+
+    /// The launcher's part of the update, in bytes: come so far, and in all. None: no part.
+    pub fn launcher_bytes(&self) -> Option<(u64, u64)> {
+        let size = self.own.offer.as_ref()?.launcher.archive.size;
+        match self.own_phase() {
+            Phase::Downloading(_) => Some((self.own.download.as_ref().map_or(0, |d| d.1), size)),
+            Phase::Ready(_) => Some((size, size)),
+            _ => None,
+        }
     }
 
     pub fn launcher_offer(&mut self, offer: Option<Box<Offer>>, cx: &mut Context<Self>) {
@@ -162,10 +173,12 @@ impl Launcher {
                                 this.launcher_step(cx);
                             }
                             Err(e) => {
-                                this.log.push(format!("Launcher update: {e}"));
+                                this.log.push(vec![format!("Launcher update: {e}")]);
                                 this.own.failed = Some(Failure::Download(e));
                             }
                         }
+                        // The game's part waited for this one.
+                        this.after_check(cx);
                     }
                     event => this.apply(event, cx),
                 }
@@ -179,7 +192,7 @@ impl Launcher {
         cx.notify();
     }
 
-    fn launcher_act(&mut self, act: Act, cx: &mut Context<Self>) {
+    pub fn launcher_act(&mut self, act: Act, cx: &mut Context<Self>) {
         match act {
             Act::Download => {
                 self.own.asked = self.own.offer.as_ref().map(|o| o.launcher.version.clone());
@@ -204,19 +217,20 @@ impl Launcher {
         cx.notify();
     }
 
-    /// Why the launcher can't restart this moment; what waits goes in at the next close anyway.
-    fn launcher_restart_wait(&self) -> Option<SharedString> {
+    /// Why the launcher can't restart this moment; what waits goes in at the next close anyway. A
+    /// download is no reason: it goes on from the same place after the restart.
+    pub fn launcher_restart_wait(&self) -> Option<SharedString> {
         if self.playing || self.starting {
-            Some(t("You can update now once the game is closed."))
-        } else if self.busy || self.updating.is_some() || !self.mods.jobs.is_empty() {
-            Some(t("You can update now once the launcher finishes its work."))
+            Some(t("It goes in when you close the game and then the launcher."))
+        } else if self.nb.running || !self.mods.jobs.is_empty() || (self.busy && !self.looking && self.applying.is_none()) {
+            Some(t("You can restart once the launcher finishes the step it is on."))
         } else {
             None
         }
     }
 
     fn launcher_restart(&mut self, cx: &mut Context<Self>) {
-        if self.launcher_restart_wait().is_some() {
+        if self.launcher_restart_wait().is_some() || self.applying.is_some() {
             return;
         }
         let Some(staged) = self.own.staged.clone() else { return };
@@ -229,11 +243,11 @@ impl Launcher {
         match selfupdate::restart_into(&staged.path(&self.home)) {
             Ok(()) => cx.quit(),
             Err(RestartError::Replace(e)) => {
-                self.log.push(format!("Launcher update: {e}"));
+                self.log.push(vec![format!("Launcher update: {e}")]);
                 self.own.failed = Some(Failure::Install);
             }
             Err(RestartError::Start(e)) => {
-                self.log.push(format!("Launcher update: {e}"));
+                self.log.push(vec![format!("Launcher update: {e}")]);
                 self.own.failed = Some(Failure::Start);
             }
         }
@@ -245,41 +259,31 @@ impl Launcher {
     }
 
     /// The words for the newer launcher; None when there is none.
-    fn launcher_words(&self) -> Option<Words> {
+    pub fn launcher_words(&self) -> Option<Words> {
         let out = t("A launcher update is out");
-        let words = |icon: &'static str, color: u32, title: SharedString, line: String| Words {
-            icon,
-            color,
-            title,
-            line: line.into(),
-            progress: None,
-            act: None,
-        };
+        let words = |color: u32, title: SharedString, line: String| Words { color, title, line: line.into(), progress: None, act: None };
         Some(match self.own_phase() {
             Phase::Nothing => return None,
-            Phase::Offered(v) => {
+            Phase::Offered(_) => {
                 let size = self.own.offer.as_ref().map(|o| megabytes(o.launcher.archive.size)).unwrap_or_default();
-                Words {
-                    act: Some((Act::Download, t("Download|launcher"))),
-                    ..words("download", ACCENT, out, trf("Version {v} · {mb} MB", &[("v", v), ("mb", &size)]))
-                }
+                Words { act: Some((Act::Download, t("Update"))), ..words(ACCENT, out, trf("{size} MB to download.", &[("size", &size)])) }
             }
-            Phase::Downloading(v) => {
+            Phase::Downloading(_) => {
                 let (done, total) = self.own.download.as_ref().map_or((0, 0), |d| (d.1, d.2));
-                let line = if total > 0 && done > 0 {
-                    trf("Downloading {v} · {done} of {total} MB", &[("v", v), ("done", &megabytes(done)), ("total", &megabytes(total))])
+                let line = if total > 0 {
+                    trf("Downloading · {done} of {total} MB", &[("done", &megabytes(done)), ("total", &megabytes(total))])
                 } else {
-                    trf("Downloading {v}…", &[("v", v)])
+                    tr("Downloading…").into_owned()
                 };
-                Words { progress: Some(if total > 0 { done as f32 / total as f32 } else { 0. }), ..words("download", ACCENT, out, line) }
+                Words { progress: Some(if total > 0 { done as f32 / total as f32 } else { 0. }), ..words(ACCENT, out, line) }
             }
-            Phase::Ready(v) => {
+            Phase::Ready(_) => {
                 let line = if self.installs_on_close() {
-                    trf("Version {v} is downloaded. It installs when you close the launcher.", &[("v", v)])
+                    tr("Downloaded. Restart to use it, or it goes in by itself when you close the launcher.").into_owned()
                 } else {
-                    trf("Version {v} is downloaded.", &[("v", v)])
+                    tr("Downloaded. Restart to use it.").into_owned()
                 };
-                Words { act: Some((Act::Restart, t("Update now"))), ..words("download", ACCENT, out, line) }
+                Words { act: Some((Act::Restart, t("Restart to update"))), ..words(ACCENT, out, line) }
             }
             Phase::Failed(_) => {
                 let why = match &self.own.failed {
@@ -288,7 +292,7 @@ impl Launcher {
                     _ => tr("The new version could not be put in place. The old one still works.").into_owned(),
                 };
                 let act = (!matches!(self.own.failed, Some(Failure::Start))).then(|| (Act::Retry, t("Try again")));
-                Words { act, ..words("info", BAD, t("The launcher was not updated"), why) }
+                Words { act, ..words(BAD, t("The launcher was not updated"), why) }
             }
             Phase::Blocked(_) => {
                 let line = if cfg!(target_os = "macos") {
@@ -296,59 +300,9 @@ impl Launcher {
                 } else {
                     tr("The launcher can't update itself where it is. Move it to a folder you can write to and open it from there.")
                 };
-                Words { act: Some((Act::Retry, t("Try again"))), ..words("info", WARN, out, line.into_owned()) }
+                Words { act: Some((Act::Retry, t("Try again"))), ..words(WARN, out, line.into_owned()) }
             }
         })
-    }
-
-    /// The button of `words`, dimmed while it has to wait.
-    fn launcher_button(&self, id: &'static str, act: Act, label: SharedString, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let wait = matches!(act, Act::Restart).then(|| self.launcher_restart_wait()).flatten();
-        let button = div()
-            .id(id)
-            .h(px(30.))
-            .px(px(12.))
-            .rounded(px(8.))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .bg(dim_rgba(ACCENT, 0x24))
-            .text_size(px(12.5))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(ACCENT))
-            .child(label);
-        match wait {
-            Some(why) => tip(button.opacity(0.4), why).into_any_element(),
-            None => {
-                let button = button
-                    .cursor_pointer()
-                    .hover(|s| s.bg(dim_rgba(ACCENT, 0x38)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.launcher_act(act, cx)));
-                if matches!(act, Act::Restart) {
-                    tip(button, t("The launcher closes and opens again, updated")).into_any_element()
-                } else {
-                    button.into_any_element()
-                }
-            }
-        }
-    }
-
-    /// The newer launcher's own notes, if the release that brought it has any.
-    fn pending_notes(&self) -> Option<(String, Vec<content::Block>)> {
-        let offer = self.own.offer.as_ref()?;
-        if self.newer_launcher()? != offer.launcher.version {
-            return None;
-        }
-        Some((offer.launcher.version.clone(), content::blocks(&offer.notes()?)))
-    }
-
-    /// Opens what changed in this launcher; the news of the update counts as read.
-    pub fn open_launcher_changes(&mut self) {
-        if let Some(blocks) = selfupdate::changes_in(VERSION) {
-            self.own.sheet = Some((VERSION.into(), blocks));
-        }
-        self.read_launcher_news();
     }
 
     pub fn read_launcher_news(&mut self) {
@@ -357,89 +311,20 @@ impl Launcher {
         }
     }
 
-    fn notes_link(&self, id: &'static str, notes: (String, Vec<content::Block>), cx: &mut Context<Self>) -> gpui::AnyElement {
-        link(id, t("What's new"))
-            .px(px(0.))
-            .py(px(2.))
-            .text_size(px(12.))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.own.sheet = Some(notes.clone());
-                cx.notify();
-            }))
-            .into_any_element()
-    }
-
-    /// The card at the foot of the pages' column.
-    pub fn launcher_card(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let inside = SIDE_W - 20. - 24.;
-        let card = || div().mb(px(6.)).p(px(12.)).rounded(px(11.)).bg(rgb(S1())).flex().flex_col().gap(px(8.));
-        let head = |name: &'static str, color: u32, title: SharedString| {
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(div().pt(px(2.)).child(icon(name, 14., color)))
-                .child(text(12.5, INK).flex_1().min_w(px(0.)).font_weight(FontWeight::SEMIBOLD).line_height(px(17.)).child(title))
-        };
-        let said = |words: SharedString| text(11.5, DIM).w_full().line_height(px(16.)).child(words);
-        if let Some(words) = self.launcher_words() {
-            let waits = words.act.as_ref().filter(|a| matches!(a.0, Act::Restart)).and_then(|_| self.launcher_restart_wait());
-            return Some(
-                card()
-                    .child(head(words.icon, words.color, words.title))
-                    .child(said(words.line))
-                    .children(words.progress.map(|share| progress(share, inside)))
-                    .children(words.act.map(|(act, label)| self.launcher_button("launcher-act", act, label, cx)))
-                    .children(waits.map(|why| text(11., FAINT).w_full().line_height(px(15.)).child(why)))
-                    .children(self.pending_notes().map(|n| self.notes_link("launcher-notes", n, cx)))
-                    .into_any_element(),
-            );
-        }
-        // The first look at a fresh update.
-        let version = self.settings.launcher_news.as_deref()?;
-        Some(
-            card()
-                .child(head("check", GOOD, t("The launcher is updated")).child(
-                    icon_button("launcher-news-close", "x", 20.).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.read_launcher_news();
-                        cx.notify();
-                    })),
-                ))
-                .child(said(trf("You now have version {v}.", &[("v", version)]).into()))
-                .child(link("launcher-news-notes", t("What's new")).px(px(0.)).py(px(2.)).text_size(px(12.)).text_color(rgb(ACCENT)).on_click(
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.open_launcher_changes();
-                        cx.notify();
-                    }),
-                ))
-                .into_any_element(),
-        )
-    }
-
-    /// Settings → Updates: the launcher's version, the same state as the card, and its way on.
+    /// Settings → Updates: the launcher's version, what its update does now, and the way on.
     pub fn launcher_row(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let words = self.launcher_words();
-        let (note, color) = match &words {
-            Some(w) if w.color == ACCENT => (SharedString::from(format!("{}. {}", w.title, w.line)), INK),
-            Some(w) => (SharedString::from(format!("{}. {}", w.title, w.line)), w.color),
-            None => (t("This is the newest the last check found"), DIM),
+        let (note, color): (SharedString, u32) = match (&words, self.newer_launcher()) {
+            (Some(w), Some(v)) => (format!("{}: {v}. {}", w.title, w.line).into(), if w.color == ACCENT { INK } else { w.color }),
+            _ if self.checked.is_none() => (t("Not checked yet"), DIM),
+            _ => (t("This is the newest the last check found"), DIM),
         };
-        let note = if words.is_none() && self.checked.is_none() { t("Not checked yet") } else { note };
-        let waits = words.as_ref().and_then(|w| w.act.as_ref()).filter(|a| matches!(a.0, Act::Restart)).and_then(|_| self.launcher_restart_wait());
         let share = words.as_ref().and_then(|w| w.progress);
         let act = words.and_then(|w| w.act);
-        let own_notes = self.pending_notes();
-        let notes = match own_notes {
-            Some(n) => Some(self.notes_link("launcher-row-notes", n, cx)),
-            None if self.newer_launcher().is_none() => Some(
-                link("launcher-row-changes", t("What's new"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.open_launcher_changes();
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            ),
-            None => None,
-        };
+        let wait = act.as_ref().filter(|a| matches!(a.0, Act::Restart)).and_then(|_| self.launcher_restart_wait());
+        let button = act.filter(|_| wait.is_none()).map(|(act, label)| {
+            button("launcher-row-act", label).flex_none().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.launcher_act(act, cx)))
+        });
         div()
             .w_full()
             .flex()
@@ -457,51 +342,14 @@ impl Launcher {
                     .child(div().child(trf("Launcher {v}", &[("v", VERSION)])))
                     .child(text(11.5, color).w_full().line_height(px(16.)).child(note))
                     .children(share.map(|s| progress(s, 300.)))
-                    .children(waits.map(|why| text(11., FAINT).child(why))),
+                    .children(wait.map(|why| text(11.5, DIM).w_full().child(why))),
             )
-            .children(notes)
-            .children(act.map(|(act, label)| self.launcher_button("launcher-row-act", act, label, cx)))
+            .child(link("launcher-row-changes", t("What's new")).flex_none().on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.open_launcher_notes(None);
+                cx.notify();
+            })))
+            .children(button)
             .into_any_element()
-    }
-
-    /// "What's new" in the launcher, over the window.
-    pub fn launcher_sheet(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let (version, blocks) = self.own.sheet.clone()?;
-        Some(
-            sheet(540.)
-                .relative()
-                .occlude()
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    tip(icon_button("changes-close", "x", 30.), t("Close · Esc"))
-                        .absolute()
-                        .top(px(14.))
-                        .right(px(14.))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.own.sheet = None;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    text(17., INK)
-                        .pr(px(32.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(trf("What's new in launcher {v}", &[("v", &version)])),
-                )
-                .child(
-                    div()
-                        .id("changes-body")
-                        .max_h(px(400.))
-                        .overflow_y_scroll()
-                        .child(super::versions::notes_column(blocks)),
-                )
-                .child(
-                    link("changes-all", t("All releases on GitHub"))
-                        .px(px(0.))
-                        .on_click(|_: &ClickEvent, _, cx| cx.open_url(&format!("{REPO_LINK}/releases"))),
-                )
-                .into_any_element(),
-        )
     }
 }
 

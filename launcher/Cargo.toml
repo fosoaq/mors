@@ -1,6 +1,6 @@
 [package]
 name = "mors-launcher"
-version = "0.9.7"
+version = "0.9.8"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -39,7 +39,7 @@ serde_json = "1"
 # Horizon's reviewed registry entries (TOML).
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 # socks-proxy: every request goes through the player's proxy (net.rs), most of which are SOCKS5.
-ureq = { version = "2", default-features = false, features = ["tls", "json", "socks-proxy"] }
+ureq = { version = "2", default-features = false, features = ["tls", "json", "gzip", "socks-proxy"] }
 sha2 = "0.10"
 sha1_smol = "1"
 getrandom = "0.3"

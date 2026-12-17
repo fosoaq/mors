@@ -42,11 +42,14 @@ pub struct Offer {
     pub launcher: LauncherRef,
 }
 
-impl Offer {
-    /// What the release's notes say about this launcher: the section headed `Launcher <version>`.
-    pub fn notes(&self) -> Option<String> {
-        section(self.release.body.as_deref()?, &format!("launcher {}", self.launcher.version))
-    }
+/// What a release's notes (`body`) say about its launcher: the section headed `Launcher <version>`.
+pub fn notes_in(body: &str, version: &str) -> Option<Vec<content::Block>> {
+    section(body, &format!("launcher {version}")).map(|text| content::blocks(&text))
+}
+
+/// Every launcher version this one knows the changes of (its own first).
+pub fn versions() -> Vec<&'static str> {
+    CHANGES.lines().filter_map(|l| l.strip_prefix("## ")).map(str::trim).filter(|v| is_version(v)).collect()
 }
 
 /// A launcher that is downloaded, checked and unpacked, waiting to go in.
@@ -125,6 +128,12 @@ pub fn stage(home: &Home, offer: &Offer, asked: bool, progress: &mut dyn FnMut(u
     let downloads = home.downloads().join("launcher");
     fs::create_dir_all(&downloads).map_err(|e| format!("{}: {e}", downloads.display()))?;
     let file = downloads.join(&r.archive.file);
+    // Half of this one is kept to go on with; an older one's remains go.
+    for e in fs::read_dir(&downloads).into_iter().flatten().flatten() {
+        if e.path() != file && e.path() != github::partial_of(&file) {
+            let _ = remove_any(&e.path());
+        }
+    }
     let sha = github::download(asset, &file, progress)?;
     if sha != r.archive.sha256 {
         let _ = fs::remove_file(&file);
@@ -574,6 +583,14 @@ mod tests {
     #[test]
     fn this_launcher_says_what_it_changed() {
         assert!(changes_in(VERSION).is_some_and(|b| !b.is_empty()), "CHANGES.md has no section for {VERSION}");
+    }
+
+    #[test]
+    fn the_history_starts_with_this_version_and_each_has_its_changes() {
+        let all = versions();
+        assert_eq!(all.first(), Some(&VERSION));
+        assert!(all.len() > 10 && all.iter().all(|v| changes_in(v).is_some()));
+        assert!(all.windows(2).all(|w| newer_than(w[0], w[1])), "newest first, each once");
     }
 
     #[test]

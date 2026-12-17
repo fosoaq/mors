@@ -78,6 +78,33 @@ pub struct LauncherRef {
 
 pub const FORMAT: u32 = 1;
 
+impl Manifest {
+    /// The release tagged `tag` as far as this manifest names its files: enough to download any
+    /// of them without asking GitHub's API for the release.
+    pub fn release(&self, tag: &str) -> crate::github::Release {
+        let files = [&self.package, &self.cli.archive]
+            .into_iter()
+            .chain(self.launcher.iter().map(|l| &l.archive))
+            .chain(self.sdk.iter().map(|s| &s.archive))
+            .chain(self.mods.iter().map(|m| &m.archive));
+        crate::github::Release {
+            tag_name: tag.to_owned(),
+            assets: files
+                .map(|f| crate::github::Asset {
+                    id: 0,
+                    name: f.file.clone(),
+                    size: f.size,
+                    browser_download_url: crate::github::asset_url(tag, &f.file),
+                })
+                .collect(),
+            body: None,
+            published_at: None,
+            prerelease: false,
+            draft: false,
+        }
+    }
+}
+
 /// The manifest's file name for a platform; its signature adds `.minisig`.
 pub fn name(platform: &str) -> String {
     format!("manifest-{platform}.json")

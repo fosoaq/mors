@@ -684,7 +684,7 @@ pub fn get_sdk(home: &Home, tx: &crate::flow::Tx) -> Result<(), String> {
     let dir = home.downloads().join("sdk");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join(&sdk.archive.file);
-    crate::flow::download(&release, &sdk.archive, &file, tx)?;
+    crate::flow::download(&release, &sdk.archive, &file, tx, (0, sdk.archive.size))?;
     let result = install_sdk(home, &file, &sdk.revision, &sdk.tag);
     let _ = fs::remove_file(&file);
     result
