@@ -18,5 +18,6 @@ There is no build for Intel Macs. The other files on this release are used by th
 - **Much faster**: no more waiting on each block. Digging keeps a sprint, the camera only has to be roughly on the block, several blocks can be broken in one tick, and placing does not wait for the server between blocks. Blocks the server refuses are placed again, and you walk back for any that fell out of reach.
 - **Speed settings**: stretch length, sprint, blocks per tick, place delay and turn speed.
 - **Quieter view**: the way ahead is a thin red line, the open blocks and hazards are thin outlines, and only hazards beside the way are shown. Each kind of hazard has its own switch; bedrock is off by default.
+- **No more false stops**: where the world differs from what its seed predicts, the block that was actually there goes back, instead of pausing for a block you do not have.
 - **New `.tunnel seal`**: stop digging, seal what is open, then turn the module off.
 - Picks now come to the hotbar in one swap, and the HUD card shows the stretch (`Segment 5/24`) and how many blocks are still unsealed.
