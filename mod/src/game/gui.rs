@@ -50,6 +50,8 @@ thread_local! {
 pub(in crate::game) fn prepare(game: &Game<'_>, editing: bool) {
     let places = std::fs::read_to_string(data_file(game, "gui.txt")).ok();
     let blocks = game.block_names();
+    let mut items: Vec<String> = game.res.items().items.keys().map(ToString::to_string).collect();
+    items.sort();
     crate::game::mors_hud::ensure_layout();
     EDITOR_ALONE.set(editing);
     let profiles = ::mors::shared().profiles().unwrap_or_default();
@@ -61,6 +63,7 @@ pub(in crate::game) fn prepare(game: &Game<'_>, editing: bool) {
             gui.load(&text);
         }
         gui.known_blocks = blocks;
+        gui.known_items = items;
         gui.profiles = profiles.into_iter().map(|p| p.name).collect();
         gui.profile = on;
         gui.opened_now();
@@ -164,6 +167,9 @@ pub(in crate::game) fn frame(game: &mut Game<'_>) {
         if !from_menu {
             open(game, false);
         }
+    }
+    if ours(game) && runtime::with(|rt| rt.modules.seed_esp_picker.is_some()) {
+        crate::game::remote::mors_seed_esp::refresh_open_picker_skins(game);
     }
     if crate::game::remote::mors_seed_esp::take_window_ask() && (game.playing() || ours(game)) {
         let from_menu = ours(game);

@@ -1,22 +1,25 @@
 // Villager Roller, the game side. Added as `game::remote::mors_villager`, inside the server
-// client's module: the villager is clicked with the game's own `Interact`, the lectern placed and
-// dug as Mors' building and digging modules do.
+// client's module: interacts with the villager, replaces any of the 13 job-site workstations
+// (auto-detected or explicitly chosen) with the optimal breaking tool, and stops when a wanted
+// enchantment or trade item (buy or sell) appears.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::villager_roller::{self as vr, State};
+use ::mors::core::modules::villager_roller::{self as vr, OfferView, State, TradeSide, Workstation};
 use ::mors::core::runtime;
 use ::mors::core::NoticeKind;
 use horizon_protocol::packets::play::{self, Serverbound as S};
 use horizon_protocol::packets::Empty;
 
-const LECTERN: &str = "minecraft:lectern";
 const REACH: f64 = 4.5;
 /// Ticks a drop is given to reach the player (it can be picked up after 10).
 const PICKUP: u32 = 16;
-/// How near the villager must be to the lectern to take the job.
+/// How near the villager must be to the workstation to take the job.
 const NEAR_JOB: f64 = 2.0;
 
 struct Options {
-    wanted: Vec<&'static str>,
+    enchantments: Vec<String>,
+    items: Vec<String>,
+    workstation: Option<&'static Workstation>,
+    side: TradeSide,
     max_level: bool,
     price: u32,
     delay: u32,
@@ -26,7 +29,10 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     let (options, mut st) = runtime::with(|rt| {
         let r = &rt.registry;
         let options = (r.is_on(vr::ID) && !r.panicked()).then(|| Options {
-            wanted: vr::NAMES.iter().copied().filter(|n| r.has(vr::ID, "wanted", n)).collect(),
+            enchantments: r.list(vr::ID, "enchantments").to_vec(),
+            items: r.list(vr::ID, "items").to_vec(),
+            workstation: vr::workstation_by_choice(r.choice(vr::ID, "workstation")),
+            side: TradeSide::from_choice(r.choice(vr::ID, "side")),
             max_level: r.bool(vr::ID, "max_level"),
             price: r.int(vr::ID, "price") as u32,
             delay: r.int(vr::ID, "delay") as u32,
@@ -64,8 +70,8 @@ fn stop(why: &str) {
 
 /// One tick of rolling. `Err` ends it, with what to tell the player.
 fn step(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String> {
-    if o.wanted.is_empty() {
-        return Err("choose an enchantment in its settings first".into());
+    if o.enchantments.is_empty() && o.items.is_empty() {
+        return Err("choose an enchantment or trade item in settings first".into());
     }
     if game.station.as_ref().is_some_and(|s| s.merchant.is_some()) && st.asked {
         return offers(game, o, st);
@@ -74,9 +80,10 @@ fn step(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String> 
     if !game.playing() {
         return Ok(());
     }
-    if st.villager.is_none() {
-        start(game, st)?;
+    if st.villager.is_none() || st.workstation.is_none() {
+        start(game, o, st)?;
     }
+    let Some(ws) = st.workstation else { return Ok(()) };
     if st.wait > 0 {
         st.wait -= 1;
         return Ok(());
@@ -93,20 +100,22 @@ fn step(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String> 
     let profession = game.mobs[i].extra.profession.id();
     let spot = st.spot;
     let block = name(game, spot);
+    let matches_ws = block.as_deref().is_some_and(|b| is_workstation_block(b, ws));
+
     match block.as_deref() {
-        Some(LECTERN) if st.rejected => {
-            if let Some(slot) = (0..9).find(|&j| game.stack_in(j).is_some_and(|s| s.item.ends_with("_axe"))) {
+        Some(_) if matches_ws && st.rejected => {
+            if let Some(slot) = best_tool_slot(game, ws.tool_suffix) {
                 game.selected = slot;
                 game.remote_send_carried();
             }
             look(eye, middle(spot));
             if crate::game::remote::mors_dig::work(game, spot, &mut st.dig).is_none() {
-                return Err("the lectern can't be broken here".into());
+                return Err(format!("the {} can't be broken here", ws.label.to_lowercase()));
             }
         }
-        Some(LECTERN) => {
+        Some(_) if matches_ws => {
             st.dig = None;
-            if profession == "minecraft:librarian" {
+            if profession == ws.profession {
                 look(eye, at);
                 let id = game.mobs[i].id as i32;
                 game.send(S::Interact(play::Interact { id, hand: 0, location: [0.0, 1.0, 0.0], secondary: false }));
@@ -122,7 +131,7 @@ fn step(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String> 
                 return Err(format!("this villager is a {}, break their block first", short(&profession)));
             } else {
                 st.stuck += 1;
-                // Long without a job: put the lectern down again.
+                // Long without a job: pick the workstation up and replace it.
                 if st.stuck > 600 {
                     st.stuck = 0;
                     st.rejected = true;
@@ -131,27 +140,34 @@ fn step(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String> 
         }
         None => {
             st.dig = None;
-            // The broken lectern is picked up first: a new one in its place would push it away.
+            // The broken workstation is picked up first: a new one in its place would push it away.
             if st.rejected && st.stuck < PICKUP {
                 st.stuck += 1;
                 return Ok(());
             }
             if profession != "minecraft:none" {
-                // The old job is still theirs for a moment after the lectern goes.
+                // The old job is still theirs for a moment after the workstation goes.
                 st.stuck += 1;
                 if st.stuck > 200 {
-                    return Err("the villager keeps the job: they have another lectern, or were traded with".into());
+                    return Err(format!(
+                        "the villager keeps the job: they have another {}, or were traded with",
+                        ws.label.to_lowercase()
+                    ));
                 }
                 return Ok(());
             }
-            let Some(slot) = (0..9).find(|&j| game.stack_in(j).is_some_and(|s| &*s.item == LECTERN)) else {
-                if refill(game) {
+            let Some(slot) = (0..9).find(|&j| game.stack_in(j).is_some_and(|s| &*s.item == ws.block)) else {
+                if refill(game, ws.block) {
                     st.wait = o.delay;
                     return Ok(());
                 }
                 // The broken one may still be on its way to the inventory.
                 st.stuck += 1;
-                return if st.stuck > 100 { Err("out of lecterns: stand right by it, or carry spares".into()) } else { Ok(()) };
+                return if st.stuck > 100 {
+                    Err(format!("out of {}s: stand right by it, or carry spares", ws.label.to_lowercase()))
+                } else {
+                    Ok(())
+                };
             };
             game.selected = slot;
             game.remote_send_carried();
@@ -161,14 +177,55 @@ fn step(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String> 
                 st.wait = o.delay.max(6);
             }
         }
-        Some(_) => return Err("something else stands where the lectern goes".into()),
+        Some(_) => return Err(format!("something else stands where the {} goes", ws.label.to_lowercase())),
     }
     Ok(())
 }
 
-/// The villager (looked at, else the nearest) and the lectern's place (looked at, else the one
-/// they already work at, else a free one beside them).
-fn start(game: &Game<'_>, st: &mut State) -> Result<(), String> {
+/// Detects the workstation to use when `Workstation` is set to Auto.
+fn resolve_workstation(
+    game: &Game<'_>,
+    o: &Options,
+    profession: &str,
+    looked_block: Option<&str>,
+) -> Result<&'static Workstation, String> {
+    if let Some(ws) = o.workstation {
+        if profession != "minecraft:none" && profession != ws.profession {
+            return Err(format!("this villager is a {}, break their block first", short(profession)));
+        }
+        return Ok(ws);
+    }
+    // 1. Villager already holds a known job -> match their workstation.
+    if let Some(ws) = vr::workstation_by_profession(profession) {
+        return Ok(ws);
+    }
+    // 2. Player is looking directly at a workstation block.
+    if let Some(ws) = looked_block.and_then(vr::workstation_by_block) {
+        return Ok(ws);
+    }
+    // 3. Player is holding a workstation block in the active hotbar slot.
+    if let Some(stack) = game.stack_in(game.selected)
+        && let Some(ws) = vr::workstation_by_block(&stack.item)
+    {
+        return Ok(ws);
+    }
+    // 4. First workstation block anywhere in hotbar or main inventory.
+    for slot in 0..36 {
+        if let Some(stack) = game.stack_in(slot)
+            && let Some(ws) = vr::workstation_by_block(&stack.item)
+        {
+            return Ok(ws);
+        }
+    }
+    // 5. Fallback to lectern when only enchantments are requested.
+    if !o.enchantments.is_empty() && o.items.is_empty() {
+        return Ok(&vr::WORKSTATIONS[0]);
+    }
+    Err("hold or look at a workstation block, or pick one in Workstation".into())
+}
+
+/// The villager (looked at, else the nearest), their workstation type, and its block spot.
+fn start(game: &Game<'_>, o: &Options, st: &mut State) -> Result<(), String> {
     let Some(eye) = game.eye_position() else { return Ok(()) };
     let villager = |i: usize| game.mobs.get(i).is_some_and(|m| &*m.kind.id == "minecraft:villager" && !m.removed && m.alive());
     let aimed = match game.crosshair_entity(true).map(|p| p.kind) {
@@ -192,24 +249,31 @@ fn start(game: &Game<'_>, st: &mut State) -> Result<(), String> {
         return Err("a baby villager takes no job".into());
     }
     let profession = m.extra.profession.id();
-    if !matches!(profession.as_str(), "minecraft:none" | "minecraft:librarian") {
-        return Err(format!("this villager is a {}, break their block first", short(&profession)));
+    if profession == "minecraft:nitwit" {
+        return Err("a nitwit villager never takes a job".into());
     }
     if m.extra.villager_level > 1 {
         return Err("this villager was traded with: their offers stay".into());
     }
     let feet = [m.position.x, m.position.y, m.position.z];
     let looked = if aimed.is_none() { game.pick() } else { None };
+    let looked_block = looked.and_then(|h| name(game, h.pos));
+    let ws = resolve_workstation(game, o, &profession, looked_block.as_deref())?;
+
     let spot = match looked {
-        Some(h) if name(game, h.pos).as_deref() == Some(LECTERN) => Some(h.pos),
+        Some(h) if looked_block.as_deref().is_some_and(|b| is_workstation_block(b, ws)) => Some(h.pos),
         looked => {
-            let above = looked.map(|h| [h.pos[0], h.pos[1] + 1, h.pos[2]]).filter(|p| around(feet).contains(p) && fits(game, eye, feet, *p));
+            let above = looked
+                .map(|h| [h.pos[0], h.pos[1] + 1, h.pos[2]])
+                .filter(|p| around(feet).contains(p) && fits(game, eye, feet, *p));
             above.or_else(|| {
                 let around = around(feet);
-                if profession == "minecraft:librarian" {
-                    // Only a single lectern by them is surely theirs.
-                    let mut lecterns = around.into_iter().filter(|&p| name(game, p).as_deref() == Some(LECTERN));
-                    lecterns.next().filter(|_| lecterns.next().is_none())
+                if profession == ws.profession {
+                    // Only a single matching workstation by them is surely theirs.
+                    let mut sites = around
+                        .into_iter()
+                        .filter(|&p| name(game, p).as_deref().is_some_and(|b| is_workstation_block(b, ws)));
+                    sites.next().filter(|_| sites.next().is_none())
                 } else {
                     // Between the two: the villager takes the job, the player picks the broken one up.
                     let far = |p| distance(feet, middle(p)) + distance(eye, middle(p));
@@ -222,17 +286,53 @@ fn start(game: &Game<'_>, st: &mut State) -> Result<(), String> {
         }
     };
     let Some(spot) = spot else {
-        return Err(if profession == "minecraft:librarian" { "look at their lectern and turn it on again" } else { "no free place for a lectern beside the villager" }.into());
+        return Err(if profession == ws.profession {
+            format!("look at their {} and turn it on again", ws.label.to_lowercase())
+        } else {
+            format!("no free place for a {} beside the villager", ws.label.to_lowercase())
+        });
     };
     st.villager = Some(m.id as u32);
+    st.workstation = Some(ws);
     st.spot = spot;
     Ok(())
 }
 
-/// A spare lectern from the main inventory into a free hotbar slot (else the held one).
-fn refill(game: &mut Game<'_>) -> bool {
+fn is_workstation_block(block: &str, ws: &Workstation) -> bool {
+    vr::workstation_by_block(block).is_some_and(|found| found.block == ws.block)
+}
+
+/// Picks the highest-tier tool in the hotbar matching `suffix` (`_axe` or `_pickaxe`).
+fn best_tool_slot(game: &Game<'_>, suffix: &str) -> Option<usize> {
+    let tier = |item: &str| -> u8 {
+        let s = vr::short_id(item);
+        if s.starts_with("netherite_") {
+            6
+        } else if s.starts_with("diamond_") {
+            5
+        } else if s.starts_with("iron_") {
+            4
+        } else if s.starts_with("golden_") {
+            3
+        } else if s.starts_with("stone_") {
+            2
+        } else {
+            1
+        }
+    };
+    (0..9)
+        .filter_map(|j| {
+            let stack = game.stack_in(j)?;
+            stack.item.ends_with(suffix).then(|| (j, tier(&stack.item)))
+        })
+        .max_by_key(|&(_, t)| t)
+        .map(|(j, _)| j)
+}
+
+/// A spare workstation block from the main inventory into a free hotbar slot (else the held one).
+fn refill(game: &mut Game<'_>, block_id: &str) -> bool {
     use horizon_client::menu::Input;
-    let Some(from) = (9..36).find(|&j| game.stack_in(j).is_some_and(|s| &*s.item == LECTERN)) else { return false };
+    let Some(from) = (9..36).find(|&j| game.stack_in(j).is_some_and(|s| &*s.item == block_id)) else { return false };
     let to = (0..9).find(|&j| game.stack_in(j).is_none()).unwrap_or(game.selected);
     if game.carried.is_some() || !game.tweak_click(from, 0, Input::Pickup) {
         return false;
@@ -244,7 +344,7 @@ fn refill(game: &mut Game<'_>) -> bool {
     true
 }
 
-/// The open trading window: stop on a wanted book, else close it and take the lectern down.
+/// The open trading window: stop on a wanted enchantment or trade item, else close and re-roll.
 fn offers(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String> {
     let Some(merchant) = game.station.as_ref().and_then(|s| s.merchant.as_ref()) else { return Ok(()) };
     let session = &merchant.session;
@@ -255,16 +355,30 @@ fn offers(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String
     let locked = session.xp > 0 || session.level > 1;
     let items = game.items();
     let found = session.offers.iter().find_map(|offer| {
-        let price = offer.cost_a_count(items);
-        let book = offer.result.stored_enchantments().iter().map(|(id, level)| (&**id, *level));
-        vr::matching(book, &o.wanted, o.max_level, price, o.price).map(|(name, level)| (name, level, price))
+        let enchants: Vec<(&str, u32)> = offer
+            .result
+            .stored_enchantments()
+            .iter()
+            .chain(offer.result.enchantments().iter())
+            .map(|(id, lvl)| (&**id, *lvl))
+            .collect();
+        let view = OfferView {
+            cost_a_item: &offer.base_cost_a.stack.item,
+            cost_a_count: offer.cost_a_count(items),
+            cost_b_item: offer.cost_b.as_ref().map(|c| &*c.stack.item),
+            cost_b_count: offer.cost_b.as_ref().map_or(0, |c| c.stack.count.max(1) as u32),
+            result_item: &offer.result.item,
+            result_count: offer.result.count.max(1) as u32,
+            enchants: &enchants,
+        };
+        vr::match_offer(&view, &o.enchantments, &o.items, o.side, o.max_level, o.price)
     });
     st.tries += 1;
     st.asked = false;
     st.stuck = 0;
-    if let Some((name, level, price)) = found {
+    if let Some(matched) = found {
         // The window stays open: a trade now keeps these offers for good.
-        return Err(format!("{} {level} for {price} emeralds, try {}. Trade once to keep it", name.replace('_', " "), st.tries));
+        return Err(matched.describe(st.tries));
     }
     if locked {
         return Err("this villager was traded with: their offers stay".into());
@@ -277,7 +391,7 @@ fn offers(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String
     Ok(())
 }
 
-/// The places a lectern could go for a villager standing at `feet`.
+/// The places a workstation could go for a villager standing at `feet`.
 fn around(feet: [f64; 3]) -> Vec<[i32; 3]> {
     let base = [feet[0].floor() as i32, (feet[1] + 0.1).floor() as i32, feet[2].floor() as i32];
     let mut out = Vec::new();

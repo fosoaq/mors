@@ -659,11 +659,34 @@ fn pieces(game: &Game<'_>, batch: &mut HudBatch, texture: &str, pieces: &[::mors
     true
 }
 
-/// A face. Until its skin is there (or with no Mors launcher to bring it): the face of the game's
-/// default skin for the name or UUID.
+/// A face: checks a direct atlas sprite key, live online player skins published into
+/// `atlas.object_skins`, the launcher broker's skin cache, and finally the default skin.
 pub(in crate::game) fn head(game: &Game<'_>, batch: &mut HudBatch, who: &str, at: [f32; 2], size: f32) {
     let face = ::mors::core::figure::face(at, size);
+    // 1. Direct sprite key in the game's atlas (e.g. "skins/...", "horizon/offline_skin").
+    if pieces(game, batch, who, &face) {
+        return;
+    }
+    // 2. Live online player skin published by Horizon into `atlas.object_skins`.
+    let lower = who.to_ascii_lowercase();
+    let obj_sprite = game
+        .gui
+        .atlas
+        .object_skins
+        .get(&format!("name:{lower}"))
+        .or_else(|| (lower.len() == 32).then(|| game.gui.atlas.object_skins.get(&format!("id:{lower}"))).flatten());
+    if let Some(sprite) = obj_sprite
+        && (sprite.starts_with("skins/") || sprite == "horizon/offline_skin")
+        && pieces(game, batch, sprite, &face)
+    {
+        return;
+    }
+    // 3. Launcher broker skin cache (signed-in accounts / title screen).
     if skin(who).is_some_and(|(t, _)| pieces(game, batch, &t, &face)) {
+        return;
+    }
+    // 4. Tab player's real-UUID default skin if published, else offline UUID default skin.
+    if let Some(sprite) = obj_sprite && pieces(game, batch, sprite, &face) {
         return;
     }
     let uuid = (who.len() == 32).then(|| u128::from_str_radix(who, 16).ok()).flatten().unwrap_or_else(|| horizon_protocol::crypto::offline_uuid(who));

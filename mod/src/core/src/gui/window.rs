@@ -39,6 +39,7 @@ pub(super) enum Hit {
     Close,
     Search,
     Tab(bool),
+    Clear,
     Reset,
     Entry(String),
     /// The typed id, which nothing known matches.
@@ -86,19 +87,26 @@ impl ClickGui {
     /// Every entry the window can show, in a fixed order (known, defaults, the rest chosen).
     fn entries<'a>(&'a self, r: &'a Registry, i: usize, j: usize) -> Vec<&'a str> {
         let s = &r.info(i).settings[j];
-        let known: &[String] = if s.id.contains("block") {
-            &self.known_blocks
+        let known: Vec<&'a str> = if s.id.contains("enchant") {
+            crate::modules::villager_roller::NAMES.to_vec()
+        } else if s.id.contains("block") {
+            self.known_blocks.iter().map(String::as_str).collect()
         } else if s.id.contains("item") {
-            &self.known_items
+            self.known_items.iter().map(String::as_str).collect()
         } else {
-            &[]
+            Vec::new()
         };
         let default: &[String] = match &s.default {
             Value::List(v) => v,
             _ => &[],
         };
         let mut seen = HashSet::new();
-        known.iter().chain(default).chain(chosen_of(r, i, j)).filter(|id| seen.insert(plain(id))).map(String::as_str).collect()
+        known
+            .into_iter()
+            .chain(default.iter().map(String::as_str))
+            .chain(chosen_of(r, i, j).iter().map(String::as_str))
+            .filter(|id| seen.insert(plain(id)))
+            .collect()
     }
 
     /// The window over everything: shade, plate, controls and the list.
@@ -122,13 +130,17 @@ impl ClickGui {
 
         win.search.focused = true;
         ui.field([x + 22.0, y + 64.0, w - 44.0, 40.0], Some("search"), &win.search, "Search", Top::Win(Hit::Search));
-        ui.choices([x + 22.0, y + 114.0, 200.0, 34.0], &["All", "Chosen"], usize::from(win.chosen), false, |n| Top::Win(Hit::Tab(n == 1)));
+        let chosen = chosen_of(r, i, j);
+        let chosen_label = if chosen.is_empty() { "Chosen".to_owned() } else { format!("Chosen ({})", chosen.len()) };
+        ui.choices([x + 22.0, y + 114.0, 220.0, 34.0], &["All", &chosen_label], usize::from(win.chosen), false, |n| Top::Win(Hit::Tab(n == 1)));
         let changed = r.state(i).values[j] != s.default;
         let rw = ui.button_width("Reset", Some("rotate-ccw"));
         ui.button([x + w - 22.0 - rw, y + 114.0, rw, 34.0], "Reset", Some("rotate-ccw"), if changed { Look::Plain } else { Look::Off }, Top::Win(Hit::Reset));
+        let cw = ui.button_width("Clear", Some("trash-2"));
+        ui.button([x + w - 22.0 - rw - 8.0 - cw, y + 114.0, cw, 34.0], "Clear", Some("trash-2"), if chosen.is_empty() { Look::Off } else { Look::Bad }, Top::Win(Hit::Clear));
 
+        let is_enchant = s.id.contains("enchant");
         let all = self.entries(r, i, j);
-        let chosen = chosen_of(r, i, j);
         let query = win.search.text.trim().to_lowercase();
         let typed = typed_id(&query);
         let offer = !typed.is_empty() && !all.iter().any(|id| plain(id) == typed);
@@ -161,9 +173,22 @@ impl ClickGui {
             }
             let id = shown[n - lead];
             let on = chosen.iter().any(|c| plain(c) == plain(id));
-            let full = if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") };
-            ui.draws.push(kit::Draw::Stack { id: full, at: [rr[0] + 10.0, rr[1] + 7.0], size: 24.0 });
-            ui.line([rr[0] + 46.0, rr[1], rr[2] - 110.0, ROW], &nice(id), medium(15), if on || over { INK } else { kit::SOFT }, Align::Left);
+            let icon_id = if is_enchant {
+                "minecraft:enchanted_book".to_owned()
+            } else if id.contains(':') {
+                id.to_owned()
+            } else {
+                format!("minecraft:{id}")
+            };
+            ui.draws.push(kit::Draw::Stack { id: icon_id, at: [rr[0] + 10.0, rr[1] + 7.0], size: 24.0 });
+            let right_pad = if is_enchant { 116.0 } else { 64.0 };
+            ui.line([rr[0] + 46.0, rr[1], rr[2] - 46.0 - right_pad, ROW], &nice(id), medium(15), if on || over { INK } else { kit::SOFT }, Align::Left);
+            if is_enchant
+                && let Some(max) = crate::modules::villager_roller::max_enchant_level(id)
+            {
+                let tag = format!("Max {}", crate::modules::villager_roller::roman(max));
+                ui.line([rr[0] + rr[2] - 110.0, rr[1], 56.0, ROW], &tag, medium(12), DIM, Align::Right);
+            }
             ui.switch([rr[0] + rr[2] - 44.0, rr[1] + 10.0], if on { 1.0 } else { 0.0 }, Top::Win(Hit::Entry(id.to_owned())));
             ui.hit(rr, Top::Win(Hit::Entry(id.to_owned())));
         }
@@ -182,6 +207,9 @@ impl ClickGui {
             Some(Top::Win(Hit::Tab(chosen))) => {
                 win.chosen = chosen;
                 win.scroll.at = 0.0;
+            }
+            Some(Top::Win(Hit::Clear)) => {
+                let _ = r.set_value(i, j, Value::List(Vec::new()));
             }
             Some(Top::Win(Hit::Reset)) => {
                 let default = r.info(i).settings[j].default.clone();

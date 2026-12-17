@@ -1,7 +1,7 @@
 // Seed ESP & Hunt, the game side: structures, biomes, foreseen spawners & features, arbitrary
-// blocks by world seed (with live suppression when mined), source-filtered items & enchanted books,
-// librarian roll stream prediction & guide, end ship elytra & loot chest tracking, Freecam
-// container loot peek, Hunt compass/beam/tracer/ping, and SeedEspPicker integration.
+// blocks by world seed (with live suppression when mined), source-filtered items & loot-chest
+// enchanted books, end ship elytra & loot chest tracking, Freecam container loot peek, Hunt
+// compass/beam/tracer/ping, and SeedEspPicker integration.
 // Added as `game::remote::mors_seed_esp`.
 
 use super::mors_seed::{current_hashed, current_seed, terrain};
@@ -18,14 +18,13 @@ use ::mors::core::seed_esp::sources::{BookSource, BookSources, ItemSource, ItemS
 use ::mors::core::seed_esp::structures as st;
 use ::mors::core::world::View;
 use horizon_client::chunk::PendingContainerLoot;
+use horizon_client::clipboard::Clipboard as _;
 use horizon_client::containers::BlockEntity;
 use horizon_client::extras::Corner;
 use horizon_client::extras_hud::Corners;
 use horizon_client::hud::{rgba, HudBatch};
 use horizon_client::items::ItemStack;
-use horizon_client::merchant::{self, MerchantOffer, TradeContext, Trades};
 use horizon_client::mobs::spawner::{SpawnDataExt, SpawnerExt};
-use horizon_client::mobs::Species;
 use horizon_client::sound_engine::MASTER;
 use horizon_client::streaming::{ChunkGenerator as _, Proto};
 use horizon_client::structure_blocks::{loot_data, loot_item_with_components};
@@ -39,24 +38,17 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const SAVE_FILE: &str = "seed_esp.txt";
 const OVERWORLD: &str = "minecraft:overworld";
 const NETHER: &str = "minecraft:the_nether";
 const END: &str = "minecraft:the_end";
 const PING_EVERY: u32 = 40;
-const CHUNKS_PER_TICK: usize = 4;
-const BOOK_BATCH: usize = 2_000;
-const BOOK_AHEAD: usize = 20_000;
-const CLICK_FRESH_MS: u64 = 20_000;
-const VILLAGER_SETTLED_TICKS: u32 = 40;
-const TRADES_SAVE_EVERY_MS: u64 = 30_000;
+const CHUNKS_PER_TICK: usize = 8;
 
 static ASK_WINDOW: AtomicBool = AtomicBool::new(false);
 static GRID: LazyLock<Mutex<biomes::Grid>> = LazyLock::new(Mutex::default);
 static LOOT_CACHE: Mutex<Option<Arc<LootData>>> = Mutex::new(None);
-static TRADES_CACHE: Mutex<Option<Arc<Trades>>> = Mutex::new(None);
 
 struct Peek {
     title: String,
@@ -70,17 +62,9 @@ thread_local! {
     static TICKS: Cell<u32> = const { Cell::new(0) };
     static PING_TICK: Cell<u32> = const { Cell::new(0) };
     static PEEK: RefCell<Option<Peek>> = const { RefCell::new(None) };
-    static IN_VIEW: RefCell<HashMap<u32, u32>> = RefCell::new(HashMap::new());
-    static TRADES_SAVED_AT: Cell<u64> = const { Cell::new(0) };
     static CATALOG_WORLD: RefCell<Option<i64>> = const { RefCell::new(None) };
     static OPEN_CART_POS: Cell<Option<[i32; 3]>> = const { Cell::new(None) };
     static SAVED_TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
 }
 
 pub(in crate::game) fn ask_window() {
@@ -97,10 +81,6 @@ fn data_dir(game: &Game<'_>) -> PathBuf {
 
 fn save_path(game: &Game<'_>) -> PathBuf {
     data_dir(game).join(SAVE_FILE)
-}
-
-fn trades_path(game: &Game<'_>, world: i64) -> PathBuf {
-    data_dir(game).join("trades").join(format!("{world}.txt"))
 }
 
 fn save_settings(game: &Game<'_>, text: &str) {
@@ -147,7 +127,7 @@ fn sync_from_registry(game: &Game<'_>) {
         (
             ok && r.is_on(mod_esp::ID),
             ok && r.is_on(mod_esp::HUNT_ID),
-            r.int(mod_esp::ID, "range").clamp(2, 8) as i32,
+            r.int(mod_esp::ID, "range").clamp(i64::from(st::RANGE_MIN), i64::from(st::RANGE_MAX)) as i32,
             r.int(mod_esp::ID, "count").clamp(1, 50) as usize,
             r.bool(mod_esp::ID, "by_seed"),
         )
@@ -224,8 +204,90 @@ fn enchant_display_name(game: &Game<'_>, id: &str) -> String {
         .unwrap_or_else(|| pretty_id(id))
 }
 
+/// Keeps every tab-listed player's downloaded skin uploaded into `game.gui.atlas` while the
+/// Seed ESP picker is open so player heads show real skins instead of defaults.
+pub(in crate::game) fn refresh_open_picker_skins(game: &mut Game<'_>) {
+    if let Some((tab, _, _)) = game.remote_tab_players() {
+        for tp in tab {
+            if !tp.name.is_empty() {
+                let _ = game.face_skin(tp.uuid, &tp.skin);
+            }
+        }
+    }
+}
+
+fn block_icon_id(game: &Game<'_>, block_id: &str) -> Option<String> {
+    let has_item = |id: &str| game.res.items().items.contains_key(id);
+    if has_item(block_id) {
+        return Some(block_id.to_owned());
+    }
+    let bare = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    // Skip duplicate technical-only block variants from the default icon grid (still addable via search + Add ID).
+    if bare.contains("_wall_")
+        || bare.starts_with("wall_")
+        || bare.starts_with("potted_")
+        || bare.starts_with("attached_")
+        || bare.ends_with("_plant")
+        || matches!(bare, "moving_piston" | "piston_head" | "bubble_column" | "bamboo_sapling" | "tall_seagrass")
+    {
+        return None;
+    }
+    let mapped = match bare {
+        "water" => "minecraft:water_bucket",
+        "lava" => "minecraft:lava_bucket",
+        "fire" => "minecraft:flint_and_steel",
+        "soul_fire" => "minecraft:soul_lantern",
+        "nether_portal" => "minecraft:obsidian",
+        "end_portal" => "minecraft:ender_eye",
+        "end_gateway" => "minecraft:ender_pearl",
+        "frosted_ice" => "minecraft:ice",
+        "powder_snow" => "minecraft:powder_snow_bucket",
+        "redstone_wire" => "minecraft:redstone",
+        "tripwire" => "minecraft:string",
+        "sweet_berry_bush" => "minecraft:sweet_berries",
+        "cocoa" => "minecraft:cocoa_beans",
+        "carrots" => "minecraft:carrot",
+        "potatoes" => "minecraft:potato",
+        "beetroots" => "minecraft:beetroot",
+        "melon_stem" => "minecraft:melon_seeds",
+        "pumpkin_stem" => "minecraft:pumpkin_seeds",
+        "torchflower_crop" => "minecraft:torchflower_seeds",
+        "pitcher_crop" => "minecraft:pitcher_pod",
+        "cave_vines" => "minecraft:glow_berries",
+        _ if bare.ends_with("_cauldron") => "minecraft:cauldron",
+        _ if bare.ends_with("candle_cake") => "minecraft:cake",
+        _ => "",
+    };
+    if !mapped.is_empty() && has_item(mapped) {
+        Some(mapped.to_owned())
+    } else {
+        Some(String::new())
+    }
+}
+
+fn mob_icon_id(game: &Game<'_>, mob_id: &str) -> String {
+    let egg = format!("{mob_id}_spawn_egg");
+    if game.res.items().items.contains_key(egg.as_str()) {
+        return egg;
+    }
+    let fallback = match mob_id {
+        "minecraft:giant" => "minecraft:zombie_head",
+        "minecraft:illusioner" => "minecraft:bow",
+        "minecraft:ender_dragon" => "minecraft:dragon_head",
+        "minecraft:wither" => "minecraft:wither_skeleton_skull",
+        "minecraft:iron_golem" => "minecraft:iron_block",
+        "minecraft:snow_golem" => "minecraft:carved_pumpkin",
+        _ => "",
+    };
+    if !fallback.is_empty() && game.res.items().items.contains_key(fallback) {
+        fallback.to_owned()
+    } else {
+        String::new()
+    }
+}
+
 pub(in crate::game) fn populate_catalogs(game: &mut Game<'_>) {
-    // Players online + nearby skins
+    // Players online + warm up tab skins into atlas
     let mut players_raw: Vec<(String, String)> = Vec::new();
     if let Some((tab, _, _)) = game.remote_tab_players() {
         for tp in tab {
@@ -252,22 +314,41 @@ pub(in crate::game) fn populate_catalogs(game: &mut Game<'_>) {
             (mt.id.clone(), name, mt.category.clone())
         })
         .collect();
-    let mobs_cat = st::mob_catalog(mob_list, &players_raw, "All mobs", "Players");
+    let mut mobs_cat = st::mob_catalog(mob_list, &players_raw, "All mobs", "Players");
+    for e in &mut mobs_cat {
+        if e.face.is_none() && e.id != st::ALL_MOBS && e.id != st::PLAYER {
+            e.icon = mob_icon_id(game, &e.id);
+        }
+    }
 
-    // Unique block IDs from BlockRegistry + custom typed blocks already in settings
+    // Unique block IDs from BlockRegistry with valid item icons (no blank tiles)
     let reg = game.pack.assets.registry;
     let mut seen_blocks: BTreeSet<String> = BTreeSet::new();
-    let mut block_pairs: Vec<(String, String)> = Vec::new();
+    let mut block_entries: Vec<(String, String, String)> = Vec::new();
     for raw_id in 0..reg.len() {
         if let Some(bs) = reg.state(horizon_world::registry::BlockStateId(raw_id as u32))
             && seen_blocks.insert(bs.name.clone())
+            && let Some(icon) = block_icon_id(game, &bs.name)
         {
             let name = block_display_name(game, &bs.name);
-            block_pairs.push((bs.name.clone(), name));
+            block_entries.push((bs.name.clone(), name, icon));
         }
     }
-    block_pairs.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
-    let base_blocks = st::thing_catalog(block_pairs.into_iter(), st::BLOCK_PREFIX, "");
+    block_entries.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+    let icon_by_block: HashMap<String, String> = block_entries
+        .iter()
+        .map(|(id, _, icon)| (format!("{}{id}", st::BLOCK_PREFIX), icon.clone()))
+        .collect();
+    let mut base_blocks = st::thing_catalog(
+        block_entries.into_iter().map(|(id, name, _)| (id, name)),
+        st::BLOCK_PREFIX,
+        "",
+    );
+    for e in &mut base_blocks {
+        if let Some(icon) = icon_by_block.get(&e.id) {
+            e.icon = icon.clone();
+        }
+    }
     let known_mob = |id: &str| game.res.mob_types().contains_key(id);
     let blocks_cat = st::with_spawners(base_blocks, known_mob, |m| {
         format!("Spawner: {}", entity_display_name(game, m))
@@ -323,19 +404,6 @@ fn loot_tables(game: &Game<'_>) -> Option<Arc<LootData>> {
     Some(arc)
 }
 
-fn trade_tables(game: &Game<'_>) -> Arc<Trades> {
-    if let Ok(guard) = TRADES_CACHE.lock()
-        && let Some(data) = guard.as_ref()
-    {
-        return data.clone();
-    }
-    let arc = Arc::new(Trades::load(&game.options.resources, &game.pack_files()));
-    if let Ok(mut guard) = TRADES_CACHE.lock() {
-        *guard = Some(arc.clone());
-    }
-    arc
-}
-
 pub(in crate::game) fn apply_acts(game: &mut Game<'_>, acts: Vec<EspAct>) -> bool {
     let mut close = false;
     let mut save = false;
@@ -352,6 +420,9 @@ pub(in crate::game) fn apply_acts(game: &mut Game<'_>, acts: Vec<EspAct>) -> boo
             EspAct::StateChanged => {
                 save = true;
                 sync_state_to_registry();
+            }
+            EspAct::CopySeed(seed) => {
+                game.clipboard.set(&seed.to_string());
             }
         }
     }
@@ -401,10 +472,13 @@ fn refresh_list_rows(game: &Game<'_>) {
                 let p = kind.at(st_entry);
                 let d = st::flat_distance(at, p).round() as i64;
                 let suffix = st_entry.ship.map_or("", |_| " [Ship]");
-                let text = format!("{}{} — {} {} ({d}m)", st::structure_label(kind.key), suffix, p[0].round() as i32, p[2].round() as i32);
+                let text = format!("{}{}", st::structure_label(kind.key), suffix);
+                let subtitle = format!("Block ({}, {})", p[0].round() as i32, p[2].round() as i32);
                 let col = if settings.hunted.0.contains(&id) { st::HUNTED } else { kind.color };
                 s_rows.push(st::ListRow {
                     text,
+                    subtitle,
+                    distance: Some(d),
                     color: col,
                     kind: Some(k_idx),
                     chunk: Some(st_entry.chunk),
@@ -412,6 +486,7 @@ fn refresh_list_rows(game: &Game<'_>) {
                 });
             }
         }
+        s_rows.sort_by_key(|r| r.distance.unwrap_or(i64::MAX));
         s.list_rows[st::Tab::Structures.index()] = s_rows;
 
         // Biomes list
@@ -428,10 +503,13 @@ fn refresh_list_rows(game: &Game<'_>) {
             for st_entry in list {
                 let p = kind.at(st_entry);
                 let d = st::flat_distance(at, p).round() as i64;
-                let text = format!("{} — {} {} {} ({d}m)", st::structure_label(kind.key), p[0].round() as i32, p[1].round() as i32, p[2].round() as i32);
+                let text = st::structure_label(kind.key);
+                let subtitle = format!("Block ({}, {}, {})", p[0].round() as i32, p[1].round() as i32, p[2].round() as i32);
                 let col = if settings.hunted.0.contains(&id) { st::HUNTED } else { kind.color };
                 b_rows.push(st::ListRow {
                     text,
+                    subtitle,
+                    distance: Some(d),
                     color: col,
                     kind: Some(k_idx),
                     chunk: Some(st_entry.chunk),
@@ -439,33 +517,51 @@ fn refresh_list_rows(game: &Game<'_>) {
                 });
             }
         }
+        b_rows.sort_by_key(|r| r.distance.unwrap_or(i64::MAX));
         s.list_rows[st::Tab::Biomes.index()] = b_rows;
 
-        // Books list: librarian roll forecast ahead for wanted books
+        // Loot Books list: seed-predicted structure loot chests containing chosen enchanted books
         let mut bk_rows = Vec::new();
-        let books_wanted: Vec<String> = settings.shown.books().into_iter().map(str::to_owned).collect();
-        for lvl in 0..books::BOOK_LEVELS {
-            let stream = &s.books.streams[lvl];
-            let Some(start) = stream.best() else { continue };
-            let next_hit = stream.find(start, BOOK_AHEAD, |b| books_wanted.iter().any(|w| w == &b.enchantment));
-            if let Some((idx, bk)) = next_hit {
-                let ahead = idx.saturating_sub(start);
-                bk_rows.push(st::ListRow {
-                    text: format!(
-                        "Lv{}: {} {} ({} em) — {} rolls ahead",
-                        lvl + 1,
-                        pretty_id(&bk.enchantment),
-                        books::roman(bk.level),
-                        bk.price,
-                        ahead
-                    ),
-                    color: 0xFFC070FF,
-                    kind: None,
-                    chunk: None,
-                    stream_level: Some(lvl),
-                });
+        let wanted_books: Vec<&str> = settings
+            .shown
+            .books()
+            .into_iter()
+            .chain(settings.hunted.books())
+            .collect();
+        if !wanted_books.is_empty() {
+            for (k_idx, kind) in st::STRUCTURES.iter().enumerate() {
+                if !st::is_book_kind(k_idx) || kind.dimension != dim || !settings.book_sources.allows_kind_key(kind.key) {
+                    continue;
+                }
+                for st_entry in s.laid.nearest(k_idx, at, settings.count) {
+                    let Some(chests) = &st_entry.chests else { continue };
+                    for c in chests {
+                        let matched: Vec<String> = c
+                            .chosen(&wanted_books)
+                            .map(|(ench, lvl)| format!("{} {}", enchant_display_name(game, ench), books::roman(lvl)))
+                            .collect();
+                        if matched.is_empty() {
+                            continue;
+                        }
+                        let cc = st::block_center(c.at);
+                        let d = st::flat_distance(at, cc).round() as i64;
+                        let is_hunted = c
+                            .chosen(&wanted_books)
+                            .any(|(ench, _)| settings.hunted.0.contains(&format!("{}{ench}", books::BOOK_PREFIX)));
+                        bk_rows.push(st::ListRow {
+                            text: matched.join(", "),
+                            subtitle: format!("{} · Chest ({}, {}, {})", st::structure_label(kind.key), c.at[0], c.at[1], c.at[2]),
+                            distance: Some(d),
+                            color: if is_hunted { st::HUNTED } else { kind.color },
+                            kind: Some(k_idx),
+                            chunk: Some(st_entry.chunk),
+                            stream_level: None,
+                        });
+                    }
+                }
             }
         }
+        bk_rows.sort_by_key(|r| r.distance.unwrap_or(i64::MAX));
         s.list_rows[st::Tab::Books.index()] = bk_rows;
     });
 }
@@ -873,6 +969,7 @@ fn seed_blocks_worker(game: &Game<'_>, seed: Option<i64>, dim: &'static str, at:
     let center = [(at[0].floor() as i32) >> 4, (at[2].floor() as i32) >> 4];
     let job = st::state(|s| {
         s.seed_blocks.sync(seed, dim, targets.clone());
+        s.seed_blocks.prune_far(center, settings.range);
         if s.seed_blocks.busy || seed.is_none() || targets.is_empty() {
             return None;
         }
@@ -1235,228 +1332,6 @@ fn watch_containers(game: &Game<'_>, at: [f64; 3], settings: &mut st::Settings, 
     }
 }
 
-fn watch_librarians(game: &Game<'_>, seed: Option<i64>, dim: &'static str, allow_librarians: bool, settings: &st::Settings) {
-    let hashed = st::state(|s| s.world);
-    let now = now_ms();
-    if let Some(w) = hashed {
-        let need_load = st::state(|s| s.books.world != Some(w));
-        if need_load {
-            let text = std::fs::read_to_string(trades_path(game, w)).unwrap_or_default();
-            let lib = books::Library::read(&text);
-            st::state(|s| {
-                s.books.world = Some(w);
-                s.books.library = lib;
-                for i in 0..books::BOOK_LEVELS {
-                    let (ref line, moved) = s.books.library.places[i];
-                    s.books.streams[i].read_places(line, moved);
-                }
-            });
-        }
-    }
-
-    // Start background book stream rolling if seed is known
-    if let Some(seed) = seed {
-        let mut to_roll = Vec::new();
-        st::state(|s| {
-            if s.books.seed != Some(seed) {
-                s.books.seed = Some(seed);
-                s.books.job = s.books.job.wrapping_add(1);
-                s.books.streams = Default::default();
-            }
-            for lvl in 0..books::BOOK_LEVELS {
-                if !s.books.streams[lvl].done && s.books.streams[lvl].len() < BOOK_BATCH * 4 {
-                    to_roll.push((lvl, s.books.streams[lvl].len(), s.books.job));
-                }
-            }
-        });
-        for (lvl, already, job_id) in to_roll {
-            let trades = trade_tables(game);
-            let enchs = game.stations().enchantments.clone();
-            let items = game.res.items().clone();
-            std::thread::spawn(move || {
-                let set_id = format!("minecraft:trade_set/librarian/level_{}", lvl + 1);
-                let mut rng = merchant::sequence_random(seed, &set_id);
-                let ctx = TradeContext {
-                    items: &items,
-                    enchantments: &enchs,
-                    variant: "minecraft:plains",
-                    origin: [0.0, 64.0, 0.0],
-                    maps: None,
-                };
-                // Skip already generated
-                for _ in 0..already {
-                    let _ = trades.offers_from_set(&ctx, &set_id, &mut rng);
-                }
-                let mut batch = Vec::with_capacity(BOOK_BATCH);
-                for _ in 0..BOOK_BATCH {
-                    let offers = trades.offers_from_set(&ctx, &set_id, &mut rng);
-                    let lines: Vec<String> = offers.iter().map(format_offer_line).collect();
-                    let hash = books::roll_hash(&lines);
-                    let bk = books::roll_book(&lines);
-                    batch.push((hash, bk));
-                }
-                st::state(|s| {
-                    if s.books.job == job_id {
-                        for (h, b) in batch {
-                            s.books.streams[lvl].push(h, b.as_ref());
-                        }
-                        if s.books.streams[lvl].len() >= BOOK_BATCH * 4 {
-                            s.books.streams[lvl].done = true;
-                        }
-                    }
-                });
-            });
-        }
-    }
-
-    if !allow_librarians {
-        st::state(|s| {
-            s.books.marks.clear();
-            s.books.guide = None;
-        });
-        return;
-    }
-
-    // Track nearby villagers and inspect merchant session
-    let mut visible_ids = BTreeSet::new();
-    let mut marks = Vec::new();
-    let wanted_books: Vec<String> = settings.shown.books().into_iter().map(str::to_owned).collect();
-    let hunted_books: Vec<String> = settings.hunted.books().into_iter().map(str::to_owned).collect();
-
-    for m in &game.mobs {
-        if m.removed || !m.alive() || m.species() != Species::Villager {
-            continue;
-        }
-        visible_ids.insert(m.id);
-        let settled = IN_VIEW.with_borrow_mut(|map| {
-            let n = map.entry(m.id).or_insert(0);
-            *n = n.saturating_add(1);
-            *n >= VILLAGER_SETTLED_TICKS
-        });
-        let Some([a, b, c, d]) = game.persist.uuids.get(&m.id).copied() else {
-            continue;
-        };
-        let uuid = format!("{a:08x}{b:08x}{c:08x}{d:08x}");
-        let prof = m.extra.profession.id();
-        let lvl = m.extra.villager_level.max(1) as u32;
-        if settled {
-            st::state(|s| {
-                let v = s.books.library.villagers.entry(uuid.clone()).or_insert_with(|| books::Villager {
-                    uuid: uuid.clone(),
-                    dimension: dim.to_owned(),
-                    at: [m.position.x.floor() as i32, m.position.y.floor() as i32, m.position.z.floor() as i32],
-                    ..Default::default()
-                });
-                v.at = [m.position.x.floor() as i32, m.position.y.floor() as i32, m.position.z.floor() as i32];
-                v.dimension = dim.to_owned();
-                v.seen_as(&prof, lvl, now);
-            });
-        }
-
-        let (label_opt, col, is_hunted) = st::state(|s| {
-            if let Some(v) = s.books.library.villagers.get(&uuid) {
-                let bks = v.books();
-                if let Some((_, bk)) = bks.iter().find(|(_, b)| hunted_books.contains(&b.enchantment)) {
-                    return (
-                        Some(format!("{} {} ({}em)", pretty_id(&bk.enchantment), books::roman(bk.level), bk.price)),
-                        st::HUNTED,
-                        true,
-                    );
-                }
-                if let Some((_, bk)) = bks.iter().find(|(_, b)| wanted_books.contains(&b.enchantment)) {
-                    return (
-                        Some(format!("{} {} ({}em)", pretty_id(&bk.enchantment), books::roman(bk.level), bk.price)),
-                        0xFFC070FF,
-                        false,
-                    );
-                }
-            }
-            (None, 0, false)
-        });
-        if let Some(lbl) = label_opt {
-            let (lo, hi) = (m.bounds().min_position(), m.bounds().max_position());
-            marks.push(books::Mark {
-                id: m.id,
-                bounds: [[lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]],
-                label: lbl,
-                color: col,
-                hunted: is_hunted,
-            });
-        }
-    }
-    IN_VIEW.with_borrow_mut(|map| map.retain(|id, _| visible_ids.contains(id)));
-
-    // Inspect currently open merchant screen
-    if let Some(m) = game.station.as_ref().and_then(|s| s.merchant.as_ref())
-        && !m.session.offers.is_empty()
-    {
-        let clicked_uuid = st::state(|s| {
-            s.books
-                .clicked
-                .filter(|(_, ts)| now.saturating_sub(*ts) <= CLICK_FRESH_MS)
-                .and_then(|(eid, _)| {
-                    let [a, b, c, d] = game.persist.uuids.get(&eid).copied()?;
-                    Some(format!("{a:08x}{b:08x}{c:08x}{d:08x}"))
-                })
-        });
-        if let Some(uuid) = clicked_uuid {
-            let offer_lines: Vec<String> = m.session.offers.iter().map(format_offer_line).collect();
-            let rolls = books::rolls_of(&offer_lines, m.session.level.max(1) as u32);
-            st::state(|s| {
-                let level_idx = (m.session.level.clamp(1, 4) - 1) as usize;
-                let fresh = s.books.library.villagers.get(&uuid).is_none_or(|v| v.rolls.len() <= level_idx);
-                if let Some(first_roll) = rolls.get(level_idx) {
-                    let h = books::roll_hash(first_roll);
-                    let sync = s.books.streams[level_idx].observe(h, fresh, now);
-                    if let Some(w) = s.books.world {
-                        let line = s.books.streams[level_idx].places_line();
-                        s.books.library.places[level_idx] = (line, now);
-                        let _ = w;
-                    }
-                    let _ = sync;
-                }
-                if let Some(v) = s.books.library.villagers.get_mut(&uuid) {
-                    v.rolls = rolls;
-                    v.seen = now;
-                    s.books.dirty = true;
-                }
-            });
-        }
-    }
-
-    // Update marks & save trades periodically
-    let save_data = st::state(|s| {
-        s.books.marks = marks;
-        if s.books.dirty && now.saturating_sub(TRADES_SAVED_AT.get()) >= TRADES_SAVE_EVERY_MS {
-            s.books.dirty = false;
-            s.books.world.map(|w| (w, s.books.library.text()))
-        } else {
-            None
-        }
-    });
-    if let Some((w, text)) = save_data {
-        TRADES_SAVED_AT.set(now);
-        let p = trades_path(game, w);
-        if let Some(parent) = p.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(p, text);
-    }
-}
-
-fn format_offer_line(o: &MerchantOffer) -> String {
-    let enchs: Vec<(&str, u32)> = o
-        .result
-        .enchantments()
-        .iter()
-        .chain(o.result.stored_enchantments())
-        .map(|(k, l)| (k.as_ref(), *l))
-        .collect();
-    let a = (o.base_cost_a.stack.item.as_ref(), o.base_cost_a.stack.count.max(1) as u32);
-    let b = o.cost_b.as_ref().map(|c| (c.stack.item.as_ref(), c.stack.count.max(1) as u32));
-    books::offer_line(o.result.item.as_ref(), &enchs, a, b)
-}
-
 // -----------------------------------------------------------------------------
 // Main tick + outgoing packet hook
 // -----------------------------------------------------------------------------
@@ -1520,6 +1395,15 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     let item_filtered = st::filtered_item_kinds(item_entries.iter().copied(), dim, &settings.item_sources);
     let book_entries: Vec<&str> = settings.shown.books().into_iter().chain(settings.hunted.books()).collect();
     let book_filtered = st::filtered_book_kinds(book_entries.iter().copied(), dim, &settings.book_sources);
+    let laid_books: Vec<&'static str> = book_entries.iter().filter_map(|b| st::enchantment(b)).collect();
+    let laid_items: Vec<&'static str> = item_entries
+        .iter()
+        .filter_map(|i| ::mors::core::seed_esp::loot::chest_item(i))
+        .collect();
+    st::state(|s| {
+        s.laid.set_books(laid_books);
+        s.laid.set_items(laid_items);
+    });
     loot_kinds.extend(item_filtered);
     loot_kinds.extend(book_filtered);
     loot_kinds.sort_unstable();
@@ -1537,10 +1421,6 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 
     // Loaded chunk block scanning
     scan_loaded_blocks(game, at, &settings);
-
-    // Librarian trade stream & villager marking (gated by BookSources::Librarians)
-    let allow_librarians = settings.librarians && settings.book_sources.allows_librarians();
-    watch_librarians(game, seed, dim, allow_librarians, &settings);
 
     // End ships + containers watcher
     let mut flash: Option<st::Flash> = None;
@@ -1605,24 +1485,6 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
                 distance: st::distance(at, pos),
             });
         }
-    }
-
-    // Librarian marks glow & hunt
-    if allow_librarians {
-        st::state(|s| {
-            for mark in &s.books.marks {
-                glow.insert(mark.id, mark.color);
-                if mark.hunted {
-                    let mid = std::array::from_fn(|i| (mark.bounds[0][i] + mark.bounds[1][i]) * 0.5);
-                    hunt_targets.push(st::Target {
-                        key: st::Key::Entity(mark.id),
-                        label: mark.label.clone(),
-                        at: mid,
-                        distance: st::distance(at, mid),
-                    });
-                }
-            }
-        });
     }
 
     // Dropped items gated by ItemSource::Dropped
@@ -1747,9 +1609,7 @@ pub(in crate::game) fn sent(game: &Game<'_>, packet: &Serverbound) {
         }
         Serverbound::Interact(i) => {
             if let Ok(id) = u32::try_from(i.id) {
-                let now = now_ms();
                 st::state(|s| {
-                    s.books.clicked = Some((id, now));
                     s.clicked_cart = Some(id);
                 });
             }
@@ -1997,12 +1857,12 @@ pub(in crate::game) fn scene(game: &Game<'_>, view: &View, scene: &mut Scene) {
                     }
                     // Render specific filtered loot chests inside structure
                     if let Some(chests) = &st_entry.chests {
-                        let shown_items: Vec<&str> = settings.shown.items().into_iter().collect();
-                        let shown_books: Vec<&str> = settings.shown.books().into_iter().collect();
+                        let shown_items: Vec<&str> = settings.shown.items().into_iter().chain(settings.hunted.items()).collect();
+                        let shown_books: Vec<&str> = settings.shown.books().into_iter().chain(settings.hunted.books()).collect();
                         for c in chests {
-                            let has_item = c.chosen_items(&shown_items).next().is_some();
-                            let has_book = c.chosen(&shown_books).next().is_some();
-                            if !has_item && !has_book {
+                            let matched_item = c.chosen_items(&shown_items).next();
+                            let matched_book = c.chosen(&shown_books).next();
+                            if matched_item.is_none() && matched_book.is_none() {
                                 continue;
                             }
                             let cmin = c.at.map(f64::from);
@@ -2011,9 +1871,16 @@ pub(in crate::game) fn scene(game: &Game<'_>, view: &View, scene: &mut Scene) {
                             let cc = st::block_center(c.at);
                             if labels_on {
                                 let d = st::distance(at, cc).round() as i64;
+                                let what = if let Some((ench, lvl)) = matched_book {
+                                    format!("{} {}", enchant_display_name(game, ench), books::roman(lvl))
+                                } else if let Some(it) = matched_item {
+                                    game.pack.names.display_item(it)
+                                } else {
+                                    "Loot Chest".to_owned()
+                                };
                                 scene.labels.push(Label {
                                     at: [cc[0], cmax[1] + 0.3, cc[2]],
-                                    lines: vec![(format!("Loot Chest {d}m"), col)],
+                                    lines: vec![(format!("{what} {d}m"), col)],
                                     background: true,
                                     scale: 0.9,
                                 });
@@ -2034,21 +1901,6 @@ pub(in crate::game) fn scene(game: &Game<'_>, view: &View, scene: &mut Scene) {
                         background: true,
                         scale: 1.0,
                     });
-                }
-            }
-            // Librarians
-            if settings.librarians && settings.book_sources.allows_librarians() {
-                for mark in &s.books.marks {
-                    scene.add(Shape::Outline { min: mark.bounds[0], max: mark.bounds[1], color: mark.color, width: 2.0 }, true);
-                    if labels_on {
-                        let mid = [(mark.bounds[0][0] + mark.bounds[1][0]) * 0.5, mark.bounds[1][1] + 0.35, (mark.bounds[0][2] + mark.bounds[1][2]) * 0.5];
-                        scene.labels.push(Label {
-                            at: mid,
-                            lines: vec![(mark.label.clone(), mark.color)],
-                            background: true,
-                            scale: 0.95,
-                        });
-                    }
                 }
             }
         });

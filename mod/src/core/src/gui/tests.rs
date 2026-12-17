@@ -317,6 +317,36 @@ fn the_games_known_blocks_are_offered_in_lists_of_blocks() {
 }
 
 #[test]
+fn villager_roller_enchantments_and_items_use_list_pickers() {
+    let (mut g, mut r) = gui_and_registry();
+    let i = r.index(crate::modules::villager_roller::ID).expect("villager_roller");
+    let ej = r.info(i).index_of("enchantments").expect("enchantments list");
+    let ij = r.info(i).index_of("items").expect("items list");
+
+    // Enchantments picker lists known enchantments and Clear empties the selection.
+    let at = reveal(&mut g, &r, i, &Hit::Setting(i, ej));
+    g.press(&mut r, at, 0);
+    frame(&mut g, &r);
+    let eff = spot(&g, &Hit::Win(window::Hit::Entry("efficiency".into())));
+    g.press(&mut r, eff, 0);
+    assert!(matches!(&r.state(i).values[ej], Value::List(v) if v.iter().any(|s| s == "efficiency")));
+    frame(&mut g, &r);
+    let clear = spot(&g, &Hit::Win(window::Hit::Clear));
+    g.press(&mut r, clear, 0);
+    assert_eq!(r.state(i).values[ej], Value::List(Vec::new()));
+    g.key(&mut r, kit::ESCAPE);
+
+    // Trade items picker offers known game items.
+    g.known_items = vec!["minecraft:carrot".into(), "minecraft:emerald".into()];
+    let at = reveal(&mut g, &r, i, &Hit::Setting(i, ij));
+    g.press(&mut r, at, 0);
+    frame(&mut g, &r);
+    let carrot = spot(&g, &Hit::Win(window::Hit::Entry("minecraft:carrot".into())));
+    g.press(&mut r, carrot, 0);
+    assert!(matches!(&r.state(i).values[ij], Value::List(v) if v.iter().any(|s| s == "carrot")));
+}
+
+#[test]
 fn escape_closes_the_top_thing_first_and_then_the_menu() {
     let (mut g, mut r) = gui_and_registry();
     let (i, j) = find_setting(&r, |s| matches!(&s.kind, Kind::Choice(o) if o.len() > 1));

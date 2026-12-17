@@ -1,3 +1,7 @@
+## 0.9.6
+
+- Updated the Profiles module catalog for the redesigned Seed ESP block scan radius and the overhauled Villager Roller settings (searchable enchantment and trade item pickers, workstation selector, and trade side filter).
+
 ## 0.9.5
 
 - Updated the Profiles module catalog for the redesigned Stealth Tunnel settings (altitude locking, strict stealth backfill, hazard avoidance, and shulker box controls).

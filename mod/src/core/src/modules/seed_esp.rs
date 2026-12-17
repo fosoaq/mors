@@ -1,5 +1,5 @@
 //! Seed ESP & Hunt module definitions: outlines mobs, players, dropped items, arbitrary blocks
-//! (in loaded chunks & by world seed), structures, biomes, loot chests, and librarian trade books.
+//! (in loaded chunks & by world seed), structures, biomes, and structure loot chests (items & books).
 
 use crate::module::{Category, Info};
 use crate::setting::Setting;
@@ -12,13 +12,13 @@ pub fn info() -> Info {
         ID,
         "Seed ESP",
         Category::Render,
-        "World-seed ESP for structures, biomes, arbitrary blocks, filtered items, enchanted books, librarians and players.",
+        "World-seed ESP for structures, biomes, blocks, loot chest items & books, dropped items, mobs and players.",
     )
     .safe()
     .alias("world_esp")
     .alias("esp_picker")
-    .setting(Setting::action("open_picker", "Targets", "Pick").help("Choose structures, blocks, biomes, items, books, or mobs to highlight by seed."))
-    .setting(Setting::int("range", "Block range", 4, 2, 8).unit(" ch").help("Chunk radius scanned for blocks."))
+    .setting(Setting::action("open_picker", "Targets", "Pick").help("Choose structures, biomes, blocks, items, loot books, or mobs to highlight or hunt."))
+    .setting(Setting::int("range", "Block radius", 8, 2, 24).unit("chunks").help("Chunk radius scanned for blocks (8 chunks = 128 blocks; up to 24 chunks = 384 blocks)."))
     .setting(Setting::int("count", "Structure count", 5, 1, 50).help("Max nearest locations shown per structure/biome."))
     .setting(Setting::bool("by_seed", "Search blocks by seed", true).help("Predict chosen blocks outside or beyond loaded chunks using the world seed."))
     .setting(Setting::bool("tracers", "Tracers", false).help("Draw lines to active Seed ESP targets."))

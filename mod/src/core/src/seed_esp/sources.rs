@@ -171,6 +171,16 @@ impl ItemSources {
         Self(BTreeSet::new())
     }
 
+    pub fn ground_only() -> Self {
+        let mut s = BTreeSet::new();
+        s.insert(ItemSource::Dropped);
+        Self(s)
+    }
+
+    pub fn structures_only() -> Self {
+        Self(ItemSource::ALL.into_iter().filter(|s| *s != ItemSource::Dropped).collect())
+    }
+
     pub fn toggle(&mut self, source: ItemSource) -> bool {
         if !self.0.remove(&source) {
             self.0.insert(source);
@@ -211,66 +221,62 @@ impl ItemSources {
     }
 }
 
-/// Where Seed ESP searches for enchanted books: live librarians (trades & streams) or chest loot.
+/// Where Seed ESP searches for enchanted books in world-generated structure loot chests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BookSource {
-    Librarians,
     AncientCity,
-    Mansion,
+    Bastion,
     Stronghold,
     DesertPyramid,
     JunglePyramid,
+    Mansion,
     PillagerOutpost,
     OceanRuin,
     Mineshaft,
     Dungeon,
-    Bastion,
 }
 
 impl BookSource {
-    pub const ALL: [BookSource; 11] = [
-        BookSource::Librarians,
+    pub const ALL: [BookSource; 10] = [
         BookSource::AncientCity,
-        BookSource::Mansion,
+        BookSource::Bastion,
         BookSource::Stronghold,
         BookSource::DesertPyramid,
         BookSource::JunglePyramid,
+        BookSource::Mansion,
         BookSource::PillagerOutpost,
         BookSource::OceanRuin,
         BookSource::Mineshaft,
         BookSource::Dungeon,
-        BookSource::Bastion,
     ];
 
     pub fn key(self) -> &'static str {
         match self {
-            Self::Librarians => "librarians",
             Self::AncientCity => "ancient_city",
-            Self::Mansion => "mansion",
+            Self::Bastion => "bastion",
             Self::Stronghold => "stronghold",
             Self::DesertPyramid => "desert_pyramid",
             Self::JunglePyramid => "jungle_pyramid",
+            Self::Mansion => "mansion",
             Self::PillagerOutpost => "pillager_outpost",
             Self::OceanRuin => "ocean_ruin",
             Self::Mineshaft => "mineshaft",
             Self::Dungeon => "dungeon",
-            Self::Bastion => "bastion",
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Librarians => "Librarians",
             Self::AncientCity => "Ancient City",
-            Self::Mansion => "Mansion",
+            Self::Bastion => "Bastion",
             Self::Stronghold => "Stronghold",
-            Self::DesertPyramid => "Pyramid",
-            Self::JunglePyramid => "Jungle",
+            Self::DesertPyramid => "Desert Pyramid",
+            Self::JunglePyramid => "Jungle Temple",
+            Self::Mansion => "Mansion",
             Self::PillagerOutpost => "Outpost",
             Self::OceanRuin => "Ocean Ruin",
             Self::Mineshaft => "Mineshaft",
             Self::Dungeon => "Dungeon",
-            Self::Bastion => "Bastion",
         }
     }
 
@@ -326,10 +332,6 @@ impl BookSources {
 
     pub fn contains(&self, source: BookSource) -> bool {
         self.0.contains(&source)
-    }
-
-    pub fn allows_librarians(&self) -> bool {
-        self.0.contains(&BookSource::Librarians)
     }
 
     pub fn allows_kind_key(&self, key: &str) -> bool {

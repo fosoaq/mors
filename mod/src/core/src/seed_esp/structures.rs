@@ -220,8 +220,10 @@ pub const DEFAULT_LOOKS: [Look; 6] = [
     Look { style: Style::Box, tracers: false, labels: true },
 ];
 
-pub const RANGES: [i32; 4] = [2, 4, 6, 8];
-pub const DEFAULT_RANGE: i32 = 4;
+pub const RANGE_MIN: i32 = 2;
+pub const RANGE_MAX: i32 = 24;
+pub const RANGES: [i32; 6] = [4, 8, 12, 16, 20, 24];
+pub const DEFAULT_RANGE: i32 = 8;
 pub const COUNTS: [usize; 6] = [1, 3, 5, 10, 20, 50];
 pub const DEFAULT_COUNT: usize = 5;
 
@@ -233,7 +235,6 @@ pub struct Settings {
     pub range: i32,
     pub gear: bool,
     pub count: usize,
-    pub librarians: bool,
     pub blocks_by_seed: bool,
     pub item_sources: ItemSources,
     pub book_sources: BookSources,
@@ -251,7 +252,6 @@ impl Default for Settings {
             range: DEFAULT_RANGE,
             gear: true,
             count: DEFAULT_COUNT,
-            librarians: true,
             blocks_by_seed: true,
             item_sources: ItemSources::all(),
             book_sources: BookSources::all(),
@@ -302,22 +302,21 @@ impl Settings {
             LINE_SHOWN => self.shown = Chosen::read(value),
             LINE_HUNTED => self.hunted = Chosen::read(value),
             LINE_RANGE => {
-                if let Some(r) = value.parse().ok().filter(|r| RANGES.contains(r)) {
-                    self.range = r;
+                if let Ok(r) = value.parse::<i32>() {
+                    self.range = r.clamp(RANGE_MIN, RANGE_MAX);
                 }
             }
             LINE_GEAR => self.gear = value != "false",
             LINE_COUNT => {
-                if let Some(n) = value.parse().ok().filter(|n| COUNTS.contains(n)) {
-                    self.count = n;
+                if let Ok(n) = value.parse::<usize>() {
+                    self.count = n.clamp(1, 50);
                 }
             }
-            LINE_LIBRARIANS => self.librarians = value != "false",
+            LINE_LIBRARIANS => {}
             LINE_BLOCKS_BY_SEED => self.blocks_by_seed = value != "false",
             LINE_ITEM_SOURCES => self.item_sources = ItemSources::read(value),
             LINE_BOOK_SOURCES => {
                 self.book_sources = BookSources::read(value);
-                self.librarians = self.book_sources.allows_librarians();
             }
             _ if ships_world(line).is_some() => {
                 if let Some(world) = ships_world(line) {
@@ -355,7 +354,6 @@ impl Settings {
             format!("{LINE_RANGE}={}", self.range),
             format!("{LINE_GEAR}={}", self.gear),
             format!("{LINE_COUNT}={}", self.count),
-            format!("{LINE_LIBRARIANS}={}", self.book_sources.allows_librarians()),
             format!("{LINE_BLOCKS_BY_SEED}={}", self.blocks_by_seed),
             format!("{LINE_ITEM_SOURCES}={}", self.item_sources.line()),
             format!("{LINE_BOOK_SOURCES}={}", self.book_sources.line()),
@@ -412,8 +410,11 @@ impl Settings {
     }
 
     pub fn next_count(&self) -> usize {
-        let i = COUNTS.iter().position(|c| *c == self.count).map_or(0, |i| (i + 1) % COUNTS.len());
-        COUNTS[i]
+        COUNTS.iter().copied().find(|&c| c > self.count).unwrap_or(COUNTS[COUNTS.len() - 1])
+    }
+
+    pub fn prev_count(&self) -> usize {
+        COUNTS.iter().copied().rev().find(|&c| c < self.count).unwrap_or(COUNTS[0])
     }
 
     pub fn look(&self, tab: Tab) -> Look {
@@ -425,12 +426,15 @@ impl Settings {
     }
 
     pub fn counts(&self, tab: Tab) -> bool {
-        matches!(tab, Tab::Structures | Tab::Biomes) || (tab == Tab::Books && !self.book_sources.allows_librarians())
+        matches!(tab, Tab::Structures | Tab::Biomes | Tab::Books)
     }
 
     pub fn next_range(&self) -> i32 {
-        let i = RANGES.iter().position(|r| *r == self.range).map_or(0, |i| (i + 1) % RANGES.len());
-        RANGES[i]
+        RANGES.iter().copied().find(|&r| r > self.range).unwrap_or(RANGES[RANGES.len() - 1])
+    }
+
+    pub fn prev_range(&self) -> i32 {
+        RANGES.iter().copied().rev().find(|&r| r < self.range).unwrap_or(RANGES[0])
     }
 }
 
@@ -1840,7 +1844,7 @@ impl Tab {
             Tab::Blocks => "Blocks",
             Tab::Items => "Items",
             Tab::Structures => "Structures",
-            Tab::Books => "Books",
+            Tab::Books => "Loot Books",
             Tab::Biomes => "Biomes",
         }
     }
@@ -1863,10 +1867,9 @@ pub fn mob_catalog(mobs: Vec<(String, String, String)>, players: &[(String, Stri
     let mut names: Vec<&(String, String)> = players.iter().collect();
     names.sort_by_key(|(n, _)| n.to_lowercase());
     names.dedup_by_key(|(n, _)| n.to_lowercase());
-    out.extend(names.into_iter().filter_map(|(n, skin)| {
+    out.extend(names.into_iter().filter_map(|(n, _skin)| {
         let id = normalize(&format!("{PLAYER_PREFIX}{n}"))?;
-        let face = (!skin.is_empty()).then(|| skin.clone());
-        Some(Entry { id, name: n.clone(), icon: head.clone(), face })
+        Some(Entry { id, name: n.clone(), icon: head.clone(), face: Some(n.clone()) })
     }));
     let mut mobs: Vec<_> = mobs.into_iter().filter(|(id, _, _)| id != PLAYER).collect();
     mobs.sort_by(|a, b| (a.2 != "monster", a.1.to_lowercase()).cmp(&(b.2 != "monster", b.1.to_lowercase())));
@@ -1926,10 +1929,12 @@ pub struct DrawnBlock {
     pub name: Option<String>,
 }
 
-/// Persisted list row exposed in Structures/Biomes/Books list views.
+/// Persisted list row exposed in Structures/Biomes/Loot Books found views.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListRow {
     pub text: String,
+    pub subtitle: String,
+    pub distance: Option<i64>,
     pub color: u32,
     pub kind: Option<usize>,
     pub chunk: Option<[i32; 2]>,
@@ -2039,7 +2044,6 @@ mod tests {
 
         let mut book_src = BookSources::none();
         book_src.toggle(BookSource::Stronghold);
-        assert!(!book_src.allows_librarians());
         let bkinds: Vec<&'static str> = filtered_book_kinds(["minecraft:mending"], OVERWORLD, &book_src)
             .into_iter()
             .map(|k| STRUCTURES[k].key)
@@ -2051,14 +2055,16 @@ mod tests {
     fn settings_round_trip_with_sources_and_by_seed() {
         let mut s = Settings::default();
         s.blocks_by_seed = false;
+        s.range = 16;
         s.item_sources.toggle(ItemSource::Dropped);
-        s.book_sources.toggle(BookSource::Librarians);
+        s.book_sources.toggle(BookSource::Bastion);
         s.shown.toggle("block:minecraft:ancient_debris");
         s.hunted.toggle("structure:end_ship");
         let back = Settings::deserialize(&s.serialize());
         assert_eq!(back.blocks_by_seed, false);
+        assert_eq!(back.range, 16);
         assert!(!back.item_sources.allows_dropped());
-        assert!(!back.book_sources.allows_librarians());
+        assert!(!back.book_sources.contains(BookSource::Bastion));
         assert!(back.shown.0.contains("block:minecraft:ancient_debris"));
         assert!(back.hunted.0.contains("structure:end_ship"));
     }

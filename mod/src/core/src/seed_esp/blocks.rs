@@ -8,14 +8,14 @@ use super::structures::{block_center, distance, normalize_id, BLOCK_PREFIX, HUNT
 /// Max blocks stored per chunk in loaded-chunk scans.
 pub const BLOCKS_PER_CHUNK: usize = 512;
 /// Max loaded-chunk blocks drawn at once, nearest first.
-pub const BLOCKS_DRAWN: usize = 256;
+pub const BLOCKS_DRAWN: usize = 512;
 
 /// Max predicted blocks stored per chunk from world-seed generation.
 pub const SEED_BLOCKS_PER_CHUNK: usize = 32;
 /// Max total seed-predicted blocks retained/shown around the player.
-pub const SEED_BLOCKS_MAX: usize = 512;
-/// Max chunk radius for full terrain block generation by world seed.
-pub const SEED_BLOCK_RADIUS_MAX: i32 = 8;
+pub const SEED_BLOCKS_MAX: usize = 1024;
+/// Max chunk radius for full terrain block generation by world seed (24 chunks = 384 blocks).
+pub const SEED_BLOCK_RADIUS_MAX: i32 = 24;
 
 /// Chunk-level cache for loaded-chunk blocks.
 #[derive(Default)]
@@ -68,6 +68,20 @@ impl SeedBlocks {
         if self.seed != seed || self.dimension != dimension || self.targets != targets {
             self.reset(seed, dimension, targets);
         }
+    }
+
+    /// Evicts cached chunks that are well outside the active scan radius so moving across
+    /// the world keeps discovering blocks around the player instead of stalling at the cap.
+    pub fn prune_far(&mut self, center: [i32; 2], radius_chunks: i32) {
+        let keep = radius_chunks.clamp(1, SEED_BLOCK_RADIUS_MAX) + 4;
+        let keep2 = keep * keep;
+        let near = |c: &[i32; 2]| {
+            let dx = c[0] - center[0];
+            let dz = c[1] - center[1];
+            dx * dx + dz * dz <= keep2
+        };
+        self.asked.retain(near);
+        self.chunks.retain(|c, _| near(c));
     }
 
     /// Nearest unasked chunk within `radius_chunks` of `center`, spiral outward.
