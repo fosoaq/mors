@@ -1563,16 +1563,19 @@ fn steer(game: &mut Game<'_>, run: &Run, goal: usize, look: bool, stop: bool, tu
             turn(game, &run.s, yaw_for_dir(way[0], way[1]), 12.0, turned);
         }
     }
-    if at == goal && dist < 0.14 {
+    // While digging on there is no need to find the middle of the last block.
+    if at == goal && dist < if stop { 0.14 } else { 0.4 } {
         state(|t| t.keys = run::Keys::default());
         return true;
     }
     let mut keys = run::keys_toward(game.yaw, dx, dz);
-    let climb = at != goal && trail.get(next).is_some_and(|n| n[1] > run.feet[1]);
+    let climb = here[1] > run.feet[1] || (at != goal && trail.get(next).is_some_and(|n| n[1] > run.feet[1]));
     keys.jump = climb;
-    // Slow for the last of it, to stop in the middle of the block.
-    keys.sneak = stop && at == goal && dist < 0.7;
-    keys.sprint = run.s.sprint && keys.forward && !keys.backward && (!stop || at.abs_diff(goal) >= 2);
+    // Slow for the last of it, to stop in the middle of the block (never on a step still to
+    // go down: sneaking holds the edge).
+    keys.sneak = stop && at == goal && dist < 0.7 && here[1] == run.feet[1];
+    keys.sprint =
+        run.s.sprint && keys.forward && !keys.backward && at.abs_diff(goal) >= if stop { 2 } else { 1 };
     state(|t| {
         // Caught on a corner: a jump gets over it.
         if t.still_ticks > 12 {
@@ -2320,13 +2323,18 @@ fn seal_stage(game: &mut Game<'_>, run: &Run) {
     let mut placed = 0;
     let mut missing: Option<st::BackfillEntry> = None;
     let mut unplaceable: Option<[i32; 3]> = None;
+    // Oldest first, and never ahead of one that cannot go in yet: a newer block would hide it.
+    // One step past the oldest unconfirmed is as far ahead as the server's answer is not waited for.
+    let lowest = behind.first().map_or(0, |e| e.step);
     let ready: Vec<st::BackfillEntry> = behind
         .iter()
-        .filter(|e| {
-            e.status == BackfillStatus::Pending
-                && dist_sq_block(run.eye, e.pos) <= BACKFILL_REACH * BACKFILL_REACH
-                && !st::overlaps_any_player_pos(&run.history, e.pos)
+        .take_while(|e| {
+            e.step <= lowest + 1
+                && (e.status != BackfillStatus::Pending
+                    || (dist_sq_block(run.eye, e.pos) <= BACKFILL_REACH * BACKFILL_REACH
+                        && !st::overlaps_any_player_pos(&run.history, e.pos)))
         })
+        .filter(|e| e.status == BackfillStatus::Pending)
         .cloned()
         .collect();
     for e in &ready {
@@ -2403,6 +2411,14 @@ fn seal_stage(game: &mut Game<'_>, run: &Run) {
         .min();
     if let Some(first) = lost {
         steer(game, run, first + 2, false, true, &mut turned);
+        if state(|t| t.still_ticks > 60) {
+            pause_with_notice(
+                game,
+                "cant_reach",
+                "Stealth Tunnel paused: can't get back to an unsealed block (.tunnel clear to drop them)".into(),
+                NoticeKind::Warn,
+            );
+        }
     } else if far <= HOLD_REACH {
         steer(game, run, last, false, true, &mut turned);
     } else {
