@@ -1,7 +1,7 @@
 //! What each element shows: its size and draws from its own top left, in design pixels at the
 //! text size the player gave it.
 
-use super::{Element, Facts, Held, Kind, Motion, Stats, BORDER, COLOR, DEFAULT_SIZE, FILL, LABELS, LAYOUT, PADDING, SAMPLES};
+use super::{Element, Facts, Held, Kind, Motion, Stats, TunnelHud, BORDER, COLOR, DEFAULT_SIZE, FILL, LABELS, LAYOUT, PADDING, SAMPLES};
 use crate::{
     kit::{self, bold, fade, medium, Argb, Ctx, Draw, Font, Rect, Spring},
     paint,
@@ -553,6 +553,106 @@ impl Part<'_> {
         size
     }
 
+    /// Live Stealth Tunnel status card, customizable from the HUD editor.
+    fn stealth_tunnel(&mut self) -> [f32; 2] {
+        let sample;
+        let info = match &self.facts.stealth_tunnel {
+            Some(t) => t,
+            None if self.facts.preview => {
+                sample = TunnelHud {
+                    phase: "Digging",
+                    tone: 0,
+                    strict: true,
+                    target: "HomeBase".into(),
+                    dist: Some(120.0),
+                    in_nether: true,
+                    locked_y: Some(120),
+                    queued: 2,
+                    sealed: 48,
+                    dug: 50,
+                    tool_dur: Some((1980, 2031)),
+                    shulkers: 3,
+                    pause_reason: None,
+                };
+                &sample
+            }
+            None => return [0.0; 2],
+        };
+
+        let show = |k: &str| self.e.opt(k, "on") == "on";
+        let dot_color = match info.tone {
+            3 => RED,
+            2 => YELLOW,
+            1 => 0xFF81_8CF8,
+            _ => 0xFF22_D3EE,
+        };
+        let mode = if info.strict { "STRICT" } else { "RELAXED" };
+        let header = format!("Stealth Tunnel [{mode}] · {}", info.phase);
+
+        let mut lines: Vec<(String, Argb, bool)> = vec![(header, dot_color, true)];
+
+        if show("tunnel.target") {
+            let t = if info.target.is_empty() { "Straight" } else { info.target.as_str() };
+            let line = match info.dist {
+                Some(d) if info.in_nether && show("tunnel.overworld") => {
+                    format!("Target: {t}  ({d:.0}m · {:.0}m OW)", d * 8.0)
+                }
+                Some(d) => format!("Target: {t}  ({d:.0}m)"),
+                None => format!("Target: {t}"),
+            };
+            lines.push((line, self.ink(0.0), false));
+        }
+
+        let mut stats_parts: Vec<String> = Vec::new();
+        if show("tunnel.y") {
+            let y = info.locked_y.map_or_else(|| "–".into(), |v| v.to_string());
+            stats_parts.push(format!("Y {y}"));
+        }
+        if show("tunnel.progress") {
+            stats_parts.push(format!("Queue {}", info.queued));
+            stats_parts.push(format!("Sealed {}/{}", info.sealed, info.dug));
+        }
+        if show("tunnel.pick")
+            && let Some((cur, max)) = info.tool_dur
+        {
+            if cur == u32::MAX {
+                stats_parts.push("Pick ∞".into());
+            } else {
+                stats_parts.push(format!("Pick {cur}/{max}"));
+            }
+        }
+        if show("tunnel.shulkers") && info.shulkers > 0 {
+            stats_parts.push(format!("Shulkers {}", info.shulkers));
+        }
+        if !stats_parts.is_empty() {
+            lines.push((stats_parts.join(" · "), UNIT, false));
+        }
+
+        if let Some(reason) = &info.pause_reason {
+            lines.push((reason.clone(), RED, false));
+        }
+
+        let (pad_x, pad_y, step) = (self.px(10.0), self.px(6.0), self.line() + self.px(2.0));
+        let dot = self.px(6.0);
+        let strong = self.strong();
+        let header_w = dot + self.px(6.0) + (self.cx.width)(&lines[0].0, strong).ceil();
+        let body_w = lines.iter().skip(1).map(|(t, _, _)| self.width(t).ceil()).fold(0.0, f32::max);
+        let w = header_w.max(body_w) + 2.0 * pad_x;
+        let h = lines.len() as f32 * step - self.px(2.0) + 2.0 * pad_y;
+        self.plate([0.0, 0.0, w, h], self.px(8.0));
+
+        for (i, (text, color, is_head)) in lines.into_iter().enumerate() {
+            let y = pad_y + i as f32 * step;
+            if is_head {
+                self.rect([pad_x, y + ((self.line() - dot) / 2.0).round(), dot, dot], dot / 2.0, color);
+                self.text_in([pad_x + dot + self.px(6.0), y], text, strong, color);
+            } else {
+                self.text([pad_x, y], text, color);
+            }
+        }
+        [w, h]
+    }
+
     fn notices(&mut self) -> [f32; 2] {
         let facts = self.facts;
         let (from, pad, top, gap) = (self.px(24.0), self.px(10.0), self.px(5.0), self.px(4.0));
@@ -895,6 +995,7 @@ pub(super) fn content(e: &Element, items: &[Kind], facts: &Facts, stats: &Stats,
             Kind::Target => c.target(),
             Kind::Inventory => c.bag(),
             Kind::FpsGraph => c.graph(),
+            Kind::StealthTunnel => c.stealth_tunnel(),
             _ => [0.0; 2],
         };
         let chips = vec![(first, [0.0, 0.0, size[0], size[1]])];

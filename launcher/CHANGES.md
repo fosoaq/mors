@@ -1,3 +1,7 @@
+## 0.9.5
+
+- Updated the Profiles module catalog for the redesigned Stealth Tunnel settings (altitude locking, strict stealth backfill, hazard avoidance, and shulker box controls).
+
 ## 0.9.4
 
 - Run multiple game windows at the same time from Play or Accounts, with a live running-windows bar showing each account, proxy, elapsed time, and an individual close button. Running windows remain tracked if you reopen the launcher.

@@ -98,7 +98,7 @@ fn saved_and_loaded_with_panels_and_settings() {
     panel.set(&Kind::Ping.choices()[0], "off");
     layout.placed[2].background = false;
     let text = layout.save();
-    assert!(text.starts_with("# mors-hud 4\n"), "{text}");
+    assert!(text.starts_with("# mors-hud 5\n"), "{text}");
     assert!(text.contains("fps,ping,name,server 0 0 10 46 22 on layout=column color=rainbow ping.colors=off\n"), "{text}");
     assert_eq!(Layout::load(&text), layout);
     assert_eq!(Layout::load(""), Layout::default());
@@ -106,9 +106,10 @@ fn saved_and_loaded_with_panels_and_settings() {
 
     // Each component once; only fields share a panel; what makes no sense is left out.
     let odd = Layout::load("# mors-hud 3\nfps,modules,ping 0 0 8 8 99 off color=plaid junk=1 labels=off\nping 1 1 0 0 16 on\nname NaN 0 0 0\nnothing 0 0 0 0\nmodules 0.4 2 3 4\n");
-    // (The list of the vanished moves onto an older file's screen.)
-    assert_eq!(odd.placed.len(), 3, "{odd:?}");
+    // (The vanished & stealth tunnel cards move onto an older file's screen.)
+    assert_eq!(odd.placed.len(), 4, "{odd:?}");
     assert_eq!(odd.placed[2].items, [Kind::Vanished]);
+    assert_eq!(odd.placed[3].items, [Kind::StealthTunnel]);
     assert_eq!(odd.placed[0].items, [Kind::Fps, Kind::Ping]);
     assert_eq!((odd.placed[0].size, odd.placed[0].background), (32, false));
     assert_eq!(odd.placed[0].options, [("labels".to_owned(), "off".to_owned())]);
@@ -122,6 +123,7 @@ fn old_files_keep_their_places_and_get_the_plates() {
         let layout = Layout::load(text);
         let mut kept = only(&[(&[Kind::Watermark], [0.0, 0.0], [8.0, 8.0]), (&[Kind::ModuleList], [1.0, 0.0], [-8.0, 8.0]), (&[Kind::Keystrokes], [0.5, 1.0], [-120.0, -60.0])]);
         kept.add(vanished_home());
+        kept.add(stealth_tunnel_home());
         assert_eq!(layout, kept);
         assert_eq!(Layout::load(&layout.save()), layout, "moved over once only");
     }
@@ -151,6 +153,35 @@ fn a_panel_holds_its_fields_side_by_side_or_in_a_column() {
     // Turned off by its module's setting, it is not there.
     let hidden = Facts { hidden: vec![Kind::Ping], ..facts() };
     assert_eq!(texts(&one(e, &hidden).draws), ["240", "RedFern", "Singleplayer"]);
+}
+
+#[test]
+fn stealth_tunnel_hud_respects_options_and_preview() {
+    // Hidden when inactive and not previewing.
+    let e = stealth_tunnel_home();
+    assert_eq!(e.ax, 0.0);
+    assert_eq!(e.ay, 0.0);
+    assert!(e.dy >= MARGIN + 30.0, "must sit below the watermark");
+    let hidden = one(e.clone(), &facts());
+    assert!(hidden.draws.is_empty());
+
+    // Shows sample card in HUD editor preview.
+    let prev = one(e.clone(), &Facts { preview: true, ..facts() });
+    let t = texts(&prev.draws);
+    assert!(t.iter().any(|s| s.contains("Stealth Tunnel [STRICT]")), "{t:?}");
+    assert!(t.iter().any(|s| s.contains("OW)")), "{t:?}");
+
+    // Toggling options off hides those specific fields!
+    let mut custom = e;
+    for ch in Kind::StealthTunnel.choices() {
+        if ch.key == "tunnel.overworld" || ch.key == "tunnel.shulkers" {
+            custom.set(ch, "off");
+        }
+    }
+    let filtered = one(custom, &Facts { preview: true, ..facts() });
+    let tf = texts(&filtered.draws);
+    assert!(!tf.iter().any(|s| s.contains("OW)")), "overworld equiv should be hidden: {tf:?}");
+    assert!(!tf.iter().any(|s| s.contains("Shulkers")), "shulkers should be hidden: {tf:?}");
 }
 
 #[test]

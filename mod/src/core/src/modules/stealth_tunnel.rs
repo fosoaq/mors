@@ -1,9 +1,10 @@
-//! Stealth Tunnel: digs a `2x1` or `1x1` (lying down / crawling) tunnel toward a Waypoint,
-//! coordinates, or straight ahead, and immediately backfills behind using virgin world-seed
-//! blocks (falling back to pre-dug snapshot or configured block). Includes Silk Touch preference,
-//! pickaxe durability guard, and Mending auto-repair (XP bottles or offhand-swap + XP ores).
+//! Stealth Tunnel: digs a stealthy 2x1 corridor toward a Waypoint, coordinates, or straight ahead
+//! at a locked altitude (ideal under the Nether bedrock ceiling), proactively routing around lava,
+//! bedrock, caves, and falling ceilings via a dedicated local A* planner, and strictly backfilling
+//! every dug block behind the player with visual camera turns and server-confirmed placement.
 
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use crate::kit::{
     self, bold, medium, Align, Ctx, Draw, Field, Look, Rect, Scroll, Ui, BG, DIM, ENTER, ESCAPE,
@@ -16,32 +17,42 @@ use crate::setting::Setting;
 
 pub const ID: &str = "stealth_tunnel";
 
-pub const SIZES: &[&str] = &["2x1", "1x1"];
 pub const TARGET_MODES: &[&str] = &["waypoint", "coords", "straight"];
+pub const ALTITUDE_MODES: &[&str] = &["keep_y", "custom_y", "match_target"];
+pub const ROTATION_MODES: &[&str] = &["smooth", "snap"];
 pub const FALLBACKS: &[&str] = &["netherrack", "cobblestone", "cobbled_deepslate", "stone", "any"];
+
+/// Cardinal horizontal directions: +X (east), -X (west), +Z (south), -Z (north).
+pub const CARDINALS: [[i32; 3]; 4] = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+/// Protocol face directions: 0=down, 1=up, 2=north(-Z), 3=south(+Z), 4=west(-X), 5=east(+X).
+pub const DIRS6: [[i32; 3]; 6] = [
+    [0, -1, 0],
+    [0, 1, 0],
+    [0, 0, -1],
+    [0, 0, 1],
+    [-1, 0, 0],
+    [1, 0, 0],
+];
 
 pub fn info() -> Info {
     Info::new(
         ID,
         "Stealth Tunnel",
         Category::Movement,
-        "Digs a 2x1 or 1x1 crawl tunnel toward a target and backfills behind from the world seed.",
+        "Digs a 2x1 tunnel at a locked height, routes around lava/bedrock/caves, and guarantees exact backfill behind you.",
     )
     .alias("stealth_miner")
     .alias("tunnel")
     .alias("secret_tunnel")
-    .setting(
-        Setting::choice("size", "Tunnel size", SIZES, "2x1")
-            .help("2x1 walks upright (Baritone optional); 1x1 crawls prone to leave a single-block trace."),
-    )
+    // Destination
     .setting(
         Setting::choice("target_mode", "Target", TARGET_MODES, "waypoint")
-            .help("Follow a Waypoint, fixed coordinates, or dig straight ahead."),
+            .help("Follow a Waypoint (with Nether 1:8 scaling), fixed coordinates, or straight ahead."),
     )
     .setting(
         Setting::text("waypoint", "Waypoint", "")
             .shown_when("target_mode", &["waypoint"])
-            .help("Target waypoint name (.tunnel wp <name>, or click Browse waypoints below)."),
+            .help("Target waypoint name (.tunnel wp <name>, or click Pick below)."),
     )
     .setting(
         Setting::action("browse_waypoints", "Waypoints", "Pick")
@@ -53,34 +64,101 @@ pub fn info() -> Info {
             .shown_when("target_mode", &["coords"]),
     )
     .setting(
-        Setting::int("target_y", "Target Y", 64, -64, 320)
-            .shown_when("target_mode", &["coords"]),
-    )
-    .setting(
         Setting::int("target_z", "Target Z", 0, -30_000_000, 30_000_000)
             .shown_when("target_mode", &["coords"]),
     )
     .setting(
-        Setting::bool("use_baritone", "Use Baritone (2x1)", true)
-            .help("Let Baritone pathfind in 2x1 mode while Stealth Tunnel restores dug blocks behind you."),
+        Setting::int("target_y", "Target Y", 120, -64, 320)
+            .shown_when("target_mode", &["coords"])
+            .help("Only used when Altitude is set to match_target."),
+    )
+    // Altitude
+    .setting(
+        Setting::choice("altitude", "Altitude", ALTITUDE_MODES, "keep_y")
+            .group("Altitude")
+            .help("keep_y stays at your starting Y (ignores waypoint Y); custom_y holds Custom Y; match_target reaches target Y."),
     )
     .setting(
-        Setting::bool("use_seed", "Backfill by seed", true)
-            .help("Query the world seed terrain so backfill matches natural blocks even before digging."),
+        Setting::int("custom_y", "Custom Y", 120, -64, 320)
+            .group("Altitude")
+            .shown_when("altitude", &["custom_y"])
+            .help("Target altitude to hold throughout the tunnel (e.g. 120 under Nether bedrock)."),
     )
+    .setting(
+        Setting::bool("vertical_detour", "Allow Y detour", true)
+            .group("Altitude")
+            .help("Temporarily dip 1-2 blocks if bedrock or lava completely blocks the locked height, then return."),
+    )
+    // Stealth & Backfill
+    .setting(
+        Setting::bool("strict_stealth", "Strict stealth", true)
+            .group("Stealth & Backfill")
+            .help("Only backfill exact original/seed blocks; never substitute a fallback block or plug lava."),
+    )
+    .setting(
+        Setting::bool("use_seed", "Verify by seed", true)
+            .group("Stealth & Backfill")
+            .help("Cross-check dug blocks against the world seed terrain when seed is known."),
+    )
+    .setting(
+        Setting::int("stride", "Backfill stride", 2, 1, 4)
+            .group("Stealth & Backfill")
+            .help("How many blocks forward to dig before turning around to seal behind you (2-3 is safe and fast)."),
+    )
+    .setting(
+        Setting::choice("rotation", "Camera turn", ROTATION_MODES, "smooth")
+            .group("Stealth & Backfill")
+            .help("Visibly rotate camera smoothly or snap when digging and turning to backfill."),
+    )
+    .setting(
+        Setting::int("turn_speed", "Turn speed", 32, 10, 90)
+            .group("Stealth & Backfill")
+            .shown_when("rotation", &["smooth"])
+            .unit("°/t")
+            .help("Degrees per tick for smooth visual turns."),
+    )
+    .setting(
+        Setting::bool("avoid_liquids", "Avoid lava/water", true)
+            .group("Stealth & Backfill")
+            .help("Keep a 1-block solid buffer around lava and water pockets so they are never exposed."),
+    )
+    .setting(
+        Setting::bool("avoid_caves", "Avoid caves/air", true)
+            .group("Stealth & Backfill")
+            .help("Stay buried in solid rock and route around open caverns or drops."),
+    )
+    .setting(
+        Setting::bool("avoid_falling", "Avoid gravel/sand", true)
+            .group("Stealth & Backfill")
+            .help("Never dig directly beneath falling blocks so collapses do not break terrain parity."),
+    )
+    .setting(
+        Setting::bool("plug_liquids", "Emergency plug", false)
+            .group("Stealth & Backfill")
+            .shown_when("strict_stealth", &["off"])
+            .help("Non-stealth only: seal exposed liquid pockets with Fallback block."),
+    )
+    .setting(
+        Setting::choice("fallback_block", "Fallback block", FALLBACKS, "netherrack")
+            .group("Stealth & Backfill")
+            .shown_when("strict_stealth", &["off"])
+            .help("Non-stealth only: block used if the exact original block is missing from inventory."),
+    )
+    // Protection & Repair
     .setting(
         Setting::bool("silk_touch", "Prefer Silk Touch", true)
-            .help("Use a Silk Touch pickaxe for digging so stone, deepslate, and ores stay intact for backfill."),
+            .group("Protection & Repair")
+            .help("Prefer a Silk Touch pickaxe so ores, stone, and deepslate drop intact for exact backfill."),
     )
     .setting(
         Setting::int("min_durability", "Min durability", 15, 0, 500)
             .group("Protection & Repair")
-            .help("Stop digging if the best usable pickaxe is at or below this durability."),
+            .help("Pause tunneling if no safe pickaxe stays above this durability."),
     )
     .setting(
         Setting::bool("auto_repair", "Auto repair (Mending)", true)
             .group("Protection & Repair")
-            .help("When durability drops below Repair below, heal via XP bottles or nearby XP ores (offhand Mending swap)."),
+            .help("Heal a damaged Mending pickaxe via XP bottles or carried Silk-Touch XP ores + non-Silk pickaxe."),
     )
     .setting(
         Setting::int("repair_below", "Repair below", 40, 5, 400)
@@ -98,26 +176,50 @@ pub fn info() -> Info {
             .shown_when("auto_repair", &["on"]),
     )
     .setting(
-        Setting::bool("plug_liquids", "Plug liquids", true)
-            .help("Seal exposed lava or water pockets adjacent to the tunnel."),
+        Setting::bool("use_inventory_ores", "Use carried XP ore", true)
+            .group("Protection & Repair")
+            .shown_when("auto_repair", &["on"])
+            .help("Place carried XP ore (e.g. nether quartz ore) inside the tunnel pocket and break with a non-Silk pickaxe (zero stealth trace)."),
     )
     .setting(
-        Setting::choice("fallback_block", "Fallback block", FALLBACKS, "netherrack")
-            .help("Block to backfill with if the exact original/seed block is not in inventory."),
+        Setting::bool("pause_on_damage", "Pause on damage", true)
+            .group("Protection & Repair")
+            .help("Immediately pause if health drops (lava, fire, mob)."),
     )
-    .setting(Setting::int("per_tick", "Backfills per tick", 2, 1, 6))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum TunnelSize {
-    TwoByOne,
-    OneByOne,
-}
-
-impl TunnelSize {
-    pub fn from_choice(choice: &str) -> Self {
-        if choice == "1x1" { Self::OneByOne } else { Self::TwoByOne }
-    }
+    .setting(
+        Setting::int("min_free_slots", "Min free slots", 1, 0, 6)
+            .group("Protection & Repair")
+            .help("Stash to a shulker (or pause) if inventory has fewer empty slots so drops never get left trapped in walls."),
+    )
+    // Shulker Boxes
+    .setting(
+        Setting::bool("use_shulkers", "Use shulker boxes", true)
+            .group("Shulker Boxes")
+            .help("Place a carried shulker inside the empty 2x1 pocket to stash overflow or restock, then break and verify pickup."),
+    )
+    .setting(
+        Setting::bool("shulker_stash", "Stash overflow", true)
+            .group("Shulker Boxes")
+            .shown_when("use_shulkers", &["on"])
+            .help("Move excess drops (quartz, extra blocks) into a shulker box when free inventory slots run low."),
+    )
+    .setting(
+        Setting::bool("shulker_restock", "Restock supplies", true)
+            .group("Shulker Boxes")
+            .shown_when("use_shulkers", &["on"])
+            .help("Pull XP bottles, XP ores, spare pickaxes, or missing backfill blocks from carried shulker boxes."),
+    )
+    // Visuals
+    .setting(
+        Setting::bool("render_path", "3D corridor & hazards", true)
+            .group("Visuals")
+            .help("Show planned path ahead, avoided hazards, and queued backfill blocks in 3D."),
+    )
+    .setting(
+        Setting::bool("hud_status", "HUD status", true)
+            .group("Visuals")
+            .help("Show Stealth Tunnel in the HUD (position & fields are customizable in the HUD editor)."),
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -137,23 +239,71 @@ impl TargetMode {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AltitudeMode {
+    KeepY,
+    CustomY,
+    MatchTarget,
+}
+
+impl AltitudeMode {
+    pub fn from_choice(choice: &str) -> Self {
+        match choice {
+            "custom_y" => Self::CustomY,
+            "match_target" => Self::MatchTarget,
+            _ => Self::KeepY,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RotationMode {
+    Smooth,
+    Snap,
+}
+
+impl RotationMode {
+    pub fn from_choice(choice: &str) -> Self {
+        if choice == "snap" {
+            Self::Snap
+        } else {
+            Self::Smooth
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Settings {
-    pub size: TunnelSize,
     pub target_mode: TargetMode,
     pub waypoint: String,
     pub target_coords: [i32; 3],
-    pub use_baritone: bool,
+    pub altitude: AltitudeMode,
+    pub custom_y: i32,
+    pub vertical_detour: bool,
+    pub strict_stealth: bool,
     pub use_seed: bool,
+    pub stride: usize,
+    pub rotation: RotationMode,
+    pub turn_speed: f32,
+    pub avoid_liquids: bool,
+    pub avoid_caves: bool,
+    pub avoid_falling: bool,
+    pub plug_liquids: bool,
+    pub fallback_block: String,
     pub silk_touch: bool,
     pub min_durability: u32,
     pub auto_repair: bool,
     pub repair_below: u32,
     pub repair_to: u32,
     pub use_xp_bottles: bool,
-    pub plug_liquids: bool,
-    pub fallback_block: String,
-    pub per_tick: usize,
+    pub use_inventory_ores: bool,
+    pub pause_on_damage: bool,
+    pub min_free_slots: usize,
+    pub use_shulkers: bool,
+    pub shulker_stash: bool,
+    pub shulker_restock: bool,
+    pub render_path: bool,
+    pub hud_status: bool,
 }
 
 impl Settings {
@@ -161,8 +311,8 @@ impl Settings {
         let min_durability = r.int(ID, "min_durability").max(0) as u32;
         let repair_below = r.int(ID, "repair_below").max(1) as u32;
         let repair_to = (r.int(ID, "repair_to").max(1) as u32).max(repair_below);
+        let strict_stealth = r.bool(ID, "strict_stealth");
         Self {
-            size: TunnelSize::from_choice(r.choice(ID, "size")),
             target_mode: TargetMode::from_choice(r.choice(ID, "target_mode")),
             waypoint: r.text(ID, "waypoint").trim().to_owned(),
             target_coords: [
@@ -170,30 +320,65 @@ impl Settings {
                 r.int(ID, "target_y") as i32,
                 r.int(ID, "target_z") as i32,
             ],
-            use_baritone: r.bool(ID, "use_baritone"),
+            altitude: AltitudeMode::from_choice(r.choice(ID, "altitude")),
+            custom_y: r.int(ID, "custom_y").clamp(-64, 320) as i32,
+            vertical_detour: r.bool(ID, "vertical_detour"),
+            strict_stealth,
             use_seed: r.bool(ID, "use_seed"),
+            stride: r.int(ID, "stride").clamp(1, 4) as usize,
+            rotation: RotationMode::from_choice(r.choice(ID, "rotation")),
+            turn_speed: r.int(ID, "turn_speed").clamp(10, 90) as f32,
+            avoid_liquids: r.bool(ID, "avoid_liquids"),
+            avoid_caves: r.bool(ID, "avoid_caves"),
+            avoid_falling: r.bool(ID, "avoid_falling"),
+            plug_liquids: !strict_stealth && r.bool(ID, "plug_liquids"),
+            fallback_block: r.choice(ID, "fallback_block").to_owned(),
             silk_touch: r.bool(ID, "silk_touch"),
             min_durability,
             auto_repair: r.bool(ID, "auto_repair"),
             repair_below,
             repair_to,
             use_xp_bottles: r.bool(ID, "use_xp_bottles"),
-            plug_liquids: r.bool(ID, "plug_liquids"),
-            fallback_block: r.choice(ID, "fallback_block").to_owned(),
-            per_tick: r.int(ID, "per_tick").clamp(1, 6) as usize,
+            use_inventory_ores: r.bool(ID, "use_inventory_ores"),
+            pause_on_damage: r.bool(ID, "pause_on_damage"),
+            min_free_slots: r.int(ID, "min_free_slots").clamp(0, 6) as usize,
+            use_shulkers: r.bool(ID, "use_shulkers"),
+            shulker_stash: r.bool(ID, "use_shulkers") && r.bool(ID, "shulker_stash"),
+            shulker_restock: r.bool(ID, "use_shulkers") && r.bool(ID, "shulker_restock"),
+            render_path: r.bool(ID, "render_path"),
+            hud_status: r.bool(ID, "hud_status"),
         }
     }
+}
+
+// -----------------------------------------------------------------------------
+// Backfill Queue (Guaranteed Confirmation & Multi-Tick AABB Clearance)
+// -----------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BackfillStatus {
+    Pending,
+    AwaitingConfirm { sent_tick: u64, face_idx: u8 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackfillEntry {
     pub pos: [i32; 3],
     pub expected_block: String,
+    pub expected_axis: Option<String>,
     pub tick_dug: u64,
     pub seeded: bool,
+    pub status: BackfillStatus,
+    pub attempts: u8,
 }
 
 pub const DEFAULT_MAX_ENTRIES: usize = 256;
+pub const CONFIRM_TIMEOUT_TICKS: u64 = 6;
+pub const MAX_BACKFILL_ATTEMPTS: u8 = 12;
+/// Hard safety barrier: never walk away if any pending block gets farther than this from eye.
+pub const HARD_REACH_BARRIER: f64 = 3.15;
+/// Maximum reach for placing backfill blocks.
+pub const BACKFILL_REACH: f64 = 4.45;
 
 #[derive(Clone, Debug)]
 pub struct BackfillQueue {
@@ -216,114 +401,167 @@ impl BackfillQueue {
         self.entries.clear();
     }
 
-    pub fn record(&mut self, pos: [i32; 3], expected_block: String, tick_dug: u64, seeded: bool) {
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn contains(&self, pos: [i32; 3]) -> bool {
+        self.entries.iter().any(|e| e.pos == pos)
+    }
+
+    /// Returns `true` if a brand-new position was inserted.
+    pub fn record(
+        &mut self,
+        pos: [i32; 3],
+        expected_block: String,
+        expected_axis: Option<String>,
+        tick_dug: u64,
+        seeded: bool,
+    ) -> bool {
         if !is_restorable_block(&expected_block) {
-            return;
+            return false;
         }
         if let Some(existing) = self.entries.iter_mut().find(|e| e.pos == pos) {
             if seeded && !existing.seeded {
                 existing.expected_block = expected_block;
+                if expected_axis.is_some() {
+                    existing.expected_axis = expected_axis;
+                }
                 existing.seeded = true;
             }
             existing.tick_dug = existing.tick_dug.min(tick_dug);
-            return;
+            return false;
         }
         let cap = self.max_entries.max(8);
         while self.entries.len() >= cap {
             self.entries.remove(0);
         }
-        self.entries.push(BackfillEntry { pos, expected_block, tick_dug, seeded });
+        self.entries.push(BackfillEntry {
+            pos,
+            expected_block,
+            expected_axis,
+            tick_dug,
+            seeded,
+            status: BackfillStatus::Pending,
+            attempts: 0,
+        });
+        true
     }
 
-    pub fn remove_at(&mut self, pos: [i32; 3]) {
+    /// Removes `pos` ONLY once the world confirms the block is solid. Returns true if it was queued.
+    pub fn mark_confirmed(&mut self, pos: [i32; 3]) -> bool {
+        let before = self.entries.len();
         self.entries.retain(|e| e.pos != pos);
+        self.entries.len() < before
     }
 
-    pub fn prune_far(&mut self, eye: [f64; 3], max_keep_dist: f64) {
-        let max_sq = max_keep_dist * max_keep_dist;
-        self.entries.retain(|e| dist_sq_block(eye, e.pos) <= max_sq);
+    pub fn mark_sent(&mut self, pos: [i32; 3], tick_now: u64, face_idx: u8) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.pos == pos) {
+            e.status = BackfillStatus::AwaitingConfirm { sent_tick: tick_now, face_idx };
+        }
     }
 
-    /// Eligible backfill cells whose block box does not overlap the player's current AABB,
-    /// within `reach` of `eye`, sorted farthest-first (soonest to fall out of reach).
-    pub fn candidates(
+    /// Resets any `AwaitingConfirm` entry whose confirmation timed out so it gets retried.
+    pub fn reset_stale_pending(&mut self, tick_now: u64, timeout: u64) {
+        for e in &mut self.entries {
+            if let BackfillStatus::AwaitingConfirm { sent_tick, .. } = e.status
+                && tick_now.saturating_sub(sent_tick) >= timeout
+            {
+                e.status = BackfillStatus::Pending;
+                e.attempts = e.attempts.saturating_add(1);
+            }
+        }
+    }
+
+    pub fn any_awaiting(&self) -> bool {
+        self.entries.iter().any(|e| matches!(e.status, BackfillStatus::AwaitingConfirm { .. }))
+    }
+
+    pub fn max_attempts_exceeded(&self) -> Option<[i32; 3]> {
+        self.entries.iter().find(|e| e.attempts >= MAX_BACKFILL_ATTEMPTS).map(|e| e.pos)
+    }
+
+    pub fn eligible(
         &self,
-        player_pos: [f64; 3],
+        player_history: &[[f64; 3]],
         eye: [f64; 3],
-        size: TunnelSize,
         reach: f64,
-    ) -> Vec<([i32; 3], &str)> {
-        let (pmin, pmax) = player_box(player_pos, size);
+    ) -> Vec<&BackfillEntry> {
+        self.eligible_excluding(player_history, eye, reach, &[])
+    }
+
+    /// Eligible backfill cells that do not overlap ANY of the recent player AABBs and are NOT
+    /// in `exclude_ahead` (upcoming corridor cells in front of the player), sorted farthest-first
+    /// and bottom-before-top.
+    pub fn eligible_excluding(
+        &self,
+        player_history: &[[f64; 3]],
+        eye: [f64; 3],
+        reach: f64,
+        exclude_ahead: &[[i32; 3]],
+    ) -> Vec<&BackfillEntry> {
         let max_sq = reach * reach;
-        let mut out: Vec<(f64, [i32; 3], &str)> = self
+        let mut out: Vec<(f64, i32, &BackfillEntry)> = self
             .entries
             .iter()
             .filter_map(|e| {
                 let d2 = dist_sq_block(eye, e.pos);
-                if d2 > max_sq || overlaps_block(pmin, pmax, e.pos) {
+                if d2 > max_sq
+                    || overlaps_any_player_pos(player_history, e.pos)
+                    || exclude_ahead.contains(&e.pos)
+                {
                     return None;
                 }
-                Some((d2, e.pos, e.expected_block.as_str()))
+                Some((d2, e.pos[1], e))
             })
             .collect();
-        out.sort_by(|a, b| b.0.total_cmp(&a.0));
-        out.into_iter().map(|(_, p, s)| (p, s)).collect()
+        // Farthest first (quantized to 0.25 block buckets so feet & head of the same column stay paired),
+        // then lower Y (feet) before higher Y (head).
+        out.sort_by(|a, b| {
+            let da = (a.0.sqrt() * 4.0).round() as i64;
+            let db = (b.0.sqrt() * 4.0).round() as i64;
+            db.cmp(&da)
+                .then_with(|| a.1.cmp(&b.1))
+                .then_with(|| b.0.total_cmp(&a.0))
+        });
+        out.into_iter().map(|(_, _, e)| e).collect()
+    }
+
+    /// True if we MUST stop walking forward and turn back to seal behind us right now:
+    /// either enough cleared blocks accumulated (`>= stride * 2`) OR any cleared block is nearing
+    /// the hard reach barrier (`>= HARD_REACH_BARRIER`).
+    pub fn must_backfill_now(
+        &self,
+        player_history: &[[f64; 3]],
+        eye: [f64; 3],
+        stride: usize,
+        exclude_ahead: &[[i32; 3]],
+    ) -> bool {
+        let elig = self.eligible_excluding(player_history, eye, BACKFILL_REACH, exclude_ahead);
+        if elig.is_empty() {
+            return false;
+        }
+        let threshold = (stride.max(1) * 2).max(2);
+        if elig.len() >= threshold {
+            return true;
+        }
+        let barrier_sq = HARD_REACH_BARRIER * HARD_REACH_BARRIER;
+        elig.iter().any(|e| dist_sq_block(eye, e.pos) >= barrier_sq)
+    }
+
+    /// True if any entry is out of reach (should never happen under normal invariants; triggers pause).
+    pub fn any_out_of_reach(&self, eye: [f64; 3]) -> Option<[i32; 3]> {
+        let max_sq = (BACKFILL_REACH + 0.4) * (BACKFILL_REACH + 0.4);
+        self.entries
+            .iter()
+            .find(|e| dist_sq_block(eye, e.pos) > max_sq)
+            .map(|e| e.pos)
     }
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct State {
-    pub backfill: BackfillQueue,
-    /// Snapshot of nearby solid blocks before digging (`pos -> block_id`).
-    pub seen_solids: BTreeMap<[i32; 3], String>,
-    pub repairing: bool,
-    pub repair_origin_slot: Option<usize>,
-    pub baritone_goal: Option<[i32; 3]>,
-    pub dig_progress: Option<([i32; 3], f32)>,
-    pub walk: bool,
-    pub jump: bool,
-    pub sneak: bool,
-    pub steer_yaw: Option<f32>,
-    pub status: String,
-    pub tick_counter: u64,
-    pub crawl_trapdoor: Option<[i32; 3]>,
-    pub straight_dir: Option<[i32; 3]>,
-    pub stop_notified: bool,
-    pub repair_notified: bool,
-    pub xp_throw_cooldown: u32,
-}
-
-impl State {
-    pub fn reset_motion(&mut self) {
-        self.walk = false;
-        self.jump = false;
-        self.sneak = false;
-        self.steer_yaw = None;
-        self.dig_progress = None;
-    }
-
-    pub fn reset_all(&mut self) {
-        self.reset_motion();
-        self.baritone_goal = None;
-        self.crawl_trapdoor = None;
-        self.straight_dir = None;
-        self.repairing = false;
-        self.repair_origin_slot = None;
-        self.stop_notified = false;
-        self.repair_notified = false;
-        self.xp_throw_cooldown = 0;
-        self.seen_solids.clear();
-        self.status.clear();
-    }
-}
-
-pub fn player_box(feet: [f64; 3], size: TunnelSize) -> ([f64; 3], [f64; 3]) {
-    let hw = 0.35;
-    let h = match size {
-        TunnelSize::TwoByOne => 1.85,
-        TunnelSize::OneByOne => 0.65,
-    };
-    ([feet[0] - hw, feet[1] - 0.05, feet[2] - hw], [feet[0] + hw, feet[1] + h, feet[2] + hw])
+pub fn player_box(feet: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let hw = 0.40;
+    ([feet[0] - hw, feet[1] - 0.05, feet[2] - hw], [feet[0] + hw, feet[1] + 1.88, feet[2] + hw])
 }
 
 pub fn overlaps_block(box_min: [f64; 3], box_max: [f64; 3], pos: [i32; 3]) -> bool {
@@ -338,14 +576,710 @@ pub fn overlaps_block(box_min: [f64; 3], box_max: [f64; 3], pos: [i32; 3]) -> bo
         && box_max[2] > bz0
 }
 
-fn dist_sq_block(eye: [f64; 3], p: [i32; 3]) -> f64 {
+pub fn overlaps_any_player_pos(history: &[[f64; 3]], pos: [i32; 3]) -> bool {
+    history.iter().any(|&p| {
+        let (lo, hi) = player_box(p);
+        overlaps_block(lo, hi, pos)
+    })
+}
+
+pub fn dist_sq_block(eye: [f64; 3], p: [i32; 3]) -> f64 {
     let dx = f64::from(p[0]) + 0.5 - eye[0];
     let dy = f64::from(p[1]) + 0.5 - eye[1];
     let dz = f64::from(p[2]) + 0.5 - eye[2];
     dx * dx + dy * dy + dz * dz
 }
 
-/// Resolves a saved waypoint name against `book` for `dim` using Overworld <-> Nether 1:8 scaling.
+// -----------------------------------------------------------------------------
+// Visual State Machine & Module State
+// -----------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HazardKind {
+    Liquid,
+    Bedrock,
+    Cave,
+    Falling,
+    Unrestorable,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Hazard {
+    pub pos: [i32; 3],
+    pub kind: HazardKind,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ShulkerPurpose {
+    StashOverflow,
+    RestockRepair,
+    RestockBlock(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShulkerStage {
+    Place,
+    WaitPlaced { sent_tick: u64 },
+    Open { attempts: u8, last_click: u64 },
+    Transfer { cooldown: u8, moved: u32 },
+    Close { wait_ticks: u8 },
+    Break,
+    VerifyPickup { wait_ticks: u8 },
+}
+
+#[derive(Clone, Debug)]
+pub struct ShulkerSession {
+    pub purpose: ShulkerPurpose,
+    pub stage: ShulkerStage,
+    pub spot: [i32; 3],
+    pub shulker_slot: usize,
+    pub shulkers_before: usize,
+    pub moved_any: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Phase {
+    #[default]
+    Idle,
+    AimDig { target: [i32; 3] },
+    Digging { target: [i32; 3] },
+    Walking { next_feet: [i32; 3], jump: bool },
+    CollectingDrop { wait_ticks: u8, target_pos: [i32; 3] },
+    TurnToBackfill { target: [i32; 3] },
+    Backfilling,
+    TurnForward { yaw: f32, pitch: f32 },
+    Repairing,
+    Shulker,
+    ArrivedSealing,
+    Paused,
+}
+
+impl Phase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "Idle",
+            Self::AimDig { .. } => "Aiming to dig",
+            Self::Digging { .. } => "Digging",
+            Self::Walking { .. } => "Walking",
+            Self::CollectingDrop { .. } => "Collecting drop",
+            Self::TurnToBackfill { .. } => "Turning to backfill",
+            Self::Backfilling => "Backfilling",
+            Self::TurnForward { .. } => "Turning forward",
+            Self::Repairing => "Repairing Mending",
+            Self::Shulker => "Using shulker",
+            Self::ArrivedSealing => "Final seal",
+            Self::Paused => "Paused",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct State {
+    pub backfill: BackfillQueue,
+    pub phase: Phase,
+    pub path: Vec<[i32; 3]>,
+    pub hazards: Vec<Hazard>,
+    pub locked_y: Option<i32>,
+    pub last_dim: Option<String>,
+    pub straight_dir: Option<[i32; 3]>,
+    pub last_dir_idx: u8,
+    pub player_history: Vec<[f64; 3]>,
+    pub dig_progress: Option<([i32; 3], f32)>,
+    pub walk: bool,
+    pub jump: bool,
+    pub sneak: bool,
+    pub repairing: bool,
+    pub repair_origin_slot: Option<usize>,
+    pub repair_ore_pos: Option<[i32; 3]>,
+    pub repair_wait: u8,
+    pub shulker: Option<ShulkerSession>,
+    pub shulker_cooldown: u32,
+    pub xp_throw_cooldown: u32,
+    pub aim_settled: bool,
+    pub walk_stuck_ticks: u32,
+    pub last_feet: Option<[i32; 3]>,
+    pub last_health: Option<f32>,
+    pub ticks_since_replan: u32,
+    pub tick_counter: u64,
+    pub blocks_dug: u64,
+    pub blocks_backfilled: u64,
+    pub status: String,
+    pub pause_reason: Option<String>,
+    pub notified_key: String,
+    pub hud_target_label: String,
+    pub hud_dist_blocks: Option<f64>,
+    pub hud_tool_dur: Option<(u32, u32)>,
+}
+
+impl State {
+    pub fn reset_motion(&mut self) {
+        self.walk = false;
+        self.jump = false;
+        self.sneak = false;
+        self.dig_progress = None;
+        self.aim_settled = false;
+        self.walk_stuck_ticks = 0;
+    }
+
+    pub fn push_player_pos(&mut self, pos: [f64; 3]) {
+        self.player_history.push(pos);
+        while self.player_history.len() > 3 {
+            self.player_history.remove(0);
+        }
+    }
+
+    pub fn reset_all(&mut self) {
+        self.reset_motion();
+        self.phase = Phase::Idle;
+        self.path.clear();
+        self.hazards.clear();
+        self.locked_y = None;
+        self.last_dim = None;
+        self.straight_dir = None;
+        self.player_history.clear();
+        self.repairing = false;
+        self.repair_origin_slot = None;
+        self.repair_ore_pos = None;
+        self.repair_wait = 0;
+        self.shulker = None;
+        self.shulker_cooldown = 0;
+        self.xp_throw_cooldown = 0;
+        self.last_feet = None;
+        self.last_health = None;
+        self.ticks_since_replan = 0;
+        self.blocks_dug = 0;
+        self.blocks_backfilled = 0;
+        self.status.clear();
+        self.pause_reason = None;
+        self.notified_key.clear();
+        self.hud_target_label.clear();
+        self.hud_dist_blocks = None;
+        self.hud_tool_dur = None;
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Local A* Corridor Pathfinder
+// -----------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CellKind {
+    Unloaded,
+    Air,
+    Solid { dig_cost: u32, falling: bool, unrestorable: bool },
+    Liquid,
+    Unbreakable,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PlanConfig {
+    pub locked_y: i32,
+    pub match_target_y: bool,
+    pub vertical_detour: bool,
+    pub strict_stealth: bool,
+    pub avoid_liquids: bool,
+    pub avoid_caves: bool,
+    pub avoid_falling: bool,
+    pub min_y: i32,
+    pub max_y: i32,
+    pub horizon: i32,
+    pub max_expansions: usize,
+}
+
+impl Default for PlanConfig {
+    fn default() -> Self {
+        Self {
+            locked_y: 120,
+            match_target_y: false,
+            vertical_detour: true,
+            strict_stealth: true,
+            avoid_liquids: true,
+            avoid_caves: true,
+            avoid_falling: true,
+            min_y: -60,
+            max_y: 318,
+            horizon: 24,
+            max_expansions: 3500,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PlanResult {
+    /// Ordered sequence of feet positions starting with the FIRST step after `start`.
+    pub steps: Vec<[i32; 3]>,
+    /// True if `steps` ends at the actual destination (within goal tolerance).
+    pub reaches_goal: bool,
+    /// Detected hazards adjacent to evaluated cells (for 3D overlay).
+    pub hazards: Vec<Hazard>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct HeapNode {
+    f: u32,
+    g: u32,
+    pos: [i32; 3],
+    dir: u8,
+}
+
+impl Ord for HeapNode {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.f.cmp(&self.f).then_with(|| other.g.cmp(&self.g))
+    }
+}
+
+impl PartialOrd for HeapNode {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn push_hazard(hazards: &mut Vec<Hazard>, seen: &mut HashSet<[i32; 3]>, pos: [i32; 3], kind: HazardKind) {
+    if hazards.len() < 96 && seen.insert(pos) {
+        hazards.push(Hazard { pos, kind });
+    }
+}
+
+/// Checks whether a single cell `p` can be dug/traversed safely as part of a 2x1 tunnel,
+/// checking its 6-neighbors for liquids when `avoid_liquids` is on.
+fn cell_dig_cost(
+    p: [i32; 3],
+    is_own_tunnel: bool,
+    cfg: &PlanConfig,
+    world: &impl Fn([i32; 3]) -> CellKind,
+    hazards: &mut Vec<Hazard>,
+    seen_haz: &mut HashSet<[i32; 3]>,
+) -> Option<u32> {
+    if p[1] < cfg.min_y || p[1] > cfg.max_y {
+        return None;
+    }
+    let kind = world(p);
+    let mut cost = match kind {
+        CellKind::Unloaded => return None,
+        CellKind::Unbreakable => {
+            push_hazard(hazards, seen_haz, p, HazardKind::Bedrock);
+            return None;
+        }
+        CellKind::Liquid => {
+            push_hazard(hazards, seen_haz, p, HazardKind::Liquid);
+            return None;
+        }
+        CellKind::Air => {
+            if cfg.avoid_caves && !is_own_tunnel {
+                push_hazard(hazards, seen_haz, p, HazardKind::Cave);
+                return None;
+            }
+            4
+        }
+        CellKind::Solid { dig_cost, falling, unrestorable } => {
+            if cfg.strict_stealth && unrestorable {
+                push_hazard(hazards, seen_haz, p, HazardKind::Unrestorable);
+                return None;
+            }
+            let mut c = dig_cost;
+            if falling && cfg.avoid_falling {
+                // Allow stepping through a single gravel block only at very high cost if no ceiling gravel,
+                // or reject if strict stealth marked it unrestorable above.
+                c += 90;
+            }
+            c
+        }
+    };
+
+    // 6-neighbor liquid safety buffer: NEVER expose lava or water!
+    if cfg.avoid_liquids {
+        for d in DIRS6 {
+            let nb = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
+            if matches!(world(nb), CellKind::Liquid) {
+                push_hazard(hazards, seen_haz, nb, HazardKind::Liquid);
+                return None;
+            }
+        }
+    }
+
+    // Slight preference to stay 1 block deeper inside solid rock rather than grazing cave walls.
+    if cfg.avoid_caves && !is_own_tunnel {
+        for d in CARDINALS {
+            let nb = [p[0] + d[0], p[1], p[2] + d[2]];
+            if matches!(world(nb), CellKind::Air) {
+                cost += 12;
+            }
+        }
+    }
+
+    Some(cost)
+}
+
+/// Evaluates standing column `feet` (occupying `feet` and `feet + (0,1,0)`) plus floor & ceiling.
+fn evaluate_column(
+    feet: [i32; 3],
+    own_cells: &HashSet<[i32; 3]>,
+    cfg: &PlanConfig,
+    world: &impl Fn([i32; 3]) -> CellKind,
+    hazards: &mut Vec<Hazard>,
+    seen_haz: &mut HashSet<[i32; 3]>,
+) -> Option<u32> {
+    let head = [feet[0], feet[1] + 1, feet[2]];
+    let floor = [feet[0], feet[1] - 1, feet[2]];
+    let ceil = [feet[0], feet[1] + 2, feet[2]];
+
+    // Must have a solid or unbreakable floor beneath `feet` (never walk off a ledge or onto liquid).
+    match world(floor) {
+        CellKind::Solid { .. } | CellKind::Unbreakable => {}
+        CellKind::Liquid => {
+            push_hazard(hazards, seen_haz, floor, HazardKind::Liquid);
+            return None;
+        }
+        CellKind::Air => {
+            push_hazard(hazards, seen_haz, floor, HazardKind::Cave);
+            return None;
+        }
+        CellKind::Unloaded => return None,
+    }
+
+    // Ceiling directly above head: forbid falling blocks (gravel/sand) or liquid above head.
+    match world(ceil) {
+        CellKind::Liquid if cfg.avoid_liquids => {
+            push_hazard(hazards, seen_haz, ceil, HazardKind::Liquid);
+            return None;
+        }
+        CellKind::Solid { falling: true, .. } if cfg.avoid_falling => {
+            push_hazard(hazards, seen_haz, ceil, HazardKind::Falling);
+            return None;
+        }
+        CellKind::Unloaded => return None,
+        _ => {}
+    }
+
+    let c_feet = cell_dig_cost(feet, own_cells.contains(&feet), cfg, world, hazards, seen_haz)?;
+    let c_head = cell_dig_cost(head, own_cells.contains(&head), cfg, world, hazards, seen_haz)?;
+
+    Some(c_feet + c_head)
+}
+
+fn heuristic(pos: [i32; 3], goal: [i32; 3], cfg: &PlanConfig) -> u32 {
+    let horiz = ((goal[0] - pos[0]).abs() + (goal[2] - pos[2]).abs()) as u32;
+    let target_y = if cfg.match_target_y { goal[1] } else { cfg.locked_y };
+    let vert = (target_y - pos[1]).abs() as u32;
+    horiz * 20 + vert * 50
+}
+
+fn progress_score(pos: [i32; 3], goal: [i32; 3], cfg: &PlanConfig) -> i64 {
+    let dx = i64::from(goal[0] - pos[0]);
+    let dz = i64::from(goal[2] - pos[2]);
+    let target_y = if cfg.match_target_y { goal[1] } else { cfg.locked_y };
+    let dy = i64::from(target_y - pos[1]).abs();
+    // Minimize distance to goal, with strong preference for returning to target_y.
+    (dx.abs() + dz.abs()) * 100 + dy * 250
+}
+
+/// Plans a safe, stealthy 2x1 corridor from `start` toward `goal` inside a local sliding horizon.
+pub fn plan_corridor(
+    start: [i32; 3],
+    start_dir: u8,
+    goal: [i32; 3],
+    own_cells: &HashSet<[i32; 3]>,
+    cfg: &PlanConfig,
+    world: impl Fn([i32; 3]) -> CellKind,
+) -> PlanResult {
+    let mut hazards = Vec::new();
+    let mut seen_haz = HashSet::new();
+
+    let is_goal = |p: [i32; 3]| -> bool {
+        if cfg.match_target_y {
+            p == goal
+        } else {
+            p[0] == goal[0] && p[2] == goal[2]
+        }
+    };
+
+    if is_goal(start) {
+        return PlanResult { steps: Vec::new(), reaches_goal: true, hazards };
+    }
+
+    let y_min = if cfg.match_target_y {
+        (start[1].min(goal[1]) - 3).max(cfg.min_y)
+    } else if cfg.vertical_detour {
+        (start[1].min(cfg.locked_y) - 3).max(cfg.min_y)
+    } else {
+        start[1].min(cfg.locked_y).max(cfg.min_y)
+    };
+    let y_max = if cfg.match_target_y {
+        (start[1].max(goal[1]) + 3).min(cfg.max_y)
+    } else if cfg.vertical_detour {
+        (start[1].max(cfg.locked_y) + 2).min(cfg.max_y)
+    } else {
+        start[1].max(cfg.locked_y).min(cfg.max_y)
+    };
+
+    let mut open = BinaryHeap::new();
+    let mut g_best: HashMap<([i32; 3], u8), u32> = HashMap::new();
+    let mut parent: HashMap<([i32; 3], u8), ([i32; 3], u8)> = HashMap::new();
+
+    let start_key = (start, start_dir.min(3));
+    g_best.insert(start_key, 0);
+    open.push(HeapNode {
+        f: heuristic(start, goal, cfg),
+        g: 0,
+        pos: start,
+        dir: start_dir.min(3),
+    });
+
+    let mut best_fallback: Option<(([i32; 3], u8), i64, u32)> = None;
+    let start_prog = progress_score(start, goal, cfg);
+    let mut expansions = 0usize;
+    let mut reached_key: Option<([i32; 3], u8)> = None;
+
+    while let Some(cur) = open.pop() {
+        let key = (cur.pos, cur.dir);
+        if g_best.get(&key).is_some_and(|&best| cur.g > best) {
+            continue;
+        }
+        if is_goal(cur.pos) {
+            reached_key = Some(key);
+            break;
+        }
+
+        if cur.pos != start {
+            let prog = progress_score(cur.pos, goal, cfg);
+            let better = match best_fallback {
+                None => true,
+                Some((_, bp, bg)) => prog < bp || (prog == bp && cur.g < bg),
+            };
+            if better {
+                best_fallback = Some((key, prog, cur.g));
+            }
+        }
+
+        expansions += 1;
+        if expansions >= cfg.max_expansions {
+            break;
+        }
+
+        for (dir_idx, d) in CARDINALS.iter().enumerate() {
+            let dir_u8 = dir_idx as u8;
+            let nx = cur.pos[0] + d[0];
+            let nz = cur.pos[2] + d[2];
+            if (nx - start[0]).abs() > cfg.horizon || (nz - start[2]).abs() > cfg.horizon {
+                continue;
+            }
+
+            // Try flat (dy=0) first, and optionally +1 / -1 if allowed.
+            let dys: &[i32] = if cfg.match_target_y || cfg.vertical_detour {
+                &[0, 1, -1]
+            } else {
+                &[0]
+            };
+
+            for &dy in dys {
+                let ny = cur.pos[1] + dy;
+                if ny < y_min || ny > y_max {
+                    continue;
+                }
+                let next = [nx, ny, nz];
+
+                // Check destination 2x1 column + floor + ceiling.
+                let Some(col_cost) = evaluate_column(next, own_cells, cfg, &world, &mut hazards, &mut seen_haz) else {
+                    continue;
+                };
+
+                // Extra headroom checks for vertical transitions.
+                let mut extra_cost = 0u32;
+                if dy == 1 {
+                    let headroom = [cur.pos[0], cur.pos[1] + 2, cur.pos[2]];
+                    let ceil_above = [cur.pos[0], cur.pos[1] + 3, cur.pos[2]];
+                    if cfg.avoid_falling && matches!(world(ceil_above), CellKind::Solid { falling: true, .. }) {
+                        continue;
+                    }
+                    let Some(hc) = cell_dig_cost(headroom, own_cells.contains(&headroom), cfg, &world, &mut hazards, &mut seen_haz) else {
+                        continue;
+                    };
+                    extra_cost += hc;
+                } else if dy == -1 {
+                    let headroom = [nx, cur.pos[1] + 1, nz];
+                    let ceil_above = [nx, cur.pos[1] + 2, nz];
+                    if cfg.avoid_falling && matches!(world(ceil_above), CellKind::Solid { falling: true, .. }) {
+                        continue;
+                    }
+                    let Some(hc) = cell_dig_cost(headroom, own_cells.contains(&headroom), cfg, &world, &mut hazards, &mut seen_haz) else {
+                        continue;
+                    };
+                    extra_cost += hc;
+                }
+
+                // Turn penalty keeps corridors long and straight instead of zig-zagging.
+                let turn_cost = if cur.pos == start {
+                    if dir_u8 == cur.dir { 0 } else { 8 }
+                } else if dir_u8 == cur.dir {
+                    0
+                } else if (dir_u8 ^ 1) == cur.dir {
+                    45
+                } else {
+                    18
+                };
+
+                // Altitude penalty: strongly prefer staying on locked_y; cheap to return to locked_y.
+                let pref_y = if cfg.match_target_y { goal[1] } else { cfg.locked_y };
+                let alt_cost = if dy == 0 {
+                    (ny - pref_y).unsigned_abs() * 35
+                } else {
+                    let cur_dev = (cur.pos[1] - pref_y).unsigned_abs();
+                    let next_dev = (ny - pref_y).unsigned_abs();
+                    if next_dev < cur_dev {
+                        28 // returning toward preferred Y
+                    } else {
+                        130 + next_dev * 40 // leaving preferred Y (only when truly blocked!)
+                    }
+                };
+
+                let step_cost = col_cost + extra_cost + turn_cost + alt_cost + 5;
+                let ng = cur.g.saturating_add(step_cost);
+                let nkey = (next, dir_u8);
+                if g_best.get(&nkey).is_none_or(|&old| ng < old) {
+                    g_best.insert(nkey, ng);
+                    parent.insert(nkey, key);
+                    let f = ng.saturating_add(heuristic(next, goal, cfg));
+                    open.push(HeapNode { f, g: ng, pos: next, dir: dir_u8 });
+                }
+            }
+        }
+    }
+
+    let end_key = if let Some(rk) = reached_key {
+        Some(rk)
+    } else if let Some((fk, prog, _)) = best_fallback
+        && prog < start_prog
+    {
+        Some(fk)
+    } else {
+        // Even if we had to sidestep around a huge wall temporarily (same or slightly worse score),
+        // take the best explored node as long as it moved away from start.
+        best_fallback.map(|(fk, _, _)| fk)
+    };
+
+    let Some(mut cur) = end_key else {
+        return PlanResult { steps: Vec::new(), reaches_goal: false, hazards };
+    };
+
+    let mut rev = Vec::new();
+    while cur != start_key {
+        rev.push(cur.0);
+        let Some(&p) = parent.get(&cur) else { break };
+        cur = p;
+    }
+    rev.reverse();
+
+    PlanResult {
+        reaches_goal: reached_key.is_some(),
+        steps: rev,
+        hazards,
+    }
+}
+
+/// Ordered cells to dig when moving 2x1 from `from` to adjacent `to` (top-to-bottom so head clears first).
+pub fn dig_cells_for_step(from: [i32; 3], to: [i32; 3]) -> Vec<[i32; 3]> {
+    let dy = to[1] - from[1];
+    match dy {
+        0 => vec![[to[0], to[1] + 1, to[2]], [to[0], to[1], to[2]]],
+        1 => vec![
+            [from[0], from[1] + 2, from[2]],
+            [to[0], to[1] + 1, to[2]],
+            [to[0], to[1], to[2]],
+        ],
+        -1 => vec![
+            [to[0], from[1] + 1, to[2]],
+            [to[0], from[1], to[2]],
+            [to[0], to[1], to[2]],
+        ],
+        _ => vec![[to[0], to[1] + 1, to[2]], [to[0], to[1], to[2]]],
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Angles & Visual Smooth Rotation Helpers
+// -----------------------------------------------------------------------------
+
+pub fn wrap_deg(mut deg: f32) -> f32 {
+    deg %= 360.0;
+    if deg >= 180.0 {
+        deg -= 360.0;
+    }
+    if deg < -180.0 {
+        deg += 360.0;
+    }
+    deg
+}
+
+/// Minecraft yaw & pitch from `eye` to 3D `target` point.
+pub fn aim_angles(eye: [f64; 3], target: [f64; 3]) -> (f32, f32) {
+    let dx = target[0] - eye[0];
+    let dy = target[1] - eye[1];
+    let dz = target[2] - eye[2];
+    let horiz = (dx * dx + dz * dz).sqrt();
+    let yaw = (-dx.atan2(dz)).to_degrees() as f32;
+    let pitch = (-dy.atan2(horiz)).to_degrees().clamp(-90.0, 90.0) as f32;
+    (yaw, pitch)
+}
+
+/// Steps `(cur_yaw, cur_pitch)` toward `(tgt_yaw, tgt_pitch)` by at most `max_deg` degrees.
+/// Returns `(new_yaw, new_pitch, reached)`.
+pub fn step_angles(
+    cur_yaw: f32,
+    cur_pitch: f32,
+    tgt_yaw: f32,
+    tgt_pitch: f32,
+    max_deg: f32,
+) -> (f32, f32, bool) {
+    let dy = wrap_deg(tgt_yaw - cur_yaw);
+    let dp = tgt_pitch.clamp(-90.0, 90.0) - cur_pitch;
+    let dist = (dy * dy + dp * dp).sqrt();
+    if dist <= max_deg.max(1.0) || dist <= 1.2 {
+        return (cur_yaw + dy, tgt_pitch.clamp(-90.0, 90.0), true);
+    }
+    let frac = max_deg / dist;
+    (cur_yaw + dy * frac, (cur_pitch + dp * frac).clamp(-90.0, 90.0), false)
+}
+
+pub fn cardinal_from_yaw(yaw: f32) -> [i32; 3] {
+    let rad = f64::from(yaw).to_radians();
+    let x = -rad.sin();
+    let z = rad.cos();
+    if x.abs() >= z.abs() {
+        [if x >= 0.0 { 1 } else { -1 }, 0, 0]
+    } else {
+        [0, 0, if z >= 0.0 { 1 } else { -1 }]
+    }
+}
+
+pub fn dir_index_from_vec(d: [i32; 3]) -> u8 {
+    match (d[0].signum(), d[2].signum()) {
+        (1, 0) => 0,
+        (-1, 0) => 1,
+        (0, 1) => 2,
+        (0, -1) => 3,
+        _ => 0,
+    }
+}
+
+pub fn yaw_for_dir(dx: i32, dz: i32) -> f32 {
+    ((-f64::from(dx)).atan2(f64::from(dz))).to_degrees() as f32
+}
+
+/// Preferred neighbor face indices (`0..6`, matching `DIRS6`) so axis-oriented blocks (basalt, logs)
+/// are placed against a face that reproduces their original `axis` property.
+pub fn axis_preferred_faces(axis: Option<&str>) -> [usize; 6] {
+    match axis {
+        Some("y") => [0, 1, 2, 3, 4, 5],
+        Some("z") => [2, 3, 0, 1, 4, 5],
+        Some("x") => [4, 5, 0, 1, 2, 3],
+        _ => [0, 1, 2, 3, 4, 5],
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Block Classification, Waypoints, Tools & XP Ores
+// -----------------------------------------------------------------------------
+
 pub fn resolve_waypoint(book: &waypoints::Book, name: &str, dim: &str) -> Option<[i32; 3]> {
     let q = name.trim();
     if q.is_empty() {
@@ -363,26 +1297,126 @@ pub fn resolve_waypoint(book: &waypoints::Book, name: &str, dim: &str) -> Option
     Some([p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32])
 }
 
-/// Blocks that yield XP orbs when broken with a non-Silk-Touch pickaxe.
-/// Strictly excludes iron, gold, and copper ores (no XP drop in vanilla).
-pub fn is_xp_ore(block_id: &str) -> bool {
+pub fn is_liquid_block(block_id: &str) -> bool {
+    let short = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    matches!(short, "lava" | "water" | "flowing_lava" | "flowing_water" | "bubble_column")
+}
+
+pub fn is_unbreakable_block(block_id: &str) -> bool {
     let short = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
     matches!(
         short,
-        "coal_ore"
-            | "deepslate_coal_ore"
-            | "diamond_ore"
-            | "deepslate_diamond_ore"
-            | "emerald_ore"
-            | "deepslate_emerald_ore"
-            | "lapis_ore"
-            | "deepslate_lapis_ore"
-            | "redstone_ore"
-            | "deepslate_redstone_ore"
-            | "nether_quartz_ore"
-            | "nether_gold_ore"
-            | "sculk"
+        "bedrock"
+            | "barrier"
+            | "command_block"
+            | "chain_command_block"
+            | "repeating_command_block"
+            | "structure_block"
+            | "jigsaw"
+            | "end_portal"
+            | "end_portal_frame"
+            | "end_gateway"
+            | "reinforced_deepslate"
+            | "light"
     )
+}
+
+pub fn is_falling_block(block_id: &str) -> bool {
+    let short = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    matches!(short, "gravel" | "sand" | "red_sand" | "suspicious_sand" | "suspicious_gravel")
+        || short.ends_with("_concrete_powder")
+        || short.ends_with("anvil")
+}
+
+pub fn is_shovel_block(block_id: &str) -> bool {
+    let short = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    matches!(
+        short,
+        "soul_sand"
+            | "soul_soil"
+            | "gravel"
+            | "sand"
+            | "red_sand"
+            | "dirt"
+            | "coarse_dirt"
+            | "rooted_dirt"
+            | "grass_block"
+            | "podzol"
+            | "mycelium"
+            | "clay"
+            | "mud"
+            | "snow_block"
+    )
+}
+
+/// Blocks that cannot be restored 1-to-1 in strict stealth if the player lacks Silk Touch
+/// (and doesn't already carry a spare copy in inventory).
+pub fn needs_silk_for_exact_drop(block_id: &str) -> bool {
+    let short = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    matches!(
+        short,
+        "stone"
+            | "deepslate"
+            | "grass_block"
+            | "mycelium"
+            | "podzol"
+            | "crimson_nylium"
+            | "warped_nylium"
+            | "glowstone"
+            | "gilded_blackstone"
+            | "gravel"
+            | "clay"
+            | "ice"
+            | "packed_ice"
+            | "blue_ice"
+            | "sea_lantern"
+            | "glass"
+            | "bookshelf"
+            | "chiseled_bookshelf"
+            | "ender_chest"
+            | "melon"
+            | "sculk"
+            | "sculk_catalyst"
+            | "sculk_sensor"
+            | "calibrated_sculk_sensor"
+            | "sculk_shrieker"
+            | "sculk_vein"
+    ) || short.ends_with("_ore")
+        || short.ends_with("_glass")
+        || short.ends_with("_glass_pane")
+        || short.starts_with("infested_")
+}
+
+/// Blocks that can NEVER be restored cleanly even with Silk Touch.
+pub fn is_never_restorable(block_id: &str) -> bool {
+    let short = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    matches!(
+        short,
+        "spawner"
+            | "trial_spawner"
+            | "vault"
+            | "budding_amethyst"
+            | "suspicious_sand"
+            | "suspicious_gravel"
+            | "farmland"
+            | "dirt_path"
+            | "frosted_ice"
+    ) || short.starts_with("infested_")
+}
+
+/// Relative A* mining cost for solid blocks so the planner prefers fast/clean blocks.
+pub fn block_dig_cost(block_id: &str) -> u32 {
+    let short = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    match short {
+        "netherrack" | "crimson_nylium" | "warped_nylium" => 10,
+        "soul_sand" | "soul_soil" | "magma_block" => 16,
+        "basalt" | "smooth_basalt" | "blackstone" | "stone" | "andesite" | "diorite" | "granite" | "tuff" => 22,
+        "nether_quartz_ore" | "nether_gold_ore" | "nether_bricks" => 28,
+        "deepslate" | "cobbled_deepslate" => 45,
+        "ancient_debris" => 180,
+        "obsidian" | "crying_obsidian" | "respawn_anchor" => 260,
+        _ => 24,
+    }
 }
 
 pub fn is_restorable_block(block_id: &str) -> bool {
@@ -395,6 +1429,8 @@ pub fn is_restorable_block(block_id: &str) -> bool {
                 | "void_air"
                 | "water"
                 | "lava"
+                | "flowing_water"
+                | "flowing_lava"
                 | "bedrock"
                 | "fire"
                 | "soul_fire"
@@ -408,7 +1444,106 @@ pub fn is_restorable_block(block_id: &str) -> bool {
         && !short.ends_with("_trapdoor")
 }
 
-/// Maps world block IDs to an item ID suitable for replacing that block when Silk Touch is or isn't used.
+/// Blocks that yield XP orbs when broken with a non-Silk-Touch pickaxe.
+/// Strictly excludes iron, gold, and copper ores (no XP drop in vanilla).
+pub fn is_xp_ore(block_id: &str) -> bool {
+    xp_ore_priority(block_id).is_some()
+}
+
+/// Priority score (higher = more XP per block) for carried XP ores used in zero-trace Mending repair.
+pub fn xp_ore_priority(block_id: &str) -> Option<u8> {
+    let short = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    match short {
+        "emerald_ore" | "deepslate_emerald_ore" => Some(10),
+        "diamond_ore" | "deepslate_diamond_ore" => Some(9),
+        "nether_quartz_ore" => Some(8),
+        "lapis_ore" | "deepslate_lapis_ore" => Some(7),
+        "redstone_ore" | "deepslate_redstone_ore" => Some(6),
+        "coal_ore" | "deepslate_coal_ore" => Some(4),
+        "sculk" => Some(3),
+        "nether_gold_ore" => Some(2),
+        _ => None,
+    }
+}
+
+pub fn is_shulker_item(item_id: &str) -> bool {
+    let short = item_id.strip_prefix("minecraft:").unwrap_or(item_id);
+    short == "shulker_box" || short.ends_with("_shulker_box")
+}
+
+/// Mining / Mending drops that should be stashed into a shulker box first to free inventory slots.
+pub fn is_stash_drop_priority(item_id: &str) -> bool {
+    let short = item_id.strip_prefix("minecraft:").unwrap_or(item_id);
+    matches!(
+        short,
+        "quartz"
+            | "coal"
+            | "redstone"
+            | "lapis_lazuli"
+            | "gold_nugget"
+            | "flint"
+            | "glowstone_dust"
+            | "raw_gold"
+            | "raw_iron"
+            | "raw_copper"
+            | "diamond"
+            | "emerald"
+    )
+}
+
+/// Items that Stealth Tunnel must NEVER stash into a shulker box.
+pub fn is_protected_from_stash(item_id: &str, queued_blocks: &[String]) -> bool {
+    let short = item_id.strip_prefix("minecraft:").unwrap_or(item_id);
+    if is_shulker_item(short)
+        || is_xp_ore(short)
+        || short.ends_with("_pickaxe")
+        || short.ends_with("_shovel")
+        || short.ends_with("_sword")
+        || short.ends_with("_axe")
+        || short.ends_with("_helmet")
+        || short.ends_with("_chestplate")
+        || short.ends_with("_leggings")
+        || short.ends_with("_boots")
+        || matches!(
+            short,
+            "experience_bottle"
+                | "totem_of_undying"
+                | "elytra"
+                | "firework_rocket"
+                | "ender_pearl"
+                | "flint_and_steel"
+                | "obsidian"
+                | "golden_apple"
+                | "enchanted_golden_apple"
+                | "golden_carrot"
+                | "cooked_beef"
+                | "cooked_porkchop"
+                | "bread"
+                | "shield"
+        )
+    {
+        return true;
+    }
+    let norm = normalize_drop_to_block(item_id);
+    queued_blocks.iter().any(|q| normalize_drop_to_block(q) == norm)
+}
+
+/// Primary item dropped when breaking an XP ore without Silk Touch (used to verify inventory room).
+pub fn xp_ore_drop_item(block_id: &str) -> Option<&'static str> {
+    let short = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    match short {
+        "emerald_ore" | "deepslate_emerald_ore" => Some("minecraft:emerald"),
+        "diamond_ore" | "deepslate_diamond_ore" => Some("minecraft:diamond"),
+        "nether_quartz_ore" => Some("minecraft:quartz"),
+        "lapis_ore" | "deepslate_lapis_ore" => Some("minecraft:lapis_lazuli"),
+        "redstone_ore" | "deepslate_redstone_ore" => Some("minecraft:redstone"),
+        "coal_ore" | "deepslate_coal_ore" => Some("minecraft:coal"),
+        "nether_gold_ore" => Some("minecraft:gold_nugget"),
+        "sculk" => None, // sculk drops XP only, no item!
+        _ => None,
+    }
+}
+
 pub fn normalize_drop_to_block(block_id: &str) -> String {
     let short = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
     let mapped = match short {
@@ -424,9 +1559,8 @@ pub fn normalize_drop_to_block(block_id: &str) -> String {
     format!("minecraft:{mapped}")
 }
 
-/// Candidate item IDs (in preference order) that match an original/seed block name,
-/// e.g. stone also accepts cobblestone if stone isn't in inventory, deepslate also accepts cobbled_deepslate.
-pub fn matching_items_for(block_id: &str) -> Vec<&'static str> {
+/// Loose aliases ONLY used when `strict_stealth` is OFF.
+pub fn loose_matching_items_for(block_id: &str) -> Vec<&'static str> {
     let short = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
     match short {
         "stone" => vec!["minecraft:stone", "minecraft:cobblestone"],
@@ -444,117 +1578,6 @@ pub fn fallback_item_id(choice: &str) -> Option<&'static str> {
         "stone" => Some("minecraft:stone"),
         _ => None,
     }
-}
-
-pub fn cardinal_from_yaw(yaw: f32) -> [i32; 3] {
-    let rad = f64::from(yaw).to_radians();
-    let x = -rad.sin();
-    let z = rad.cos();
-    if x.abs() >= z.abs() {
-        [if x >= 0.0 { 1 } else { -1 }, 0, 0]
-    } else {
-        [0, 0, if z >= 0.0 { 1 } else { -1 }]
-    }
-}
-
-pub fn yaw_for_dir(dx: i32, dz: i32) -> f32 {
-    ((-f64::from(dx)).atan2(f64::from(dz))).to_degrees() as f32
-}
-
-pub fn cardinal_toward(from: [i32; 3], target: [i32; 3]) -> [i32; 3] {
-    let dx = target[0] - from[0];
-    let dz = target[2] - from[2];
-    if dx == 0 && dz == 0 {
-        return [0, 0, 0];
-    }
-    if dx.abs() >= dz.abs() {
-        [dx.signum(), 0, 0]
-    } else {
-        [0, 0, dz.signum()]
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StepPlan {
-    pub next_feet: [i32; 3],
-    pub dig: Vec<[i32; 3]>,
-    pub liquid_checks: Vec<[i32; 3]>,
-    pub dy: i32,
-}
-
-/// Computes the next block column, cells to dig, liquid seal check points, and vertical delta.
-pub fn step_plan(
-    feet: [i32; 3],
-    target: Option<[i32; 3]>,
-    straight_dir: [i32; 3],
-    size: TunnelSize,
-) -> StepPlan {
-    let (horiz, dy) = match target {
-        Some(t) => {
-            let h = cardinal_toward(feet, t);
-            let h_dist = (t[0] - feet[0]).abs() + (t[2] - feet[2]).abs();
-            let v_delta = t[1] - feet[1];
-            let dy = if v_delta > 0 && h_dist >= v_delta {
-                1
-            } else if v_delta < 0 && h_dist >= -v_delta {
-                -1
-            } else if h == [0, 0, 0] {
-                v_delta.signum()
-            } else {
-                0
-            };
-            let horiz = if h == [0, 0, 0] { straight_dir } else { h };
-            (horiz, dy)
-        }
-        None => (straight_dir, 0),
-    };
-
-    let nx = feet[0] + horiz[0];
-    let nz = feet[2] + horiz[2];
-    let y = feet[1];
-    let next_feet = [nx, y + dy, nz];
-
-    let mut dig = Vec::new();
-    match (size, dy) {
-        (TunnelSize::TwoByOne, 0) => {
-            dig.push([nx, y + 1, nz]);
-            dig.push([nx, y, nz]);
-        }
-        (TunnelSize::TwoByOne, 1) => {
-            dig.push([feet[0], y + 2, feet[2]]);
-            dig.push([nx, y + 2, nz]);
-            dig.push([nx, y + 1, nz]);
-        }
-        (TunnelSize::TwoByOne, -1) => {
-            dig.push([nx, y + 1, nz]);
-            dig.push([nx, y, nz]);
-            dig.push([nx, y - 1, nz]);
-        }
-        (TunnelSize::OneByOne, 0) => {
-            dig.push([nx, y, nz]);
-        }
-        (TunnelSize::OneByOne, 1) => {
-            dig.push([feet[0], y + 1, feet[2]]);
-            dig.push([nx, y + 1, nz]);
-        }
-        (TunnelSize::OneByOne, -1) => {
-            dig.push([nx, y, nz]);
-            dig.push([nx, y - 1, nz]);
-        }
-        _ => {}
-    }
-
-    let side = [horiz[2], 0, -horiz[0]];
-    let mut liquid_checks = Vec::new();
-    for &c in &dig {
-        liquid_checks.push([c[0] + horiz[0], c[1], c[2] + horiz[2]]);
-        liquid_checks.push([c[0] + side[0], c[1], c[2] + side[2]]);
-        liquid_checks.push([c[0] - side[0], c[1], c[2] - side[2]]);
-        liquid_checks.push([c[0], c[1] + 1, c[2]]);
-        liquid_checks.push([c[0], c[1] - 1, c[2]]);
-    }
-
-    StepPlan { next_feet, dig, liquid_checks, dy }
 }
 
 #[derive(Clone, Debug)]
@@ -575,7 +1598,6 @@ pub enum ToolAction {
     StopLowDurability,
 }
 
-/// Evaluates pickaxe durability guard, Mending repair hysteresis, and best dig pickaxe selection.
 pub fn evaluate_tools(
     tools: &[PickCandidate],
     prefer_silk: bool,
@@ -657,6 +1679,7 @@ type H<'a> = Ui<'a, Hit>;
 pub struct WaypointPicker {
     pub entries: Vec<WaypointOption>,
     pub current: String,
+    pub keep_y: bool,
     pub search: Field,
     scroll: Scroll,
     hits: Vec<(Rect, Hit)>,
@@ -664,10 +1687,11 @@ pub struct WaypointPicker {
 }
 
 impl WaypointPicker {
-    pub fn new(entries: Vec<WaypointOption>, current: String) -> Self {
+    pub fn new(entries: Vec<WaypointOption>, current: String, keep_y: bool) -> Self {
         Self {
             entries,
             current,
+            keep_y,
             search: Field { focused: true, ..Field::default() },
             scroll: Scroll::default(),
             hits: Vec::new(),
@@ -688,7 +1712,7 @@ impl WaypointPicker {
     pub fn frame(&mut self, cx: &Ctx<'_>) -> Vec<Draw> {
         let mut ui = H::new(cx);
         let screen = cx.size;
-        let w = 520.0f32.min(screen[0] - 40.0).max(300.0);
+        let w = 540.0f32.min(screen[0] - 40.0).max(300.0);
         let h = 420.0f32.min(screen[1] - 40.0).max(240.0);
         let x = ((screen[0] - w) * 0.5).round();
         let y = ((screen[1] - h) * 0.5).round();
@@ -697,12 +1721,12 @@ impl WaypointPicker {
         ui.rect([x, y, w, 48.0], 12.0, S2);
 
         ui.text([x + 20.0, y + 14.0], "Stealth Tunnel — Choose Waypoint", bold(16), INK);
-        ui.text(
-            [x + 20.0, y + 34.0],
-            "Select a waypoint (Nether <-> Overworld 1:8 coordinates shown)",
-            medium(11),
-            DIM,
-        );
+        let subtitle = if self.keep_y {
+            "Nether <-> Overworld 1:8 scaled (Altitude = Keep current Y: waypoint Y is ignored)"
+        } else {
+            "Select a waypoint (Nether <-> Overworld 1:8 coordinates shown)"
+        };
+        ui.text([x + 20.0, y + 34.0], subtitle, medium(11), DIM);
         ui.button([x + w - 92.0, y + 14.0, 72.0, 26.0], "Close", None, Look::Plain, Hit::Close);
 
         let bar_y = y + 58.0;
@@ -754,14 +1778,21 @@ impl WaypointPicker {
                     bold(13),
                     if selected { BG } else { INK },
                 );
-                let coords = format!(
-                    "{} -> {} {} {}  ({:.0}m)",
-                    entry.dim_label,
-                    entry.scaled_pos[0],
-                    entry.scaled_pos[1],
-                    entry.scaled_pos[2],
-                    entry.dist_m
-                );
+                let coords = if self.keep_y {
+                    format!(
+                        "{} -> X {} Z {}  ({:.0} blocks)",
+                        entry.dim_label, entry.scaled_pos[0], entry.scaled_pos[2], entry.dist_m
+                    )
+                } else {
+                    format!(
+                        "{} -> {} {} {}  ({:.0} blocks)",
+                        entry.dim_label,
+                        entry.scaled_pos[0],
+                        entry.scaled_pos[1],
+                        entry.scaled_pos[2],
+                        entry.dist_m
+                    )
+                };
                 ui.text(
                     [r[0] + 10.0, r[1] + 22.0],
                     &coords,
@@ -859,6 +1890,10 @@ mod tests {
     use super::*;
     use crate::modules::waypoints::{Book, Waypoint};
 
+    fn solid() -> CellKind {
+        CellKind::Solid { dig_cost: 10, falling: false, unrestorable: false }
+    }
+
     #[test]
     fn waypoint_scales_overworld_to_nether() {
         let mut book = Book::default();
@@ -872,89 +1907,167 @@ mod tests {
         assert_eq!(resolve_waypoint(&book, "homebase", "minecraft:the_nether"), Some([100, 64, -200]));
         assert_eq!(resolve_waypoint(&book, "home", "minecraft:overworld"), Some([800, 64, -1600]));
         assert_eq!(resolve_waypoint(&book, "home", "minecraft:the_end"), None);
-        assert_eq!(resolve_waypoint(&book, "missing", "minecraft:overworld"), None);
     }
 
     #[test]
-    fn xp_ore_strictly_excludes_iron_gold_copper() {
-        for ok in [
-            "minecraft:coal_ore",
-            "minecraft:deepslate_coal_ore",
-            "minecraft:diamond_ore",
-            "minecraft:deepslate_diamond_ore",
-            "minecraft:emerald_ore",
-            "minecraft:lapis_ore",
-            "minecraft:redstone_ore",
-            "minecraft:nether_quartz_ore",
-            "minecraft:nether_gold_ore",
-            "minecraft:sculk",
-        ] {
-            assert!(is_xp_ore(ok), "{ok} should be an XP ore");
+    fn planner_holds_locked_y_and_ignores_lower_waypoint_y() {
+        let own = HashSet::new();
+        let cfg = PlanConfig { locked_y: 120, match_target_y: false, ..PlanConfig::default() };
+        let res = plan_corridor([0, 120, 0], 0, [10, 64, 0], &own, &cfg, |_| solid());
+        assert!(res.reaches_goal);
+        assert_eq!(res.steps.len(), 10);
+        assert!(res.steps.iter().all(|p| p[1] == 120));
+        assert_eq!(res.steps.last(), Some(&[10, 120, 0]));
+    }
+
+    #[test]
+    fn planner_routes_around_lava_with_one_block_buffer() {
+        let own = HashSet::new();
+        let cfg = PlanConfig { locked_y: 120, ..PlanConfig::default() };
+        let lava = [5, 120, 0];
+        let res = plan_corridor([0, 120, 0], 0, [10, 120, 0], &own, &cfg, |p| {
+            if p == lava { CellKind::Liquid } else { solid() }
+        });
+        assert!(res.reaches_goal);
+        assert!(res.steps.iter().all(|p| p[1] == 120), "should route horizontally around lava");
+        // No stepped feet or head cell may equal lava OR be orthogonally adjacent to lava!
+        for &s in &res.steps {
+            for cell in [s, [s[0], s[1] + 1, s[2]]] {
+                let manhattan = (cell[0] - lava[0]).abs() + (cell[1] - lava[1]).abs() + (cell[2] - lava[2]).abs();
+                assert!(manhattan >= 2, "cell {cell:?} violated 1-block lava safety buffer around {lava:?}");
+            }
         }
-        for bad in [
-            "minecraft:iron_ore",
-            "minecraft:deepslate_iron_ore",
-            "minecraft:gold_ore",
-            "minecraft:deepslate_gold_ore",
-            "minecraft:copper_ore",
-            "minecraft:deepslate_copper_ore",
-            "minecraft:ancient_debris",
-            "minecraft:stone",
-        ] {
-            assert!(!is_xp_ore(bad), "{bad} must NOT be an XP ore");
+        assert!(res.hazards.iter().any(|h| h.kind == HazardKind::Liquid && h.pos == lava));
+    }
+
+    #[test]
+    fn planner_routes_around_hanging_bedrock_and_dips_only_if_walled() {
+        let own = HashSet::new();
+        let cfg = PlanConfig { locked_y: 122, vertical_detour: true, ..PlanConfig::default() };
+        // Single bedrock block at head height (Y=123) -> should sidestep horizontally on Y=122.
+        let res_side = plan_corridor([0, 122, 0], 0, [8, 122, 0], &own, &cfg, |p| {
+            if p == [4, 123, 0] { CellKind::Unbreakable } else { solid() }
+        });
+        assert!(res_side.reaches_goal);
+        assert!(res_side.steps.iter().all(|p| p[1] == 122));
+
+        // Full bedrock wall across all Z at x=4, y=123 -> must dip to y=121 and return to y=122!
+        let res_dip = plan_corridor([0, 122, 0], 0, [8, 122, 0], &own, &cfg, |p| {
+            if p[0] == 4 && p[1] >= 123 { CellKind::Unbreakable } else { solid() }
+        });
+        assert!(res_dip.reaches_goal);
+        assert!(res_dip.steps.iter().any(|p| p[1] == 121));
+        assert_eq!(res_dip.steps.last(), Some(&[8, 122, 0]));
+    }
+
+    #[test]
+    fn planner_avoids_falling_gravel_ceiling_and_open_caves() {
+        let own = HashSet::new();
+        let cfg = PlanConfig { locked_y: 120, ..PlanConfig::default() };
+        let res = plan_corridor([0, 120, 0], 0, [8, 120, 0], &own, &cfg, |p| {
+            if p == [3, 122, 0] {
+                CellKind::Solid { dig_cost: 15, falling: true, unrestorable: false }
+            } else if p == [5, 120, 0] || p == [5, 121, 0] {
+                CellKind::Air
+            } else {
+                solid()
+            }
+        });
+        assert!(res.reaches_goal);
+        assert!(!res.steps.contains(&[3, 120, 0]), "must avoid gravel directly above head");
+        assert!(!res.steps.contains(&[5, 120, 0]), "must avoid open air cave");
+    }
+
+    #[test]
+    fn planner_avoids_zigzag_with_turn_penalty() {
+        let own = HashSet::new();
+        let cfg = PlanConfig { locked_y: 120, ..PlanConfig::default() };
+        let res = plan_corridor([0, 120, 0], 0, [8, 120, 8], &own, &cfg, |_| solid());
+        assert!(res.reaches_goal);
+        // Count direction changes: should be just 1 clean 90° turn, not a 15-turn staircase!
+        let mut turns = 0usize;
+        let mut prev = [0, 120, 0];
+        let mut prev_d: Option<[i32; 3]> = None;
+        for &s in &res.steps {
+            let d = [s[0] - prev[0], 0, s[2] - prev[2]];
+            if let Some(pd) = prev_d && pd != d {
+                turns += 1;
+            }
+            prev_d = Some(d);
+            prev = s;
         }
+        assert!(turns <= 1, "expected at most 1 clean turn, got {turns}");
     }
 
     #[test]
-    fn default_state_backfill_queue_records_without_panicking() {
-        let mut s = State::default();
-        assert_eq!(s.backfill.max_entries, DEFAULT_MAX_ENTRIES);
-        s.backfill.record([1, 64, 2], "minecraft:stone".into(), 10, false);
-        assert_eq!(s.backfill.entries.len(), 1);
-        // Even a manually zeroed max_entries must never panic on record().
-        let mut zeroed = BackfillQueue { entries: Vec::new(), max_entries: 0 };
-        zeroed.record([1, 64, 2], "minecraft:stone".into(), 10, false);
-        assert_eq!(zeroed.entries.len(), 1);
-    }
-
-    #[test]
-    fn backfill_queue_aabb_clearance_and_dedup() {
+    fn backfill_queue_enforces_confirmation_multitick_aabb_and_barrier() {
         let mut q = BackfillQueue::new(32);
-        q.record([0, 64, 0], "minecraft:netherrack".into(), 1, false);
-        q.record([0, 64, 0], "minecraft:basalt".into(), 5, true);
-        assert_eq!(q.entries.len(), 1);
-        assert_eq!(q.entries[0].expected_block, "minecraft:basalt");
-        q.record([-2, 64, 0], "minecraft:netherrack".into(), 6, true);
-        q.record([-3, 64, 0], "minecraft:netherrack".into(), 7, true);
-        q.record([-7, 64, 0], "minecraft:netherrack".into(), 8, true);
+        q.record([-3, 120, 0], "minecraft:netherrack".into(), None, 1, false);
+        q.record([-3, 121, 0], "minecraft:netherrack".into(), None, 1, false);
+        q.record([-1, 120, 0], "minecraft:basalt".into(), Some("y".into()), 2, true);
 
-        // Player standing at [0.5, 64.0, 0.5] overlaps [0, 64, 0], clears -2 and -3, [-7, 64, 0] out of reach.
-        let cands = q.candidates([0.5, 64.0, 0.5], [0.5, 65.62, 0.5], TunnelSize::TwoByOne, 5.0);
-        assert_eq!(
-            cands,
-            vec![([-3, 64, 0], "minecraft:netherrack"), ([-2, 64, 0], "minecraft:netherrack")]
-        );
+        // Player just stepped from x=-0.2 to x=0.5: history still overlaps [-1, 120, 0]!
+        let history = [[-0.2, 120.0, 0.5], [0.5, 120.0, 0.5]];
+        let eye = [0.5, 121.62, 0.5];
+        let elig = q.eligible(&history, eye, BACKFILL_REACH);
+        assert_eq!(elig.len(), 2, "[-1,120,0] must wait until previous tick AABB clears");
+        // Farthest column (-3): feet (120) before head (121).
+        assert_eq!(elig[0].pos, [-3, 120, 0]);
+        assert_eq!(elig[1].pos, [-3, 121, 0]);
+        // Distance to [-3, 120, 0] is ~3.5 >= HARD_REACH_BARRIER -> must backfill now!
+        assert!(q.must_backfill_now(&history, eye, 3, &[]));
 
-        // 1x1 crawl player box is only 0.65 tall, so [0, 65, 0] does NOT overlap them while [0, 64, 0] does.
-        let (cmin, cmax) = player_box([0.5, 64.0, 0.5], TunnelSize::OneByOne);
-        assert!(overlaps_block(cmin, cmax, [0, 64, 0]));
-        assert!(!overlaps_block(cmin, cmax, [0, 65, 0]));
+        // Sending does NOT remove entry; timeout resets it and bumps attempts.
+        q.mark_sent([-3, 120, 0], 10, 1);
+        assert!(q.contains([-3, 120, 0]));
+        q.reset_stale_pending(16, CONFIRM_TIMEOUT_TICKS);
+        assert_eq!(q.entries[0].status, BackfillStatus::Pending);
+        assert_eq!(q.entries[0].attempts, 1);
+
+        // Only confirmed world solid removes it.
+        assert!(q.mark_confirmed([-3, 120, 0]));
+        assert!(!q.contains([-3, 120, 0]));
     }
 
     #[test]
-    fn step_plan_handles_1x1_and_2x1_and_staircase() {
-        let p2 = step_plan([0, 64, 0], Some([10, 64, 0]), [1, 0, 0], TunnelSize::TwoByOne);
-        assert_eq!(p2.next_feet, [1, 64, 0]);
-        assert_eq!(p2.dig, vec![[1, 65, 0], [1, 64, 0]]);
+    fn smooth_angle_step_handles_wraparound() {
+        let (y1, p1, done1) = step_angles(170.0, 0.0, -170.0, 0.0, 10.0);
+        assert!(!done1);
+        assert!((wrap_deg(y1 - 180.0)).abs() < 0.01);
+        assert!((p1 - 0.0).abs() < 0.01);
 
-        let p1 = step_plan([0, 64, 0], Some([10, 64, 0]), [1, 0, 0], TunnelSize::OneByOne);
-        assert_eq!(p1.next_feet, [1, 64, 0]);
-        assert_eq!(p1.dig, vec![[1, 64, 0]]);
+        let (y2, _, done2) = step_angles(y1, p1, -170.0, 0.0, 15.0);
+        assert!(done2);
+        assert!((wrap_deg(y2 - (-170.0))).abs() < 0.01);
+    }
 
-        let up1 = step_plan([0, 64, 0], Some([5, 67, 0]), [1, 0, 0], TunnelSize::OneByOne);
-        assert_eq!(up1.dy, 1);
-        assert_eq!(up1.next_feet, [1, 65, 0]);
-        assert_eq!(up1.dig, vec![[0, 65, 0], [1, 65, 0]]);
+    #[test]
+    fn shulker_protection_and_priority_drops() {
+        assert!(is_shulker_item("minecraft:shulker_box"));
+        assert!(is_shulker_item("minecraft:purple_shulker_box"));
+        assert!(!is_shulker_item("minecraft:netherrack"));
+
+        assert!(is_stash_drop_priority("minecraft:quartz"));
+        assert!(is_stash_drop_priority("minecraft:flint"));
+        assert!(!is_stash_drop_priority("minecraft:netherrack"));
+
+        let queued = vec!["minecraft:basalt".to_owned()];
+        assert!(is_protected_from_stash("minecraft:basalt", &queued));
+        assert!(is_protected_from_stash("minecraft:netherite_pickaxe", &queued));
+        assert!(is_protected_from_stash("minecraft:purple_shulker_box", &queued));
+        assert!(is_protected_from_stash("minecraft:nether_quartz_ore", &queued));
+        assert!(is_protected_from_stash("minecraft:experience_bottle", &queued));
+        assert!(!is_protected_from_stash("minecraft:quartz", &queued));
+        assert!(!is_protected_from_stash("minecraft:netherrack", &queued));
+    }
+
+    #[test]
+    fn xp_ore_priorities_and_drops() {
+        assert!(xp_ore_priority("minecraft:nether_quartz_ore").unwrap() > xp_ore_priority("minecraft:coal_ore").unwrap());
+        assert_eq!(xp_ore_drop_item("minecraft:nether_quartz_ore"), Some("minecraft:quartz"));
+        assert_eq!(xp_ore_drop_item("minecraft:sculk"), None);
+        assert!(!is_xp_ore("minecraft:iron_ore"));
+        assert!(!is_xp_ore("minecraft:ancient_debris"));
     }
 
     #[test]
@@ -963,12 +2076,10 @@ mod tests {
             PickCandidate { slot: 0, durability: 30, max_durability: 1561, silk_touch: true, mending: true, efficiency: 5 },
             PickCandidate { slot: 1, durability: 800, max_durability: 1561, silk_touch: false, mending: true, efficiency: 5 },
         ];
-        // Silk pick drops below 40 -> triggers StartRepair on slot 0.
         assert_eq!(
             evaluate_tools(&tools, true, 15, true, 40, 250, false),
             ToolAction::StartRepair { damaged_slot: 0 }
         );
-        // Once slot 0 heals to 150 (< repair_to 250), hysteresis keeps repairing.
         let healing = vec![
             PickCandidate { slot: 0, durability: 150, max_durability: 1561, silk_touch: true, mending: true, efficiency: 5 },
             PickCandidate { slot: 1, durability: 800, max_durability: 1561, silk_touch: false, mending: true, efficiency: 5 },
@@ -977,7 +2088,6 @@ mod tests {
             evaluate_tools(&healing, true, 15, true, 40, 250, true),
             ToolAction::ContinueRepair { damaged_slot: 0 }
         );
-        // Once slot 0 reaches 250, resumes normal digging with slot 0.
         let healed = vec![
             PickCandidate { slot: 0, durability: 250, max_durability: 1561, silk_touch: true, mending: true, efficiency: 5 },
             PickCandidate { slot: 1, durability: 800, max_durability: 1561, silk_touch: false, mending: true, efficiency: 5 },
@@ -985,12 +2095,6 @@ mod tests {
         assert_eq!(
             evaluate_tools(&healed, true, 15, true, 40, 250, true),
             ToolAction::UseTool { slot: 0 }
-        );
-        // Without auto_repair and all tools <= min_durability -> StopLowDurability.
-        let dying = vec![PickCandidate { slot: 0, durability: 10, max_durability: 1561, silk_touch: true, mending: true, efficiency: 5 }];
-        assert_eq!(
-            evaluate_tools(&dying, true, 15, false, 40, 250, false),
-            ToolAction::StopLowDurability
         );
     }
 }

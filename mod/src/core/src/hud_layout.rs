@@ -74,6 +74,7 @@ pub enum Kind {
     Target,
     Inventory,
     FpsGraph,
+    StealthTunnel,
 }
 
 /// One setting of a component or of an element: the key it is saved under, its words, and its
@@ -96,7 +97,7 @@ pub const PADDING: Choice = Choice { key: "padding", label: "Padding", values: &
 pub const LAYOUT: Choice = Choice { key: "layout", label: "Layout", values: &[("row", "Row"), ("column", "Column")] };
 
 impl Kind {
-    pub const ALL: [Kind; 38] = [
+    pub const ALL: [Kind; 39] = [
         Kind::Watermark,
         Kind::Fps,
         Kind::Ping,
@@ -135,6 +136,7 @@ impl Kind {
         Kind::Target,
         Kind::Inventory,
         Kind::FpsGraph,
+        Kind::StealthTunnel,
     ];
 
     /// The fields of the panel offered first.
@@ -180,6 +182,7 @@ impl Kind {
             Kind::Target => "target",
             Kind::Inventory => "inventory",
             Kind::FpsGraph => "fpsgraph",
+            Kind::StealthTunnel => "stealth_tunnel",
         }
     }
 
@@ -223,6 +226,7 @@ impl Kind {
             Kind::Target => "Target info",
             Kind::Inventory => "Inventory",
             Kind::FpsGraph => "FPS graph",
+            Kind::StealthTunnel => "Stealth Tunnel",
         }
     }
 
@@ -241,6 +245,7 @@ impl Kind {
                 | Kind::Target
                 | Kind::Inventory
                 | Kind::FpsGraph
+                | Kind::StealthTunnel
         )
     }
 
@@ -280,6 +285,16 @@ impl Kind {
             Kind::Armor => const { &[choice("armor.wear", "Wear as", &[("percent", "Percent"), ("left", "Uses left")])] },
             Kind::Keystrokes => const {
                 &[choice("keys.space", "Space", ON_OFF), choice("keys.mouse", "Mouse buttons", ON_OFF), choice("keys.cps", "Clicks a second", OFF_ON)]
+            },
+            Kind::StealthTunnel => const {
+                &[
+                    choice("tunnel.target", "Target & distance", ON_OFF),
+                    choice("tunnel.overworld", "Overworld equiv", ON_OFF),
+                    choice("tunnel.y", "Locked Y", ON_OFF),
+                    choice("tunnel.progress", "Queue & sealed", ON_OFF),
+                    choice("tunnel.pick", "Pickaxe durability", ON_OFF),
+                    choice("tunnel.shulkers", "Shulker boxes", ON_OFF),
+                ]
             },
             _ => &[],
         }
@@ -331,6 +346,7 @@ impl Element {
         match items[..] {
             [Kind::ModuleList] => Element::new(items, [1.0, 0.0], [0.0, 0.0]),
             [Kind::Notices] => Element::new(items, [1.0, 1.0], [-MARGIN, -MARGIN]),
+            [Kind::StealthTunnel] => stealth_tunnel_home(),
             _ => Element::new(items, [0.5, 0.5], by),
         }
     }
@@ -393,6 +409,25 @@ pub struct Target {
     pub health: f32,
     /// A player's name or UUID, for the face; none for a mob.
     pub face: Option<String>,
+}
+
+/// Live Stealth Tunnel status shown by `Kind::StealthTunnel`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TunnelHud {
+    pub phase: &'static str,
+    /// 0=normal (cyan), 1=backfill/shulker (violet), 2=repair (yellow), 3=paused (red).
+    pub tone: u8,
+    pub strict: bool,
+    pub target: String,
+    pub dist: Option<f64>,
+    pub in_nether: bool,
+    pub locked_y: Option<i32>,
+    pub queued: usize,
+    pub sealed: u64,
+    pub dug: u64,
+    pub tool_dur: Option<(u32, u32)>,
+    pub shulkers: usize,
+    pub pause_reason: Option<String>,
 }
 
 /// What the components show this frame, read by the game side.
@@ -468,6 +503,8 @@ pub struct Facts {
     /// Who is watching out of sight: name, gone from the player list (else a spectator), and for
     /// how many seconds.
     pub vanished: Vec<(String, bool, Option<u64>)>,
+    /// Live Stealth Tunnel telemetry when the module is active.
+    pub stealth_tunnel: Option<TunnelHud>,
 }
 
 /// An element as it is this frame: its place on the screen, where each of its components is in it,
@@ -557,6 +594,11 @@ fn vanished_home() -> Element {
     Element::new([Kind::Vanished], [0.0, 0.0], [MARGIN, MARGIN + 2.0 * (30.0 + GAP)])
 }
 
+/// Where the Stealth Tunnel status card stands until moved: top left under the watermark & info bar.
+fn stealth_tunnel_home() -> Element {
+    Element::new([Kind::StealthTunnel], [0.0, 0.0], [MARGIN, MARGIN + 2.0 * (30.0 + GAP)])
+}
+
 /// The elements placed, saved in the data folder (`hud.txt`).
 #[derive(Debug)]
 pub struct Layout {
@@ -590,6 +632,7 @@ impl Default for Layout {
             Element::new([Kind::ModuleList], [1.0, 0.0], [0.0, 0.0]),
             Element::new([Kind::Notices], [1.0, 1.0], [-MARGIN, -MARGIN]),
             vanished_home(),
+            stealth_tunnel_home(),
         ])
     }
 }
@@ -624,7 +667,7 @@ impl Layout {
     }
 
     pub fn save(&self) -> String {
-        let mut out = String::from("# mors-hud 4\n");
+        let mut out = String::from("# mors-hud 5\n");
         if self.placed.is_empty() {
             out.push_str("# empty\n");
         }
@@ -688,6 +731,10 @@ impl Layout {
         // The vanished had a list of their own until now: it moves onto the HUD.
         if version < 4 && !layout.placed.is_empty() && !layout.shows(Kind::Vanished) {
             layout.add(vanished_home());
+        }
+        // Stealth Tunnel moved from a fixed overlay into the HUD layout in version 5.
+        if version < 5 && !layout.placed.is_empty() && !layout.shows(Kind::StealthTunnel) {
+            layout.add(stealth_tunnel_home());
         }
         layout
     }

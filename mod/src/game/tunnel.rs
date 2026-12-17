@@ -1,10 +1,10 @@
-//! Stealth Tunnel, the game side: digs a 2x1 or 1x1 crawl tunnel toward a Waypoint,
-//! coordinates, or straight ahead, and backfills behind using the world seed (`VanillaTerrain`),
-//! falling back to pre-dug block snapshots or configured blocks. Handles Silk Touch pickaxes,
-//! durability protection, and Mending auto-repair via XP bottles or offhand swap + XP ores.
+//! Stealth Tunnel, the game side: digs a 2x1 corridor at a locked altitude using a dedicated
+//! local A* planner that avoids lava, bedrock, caves, and falling ceilings, with smooth visual
+//! camera turns, server-confirmed guaranteed backfill, drop collection, zero-trace Mending repair
+//! (XP bottles or carried XP ore + non-Silk pickaxe), 3D corridor/hazard preview, and live HUD.
 //! Added as `crate::game::remote::mors_tunnel`.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex, OnceLock,
@@ -13,26 +13,35 @@ use std::sync::{
 use crate::game::remote::{mors_build, mors_dig, mors_seed};
 use crate::game::{Game, Screen};
 use ::mors::core::modules::stealth_tunnel::{
-    self as st, cardinal_from_yaw, evaluate_tools, fallback_item_id, is_restorable_block,
-    is_xp_ore, matching_items_for, normalize_drop_to_block, resolve_waypoint, step_plan,
-    yaw_for_dir, PickCandidate, TargetMode, ToolAction, TunnelAct, TunnelSize, WaypointOption,
-    WaypointPicker,
+    self as st, aim_angles, axis_preferred_faces, block_dig_cost, cardinal_from_yaw,
+    dig_cells_for_step, dir_index_from_vec, dist_sq_block, evaluate_tools, fallback_item_id,
+    is_falling_block, is_liquid_block, is_never_restorable, is_protected_from_stash,
+    is_restorable_block, is_shovel_block, is_shulker_item, is_stash_drop_priority,
+    is_unbreakable_block, is_xp_ore, loose_matching_items_for, needs_silk_for_exact_drop,
+    normalize_drop_to_block, plan_corridor, resolve_waypoint, step_angles, xp_ore_drop_item,
+    xp_ore_priority, yaw_for_dir, AltitudeMode, BackfillStatus, CellKind, HazardKind, Phase,
+    PickCandidate, PlanConfig, RotationMode, ShulkerPurpose, ShulkerSession, ShulkerStage,
+    TargetMode, ToolAction, TunnelAct, WaypointOption, WaypointPicker, BACKFILL_REACH,
+    CONFIRM_TIMEOUT_TICKS, DIRS6,
 };
 use ::mors::core::modules::waypoints;
+use ::mors::core::scene::{Scene, Shape};
 use ::mors::core::{runtime, NoticeKind};
 use horizon_client::chunk::Chunk;
 use horizon_client::menu::Input;
-use horizon_client::pose::Pose;
 use horizon_client::streaming::{ChunkGenerator as _, Proto};
 use horizon_protocol::packets::play::{self, Serverbound as S};
+use horizon_protocol::packets::Empty;
 
 const OVERWORLD: &str = "minecraft:overworld";
 const NETHER: &str = "minecraft:the_nether";
 const END: &str = "minecraft:the_end";
 const MAX_CACHED_SEED_CHUNKS: usize = 16;
 const MAX_INFLIGHT_SEED_CHUNKS: usize = 2;
-const BACKFILL_REACH: f64 = 5.0;
 const DIG_REACH_SQ: f64 = 20.25; // 4.5^2
+const PLACE_REACH: f64 = 4.5;
+const SHULKER_CONTAINER: usize = 300;
+const SHULKER_SLOTS: usize = 27;
 
 static PICKER_ASK: AtomicBool = AtomicBool::new(false);
 
@@ -81,7 +90,10 @@ fn cache_lock() -> &'static Mutex<SeedChunkCache> {
 
 fn seed_chunk_lookup(dim: &str, seed: i64, cx: i32, cz: i32) -> Option<Arc<Chunk>> {
     let mut cache = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let pos = cache.chunks.iter().position(|(k, _)| k.0 == dim && k.1 == seed && k.2 == cx && k.3 == cz)?;
+    let pos = cache
+        .chunks
+        .iter()
+        .position(|(k, _)| k.0 == dim && k.1 == seed && k.2 == cx && k.3 == cz)?;
     let entry = cache.chunks.remove(pos);
     let out = entry.1.clone();
     cache.chunks.push(entry);
@@ -124,14 +136,15 @@ fn ensure_seed_chunk(game: &Game<'_>, seed: i64, dim: &str, cx: i32, cz: i32) {
     });
 }
 
-fn seed_block_at(game: &Game<'_>, seed: i64, dim: &str, pos: [i32; 3]) -> Option<String> {
+fn seed_block_info(game: &Game<'_>, seed: i64, dim: &str, pos: [i32; 3]) -> Option<(String, Option<String>)> {
     let (cx, cz) = (pos[0] >> 4, pos[2] >> 4);
     let Some(chunk) = seed_chunk_lookup(dim, seed, cx, cz) else {
         ensure_seed_chunk(game, seed, dim, cx, cz);
         return None;
     };
     let sid = horizon_world::registry::BlockStateId(chunk.get(pos[0] & 15, pos[1], pos[2] & 15));
-    game.pack.assets.registry.state(sid).map(|s| s.name.clone())
+    let state = game.pack.assets.registry.state(sid)?;
+    Some((state.name.clone(), state.properties.get("axis").cloned()))
 }
 
 // -----------------------------------------------------------------------------
@@ -144,6 +157,7 @@ pub(in crate::game) fn build_picker(game: &Game<'_>) -> WaypointPicker {
     let here = [f64::from(feet[0]) + 0.5, f64::from(feet[1]), f64::from(feet[2]) + 0.5];
     runtime::with(|rt| {
         let current = rt.registry.text(st::ID, "waypoint").to_owned();
+        let keep_y = AltitudeMode::from_choice(rt.registry.choice(st::ID, "altitude")) != AltitudeMode::MatchTarget;
         let entries = rt
             .modules
             .waypoints
@@ -154,9 +168,13 @@ pub(in crate::game) fn build_picker(game: &Game<'_>) -> WaypointPicker {
                 let p = waypoints::placed(w, dim, true)?;
                 let scaled = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
                 let dx = p[0] - here[0];
-                let dy = p[1] - here[1];
                 let dz = p[2] - here[2];
-                let dist_m = (dx * dx + dy * dy + dz * dz).sqrt();
+                let dist_m = if keep_y {
+                    (dx * dx + dz * dz).sqrt()
+                } else {
+                    let dy = p[1] - here[1];
+                    (dx * dx + dy * dy + dz * dz).sqrt()
+                };
                 Some(WaypointOption {
                     name: w.name.clone(),
                     dim_label: short_dim(&w.dim),
@@ -167,7 +185,7 @@ pub(in crate::game) fn build_picker(game: &Game<'_>) -> WaypointPicker {
                 })
             })
             .collect();
-        WaypointPicker::new(entries, current)
+        WaypointPicker::new(entries, current, keep_y)
     })
 }
 
@@ -180,6 +198,7 @@ pub(in crate::game) fn apply_acts(_game: &mut Game<'_>, acts: Vec<TunnelAct>) ->
                 runtime::with(|rt| {
                     let _ = rt.registry.set(st::ID, "target_mode", ::mors::core::setting::Value::Choice(0));
                     let _ = rt.registry.set(st::ID, "waypoint", ::mors::core::setting::Value::Text(name.clone()));
+                    rt.modules.stealth_tunnel.path.clear();
                     rt.registry.notify(NoticeKind::Info, format!("Stealth Tunnel target -> {name}"));
                 });
                 close = true;
@@ -190,7 +209,7 @@ pub(in crate::game) fn apply_acts(_game: &mut Game<'_>, acts: Vec<TunnelAct>) ->
 }
 
 // -----------------------------------------------------------------------------
-// Inventory, Block & Pickaxe Helpers
+// World, Inventory, Tool & Placement Helpers
 // -----------------------------------------------------------------------------
 
 fn own_menu_ready(game: &Game<'_>) -> bool {
@@ -200,15 +219,100 @@ fn own_menu_ready(game: &Game<'_>) -> bool {
         && matches!(game.screen, Screen::Playing | Screen::Inventory)
 }
 
-fn world_block_name(game: &Game<'_>, pos: [i32; 3]) -> Option<String> {
+fn world_block_info(game: &Game<'_>, pos: [i32; 3]) -> Option<(String, Option<String>)> {
     let sid = game.world.block(pos[0], pos[1], pos[2]);
-    game.pack.assets.registry.state(sid).map(|s| s.name.clone())
+    let state = game.pack.assets.registry.state(sid)?;
+    Some((state.name.clone(), state.properties.get("axis").cloned()))
 }
 
-fn is_liquid(game: &Game<'_>, pos: [i32; 3]) -> bool {
-    world_block_name(game, pos).is_some_and(|n| {
-        matches!(n.as_str(), "minecraft:lava" | "minecraft:water" | "minecraft:flowing_lava" | "minecraft:flowing_water")
+fn world_block_name(game: &Game<'_>, pos: [i32; 3]) -> Option<String> {
+    world_block_info(game, pos).map(|(n, _)| n)
+}
+
+fn uses_click(game: &Game<'_>, pos: [i32; 3]) -> bool {
+    world_block_name(game, pos).is_some_and(|name| {
+        let n = name.strip_prefix("minecraft:").unwrap_or(&name);
+        n.ends_with("_bed")
+            || n.ends_with("chest")
+            || n.ends_with("shulker_box")
+            || n.ends_with("door")
+            || n.ends_with("_button")
+            || n.ends_with("fence_gate")
+            || n.ends_with("anvil")
+            || matches!(
+                n,
+                "barrel"
+                    | "crafting_table"
+                    | "furnace"
+                    | "smoker"
+                    | "blast_furnace"
+                    | "lever"
+                    | "brewing_stand"
+                    | "enchanting_table"
+                    | "respawn_anchor"
+                    | "hopper"
+                    | "dispenser"
+                    | "dropper"
+            )
     })
+}
+
+fn inventory_counts(game: &Game<'_>) -> HashMap<String, u32> {
+    let mut map = HashMap::new();
+    for i in 0..36 {
+        if let Some(s) = game.stack_in(i) {
+            *map.entry(s.item.to_string()).or_insert(0) += s.count;
+        }
+    }
+    map
+}
+
+fn empty_slot_count(game: &Game<'_>) -> usize {
+    (0..36).filter(|&i| game.stack_in(i).is_none()).count()
+}
+
+fn has_room_for_item(game: &Game<'_>, item_id: &str, min_free_slots: usize) -> bool {
+    let has_partial = (0..36).any(|i| {
+        game.stack_in(i).is_some_and(|s| s.item.as_ref() == item_id && s.count < 64)
+    });
+    if has_partial {
+        return true;
+    }
+    empty_slot_count(game) > min_free_slots || (min_free_slots == 0 && empty_slot_count(game) > 0)
+}
+
+fn classify_cell(
+    game: &Game<'_>,
+    pos: [i32; 3],
+    has_silk: bool,
+    inv: &HashMap<String, u32>,
+    strict_stealth: bool,
+) -> CellKind {
+    if game.world.chunks.get_chunk(pos[0] >> 4, pos[2] >> 4).is_none() {
+        return CellKind::Unloaded;
+    }
+    let Some(name) = world_block_name(game, pos) else {
+        return CellKind::Air;
+    };
+    if is_liquid_block(&name) {
+        return CellKind::Liquid;
+    }
+    if is_unbreakable_block(&name) {
+        return CellKind::Unbreakable;
+    }
+    if mors_build::open(game, pos) {
+        return CellKind::Air;
+    }
+    let falling = is_falling_block(&name);
+    let unrestorable = if strict_stealth {
+        is_never_restorable(&name)
+            || (!has_silk
+                && needs_silk_for_exact_drop(&name)
+                && inv.get(&normalize_drop_to_block(&name)).copied().unwrap_or(0) == 0)
+    } else {
+        false
+    };
+    CellKind::Solid { dig_cost: block_dig_cost(&name), falling, unrestorable }
 }
 
 fn pick_candidates(game: &Game<'_>) -> Vec<PickCandidate> {
@@ -238,6 +342,34 @@ fn pick_candidates(game: &Game<'_>) -> Vec<PickCandidate> {
     out
 }
 
+fn best_shovel_slot(game: &Game<'_>, prefer_silk: bool, min_durability: u32) -> Option<usize> {
+    let items = game.items();
+    (0..36usize)
+        .filter_map(|slot| {
+            let stack = game.stack_in(slot)?;
+            let short = stack.item.strip_prefix("minecraft:").unwrap_or(&stack.item);
+            if !short.ends_with("_shovel") {
+                return None;
+            }
+            let max = horizon_items::durability::stack_max_damage(items, stack);
+            let dur = if game.creative || max == 0 {
+                u32::MAX
+            } else {
+                max.saturating_sub(stack.damage)
+            };
+            (dur > min_durability).then(|| {
+                (
+                    (stack.enchantment_level("minecraft:silk_touch") > 0) == prefer_silk,
+                    stack.enchantment_level("minecraft:efficiency"),
+                    dur,
+                    slot,
+                )
+            })
+        })
+        .max()
+        .map(|(_, _, _, slot)| slot)
+}
+
 fn hotbar_destination(game: &Game<'_>) -> usize {
     for i in 0..9 {
         if game.stack_in(i).is_none() {
@@ -245,15 +377,16 @@ fn hotbar_destination(game: &Game<'_>) -> usize {
         }
     }
     for i in (0..9).rev() {
-        let is_pick = game.stack_in(i).is_some_and(|s| s.item.ends_with("_pickaxe"));
-        if !is_pick {
+        let is_tool = game.stack_in(i).is_some_and(|s| {
+            s.item.ends_with("_pickaxe") || s.item.ends_with("_shovel") || s.item.ends_with("_sword")
+        });
+        if !is_tool {
             return i;
         }
     }
     8
 }
 
-/// Ensures `slot` (`0..36`) is in the hotbar and selected (`game.selected`).
 fn bring_and_select(game: &mut Game<'_>, slot: usize) -> bool {
     if slot < 9 {
         if game.selected != slot {
@@ -277,31 +410,42 @@ fn bring_and_select(game: &mut Game<'_>, slot: usize) -> bool {
     ok
 }
 
-fn find_block_slot(game: &mut Game<'_>, expected: &str, fallback_choice: &str) -> Option<usize> {
+fn find_block_slot(
+    game: &mut Game<'_>,
+    expected: &str,
+    strict_stealth: bool,
+    fallback_choice: &str,
+) -> Option<usize> {
     let want_norm = normalize_drop_to_block(expected);
     let mut try_names = vec![want_norm];
-    for alt in matching_items_for(expected) {
-        if !try_names.iter().any(|s| s == alt) {
-            try_names.push(alt.to_owned());
+    if !strict_stealth {
+        for alt in loose_matching_items_for(expected) {
+            if !try_names.iter().any(|s| s == alt) {
+                try_names.push(alt.to_owned());
+            }
+        }
+        if let Some(fb) = fallback_item_id(fallback_choice)
+            && !try_names.iter().any(|s| s == fb)
+        {
+            try_names.push(fb.to_owned());
         }
     }
-    if let Some(fb) = fallback_item_id(fallback_choice)
-        && !try_names.iter().any(|s| s == fb)
-    {
-        try_names.push(fb.to_owned());
-    }
 
-    // 1) Hotbar exact / alias / configured fallback
+    // 1) Hotbar
     for target in &try_names {
-        if let Some(slot) = mors_build::block_slot(game, |item| item == target && mors_build::full_block(game, item)) {
+        if let Some(slot) = mors_build::block_slot(game, |item| {
+            item == target && (strict_stealth || mors_build::full_block(game, item))
+        }) {
             return Some(slot);
         }
     }
-    // 2) Main inventory (9..36) exact / alias / fallback -> pull into hotbar
+    // 2) Main inventory (9..36) -> pull into hotbar
     if own_menu_ready(game) {
         for target in &try_names {
             if let Some(inv_slot) = (9..36).find(|&i| {
-                game.stack_in(i).is_some_and(|s| s.item.as_ref() == target && mors_build::full_block(game, &s.item))
+                game.stack_in(i).is_some_and(|s| {
+                    s.item.as_ref() == target && (strict_stealth || mors_build::full_block(game, &s.item))
+                })
             }) {
                 let hb = hotbar_destination(game);
                 let ok = game.tweak_click(inv_slot, 0, Input::Pickup) && game.tweak_click(hb, 0, Input::Pickup);
@@ -314,22 +458,151 @@ fn find_block_slot(game: &mut Game<'_>, expected: &str, fallback_choice: &str) -
             }
         }
     }
-    // 3) "any" fallback or last-resort any solid building block in hotbar (never tools/beds/tnt)
-    if fallback_choice == "any" {
+    // 3) Only when strict_stealth is OFF and fallback == "any"
+    if !strict_stealth && fallback_choice == "any" {
         return mors_build::block_slot(game, |item| mors_build::full_block(game, item));
     }
     None
 }
 
-fn stop_baritone(game: &mut Game<'_>) {
-    let had = runtime::with(|rt| rt.modules.stealth_tunnel.baritone_goal.take().is_some());
-    if had {
-        crate::game::mors_miner::baritone_cmd(game, "b stop");
+/// Finds a visible neighbor face to click in order to place a block into `pos`, preserving `axis`
+/// orientation where possible and checking line-of-sight from `eye`.
+#[derive(Clone, Copy, Debug)]
+struct PlacePlan {
+    neighbor: [i32; 3],
+    face: i32,
+    cursor: [f32; 3],
+    hit_world: [f64; 3],
+    face_idx: u8,
+}
+
+fn find_visible_place_face(
+    game: &Game<'_>,
+    eye: [f64; 3],
+    pos: [i32; 3],
+    expected_axis: Option<&str>,
+    attempt: u8,
+) -> Option<PlacePlan> {
+    let base_order = axis_preferred_faces(expected_axis);
+    let rot = (attempt as usize) % 6;
+
+    // Pass 1: strict line-of-sight facing eye; Pass 2: facing eye without strict ray hit (handles grazing angles).
+    for strict_los in [true, false] {
+        for k in 0..6 {
+            let d = base_order[(k + rot) % 6];
+            let offset = DIRS6[d];
+            let neighbor = [pos[0] + offset[0], pos[1] + offset[1], pos[2] + offset[2]];
+            if mors_build::open(game, neighbor) || uses_click(game, neighbor) {
+                continue;
+            }
+            let face = (d ^ 1) as i32;
+            let normal = DIRS6[face as usize];
+            let cursor = [
+                0.5 + 0.5 * normal[0] as f32,
+                0.5 + 0.5 * normal[1] as f32,
+                0.5 + 0.5 * normal[2] as f32,
+            ];
+            let hit_world = [
+                f64::from(neighbor[0]) + f64::from(cursor[0]),
+                f64::from(neighbor[1]) + f64::from(cursor[1]),
+                f64::from(neighbor[2]) + f64::from(cursor[2]),
+            ];
+            let to_hit = [hit_world[0] - eye[0], hit_world[1] - eye[1], hit_world[2] - eye[2]];
+            let dist = (to_hit[0] * to_hit[0] + to_hit[1] * to_hit[1] + to_hit[2] * to_hit[2]).sqrt();
+            if dist > PLACE_REACH || dist < 1e-4 {
+                continue;
+            }
+            // Vector from hit back to eye must have positive dot with face normal.
+            let facing_dot = (-to_hit[0]) * f64::from(normal[0])
+                + (-to_hit[1]) * f64::from(normal[1])
+                + (-to_hit[2]) * f64::from(normal[2]);
+            if facing_dot <= 0.02 {
+                continue;
+            }
+            if strict_los {
+                let dir = [to_hit[0] / dist, to_hit[1] / dist, to_hit[2] / dist];
+                let ok = game
+                    .clip_ray(eye, dir, dist + 0.08)
+                    .is_none_or(|h| h.pos == neighbor);
+                if !ok {
+                    continue;
+                }
+            }
+            return Some(PlacePlan {
+                neighbor,
+                face,
+                cursor,
+                hit_world,
+                face_idx: face as u8,
+            });
+        }
     }
+    None
+}
+
+fn send_place_plan(game: &mut Game<'_>, plan: PlacePlan) {
+    game.remote_send_carried();
+    let seq = game.next_sequence();
+    game.send(S::UseItemOn(play::UseItemOn {
+        hand: 0,
+        pos: plan.neighbor,
+        face: plan.face,
+        cursor: plan.cursor,
+        inside: false,
+        world_border: false,
+        sequence: seq,
+    }));
+    game.swing_arm();
+    game.send(S::Punch(Empty));
+}
+
+/// Smoothly (or instantly in Snap mode) rotates `game.yaw`/`game.pitch` toward `target_world`.
+/// Returns true once aligned AND settled for 1 tick so server rotation matches camera look.
+fn rotate_camera_to(game: &mut Game<'_>, s: &st::Settings, eye: [f64; 3], target_world: [f64; 3]) -> bool {
+    let (ty, tp) = aim_angles(eye, target_world);
+    rotate_camera_angles(game, s, ty, tp)
+}
+
+fn rotate_camera_angles(game: &mut Game<'_>, s: &st::Settings, ty: f32, tp: f32) -> bool {
+    let max_step = match s.rotation {
+        RotationMode::Smooth => s.turn_speed,
+        RotationMode::Snap => 360.0,
+    };
+    let (ny, np, reached) = step_angles(game.yaw, game.pitch, ty, tp, max_step);
+    game.yaw = st::wrap_deg(ny);
+    game.pitch = np;
+    let settled = runtime::with(|rt| {
+        if reached {
+            let was = rt.modules.stealth_tunnel.aim_settled;
+            rt.modules.stealth_tunnel.aim_settled = true;
+            was
+        } else {
+            rt.modules.stealth_tunnel.aim_settled = false;
+            false
+        }
+    });
+    reached && settled
+}
+
+fn pause_with_notice(game: &mut Game<'_>, key: &str, msg: String, kind: NoticeKind) {
+    if let Some((old, _)) = runtime::with(|rt| rt.modules.stealth_tunnel.dig_progress.take()) {
+        game.send(S::PlayerAction(play::PlayerAction { action: 2, pos: old, direction: 1, sequence: 0 }));
+    }
+    runtime::with(|rt| {
+        let st = &mut rt.modules.stealth_tunnel;
+        st.reset_motion();
+        st.phase = Phase::Paused;
+        st.status = msg.clone();
+        st.pause_reason = Some(msg.clone());
+        if st.notified_key != key {
+            st.notified_key = key.to_owned();
+            rt.registry.notify(kind, msg);
+        }
+    });
 }
 
 // -----------------------------------------------------------------------------
-// Auto-Repair Helpers (XP Bottles & Strict XP-Ore Mining with Offhand Swap)
+// Zero-Trace Auto-Repair Helpers (XP Bottles + Carried XP Ores)
 // -----------------------------------------------------------------------------
 
 fn restore_offhand_pickaxe(game: &mut Game<'_>) {
@@ -348,47 +621,91 @@ fn restore_offhand_pickaxe(game: &mut Game<'_>) {
     }
 }
 
-fn find_nearest_xp_ore(game: &Game<'_>, eye: [f64; 3], feet: [i32; 3]) -> Option<[i32; 3]> {
-    let mut best: Option<(f64, [i32; 3])> = None;
-    for dx in -5..=5 {
-        for dy in -3..=4 {
-            for dz in -5..=5 {
+fn find_carried_xp_ore(game: &Game<'_>) -> Option<(usize, String)> {
+    (0..36usize)
+        .filter_map(|slot| {
+            let stack = game.stack_in(slot)?;
+            let prio = xp_ore_priority(&stack.item)?;
+            Some((prio, slot, stack.item.to_string()))
+        })
+        .max_by_key(|(prio, _, _)| *prio)
+        .map(|(_, slot, item)| (slot, item))
+}
+
+fn find_nearest_natural_xp_ore(game: &Game<'_>, eye: [f64; 3], feet: [i32; 3]) -> Option<([i32; 3], String)> {
+    let mut best: Option<(f64, [i32; 3], String)> = None;
+    for dx in -4..=4 {
+        for dy in -2..=3 {
+            for dz in -4..=4 {
                 let pos = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
-                let d2 = (f64::from(pos[0]) + 0.5 - eye[0]).powi(2)
-                    + (f64::from(pos[1]) + 0.5 - eye[1]).powi(2)
-                    + (f64::from(pos[2]) + 0.5 - eye[2]).powi(2);
+                let d2 = dist_sq_block(eye, pos);
                 if d2 > DIG_REACH_SQ {
                     continue;
                 }
                 if let Some(name) = world_block_name(game, pos)
                     && is_xp_ore(&name)
+                    && best.as_ref().is_none_or(|(bd, _, _)| d2 < *bd)
                 {
-                    if best.is_none_or(|(bd, _)| d2 < bd) {
-                        best = Some((d2, pos));
-                    }
+                    best = Some((d2, pos, name));
                 }
             }
         }
     }
-    best.map(|(_, p)| p)
+    best.map(|(_, p, n)| (p, n))
 }
 
-fn handle_repair(game: &mut Game<'_>, s: &st::Settings, damaged_slot: usize) {
-    stop_baritone(game);
+fn find_repair_workbench_cell(
+    game: &Game<'_>,
+    eye: [f64; 3],
+    feet: [i32; 3],
+    history: &[[f64; 3]],
+) -> Option<[i32; 3]> {
+    let mut candidates = Vec::new();
+    for d in st::CARDINALS {
+        for dy in [0, 1] {
+            let p = [feet[0] + d[0], feet[1] + dy, feet[2] + d[2]];
+            if !mors_build::open(game, p) {
+                continue;
+            }
+            if st::overlaps_any_player_pos(history, p) {
+                continue;
+            }
+            if dist_sq_block(eye, p) > 10.0 {
+                continue;
+            }
+            if find_visible_place_face(game, eye, p, None, 0).is_some() {
+                candidates.push((dy, p));
+            }
+        }
+    }
+    // Prefer feet height (dy=0) so drops land right beside the player.
+    candidates.sort_by_key(|(dy, _)| *dy);
+    candidates.first().map(|(_, p)| *p)
+}
+
+fn handle_repair(
+    game: &mut Game<'_>,
+    s: &st::Settings,
+    eye: [f64; 3],
+    feet: [i32; 3],
+    history: &[[f64; 3]],
+    damaged_slot: usize,
+) {
     runtime::with(|rt| {
-        rt.modules.stealth_tunnel.walk = false;
-        rt.modules.stealth_tunnel.jump = false;
-        rt.modules.stealth_tunnel.sneak = false;
+        let st = &mut rt.modules.stealth_tunnel;
+        st.walk = false;
+        st.jump = false;
+        st.sneak = false;
+        st.phase = Phase::Repairing;
     });
 
-    // Ensure the damaged Mending pickaxe is in offhand so it absorbs XP orbs cleanly,
-    // especially when mining XP ores with a different non-Silk-Touch pickaxe.
-    let off_needs_mend = game.offhand.as_ref().is_some_and(|st| {
-        if st.enchantment_level("minecraft:mending") == 0 {
+    // Ensure the damaged Mending pickaxe is in offhand so it absorbs XP orbs cleanly.
+    let off_needs_mend = game.offhand.as_ref().is_some_and(|st_item| {
+        if st_item.enchantment_level("minecraft:mending") == 0 {
             return false;
         }
-        let max = horizon_items::durability::stack_max_damage(game.items(), st);
-        max > 0 && max.saturating_sub(st.damage) < s.repair_to
+        let max = horizon_items::durability::stack_max_damage(game.items(), st_item);
+        max > 0 && max.saturating_sub(st_item.damage) < s.repair_to
     });
 
     if !off_needs_mend {
@@ -401,14 +718,17 @@ fn handle_repair(game: &mut Game<'_>, s: &st::Settings, damaged_slot: usize) {
         return;
     }
 
-    // 1) Prefer XP bottles if enabled and present in hotbar/inventory
+    // 1) XP Bottles (highest priority, zero trace).
     if s.use_xp_bottles {
-        let bottle_slot = (0..9).find(|&i| game.stack_in(i).is_some_and(|st| st.item.as_ref() == "minecraft:experience_bottle"))
+        let bottle_slot = (0..9)
+            .find(|&i| game.stack_in(i).is_some_and(|st_i| st_i.item.as_ref() == "minecraft:experience_bottle"))
             .or_else(|| {
                 if !own_menu_ready(game) {
                     return None;
                 }
-                let inv = (9..36).find(|&i| game.stack_in(i).is_some_and(|st| st.item.as_ref() == "minecraft:experience_bottle"))?;
+                let inv = (9..36).find(|&i| {
+                    game.stack_in(i).is_some_and(|st_i| st_i.item.as_ref() == "minecraft:experience_bottle")
+                })?;
                 let hb = hotbar_destination(game);
                 let ok = game.tweak_click(inv, 0, Input::Pickup) && game.tweak_click(hb, 0, Input::Pickup);
                 if game.carried.is_some() {
@@ -418,6 +738,10 @@ fn handle_repair(game: &mut Game<'_>, s: &st::Settings, damaged_slot: usize) {
             });
 
         if let Some(slot) = bottle_slot {
+            if !rotate_camera_angles(game, s, game.yaw, 78.0) {
+                runtime::with(|rt| rt.modules.stealth_tunnel.status = "Aiming down for XP bottles".into());
+                return;
+            }
             let wait = runtime::with(|rt| {
                 let w = &mut rt.modules.stealth_tunnel.xp_throw_cooldown;
                 *w = w.saturating_sub(1);
@@ -429,49 +753,723 @@ fn handle_repair(game: &mut Game<'_>, s: &st::Settings, damaged_slot: usize) {
                     hand: 0,
                     sequence: seq,
                     yaw: game.yaw,
-                    pitch: 90.0,
+                    pitch: game.pitch,
                 }));
+                game.swing_arm();
                 runtime::with(|rt| {
-                    rt.modules.stealth_tunnel.xp_throw_cooldown = 2;
-                    rt.modules.stealth_tunnel.status = "Repairing pickaxe with XP bottles".into();
+                    rt.modules.stealth_tunnel.xp_throw_cooldown = 3;
+                    rt.modules.stealth_tunnel.status = "Repairing Mending pickaxe (XP bottles)".into();
                 });
             }
             return;
         }
     }
 
-    // 2) Otherwise look for nearby XP-dropping ores (coal, diamond, emerald, lapis, redstone, quartz, nether_gold, sculk)
-    // and NEVER mine them with a Silk Touch pickaxe!
-    let Some(eye) = game.eye_position() else { return };
-    let feet = mors_build::feet(game);
-    let Some(ore_pos) = find_nearest_xp_ore(game, eye, feet) else {
-        runtime::with(|rt| {
-            rt.modules.stealth_tunnel.status = "Repair needed: no XP bottles or nearby XP ores".into();
-        });
-        return;
-    };
-
+    // 2) Carried XP Ore + non-Silk-Touch pickaxe (zero stealth trace: place in empty pocket & break!).
     let non_silk = pick_candidates(game)
         .into_iter()
         .filter(|p| !p.silk_touch && p.durability > s.min_durability)
         .max_by_key(|p| (p.efficiency, p.durability));
-    let Some(non_silk) = non_silk else {
-        runtime::with(|rt| {
-            rt.modules.stealth_tunnel.status = "Repair paused: need non-Silk-Touch pickaxe to mine XP ores".into();
+
+    if s.use_inventory_ores
+        && let Some(ref ns_pick) = non_silk
+    {
+        let existing_ore = runtime::with(|rt| rt.modules.stealth_tunnel.repair_ore_pos);
+        // Step 2a: If we already placed a temporary XP ore block, break it with non-Silk pickaxe.
+        if let Some(ore_pos) = existing_ore {
+            if !mors_build::open(game, ore_pos) {
+                let aim_pt = [
+                    f64::from(ore_pos[0]) + 0.5,
+                    f64::from(ore_pos[1]) + 0.5,
+                    f64::from(ore_pos[2]) + 0.5,
+                ];
+                if !rotate_camera_to(game, s, eye, aim_pt) {
+                    return;
+                }
+                if bring_and_select(game, ns_pick.slot) {
+                    let mut done = runtime::with(|rt| rt.modules.stealth_tunnel.dig_progress.take());
+                    let _ = mors_dig::work(game, ore_pos, &mut done);
+                    runtime::with(|rt| {
+                        rt.modules.stealth_tunnel.dig_progress = done;
+                        rt.modules.stealth_tunnel.status = "Mining placed XP ore for Mending".into();
+                    });
+                }
+                return;
+            } else {
+                // Ore broken! Wait a few ticks to absorb XP orbs & pick up drops before placing next.
+                let wait = runtime::with(|rt| {
+                    let st = &mut rt.modules.stealth_tunnel;
+                    st.dig_progress = None;
+                    if st.repair_wait == 0 {
+                        st.repair_wait = 6;
+                    } else {
+                        st.repair_wait -= 1;
+                    }
+                    if st.repair_wait == 0 {
+                        st.repair_ore_pos = None;
+                    }
+                    st.repair_wait
+                });
+                if wait > 0 {
+                    runtime::with(|rt| rt.modules.stealth_tunnel.status = "Absorbing XP orbs...".into());
+                    return;
+                }
+            }
+        }
+
+        // Step 2b: Place next carried XP ore into an open pocket cell (NOT recorded in backfill queue!).
+        if let Some((ore_slot, ore_item)) = find_carried_xp_ore(game) {
+            if let Some(drop_item) = xp_ore_drop_item(&ore_item)
+                && !has_room_for_item(game, drop_item, 0)
+            {
+                if try_start_shulker(game, s, eye, feet, history, ShulkerPurpose::StashOverflow) {
+                    return;
+                }
+                restore_offhand_pickaxe(game);
+                pause_with_notice(
+                    game,
+                    "repair_inv_full",
+                    format!("Repair paused: free an inventory slot for {} drops", drop_item.strip_prefix("minecraft:").unwrap_or(drop_item)),
+                    NoticeKind::Warn,
+                );
+                return;
+            }
+            if let Some(spot) = find_repair_workbench_cell(game, eye, feet, history)
+                && let Some(plan) = find_visible_place_face(game, eye, spot, None, 0)
+            {
+                if !rotate_camera_to(game, s, eye, plan.hit_world) {
+                    runtime::with(|rt| rt.modules.stealth_tunnel.status = "Aiming to place XP ore".into());
+                    return;
+                }
+                if bring_and_select(game, ore_slot) {
+                    send_place_plan(game, plan);
+                    runtime::with(|rt| {
+                        rt.modules.stealth_tunnel.repair_ore_pos = Some(spot);
+                        rt.modules.stealth_tunnel.aim_settled = false;
+                        rt.modules.stealth_tunnel.status = "Placing carried XP ore for Mending".into();
+                    });
+                }
+                return;
+            }
+        }
+    }
+
+    // 3) Natural nearby XP ore ONLY when strict_stealth is OFF (or player carries spare copy of that ore).
+    if let Some(ref ns_pick) = non_silk
+        && let Some((ore_pos, ore_name)) = find_nearest_natural_xp_ore(game, eye, feet)
+    {
+        let inv = inventory_counts(game);
+        let can_restore = !s.strict_stealth || inv.get(&normalize_drop_to_block(&ore_name)).copied().unwrap_or(0) >= 1;
+        if can_restore {
+            let aim_pt = [
+                f64::from(ore_pos[0]) + 0.5,
+                f64::from(ore_pos[1]) + 0.5,
+                f64::from(ore_pos[2]) + 0.5,
+            ];
+            if !rotate_camera_to(game, s, eye, aim_pt) {
+                return;
+            }
+            if s.strict_stealth {
+                let tick_now = runtime::with(|rt| rt.modules.stealth_tunnel.tick_counter);
+                runtime::with(|rt| {
+                    rt.modules
+                        .stealth_tunnel
+                        .backfill
+                        .record(ore_pos, ore_name.clone(), None, tick_now, false);
+                });
+            }
+            if bring_and_select(game, ns_pick.slot) {
+                let mut done = runtime::with(|rt| rt.modules.stealth_tunnel.dig_progress.take());
+                let _ = mors_dig::work(game, ore_pos, &mut done);
+                runtime::with(|rt| {
+                    rt.modules.stealth_tunnel.dig_progress = done;
+                    rt.modules.stealth_tunnel.status = "Mending via nearby XP ore".into();
+                });
+            }
+            return;
+        }
+    }
+
+    // Before pausing repair, check if a carried shulker box holds XP bottles, XP ores, or a non-Silk pickaxe!
+    if try_start_shulker(game, s, eye, feet, history, ShulkerPurpose::RestockRepair) {
+        return;
+    }
+
+    // No safe stealth repair method available -> restore pickaxe & pause cleanly with explanation.
+    restore_offhand_pickaxe(game);
+    let reason = if non_silk.is_none() && find_carried_xp_ore(game).is_some() {
+        "Repair paused: carry a non-Silk-Touch pickaxe to mine your XP ore".to_owned()
+    } else {
+        "Repair paused: need XP bottles or carried XP ore + non-Silk pickaxe".to_owned()
+    };
+    pause_with_notice(game, "repair_unavailable", reason, NoticeKind::Warn);
+}
+
+// -----------------------------------------------------------------------------
+// Shulker Box Support (Zero-Trace Stash, Restock & Verified Pickup)
+// -----------------------------------------------------------------------------
+
+fn count_shulkers(game: &Game<'_>) -> usize {
+    let main = (0..36)
+        .filter(|&i| game.stack_in(i).is_some_and(|s| is_shulker_item(&s.item)))
+        .count();
+    let off = usize::from(game.offhand.as_ref().is_some_and(|s| is_shulker_item(&s.item)));
+    main + off
+}
+
+/// Finds an empty 2x1 pocket cell adjacent to `feet` where a Shulker Box placed on the solid floor
+/// (`face = 1`, UP) has open air directly above it (`y + 1`) so its lid opens cleanly.
+fn find_shulker_spot(
+    game: &Game<'_>,
+    eye: [f64; 3],
+    feet: [i32; 3],
+    history: &[[f64; 3]],
+) -> Option<[i32; 3]> {
+    let mut best: Option<(f64, [i32; 3])> = None;
+    for dist in [1, 2] {
+        for d in st::CARDINALS {
+            let spot = [feet[0] + d[0] * dist, feet[1], feet[2] + d[2] * dist];
+            let head = [spot[0], spot[1] + 1, spot[2]];
+            let floor = [spot[0], spot[1] - 1, spot[2]];
+            if !mors_build::open(game, spot) || !mors_build::open(game, head) {
+                continue;
+            }
+            if mors_build::open(game, floor) || uses_click(game, floor) {
+                continue;
+            }
+            if st::overlaps_any_player_pos(history, spot) {
+                continue;
+            }
+            let d2 = dist_sq_block(eye, spot);
+            if d2 > 14.0 {
+                continue;
+            }
+            if best.is_none_or(|(bd, _)| d2 < bd) {
+                best = Some((d2, spot));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Peeks into carried shulker box item data (`ItemData::container`) to pick the exact right shulker
+/// box before placing it!
+fn find_matching_shulker(
+    game: &Game<'_>,
+    purpose: &ShulkerPurpose,
+    min_durability: u32,
+) -> Option<usize> {
+    let items = game.items();
+    let mut best: Option<(i32, usize)> = None;
+    for slot in 0..36usize {
+        let Some(stack) = game.stack_in(slot) else { continue };
+        if !is_shulker_item(&stack.item) {
+            continue;
+        }
+        let contents: &[(u8, horizon_items::items::ItemStack)] =
+            stack.data().map_or(&[], |d| &d.container[..]);
+        let score: Option<i32> = match purpose {
+            ShulkerPurpose::StashOverflow => {
+                if contents.len() < SHULKER_SLOTS {
+                    // Prefer a shulker with free room (slight preference for partially filled stash boxes,
+                    // then completely empty ones).
+                    let free = (SHULKER_SLOTS - contents.len()) as i32;
+                    let has_drops = contents.iter().any(|(_, it)| is_stash_drop_priority(&it.item));
+                    Some(free + if has_drops { 40 } else if contents.is_empty() { 20 } else { 0 })
+                } else {
+                    None
+                }
+            }
+            ShulkerPurpose::RestockRepair => {
+                let mut sc = 0i32;
+                for (_, it) in contents {
+                    if it.item.as_ref() == "minecraft:experience_bottle" {
+                        sc += 100;
+                    } else if is_xp_ore(&it.item) {
+                        sc += 60;
+                    } else if it.item.ends_with("_pickaxe") {
+                        let max = horizon_items::durability::stack_max_damage(items, it);
+                        let dur = if game.creative || max == 0 {
+                            u32::MAX
+                        } else {
+                            max.saturating_sub(it.damage)
+                        };
+                        if dur > min_durability {
+                            sc += 50;
+                        }
+                    }
+                }
+                (sc > 0).then_some(sc)
+            }
+            ShulkerPurpose::RestockBlock(wanted) => {
+                let want_norm = normalize_drop_to_block(wanted);
+                let count: u32 = contents
+                    .iter()
+                    .filter(|(_, it)| normalize_drop_to_block(&it.item) == want_norm)
+                    .map(|(_, it)| it.count)
+                    .sum();
+                (count > 0).then_some(count as i32)
+            }
+        };
+        if let Some(sc) = score
+            && best.is_none_or(|(bs, _)| sc > bs)
+        {
+            best = Some((sc, slot));
+        }
+    }
+    best.map(|(_, slot)| slot)
+}
+
+fn try_start_shulker(
+    game: &Game<'_>,
+    s: &st::Settings,
+    eye: [f64; 3],
+    feet: [i32; 3],
+    history: &[[f64; 3]],
+    purpose: ShulkerPurpose,
+) -> bool {
+    if !s.use_shulkers {
+        return false;
+    }
+    let allowed = match purpose {
+        ShulkerPurpose::StashOverflow => s.shulker_stash,
+        ShulkerPurpose::RestockRepair | ShulkerPurpose::RestockBlock(_) => s.shulker_restock,
+    };
+    if !allowed {
+        return false;
+    }
+    if runtime::with(|rt| rt.modules.stealth_tunnel.shulker.is_some() || rt.modules.stealth_tunnel.shulker_cooldown > 0) {
+        return false;
+    }
+    let Some(shulker_slot) = find_matching_shulker(game, &purpose, s.min_durability) else {
+        return false;
+    };
+    let Some(spot) = find_shulker_spot(game, eye, feet, history) else {
+        return false;
+    };
+    let shulkers_before = count_shulkers(game);
+    runtime::with(|rt| {
+        let st = &mut rt.modules.stealth_tunnel;
+        st.reset_motion();
+        st.phase = Phase::Shulker;
+        st.shulker = Some(ShulkerSession {
+            purpose,
+            stage: ShulkerStage::Place,
+            spot,
+            shulker_slot,
+            shulkers_before,
+            moved_any: false,
         });
+        st.status = "Placing shulker box...".into();
+    });
+    true
+}
+
+fn pick_slot_to_stash(game: &Game<'_>, queued_blocks: &[String], min_free_slots: usize) -> Option<usize> {
+    // 1) Always stash mining/Mending drops first (quartz, coal, flint, etc.).
+    for i in 0..36usize {
+        if let Some(st_i) = game.stack_in(i)
+            && is_stash_drop_priority(&st_i.item)
+            && !is_protected_from_stash(&st_i.item, queued_blocks)
+        {
+            return Some(i);
+        }
+    }
+    // If we already freed plenty of empty slots, stop stashing normal blocks!
+    if empty_slot_count(game) >= min_free_slots + 3 {
+        return None;
+    }
+    // 2) Duplicate stacks (if carrying >= 2 stacks of the same unprotected block, stash one stack).
+    let mut stack_counts: HashMap<&str, Vec<usize>> = HashMap::new();
+    for i in 0..36usize {
+        if let Some(st_i) = game.stack_in(i)
+            && !is_protected_from_stash(&st_i.item, queued_blocks)
+        {
+            stack_counts.entry(st_i.item.as_ref()).or_default().push(i);
+        }
+    }
+    if let Some((_, slots)) = stack_counts.into_iter().filter(|(_, v)| v.len() >= 2).max_by_key(|(_, v)| v.len()) {
+        // Prefer stashing from main inventory (9..36) before hotbar.
+        return slots.iter().copied().find(|&s| s >= 9).or_else(|| slots.last().copied());
+    }
+    // 3) If still below desired free slots, stash any unprotected non-queued stack from main inventory.
+    if empty_slot_count(game) < min_free_slots + 2 {
+        for i in (9..36usize).rev() {
+            if let Some(st_i) = game.stack_in(i)
+                && !is_protected_from_stash(&st_i.item, queued_blocks)
+            {
+                return Some(i);
+            }
+        }
+    }
+    None
+}
+
+fn handle_shulker(
+    game: &mut Game<'_>,
+    s: &st::Settings,
+    eye: [f64; 3],
+    player_pos: [f64; 3],
+    tick_now: u64,
+) {
+    let Some(mut sess) = runtime::with(|rt| rt.modules.stealth_tunnel.shulker.clone()) else {
         return;
     };
+    runtime::with(|rt| {
+        rt.modules.stealth_tunnel.phase = Phase::Shulker;
+        rt.modules.stealth_tunnel.walk = false;
+        rt.modules.stealth_tunnel.jump = false;
+        rt.modules.stealth_tunnel.sneak = false;
+    });
 
-    if bring_and_select(game, non_silk.slot) {
-        let mut done = runtime::with(|rt| rt.modules.stealth_tunnel.dig_progress.take());
-        let _ = mors_dig::work(game, ore_pos, &mut done);
-        runtime::with(|rt| {
-            rt.modules.stealth_tunnel.dig_progress = done;
-            rt.modules.stealth_tunnel.status = format!(
-                "Mending pickaxe via XP ore at {} {} {}",
-                ore_pos[0], ore_pos[1], ore_pos[2]
-            );
-        });
+    let spot = sess.spot;
+    let shulker_open = game.container.is_some()
+        && game
+            .remote
+            .as_ref()
+            .is_some_and(|r| r.menu.as_ref().is_some_and(|(_, n)| n == "minecraft:shulker_box"));
+
+    match sess.stage {
+        ShulkerStage::Place => {
+            let floor = [spot[0], spot[1] - 1, spot[2]];
+            let hit_world = [
+                f64::from(floor[0]) + 0.5,
+                f64::from(floor[1]) + 1.0,
+                f64::from(floor[2]) + 0.5,
+            ];
+            if !rotate_camera_to(game, s, eye, hit_world) {
+                runtime::with(|rt| rt.modules.stealth_tunnel.status = "Aiming to place shulker box".into());
+                return;
+            }
+            // Re-locate a valid shulker slot if it moved.
+            let slot = if game.stack_in(sess.shulker_slot).is_some_and(|st_i| is_shulker_item(&st_i.item)) {
+                sess.shulker_slot
+            } else if let Some(found) = find_matching_shulker(game, &sess.purpose, s.min_durability) {
+                sess.shulker_slot = found;
+                found
+            } else {
+                runtime::with(|rt| {
+                    rt.modules.stealth_tunnel.shulker = None;
+                    rt.modules.stealth_tunnel.phase = Phase::Idle;
+                });
+                return;
+            };
+            if !bring_and_select(game, slot) {
+                return;
+            }
+            let plan = PlacePlan {
+                neighbor: floor,
+                face: 1,
+                cursor: [0.5, 1.0, 0.5],
+                hit_world,
+                face_idx: 1,
+            };
+            send_place_plan(game, plan);
+            sess.stage = ShulkerStage::WaitPlaced { sent_tick: tick_now };
+            runtime::with(|rt| {
+                rt.modules.stealth_tunnel.aim_settled = false;
+                rt.modules.stealth_tunnel.shulker = Some(sess);
+                rt.modules.stealth_tunnel.status = "Placing shulker box...".into();
+            });
+        }
+        ShulkerStage::WaitPlaced { sent_tick } => {
+            if world_block_name(game, spot).is_some_and(|n| is_shulker_item(&n)) {
+                sess.stage = ShulkerStage::Open { attempts: 0, last_click: 0 };
+                runtime::with(|rt| {
+                    rt.modules.stealth_tunnel.shulker = Some(sess);
+                    rt.modules.stealth_tunnel.status = "Opening shulker box...".into();
+                });
+            } else if tick_now.saturating_sub(sent_tick) >= 12 {
+                // Placement did not happen -> abort cleanly if we still have all shulkers.
+                if count_shulkers(game) >= sess.shulkers_before {
+                    runtime::with(|rt| {
+                        rt.modules.stealth_tunnel.shulker = None;
+                        rt.modules.stealth_tunnel.shulker_cooldown = 40;
+                        rt.modules.stealth_tunnel.phase = Phase::Idle;
+                    });
+                } else {
+                    sess.stage = ShulkerStage::VerifyPickup { wait_ticks: 40 };
+                    runtime::with(|rt| rt.modules.stealth_tunnel.shulker = Some(sess));
+                }
+            }
+        }
+        ShulkerStage::Open { attempts, last_click } => {
+            if shulker_open {
+                sess.stage = ShulkerStage::Transfer { cooldown: 2, moved: 0 };
+                runtime::with(|rt| {
+                    rt.modules.stealth_tunnel.shulker = Some(sess);
+                    rt.modules.stealth_tunnel.status = "Transferring shulker items...".into();
+                });
+                return;
+            }
+            if !world_block_name(game, spot).is_some_and(|n| is_shulker_item(&n)) {
+                sess.stage = ShulkerStage::VerifyPickup { wait_ticks: 40 };
+                runtime::with(|rt| rt.modules.stealth_tunnel.shulker = Some(sess));
+                return;
+            }
+            if attempts >= 6 {
+                // Could not open (blocked lid?) -> always break & recover the shulker!
+                sess.stage = ShulkerStage::Break;
+                runtime::with(|rt| {
+                    rt.modules.stealth_tunnel.shulker = Some(sess);
+                    rt.modules.stealth_tunnel.status = "Recovering shulker box...".into();
+                });
+                return;
+            }
+            let aim_pt = [f64::from(spot[0]) + 0.5, f64::from(spot[1]) + 0.5, f64::from(spot[2]) + 0.5];
+            if !rotate_camera_to(game, s, eye, aim_pt) {
+                return;
+            }
+            if tick_now.saturating_sub(last_click) >= 6 {
+                let seq = game.next_sequence();
+                game.send(S::UseItemOn(play::UseItemOn {
+                    hand: 0,
+                    pos: spot,
+                    face: 1,
+                    cursor: [0.5, 0.5, 0.5],
+                    inside: false,
+                    world_border: false,
+                    sequence: seq,
+                }));
+                game.swing_arm();
+                sess.stage = ShulkerStage::Open { attempts: attempts + 1, last_click: tick_now };
+                runtime::with(|rt| rt.modules.stealth_tunnel.shulker = Some(sess));
+            }
+        }
+        ShulkerStage::Transfer { cooldown, moved } => {
+            if !shulker_open {
+                sess.stage = ShulkerStage::Break;
+                runtime::with(|rt| rt.modules.stealth_tunnel.shulker = Some(sess));
+                return;
+            }
+            if game.carried.is_some() {
+                return;
+            }
+            if cooldown > 0 {
+                sess.stage = ShulkerStage::Transfer { cooldown: cooldown - 1, moved };
+                runtime::with(|rt| rt.modules.stealth_tunnel.shulker = Some(sess));
+                return;
+            }
+            if moved >= 24 {
+                sess.stage = ShulkerStage::Close { wait_ticks: 2 };
+                runtime::with(|rt| rt.modules.stealth_tunnel.shulker = Some(sess));
+                return;
+            }
+
+            let queued_blocks: Vec<String> = runtime::with(|rt| {
+                rt.modules
+                    .stealth_tunnel
+                    .backfill
+                    .entries
+                    .iter()
+                    .map(|e| e.expected_block.clone())
+                    .collect()
+            });
+            let shulker_has_space = (0..SHULKER_SLOTS).any(|i| game.slot_view(SHULKER_CONTAINER + i).is_none());
+            let inv_empty = empty_slot_count(game);
+            let mut did_move = false;
+
+            match &sess.purpose {
+                ShulkerPurpose::StashOverflow => {
+                    if shulker_has_space
+                        && let Some(pslot) = pick_slot_to_stash(game, &queued_blocks, s.min_free_slots)
+                    {
+                        did_move = game.tweak_click(pslot, 0, Input::QuickMove);
+                    }
+                }
+                ShulkerPurpose::RestockRepair => {
+                    // First stash any priority drops if inventory is tight!
+                    if inv_empty <= 1
+                        && shulker_has_space
+                        && let Some(pslot) = pick_slot_to_stash(game, &queued_blocks, 1)
+                    {
+                        did_move = game.tweak_click(pslot, 0, Input::QuickMove);
+                    } else if inv_empty > 0 {
+                        let inv_counts = inventory_counts(game);
+                        let have_bottles = inv_counts.get("minecraft:experience_bottle").copied().unwrap_or(0);
+                        let have_xp_ore: u32 = inv_counts
+                            .iter()
+                            .filter(|(k, _)| is_xp_ore(k))
+                            .map(|(_, &v)| v)
+                            .sum();
+                        let picks = pick_candidates(game);
+                        let need_non_silk = !picks.iter().any(|p| !p.silk_touch && p.durability > s.min_durability);
+                        let need_any_pick = !picks.iter().any(|p| p.durability > s.min_durability);
+                        let items = game.items();
+
+                        let pull_idx = if s.use_xp_bottles && have_bottles < 16 {
+                            (0..SHULKER_SLOTS).find(|&i| {
+                                game.slot_view(SHULKER_CONTAINER + i)
+                                    .is_some_and(|st_i| st_i.item.as_ref() == "minecraft:experience_bottle")
+                            })
+                        } else {
+                            None
+                        }
+                        .or_else(|| {
+                            if s.use_inventory_ores && have_xp_ore < 16 {
+                                (0..SHULKER_SLOTS)
+                                    .filter_map(|i| {
+                                        let st_i = game.slot_view(SHULKER_CONTAINER + i)?;
+                                        let prio = xp_ore_priority(&st_i.item)?;
+                                        Some((prio, i))
+                                    })
+                                    .max_by_key(|(prio, _)| *prio)
+                                    .map(|(_, i)| i)
+                            } else {
+                                None
+                            }
+                        })
+                        .or_else(|| {
+                            if need_non_silk || need_any_pick {
+                                (0..SHULKER_SLOTS).find(|&i| {
+                                    let Some(st_i) = game.slot_view(SHULKER_CONTAINER + i) else {
+                                        return false;
+                                    };
+                                    if !st_i.item.ends_with("_pickaxe") {
+                                        return false;
+                                    }
+                                    let max = horizon_items::durability::stack_max_damage(items, &st_i);
+                                    let dur = if game.creative || max == 0 {
+                                        u32::MAX
+                                    } else {
+                                        max.saturating_sub(st_i.damage)
+                                    };
+                                    dur > s.min_durability
+                                        && (need_any_pick || st_i.enchantment_level("minecraft:silk_touch") == 0)
+                                })
+                            } else {
+                                None
+                            }
+                        });
+
+                        if let Some(cidx) = pull_idx {
+                            did_move = game.tweak_click(SHULKER_CONTAINER + cidx, 0, Input::QuickMove);
+                        }
+                    }
+                }
+                ShulkerPurpose::RestockBlock(wanted) => {
+                    let want_norm = normalize_drop_to_block(wanted);
+                    if inv_empty == 0
+                        && shulker_has_space
+                        && let Some(pslot) = pick_slot_to_stash(game, &queued_blocks, 0)
+                    {
+                        did_move = game.tweak_click(pslot, 0, Input::QuickMove);
+                    } else if inv_empty > 0
+                        && let Some(cidx) = (0..SHULKER_SLOTS).find(|&i| {
+                            game.slot_view(SHULKER_CONTAINER + i)
+                                .is_some_and(|st_i| normalize_drop_to_block(&st_i.item) == want_norm)
+                        })
+                    {
+                        did_move = game.tweak_click(SHULKER_CONTAINER + cidx, 0, Input::QuickMove);
+                    }
+                }
+            }
+
+            if did_move {
+                sess.moved_any = true;
+                sess.stage = ShulkerStage::Transfer { cooldown: 2, moved: moved + 1 };
+            } else {
+                sess.stage = ShulkerStage::Close { wait_ticks: 2 };
+            }
+            runtime::with(|rt| rt.modules.stealth_tunnel.shulker = Some(sess));
+        }
+        ShulkerStage::Close { wait_ticks } => {
+            if game.container.is_some() {
+                game.close_container();
+                game.set_screen(Screen::Playing);
+                game.capture(true);
+            }
+            if wait_ticks > 0 {
+                sess.stage = ShulkerStage::Close { wait_ticks: wait_ticks - 1 };
+                runtime::with(|rt| {
+                    rt.modules.stealth_tunnel.shulker = Some(sess);
+                    rt.modules.stealth_tunnel.status = "Closing shulker box...".into();
+                });
+            } else {
+                sess.stage = ShulkerStage::Break;
+                runtime::with(|rt| {
+                    rt.modules.stealth_tunnel.aim_settled = false;
+                    rt.modules.stealth_tunnel.shulker = Some(sess);
+                    rt.modules.stealth_tunnel.status = "Breaking shulker box...".into();
+                });
+            }
+        }
+        ShulkerStage::Break => {
+            if mors_build::open(game, spot) {
+                sess.stage = ShulkerStage::VerifyPickup { wait_ticks: 60 };
+                runtime::with(|rt| {
+                    rt.modules.stealth_tunnel.dig_progress = None;
+                    rt.modules.stealth_tunnel.shulker = Some(sess);
+                    rt.modules.stealth_tunnel.status = "Verifying shulker box pickup...".into();
+                });
+                return;
+            }
+            let aim_pt = [f64::from(spot[0]) + 0.5, f64::from(spot[1]) + 0.5, f64::from(spot[2]) + 0.5];
+            if !rotate_camera_to(game, s, eye, aim_pt) {
+                return;
+            }
+            if let Some(pick) = pick_candidates(game)
+                .into_iter()
+                .filter(|p| p.durability > 1)
+                .max_by_key(|p| (p.efficiency, p.durability))
+            {
+                let _ = bring_and_select(game, pick.slot);
+            }
+            let mut done = runtime::with(|rt| rt.modules.stealth_tunnel.dig_progress.take());
+            let _ = mors_dig::work(game, spot, &mut done);
+            runtime::with(|rt| {
+                rt.modules.stealth_tunnel.dig_progress = done;
+                rt.modules.stealth_tunnel.status = "Breaking shulker box...".into();
+            });
+        }
+        ShulkerStage::VerifyPickup { wait_ticks } => {
+            if count_shulkers(game) >= sess.shulkers_before {
+                let moved = sess.moved_any;
+                runtime::with(|rt| {
+                    let st = &mut rt.modules.stealth_tunnel;
+                    st.shulker = None;
+                    st.shulker_cooldown = if moved { 20 } else { 80 };
+                    st.walk = false;
+                    st.phase = Phase::Idle;
+                    st.status = "Shulker box recovered".into();
+                });
+                return;
+            }
+            // Gently walk toward the dropped shulker item if it landed slightly away!
+            if let Some(drop) = game.dropped.iter().find(|d| {
+                is_shulker_item(&d.stack.item)
+                    && dist_sq_block([d.position.x, d.position.y, d.position.z], spot) <= 16.0
+            }) {
+                let dx = drop.position.x - player_pos[0];
+                let dz = drop.position.z - player_pos[2];
+                if (dx * dx + dz * dz).sqrt() > 0.25 {
+                    let yaw = (-dx.atan2(dz)).to_degrees() as f32;
+                    let (ny, np, _) = step_angles(game.yaw, game.pitch, yaw, 25.0, s.turn_speed.max(30.0));
+                    game.yaw = st::wrap_deg(ny);
+                    game.pitch = np;
+                    runtime::with(|rt| rt.modules.stealth_tunnel.walk = true);
+                }
+            }
+            if wait_ticks > 0 {
+                sess.stage = ShulkerStage::VerifyPickup { wait_ticks: wait_ticks - 1 };
+                runtime::with(|rt| {
+                    rt.modules.stealth_tunnel.shulker = Some(sess);
+                    rt.modules.stealth_tunnel.status = "Picking up shulker box...".into();
+                });
+            } else {
+                // HARD LOSSLESS SAFETY: NEVER abandon a shulker box!
+                runtime::with(|rt| rt.modules.stealth_tunnel.shulker = None);
+                pause_with_notice(
+                    game,
+                    "shulker_not_picked",
+                    format!(
+                        "Stealth Tunnel paused: shulker box at {} {} {} not picked up! Grab it before resuming.",
+                        spot[0], spot[1], spot[2]
+                    ),
+                    NoticeKind::Bad,
+                );
+            }
+        }
     }
 }
 
@@ -481,8 +1479,9 @@ fn handle_repair(game: &mut Game<'_>, s: &st::Settings, damaged_slot: usize) {
 
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
     let enabled = runtime::with(|rt| rt.registry.is_on(st::ID));
-    if !enabled || !game.playing() || game.player.is_none() || game.title.is_some() {
-        stop_baritone(game);
+    let in_shulker = runtime::with(|rt| rt.modules.stealth_tunnel.shulker.is_some());
+    let screen_ok = game.playing() || (in_shulker && game.container.is_some());
+    if !enabled || !screen_ok || game.player.is_none() || game.title.is_some() {
         if !enabled {
             restore_offhand_pickaxe(game);
             runtime::with(|rt| rt.modules.stealth_tunnel.reset_all());
@@ -495,79 +1494,131 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     let settings = runtime::with(|rt| st::Settings::from(&rt.registry));
     let feet = mors_build::feet(game);
     let Some(eye) = game.eye_position() else { return };
-    let player_pos = game.player.as_ref().map(|p| [p.position.x, p.position.y, p.position.z]).unwrap_or([0.0; 3]);
+    let player_pos = game
+        .player
+        .as_ref()
+        .map(|p| [p.position.x, p.position.y, p.position.z])
+        .unwrap_or([0.0; 3]);
+    let health = game.player.as_ref().map_or(20.0, |p| p.health.health());
     let dim = dim_id(game);
     let seed = mors_seed::current_seed();
 
-    // Prefetch current and adjacent world-seed chunks ahead if use_seed is on.
+    // Detect dimension change -> reset path, locked_y, and backfill queue cleanly.
+    runtime::with(|rt| {
+        let s = &mut rt.modules.stealth_tunnel;
+        if s.last_dim.as_deref() != Some(dim) {
+            s.last_dim = Some(dim.to_owned());
+            s.locked_y = None;
+            s.path.clear();
+            s.hazards.clear();
+            s.backfill.clear();
+            s.phase = Phase::Idle;
+            s.pause_reason = None;
+            s.notified_key.clear();
+        }
+        s.tick_counter += 1;
+        s.shulker_cooldown = s.shulker_cooldown.saturating_sub(1);
+        s.push_player_pos(player_pos);
+    });
+    let tick_now = runtime::with(|rt| rt.modules.stealth_tunnel.tick_counter);
+
+    // If a Shulker Box session is active, finish placing/transferring/breaking/recovering it first!
+    if in_shulker {
+        handle_shulker(game, &settings, eye, player_pos, tick_now);
+        return;
+    }
+
+    // If explicitly paused, stay stopped until user toggles module off/on or runs `.tunnel resume`.
+    if runtime::with(|rt| rt.modules.stealth_tunnel.phase == Phase::Paused) {
+        runtime::with(|rt| rt.modules.stealth_tunnel.reset_motion());
+        return;
+    }
+
+    // Safety: Pause immediately on taking damage (lava, fire, mob).
+    if settings.pause_on_damage {
+        let hurt = runtime::with(|rt| {
+            let prev = rt.modules.stealth_tunnel.last_health.replace(health);
+            prev.is_some_and(|p| health < p - 0.1)
+        });
+        if hurt {
+            pause_with_notice(
+                game,
+                "damage",
+                format!("Stealth Tunnel paused: took damage (HP {health:.1})"),
+                NoticeKind::Bad,
+            );
+            return;
+        }
+    } else {
+        runtime::with(|rt| rt.modules.stealth_tunnel.last_health = Some(health));
+    }
+
+    // Confirm any backfill blocks that the server has now placed solidly in the world!
+    let queued_positions: Vec<[i32; 3]> = runtime::with(|rt| {
+        rt.modules.stealth_tunnel.backfill.entries.iter().map(|e| e.pos).collect()
+    });
+    for p in queued_positions {
+        if !mors_build::open(game, p) {
+            runtime::with(|rt| {
+                let s = &mut rt.modules.stealth_tunnel;
+                if s.backfill.mark_confirmed(p) {
+                    s.blocks_backfilled += 1;
+                }
+            });
+        }
+    }
+    runtime::with(|rt| {
+        rt.modules
+            .stealth_tunnel
+            .backfill
+            .reset_stale_pending(tick_now, CONFIRM_TIMEOUT_TICKS);
+    });
+
+    // Hard guarantee checks: never silently abandon an unsealed block!
+    if let Some(failed_pos) = runtime::with(|rt| rt.modules.stealth_tunnel.backfill.max_attempts_exceeded()) {
+        pause_with_notice(
+            game,
+            "backfill_failed",
+            format!(
+                "Stealth Tunnel paused: server refused backfill at {} {} {} after retries",
+                failed_pos[0], failed_pos[1], failed_pos[2]
+            ),
+            NoticeKind::Bad,
+        );
+        return;
+    }
+    if let Some(far_pos) = runtime::with(|rt| rt.modules.stealth_tunnel.backfill.any_out_of_reach(eye)) {
+        pause_with_notice(
+            game,
+            "backfill_far",
+            format!(
+                "Stealth Tunnel paused: unsealed block out of reach at {} {} {}",
+                far_pos[0], far_pos[1], far_pos[2]
+            ),
+            NoticeKind::Bad,
+        );
+        return;
+    }
+
+    // Async world-seed chunk prefetch & upgrade of unseeded backfill entries.
     if settings.use_seed
         && let Some(wseed) = seed
     {
         let dir = runtime::with(|rt| {
-            rt.modules.stealth_tunnel.straight_dir.unwrap_or_else(|| cardinal_from_yaw(game.yaw))
+            rt.modules
+                .stealth_tunnel
+                .straight_dir
+                .unwrap_or_else(|| cardinal_from_yaw(game.yaw))
         });
-        let cx = feet[0] >> 4;
-        let cz = feet[2] >> 4;
-        ensure_seed_chunk(game, wseed, dim, cx, cz);
-        let ahead = [feet[0] + dir[0] * 16, feet[2] + dir[2] * 16];
-        ensure_seed_chunk(game, wseed, dim, ahead[0] >> 4, ahead[1] >> 4);
-    }
-
-    // Track nearby solid blocks & enqueue anything newly dug (covers both Baritone & standalone digs).
-    let tick_now = runtime::with(|rt| {
-        rt.modules.stealth_tunnel.tick_counter += 1;
-        rt.modules.stealth_tunnel.tick_counter
-    });
-    let mut newly_dug: Vec<([i32; 3], String, bool)> = Vec::new();
-    let mut currently_solid: Vec<([i32; 3], String)> = Vec::new();
-    for dx in -3..=3 {
-        for dy in -1..=2 {
-            for dz in -3..=3 {
-                let p = [feet[0] + dx, feet[1] + dy, feet[2] + dz];
-                if let Some(name) = world_block_name(game, p) {
-                    if is_restorable_block(&name) && !mors_build::open(game, p) {
-                        currently_solid.push((p, name));
-                    }
-                }
-            }
-        }
-    }
-    runtime::with(|rt| {
-        let s = &mut rt.modules.stealth_tunnel;
-        let solid_set: BTreeSet<[i32; 3]> = currently_solid.iter().map(|(p, _)| *p).collect();
-        let prev_keys: Vec<[i32; 3]> = s.seen_solids.keys().copied().collect();
-        for p in prev_keys {
-            if !solid_set.contains(&p)
-                && dist_sq(eye, p) <= 25.0
-                && let Some(prev_name) = s.seen_solids.remove(&p)
-            {
-                newly_dug.push((p, prev_name, false));
-            }
-        }
-        for (p, name) in currently_solid {
-            s.seen_solids.entry(p).or_insert(name);
-        }
-    });
-    for (p, prev_name, _) in newly_dug {
-        let (expected, seeded) = if settings.use_seed
-            && let Some(wseed) = seed
-            && let Some(seed_name) = seed_block_at(game, wseed, dim, p)
-            && is_restorable_block(&seed_name)
-        {
-            (seed_name, true)
-        } else {
-            (prev_name, false)
-        };
-        runtime::with(|rt| {
-            rt.modules.stealth_tunnel.backfill.record(p, expected, tick_now, seeded);
-        });
-    }
-
-    // Also upgrade any unseeded queued entries once async VanillaTerrain chunk finishes.
-    if settings.use_seed
-        && let Some(wseed) = seed
-    {
-        let need_upgrade: Vec<[i32; 3]> = runtime::with(|rt| {
+        ensure_seed_chunk(game, wseed, dim, feet[0] >> 4, feet[2] >> 4);
+        ensure_seed_chunk(
+            game,
+            wseed,
+            dim,
+            (feet[0] + dir[0] * 16) >> 4,
+            (feet[2] + dir[2] * 16) >> 4,
+        );
+        let unseeded: Vec<[i32; 3]> = runtime::with(|rt| {
             rt.modules
                 .stealth_tunnel
                 .backfill
@@ -577,71 +1628,59 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
                 .map(|e| e.pos)
                 .collect()
         });
-        for p in need_upgrade {
-            if let Some(seed_name) = seed_block_at(game, wseed, dim, p)
+        for p in unseeded {
+            if let Some((seed_name, seed_axis)) = seed_block_info(game, wseed, dim, p)
                 && is_restorable_block(&seed_name)
             {
                 runtime::with(|rt| {
-                    rt.modules.stealth_tunnel.backfill.record(p, seed_name, tick_now, true);
+                    rt.modules
+                        .stealth_tunnel
+                        .backfill
+                        .record(p, seed_name, seed_axis, tick_now, true);
                 });
             }
         }
     }
 
-    // Check if an offhand-repaired pickaxe already crossed repair_to so we restore it before evaluating tools.
-    if let Some(off) = game.offhand.as_ref()
-        && off.item.ends_with("_pickaxe")
-    {
-        let max = horizon_items::durability::stack_max_damage(game.items(), off);
-        let dur = if game.creative || max == 0 { u32::MAX } else { max.saturating_sub(off.damage) };
-        if dur >= settings.repair_to {
-            restore_offhand_pickaxe(game);
-            runtime::with(|rt| rt.modules.stealth_tunnel.repairing = false);
-            return;
-        }
-    }
-
-    // Backfill pass: restore cleared cells behind the player within reach!
-    runtime::with(|rt| rt.modules.stealth_tunnel.backfill.prune_far(eye, 10.0));
-    let candidates: Vec<([i32; 3], String)> = runtime::with(|rt| {
-        rt.modules
-            .stealth_tunnel
-            .backfill
-            .candidates(player_pos, eye, settings.size, BACKFILL_REACH)
-            .into_iter()
-            .map(|(p, s)| (p, s.to_owned()))
-            .collect()
-    });
-    let mut placed_count = 0usize;
-    for (p, expected) in candidates {
-        if placed_count >= settings.per_tick {
-            break;
-        }
-        if !mors_build::open(game, p) {
-            runtime::with(|rt| rt.modules.stealth_tunnel.backfill.remove_at(p));
-            continue;
-        }
-        let Some(slot) = find_block_slot(game, &expected, &settings.fallback_block) else {
-            continue;
+    // Lock starting altitude & straight direction on first tick (and re-lock if KeepY drifted >6 blocks e.g. teleport).
+    let locked_y = runtime::with(|rt| {
+        let s = &mut rt.modules.stealth_tunnel;
+        let y = match settings.altitude {
+            AltitudeMode::KeepY => {
+                if s.locked_y.is_none_or(|ly| (ly - feet[1]).abs() > 6) {
+                    s.locked_y = Some(feet[1]);
+                }
+                s.locked_y.unwrap_or(feet[1])
+            }
+            AltitudeMode::CustomY => {
+                s.locked_y = Some(settings.custom_y);
+                settings.custom_y
+            }
+            AltitudeMode::MatchTarget => {
+                s.locked_y = Some(feet[1]);
+                feet[1]
+            }
         };
-        if !bring_and_select(game, slot) {
-            continue;
+        if s.straight_dir.is_none() {
+            let d = cardinal_from_yaw(game.yaw);
+            s.straight_dir = Some(d);
+            s.last_dir_idx = dir_index_from_vec(d);
         }
-        if mors_build::place(game, p, false, true, true) {
-            placed_count += 1;
-            runtime::with(|rt| rt.modules.stealth_tunnel.backfill.remove_at(p));
-        }
-    }
+        y
+    });
 
-    // Resolve target goal.
-    let target: Option<[i32; 3]> = match settings.target_mode {
+    // Resolve target destination.
+    let (target, target_label): (Option<[i32; 3]>, String) = match settings.target_mode {
         TargetMode::Waypoint => {
             let wp = runtime::with(|rt| resolve_waypoint(&rt.modules.waypoints.book, &settings.waypoint, dim));
             if wp.is_none() {
-                stop_baritone(game);
                 runtime::with(|rt| {
-                    rt.modules.stealth_tunnel.reset_motion();
-                    rt.modules.stealth_tunnel.status = if settings.waypoint.is_empty() {
+                    let s = &mut rt.modules.stealth_tunnel;
+                    s.reset_motion();
+                    s.phase = Phase::Idle;
+                    s.hud_target_label = "No waypoint".into();
+                    s.hud_dist_blocks = None;
+                    s.status = if settings.waypoint.is_empty() {
                         "Pick a waypoint in Settings or .tunnel wp".into()
                     } else {
                         format!("Waypoint '{}' unavailable in {}", settings.waypoint, short_dim(dim))
@@ -649,31 +1688,105 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
                 });
                 return;
             }
-            wp
+            (wp, settings.waypoint.clone())
         }
-        TargetMode::Coords => Some(settings.target_coords),
-        TargetMode::Straight => None,
+        TargetMode::Coords => (
+            Some(settings.target_coords),
+            format!("{} {}", settings.target_coords[0], settings.target_coords[2]),
+        ),
+        TargetMode::Straight => (None, "Straight".into()),
     };
 
-    if let Some(goal) = target {
-        let d = (f64::from(goal[0] - feet[0]).powi(2)
-            + f64::from(goal[1] - feet[1]).powi(2)
-            + f64::from(goal[2] - feet[2]).powi(2))
-        .sqrt();
-        if d <= 1.5 {
-            stop_baritone(game);
-            let pending = runtime::with(|rt| rt.modules.stealth_tunnel.backfill.entries.len());
+    // Update HUD distance info.
+    let dist_to_goal = target.map(|g| {
+        let dx = f64::from(g[0] - feet[0]);
+        let dz = f64::from(g[2] - feet[2]);
+        if settings.altitude == AltitudeMode::MatchTarget {
+            let dy = f64::from(g[1] - feet[1]);
+            (dx * dx + dy * dy + dz * dz).sqrt()
+        } else {
+            (dx * dx + dz * dz).sqrt()
+        }
+    });
+    runtime::with(|rt| {
+        rt.modules.stealth_tunnel.hud_target_label = target_label;
+        rt.modules.stealth_tunnel.hud_dist_blocks = dist_to_goal;
+    });
+
+    let history = runtime::with(|rt| rt.modules.stealth_tunnel.player_history.clone());
+
+    // Check if we reached destination!
+    let arrived = match (target, settings.altitude) {
+        (Some(g), AltitudeMode::MatchTarget) => {
+            (g[0] - feet[0]).abs() <= 1 && (g[1] - feet[1]).abs() <= 1 && (g[2] - feet[2]).abs() <= 1
+        }
+        (Some(g), _) => (g[0] - feet[0]).abs() <= 1 && (g[2] - feet[2]).abs() <= 1,
+        (None, _) => false,
+    };
+
+    let exclude_ahead: Vec<[i32; 3]> = runtime::with(|rt| {
+        let mut ex = Vec::new();
+        for &step in rt.modules.stealth_tunnel.path.iter().take(2) {
+            ex.push(step);
+            ex.push([step[0], step[1] + 1, step[2]]);
+        }
+        ex
+    });
+
+    if arrived {
+        runtime::with(|rt| {
+            rt.modules.stealth_tunnel.walk = false;
+            rt.modules.stealth_tunnel.jump = false;
+            rt.modules.stealth_tunnel.sneak = false;
+            rt.modules.stealth_tunnel.phase = Phase::ArrivedSealing;
+        });
+        // Wait until the 3-tick player position history settles at the stopping spot so the
+        // columns immediately behind our feet become eligible and get sealed before shutdown!
+        let settled = history.len() >= 3
+            && history.iter().all(|p| {
+                let dx = p[0] - player_pos[0];
+                let dy = p[1] - player_pos[1];
+                let dz = p[2] - player_pos[2];
+                (dx * dx + dy * dy + dz * dz) <= 0.05 * 0.05
+            });
+        if !settled {
+            runtime::with(|rt| rt.modules.stealth_tunnel.status = "Settling for final seal...".into());
+            return;
+        }
+        if run_backfill_step(game, &settings, eye, &history, tick_now, false, &[]) {
+            return;
+        }
+        restore_offhand_pickaxe(game);
+        runtime::with(|rt| {
+            let remaining = rt.modules.stealth_tunnel.backfill.entries.len();
+            rt.modules.stealth_tunnel.reset_motion();
+            rt.modules.stealth_tunnel.phase = Phase::Idle;
+            if let Some(idx) = rt.registry.index(st::ID) {
+                rt.registry.set_on(idx, false);
+            }
+            let msg = if remaining == 0 {
+                "Stealth Tunnel reached destination (100% sealed).".to_owned()
+            } else {
+                format!("Stealth Tunnel reached destination ({remaining} standing pocket blocks left at your feet).")
+            };
+            rt.registry.notify(NoticeKind::Info, msg);
+        });
+        return;
+    }
+
+    // Check if offhand Mending pickaxe finished repairing -> restore before evaluating tools.
+    if let Some(off) = game.offhand.as_ref()
+        && off.item.ends_with("_pickaxe")
+    {
+        let max = horizon_items::durability::stack_max_damage(game.items(), off);
+        let dur = if game.creative || max == 0 { u32::MAX } else { max.saturating_sub(off.damage) };
+        runtime::with(|rt| rt.modules.stealth_tunnel.hud_tool_dur = Some((dur, max)));
+        if dur >= settings.repair_to {
+            restore_offhand_pickaxe(game);
             runtime::with(|rt| {
-                rt.modules.stealth_tunnel.walk = false;
-                rt.modules.stealth_tunnel.jump = false;
-                rt.modules.stealth_tunnel.sneak = false;
-                rt.modules.stealth_tunnel.status = format!("Reached target ({pending} blocks left to backfill)");
-                if pending == 0 {
-                    if let Some(idx) = rt.registry.index(st::ID) {
-                        rt.registry.set_on(idx, false);
-                    }
-                    rt.registry.notify(NoticeKind::Info, "Stealth Tunnel reached target.");
-                }
+                rt.modules.stealth_tunnel.repairing = false;
+                rt.modules.stealth_tunnel.repair_ore_pos = None;
+                rt.modules.stealth_tunnel.phase = Phase::Idle;
             });
             return;
         }
@@ -682,7 +1795,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     // Tool protection & Mending auto-repair check.
     let was_repairing = runtime::with(|rt| rt.modules.stealth_tunnel.repairing);
     let picks = pick_candidates(game);
-    // If damaged Mending pickaxe is currently in offhand, evaluate repair against offhand directly!
+
     if was_repairing
         && let Some(off) = game.offhand.as_ref()
         && off.item.ends_with("_pickaxe")
@@ -691,7 +1804,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         let max = horizon_items::durability::stack_max_damage(game.items(), off);
         let dur = if game.creative || max == 0 { u32::MAX } else { max.saturating_sub(off.damage) };
         if dur < settings.repair_to {
-            handle_repair(game, &settings, 0);
+            handle_repair(game, &settings, eye, feet, &history, 0);
             return;
         }
     }
@@ -706,207 +1819,685 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         was_repairing,
     );
 
-    let tool_slot = match action {
+    let pick_slot = match action {
         ToolAction::StartRepair { damaged_slot } | ToolAction::ContinueRepair { damaged_slot } => {
+            // Before repairing, seal all distant backfill cells (> 1.8m) while keeping 1 immediate
+            // pocket cell open as a zero-trace workbench for carried XP ore!
+            let need_far_seal = runtime::with(|rt| {
+                rt.modules
+                    .stealth_tunnel
+                    .backfill
+                    .eligible(&history, eye, BACKFILL_REACH)
+                    .iter()
+                    .any(|e| dist_sq_block(eye, e.pos) > 3.24)
+            });
+            if need_far_seal {
+                if run_backfill_step(game, &settings, eye, &history, tick_now, true, &exclude_ahead) {
+                    return;
+                }
+            }
             runtime::with(|rt| {
                 rt.modules.stealth_tunnel.repairing = true;
-                if !rt.modules.stealth_tunnel.repair_notified {
-                    rt.modules.stealth_tunnel.repair_notified = true;
+                if rt.modules.stealth_tunnel.notified_key != "repairing" {
+                    rt.modules.stealth_tunnel.notified_key = "repairing".into();
                     rt.registry.notify(NoticeKind::Warn, "Stealth Tunnel: repairing Mending pickaxe");
                 }
             });
-            handle_repair(game, &settings, damaged_slot);
+            handle_repair(game, &settings, eye, feet, &history, damaged_slot);
             return;
         }
         ToolAction::StopLowDurability => {
-            stop_baritone(game);
-            runtime::with(|rt| {
-                rt.modules.stealth_tunnel.reset_motion();
-                rt.modules.stealth_tunnel.status = "Paused: no safe pickaxe above Min durability".into();
-                if !rt.modules.stealth_tunnel.stop_notified {
-                    rt.modules.stealth_tunnel.stop_notified = true;
-                    rt.registry.notify(NoticeKind::Warn, "Stealth Tunnel paused: low pickaxe durability");
-                }
-            });
+            // Even when pickaxe is low, backfill everything reachable behind us first (uses no pickaxe!).
+            if run_backfill_step(game, &settings, eye, &history, tick_now, false, &exclude_ahead) {
+                return;
+            }
+            // Check if a carried shulker box holds a spare pickaxe or repair supplies!
+            if try_start_shulker(game, &settings, eye, feet, &history, ShulkerPurpose::RestockRepair) {
+                return;
+            }
+            pause_with_notice(
+                game,
+                "low_durability",
+                "Stealth Tunnel paused: no pickaxe above Min durability".into(),
+                NoticeKind::Warn,
+            );
             return;
         }
         ToolAction::UseTool { slot } => {
+            if let Some(p) = picks.iter().find(|c| c.slot == slot) {
+                runtime::with(|rt| rt.modules.stealth_tunnel.hud_tool_dur = Some((p.durability, p.max_durability)));
+            }
             restore_offhand_pickaxe(game);
             runtime::with(|rt| {
                 rt.modules.stealth_tunnel.repairing = false;
-                rt.modules.stealth_tunnel.repair_notified = false;
-                rt.modules.stealth_tunnel.stop_notified = false;
+                rt.modules.stealth_tunnel.repair_ore_pos = None;
             });
             slot
         }
     };
 
-    // 2x1 + Baritone pathing mode (only when Baritone is installed & a target exists; backfill keeps running above).
-    if settings.size == TunnelSize::TwoByOne
-        && settings.use_baritone
-        && crate::game::mors_miner::baritone_installed(game)
-        && let Some(goal) = target
-    {
+    let has_silk = picks.iter().any(|p| p.slot == pick_slot && p.silk_touch);
+
+    // -------------------------------------------------------------------------
+    // State Machine: Guaranteed Backfill Barrier & Visual Turns
+    // -------------------------------------------------------------------------
+    let cur_phase = runtime::with(|rt| rt.modules.stealth_tunnel.phase);
+
+    // CollectingDrop phase: wait briefly standing still for a nearby drop to magnet into inventory
+    // (never walk backwards past already-dug cells into the backfill zone!).
+    if let Phase::CollectingDrop { wait_ticks, target_pos } = cur_phase {
+        let drop_near = game.dropped.iter().any(|d| {
+            let dx = d.position.x - (f64::from(target_pos[0]) + 0.5);
+            let dz = d.position.z - (f64::from(target_pos[2]) + 0.5);
+            (dx * dx + dz * dz) <= 1.2 * 1.2
+        });
+        if drop_near && wait_ticks > 0 {
+            runtime::with(|rt| {
+                rt.modules.stealth_tunnel.walk = false;
+                rt.modules.stealth_tunnel.jump = false;
+                rt.modules.stealth_tunnel.phase = Phase::CollectingDrop { wait_ticks: wait_ticks - 1, target_pos };
+                rt.modules.stealth_tunnel.status = "Waiting for drop pickup...".into();
+            });
+            return;
+        }
+        runtime::with(|rt| {
+            rt.modules.stealth_tunnel.walk = false;
+            rt.modules.stealth_tunnel.phase = Phase::Backfilling;
+        });
+    }
+
+    // Enter backfill mode if already in it OR if the hard reach/stride barrier triggered!
+    let in_backfill_phase = matches!(cur_phase, Phase::TurnToBackfill { .. } | Phase::Backfilling);
+    let must_backfill = runtime::with(|rt| {
+        rt.modules
+            .stealth_tunnel
+            .backfill
+            .must_backfill_now(&history, eye, settings.stride, &exclude_ahead)
+    });
+
+    if in_backfill_phase || (must_backfill && !matches!(cur_phase, Phase::Digging { .. })) {
+        if run_backfill_step(game, &settings, eye, &history, tick_now, false, &exclude_ahead) {
+            return;
+        }
+        // All reachable cells sealed! Smoothly turn back forward toward the corridor.
+        let forward_yaw = runtime::with(|rt| {
+            if let Some(&next) = rt.modules.stealth_tunnel.path.first() {
+                yaw_for_dir(next[0] - feet[0], next[2] - feet[2])
+            } else {
+                let d = rt.modules.stealth_tunnel.straight_dir.unwrap_or([1, 0, 0]);
+                yaw_for_dir(d[0], d[2])
+            }
+        });
+        runtime::with(|rt| {
+            rt.modules.stealth_tunnel.reset_motion();
+            rt.modules.stealth_tunnel.phase = Phase::TurnForward { yaw: forward_yaw, pitch: 0.0 };
+        });
+        return;
+    }
+
+    // Smooth visual turn back forward after sealing behind us.
+    if let Phase::TurnForward { yaw, pitch } = cur_phase {
         runtime::with(|rt| {
             rt.modules.stealth_tunnel.walk = false;
             rt.modules.stealth_tunnel.jump = false;
-            rt.modules.stealth_tunnel.sneak = false;
-            rt.modules.stealth_tunnel.status = format!("Baritone -> {} {} {}", goal[0], goal[1], goal[2]);
+            rt.modules.stealth_tunnel.status = "Turning back to tunnel...".into();
         });
-        let send_new = runtime::with(|rt| rt.modules.stealth_tunnel.baritone_goal != Some(goal));
-        if send_new {
-            let _ = bring_and_select(game, tool_slot);
-            crate::game::mors_miner::baritone_cmd(
-                game,
-                &format!("b goto {} {} {}", goal[0], goal[1], goal[2]),
-            );
-            runtime::with(|rt| rt.modules.stealth_tunnel.baritone_goal = Some(goal));
+        if rotate_camera_angles(game, &settings, yaw, pitch) {
+            runtime::with(|rt| {
+                rt.modules.stealth_tunnel.phase = Phase::Idle;
+                rt.modules.stealth_tunnel.aim_settled = false;
+            });
         }
         return;
     }
 
-    stop_baritone(game);
+    // -------------------------------------------------------------------------
+    // Local A* Corridor Planning & Validation
+    // -------------------------------------------------------------------------
+    let virtual_goal = match target {
+        Some(g) => g,
+        None => {
+            let dir = runtime::with(|rt| rt.modules.stealth_tunnel.straight_dir.unwrap_or([1, 0, 0]));
+            [feet[0] + dir[0] * 48, locked_y, feet[2] + dir[2] * 48]
+        }
+    };
 
-    // 1x1 Crawl pose check & trapdoor initiation if needed.
-    let straight_dir = runtime::with(|rt| {
-        *rt.modules
-            .stealth_tunnel
-            .straight_dir
-            .get_or_insert_with(|| cardinal_from_yaw(game.yaw))
+    let inv = inventory_counts(game);
+    let own_cells: HashSet<[i32; 3]> = runtime::with(|rt| {
+        let mut set: HashSet<[i32; 3]> = rt.modules.stealth_tunnel.backfill.entries.iter().map(|e| e.pos).collect();
+        set.insert(feet);
+        set.insert([feet[0], feet[1] + 1, feet[2]]);
+        set
     });
-    let plan = step_plan(feet, target, straight_dir, settings.size);
 
-    if settings.size == TunnelSize::OneByOne {
-        let is_crawling = game.player.as_ref().is_some_and(|p| p.pose == Pose::Swimming);
-        if !is_crawling {
-            let head = [feet[0], feet[1] + 1, feet[2]];
-            // If a trapdoor was placed at head height or ceiling is open, help trigger crawl.
-            if let Some(name) = world_block_name(game, head)
-                && name.ends_with("_trapdoor")
-            {
-                let seq = game.next_sequence();
-                game.send(S::UseItemOn(play::UseItemOn {
-                    hand: 0,
-                    pos: head,
-                    face: 0,
-                    cursor: [0.5, 0.5, 0.5],
-                    inside: false,
-                    world_border: false,
-                    sequence: seq,
-                }));
-                runtime::with(|rt| {
-                    rt.modules.stealth_tunnel.crawl_trapdoor = Some(head);
-                    rt.modules.stealth_tunnel.walk = false;
-                    rt.modules.stealth_tunnel.status = "Entering 1x1 crawl pose...".into();
-                });
-                return;
-            }
-            if let Some(trap_slot) = (0..36).find(|&i| game.stack_in(i).is_some_and(|st| st.item.ends_with("_trapdoor"))) {
-                if bring_and_select(game, trap_slot) {
-                    let _ = mors_build::place(game, head, false, true, true);
-                    runtime::with(|rt| {
-                        rt.modules.stealth_tunnel.crawl_trapdoor = Some(head);
-                        rt.modules.stealth_tunnel.walk = false;
-                        rt.modules.stealth_tunnel.status = "Placing trapdoor for 1x1 crawl...".into();
-                    });
-                }
-                return;
-            }
-            runtime::with(|rt| {
-                rt.modules.stealth_tunnel.walk = false;
-                rt.modules.stealth_tunnel.status = "1x1 waiting: crawl under a block or carry any trapdoor".into();
-            });
-            return;
-        } else if let Some(td) = runtime::with(|rt| rt.modules.stealth_tunnel.crawl_trapdoor)
-            && td != [feet[0], feet[1] + 1, feet[2]]
-            && world_block_name(game, td).is_some_and(|n| n.ends_with("_trapdoor"))
-        {
-            // Clean up trapdoor once we crawled out from under it.
-            let mut done = runtime::with(|rt| rt.modules.stealth_tunnel.dig_progress.take());
-            let _ = mors_dig::work(game, td, &mut done);
-            runtime::with(|rt| rt.modules.stealth_tunnel.dig_progress = done);
-            return;
-        }
-    }
-
-    // Steer player yaw smoothly toward the next cardinal column.
-    let dx = plan.next_feet[0] - feet[0];
-    let dz = plan.next_feet[2] - feet[2];
-    if dx != 0 || dz != 0 {
-        game.yaw = yaw_for_dir(dx, dz);
-    }
-
-    // 1) Seal exposed liquids around the tunnel front before stepping in.
-    if settings.plug_liquids {
-        for &lp in &plan.liquid_checks {
-            if is_liquid(game, lp)
-                && dist_sq(eye, lp) <= 22.0
-                && let Some(slot) = find_block_slot(game, &settings.fallback_block, &settings.fallback_block)
-                && bring_and_select(game, slot)
-            {
-                let _ = mors_build::place(game, lp, true, true, true);
-                runtime::with(|rt| {
-                    rt.modules.stealth_tunnel.walk = false;
-                    rt.modules.stealth_tunnel.status = "Sealing liquid pocket".into();
-                });
-                return;
-            }
-        }
-    }
-
-    // 2) Record expected seed/natural block & dig any blocking cells in `plan.dig`.
-    for &dp in &plan.dig {
-        if !mors_build::open(game, dp) {
-            if !bring_and_select(game, tool_slot) {
-                return;
-            }
-            if let Some(current_name) = world_block_name(game, dp)
-                && is_restorable_block(&current_name)
-            {
-                let (expected, seeded) = if settings.use_seed
-                    && let Some(wseed) = seed
-                    && let Some(seed_name) = seed_block_at(game, wseed, dim, dp)
-                    && is_restorable_block(&seed_name)
-                {
-                    (seed_name, true)
-                } else {
-                    (current_name, false)
-                };
-                runtime::with(|rt| {
-                    rt.modules.stealth_tunnel.backfill.record(dp, expected, tick_now, seeded);
-                });
-            }
-            let mut done = runtime::with(|rt| rt.modules.stealth_tunnel.dig_progress.take());
-            let _ = mors_dig::work(game, dp, &mut done);
-            runtime::with(|rt| {
-                rt.modules.stealth_tunnel.dig_progress = done;
-                rt.modules.stealth_tunnel.walk = false;
-                rt.modules.stealth_tunnel.jump = false;
-                rt.modules.stealth_tunnel.status = format!("Digging {} {} {}", dp[0], dp[1], dp[2]);
-            });
-            return;
-        }
-    }
-
-    // 3) Advance into the cleared tunnel cell!
+    // Drop any prefix steps we already reached.
     runtime::with(|rt| {
         let s = &mut rt.modules.stealth_tunnel;
+        if s.path.first().copied() == Some(feet) {
+            s.path.remove(0);
+        }
+        s.ticks_since_replan += 1;
+    });
+
+    let need_replan = runtime::with(|rt| {
+        let s = &rt.modules.stealth_tunnel;
+        if s.path.is_empty() || s.ticks_since_replan >= 50 {
+            return true;
+        }
+        let first = s.path[0];
+        let step_dist = (first[0] - feet[0]).abs() + (first[2] - feet[2]).abs();
+        let dy = (first[1] - feet[1]).abs();
+        if step_dist != 1 || dy > 1 {
+            return true;
+        }
+        false
+    }) || upcoming_path_invalid(game, &settings, has_silk, &inv, &own_cells);
+
+    if need_replan {
+        let (min_y, max_y) = if dim == NETHER { (5, 125) } else { (-60, 318) };
+        let cfg = PlanConfig {
+            locked_y,
+            match_target_y: settings.altitude == AltitudeMode::MatchTarget,
+            vertical_detour: settings.vertical_detour,
+            strict_stealth: settings.strict_stealth,
+            avoid_liquids: settings.avoid_liquids,
+            avoid_caves: settings.avoid_caves,
+            avoid_falling: settings.avoid_falling,
+            min_y,
+            max_y,
+            horizon: 24,
+            max_expansions: 3500,
+        };
+        let start_dir = runtime::with(|rt| rt.modules.stealth_tunnel.last_dir_idx);
+        let plan = plan_corridor(feet, start_dir, virtual_goal, &own_cells, &cfg, |p| {
+            classify_cell(game, p, has_silk, &inv, settings.strict_stealth)
+        });
+        runtime::with(|rt| {
+            let s = &mut rt.modules.stealth_tunnel;
+            s.path = plan.steps;
+            s.hazards = plan.hazards;
+            s.ticks_since_replan = 0;
+        });
+    }
+
+    let Some(next_feet) = runtime::with(|rt| rt.modules.stealth_tunnel.path.first().copied()) else {
+        // Check if chunks ahead are unloaded vs completely blocked by bedrock/lava/caves.
+        let dir = runtime::with(|rt| rt.modules.stealth_tunnel.straight_dir.unwrap_or([1, 0, 0]));
+        let ahead_unloaded = game
+            .world
+            .chunks
+            .get_chunk((feet[0] + dir[0] * 16) >> 4, (feet[2] + dir[2] * 16) >> 4)
+            .is_none();
+        if ahead_unloaded {
+            runtime::with(|rt| {
+                rt.modules.stealth_tunnel.reset_motion();
+                rt.modules.stealth_tunnel.status = "Waiting for chunks ahead to load...".into();
+            });
+            return;
+        }
+        pause_with_notice(
+            game,
+            "blocked_path",
+            "Stealth Tunnel paused: no safe path around lava/bedrock/caves at this altitude".into(),
+            NoticeKind::Warn,
+        );
+        return;
+    };
+
+    // Remember heading for turn penalty.
+    let step_vec = [next_feet[0] - feet[0], 0, next_feet[2] - feet[2]];
+    runtime::with(|rt| rt.modules.stealth_tunnel.last_dir_idx = dir_index_from_vec(step_vec));
+
+    // Emergency liquid plug ONLY when strict_stealth is OFF and plug_liquids is ON.
+    if settings.plug_liquids {
+        for dp in dig_cells_for_step(feet, next_feet) {
+            for d in DIRS6 {
+                let lp = [dp[0] + d[0], dp[1] + d[1], dp[2] + d[2]];
+                if world_block_name(game, lp).is_some_and(|n| is_liquid_block(&n))
+                    && dist_sq_block(eye, lp) <= 20.0
+                    && let Some(plan) = find_visible_place_face(game, eye, lp, None, 0)
+                    && let Some(slot) = find_block_slot(game, &settings.fallback_block, false, &settings.fallback_block)
+                {
+                    if rotate_camera_to(game, &settings, eye, plan.hit_world) && bring_and_select(game, slot) {
+                        send_place_plan(game, plan);
+                    }
+                    runtime::with(|rt| {
+                        rt.modules.stealth_tunnel.walk = false;
+                        rt.modules.stealth_tunnel.status = "Emergency sealing liquid".into();
+                    });
+                    return;
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Dig Next Blocking Cell (with Smooth Visual Aim & Pre-Dig Recording)
+    // -------------------------------------------------------------------------
+    let dig_cells = dig_cells_for_step(feet, next_feet);
+    for dp in dig_cells {
+        if mors_build::open(game, dp) {
+            continue;
+        }
+        // Final last-second liquid buffer check right before breaking `dp`!
+        if settings.avoid_liquids
+            && DIRS6.iter().any(|d| {
+                world_block_name(game, [dp[0] + d[0], dp[1] + d[1], dp[2] + d[2]])
+                    .is_some_and(|n| is_liquid_block(&n))
+            })
+        {
+            runtime::with(|rt| {
+                rt.modules.stealth_tunnel.path.clear();
+                rt.modules.stealth_tunnel.reset_motion();
+                rt.modules.stealth_tunnel.status = "Lava detected ahead — rerouting...".into();
+            });
+            return;
+        }
+
+        let Some((cur_name, cur_axis)) = world_block_info(game, dp) else {
+            continue;
+        };
+
+        // Inventory room check so drops never get left trapped in the tunnel walls.
+        let drop_norm = normalize_drop_to_block(&cur_name);
+        if settings.min_free_slots > 0 && !has_room_for_item(game, &drop_norm, settings.min_free_slots) {
+            if try_start_shulker(game, &settings, eye, feet, &history, ShulkerPurpose::StashOverflow) {
+                return;
+            }
+            pause_with_notice(
+                game,
+                "inv_full",
+                "Stealth Tunnel paused: inventory nearly full (free a slot so drops aren't left behind)".into(),
+                NoticeKind::Warn,
+            );
+            return;
+        }
+
+        // Choose shovel for soul_sand/soul_soil/dirt/gravel if available, else best pickaxe.
+        let use_slot = if is_shovel_block(&cur_name) {
+            best_shovel_slot(game, settings.silk_touch, settings.min_durability).unwrap_or(pick_slot)
+        } else {
+            pick_slot
+        };
+
+        // Smoothly aim visual camera at the front face/center of `dp`.
+        let aim_pt = [
+            f64::from(dp[0]) + 0.5 - f64::from(step_vec[0]) * 0.35,
+            f64::from(dp[1]) + 0.5,
+            f64::from(dp[2]) + 0.5 - f64::from(step_vec[2]) * 0.35,
+        ];
+        if !rotate_camera_to(game, &settings, eye, aim_pt) {
+            runtime::with(|rt| {
+                rt.modules.stealth_tunnel.walk = false;
+                rt.modules.stealth_tunnel.jump = false;
+                rt.modules.stealth_tunnel.phase = Phase::AimDig { target: dp };
+                rt.modules.stealth_tunnel.status = format!("Aiming at {} {} {}", dp[0], dp[1], dp[2]);
+            });
+            return;
+        }
+
+        if !bring_and_select(game, use_slot) {
+            return;
+        }
+
+        // Record exact original/seed block BEFORE breaking it!
+        if is_restorable_block(&cur_name) {
+            let (expected, exp_axis, seeded) = if settings.use_seed
+                && let Some(wseed) = seed
+                && let Some((seed_name, seed_axis)) = seed_block_info(game, wseed, dim, dp)
+                && is_restorable_block(&seed_name)
+            {
+                (seed_name, seed_axis.or(cur_axis), true)
+            } else {
+                (cur_name, cur_axis, false)
+            };
+            runtime::with(|rt| {
+                let s = &mut rt.modules.stealth_tunnel;
+                if s.backfill.record(dp, expected, exp_axis, tick_now, seeded) {
+                    s.blocks_dug += 1;
+                }
+            });
+        }
+
+        let mut done = runtime::with(|rt| rt.modules.stealth_tunnel.dig_progress.take());
+        let broke = mors_dig::work(game, dp, &mut done);
+        runtime::with(|rt| {
+            let s = &mut rt.modules.stealth_tunnel;
+            s.dig_progress = done;
+            s.walk = false;
+            s.jump = false;
+            s.phase = Phase::Digging { target: dp };
+            if broke == Some(true) {
+                s.aim_settled = false;
+            }
+            s.status = format!("Digging {} {} {}", dp[0], dp[1], dp[2]);
+        });
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // Walk Smoothly & Centered Into `next_feet`
+    // -------------------------------------------------------------------------
+    let target_x = f64::from(next_feet[0]) + 0.5;
+    let target_z = f64::from(next_feet[2]) + 0.5;
+    let dx = target_x - player_pos[0];
+    let dz = target_z - player_pos[2];
+    let hdist = (dx * dx + dz * dz).sqrt();
+
+    if feet == next_feet && hdist <= 0.28 {
+        runtime::with(|rt| {
+            let s = &mut rt.modules.stealth_tunnel;
+            s.walk = false;
+            s.jump = false;
+            s.walk_stuck_ticks = 0;
+            if s.path.first().copied() == Some(next_feet) {
+                s.path.remove(0);
+            }
+            s.phase = Phase::Idle;
+        });
+        return;
+    }
+
+    let walk_yaw = (-dx.atan2(dz)).to_degrees() as f32;
+    let (ny, np, _) = step_angles(game.yaw, game.pitch, walk_yaw, 0.0, settings.turn_speed.max(25.0));
+    game.yaw = st::wrap_deg(ny);
+    game.pitch = np;
+
+    let want_jump = next_feet[1] > feet[1] && hdist <= 1.15;
+    let stuck = runtime::with(|rt| {
+        let s = &mut rt.modules.stealth_tunnel;
+        if s.last_feet == Some(feet) {
+            s.walk_stuck_ticks += 1;
+        } else {
+            s.last_feet = Some(feet);
+            s.walk_stuck_ticks = 0;
+        }
         s.dig_progress = None;
         s.walk = true;
-        s.jump = plan.dy > 0;
+        s.jump = want_jump;
         s.sneak = false;
-        s.status = match target {
-            Some(g) => format!("Tunneling -> {} {} {}", g[0], g[1], g[2]),
-            None => "Tunneling straight".into(),
-        };
+        s.phase = Phase::Walking { next_feet, jump: want_jump };
+        s.status = format!("Tunneling Y={locked_y} -> {} {}", virtual_goal[0], virtual_goal[2]);
+        s.walk_stuck_ticks > 45
     });
+    if stuck {
+        runtime::with(|rt| {
+            rt.modules.stealth_tunnel.path.clear();
+            rt.modules.stealth_tunnel.walk_stuck_ticks = 0;
+        });
+    }
 }
 
-fn dist_sq(eye: [f64; 3], p: [i32; 3]) -> f64 {
-    let dx = f64::from(p[0]) + 0.5 - eye[0];
-    let dy = f64::from(p[1]) + 0.5 - eye[1];
-    let dz = f64::from(p[2]) + 0.5 - eye[2];
-    dx * dx + dy * dy + dz * dz
+/// Validates the next 6 planned steps so newly loaded chunks revealing lava/bedrock trigger instant replan.
+fn upcoming_path_invalid(
+    game: &Game<'_>,
+    s: &st::Settings,
+    has_silk: bool,
+    inv: &HashMap<String, u32>,
+    own_cells: &HashSet<[i32; 3]>,
+) -> bool {
+    let steps: Vec<[i32; 3]> = runtime::with(|rt| {
+        rt.modules.stealth_tunnel.path.iter().take(6).copied().collect()
+    });
+    for p in steps {
+        let head = [p[0], p[1] + 1, p[2]];
+        let floor = [p[0], p[1] - 1, p[2]];
+        let ceil = [p[0], p[1] + 2, p[2]];
+        if matches!(classify_cell(game, floor, has_silk, inv, s.strict_stealth), CellKind::Air | CellKind::Liquid | CellKind::Unloaded) {
+            return true;
+        }
+        if s.avoid_falling && matches!(classify_cell(game, ceil, has_silk, inv, s.strict_stealth), CellKind::Solid { falling: true, .. }) {
+            return true;
+        }
+        for cell in [p, head] {
+            let ck = classify_cell(game, cell, has_silk, inv, s.strict_stealth);
+            match ck {
+                CellKind::Unloaded | CellKind::Unbreakable | CellKind::Liquid => return true,
+                CellKind::Air if s.avoid_caves && !own_cells.contains(&cell) => return true,
+                CellKind::Solid { unrestorable: true, .. } if s.strict_stealth => return true,
+                _ => {}
+            }
+            if s.avoid_liquids {
+                for d in DIRS6 {
+                    let nb = [cell[0] + d[0], cell[1] + d[1], cell[2] + d[2]];
+                    if matches!(classify_cell(game, nb, has_silk, inv, s.strict_stealth), CellKind::Liquid) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Executes one tick of guaranteed, visually rotated, server-confirmed backfill.
+/// Returns `true` while backfill work is still in progress (caller should NOT walk/dig forward).
+fn run_backfill_step(
+    game: &mut Game<'_>,
+    s: &st::Settings,
+    eye: [f64; 3],
+    history: &[[f64; 3]],
+    tick_now: u64,
+    only_far: bool,
+    exclude_ahead: &[[i32; 3]],
+) -> bool {
+    let eligible: Vec<st::BackfillEntry> = runtime::with(|rt| {
+        rt.modules
+            .stealth_tunnel
+            .backfill
+            .eligible_excluding(history, eye, BACKFILL_REACH, exclude_ahead)
+            .into_iter()
+            .filter(|e| !only_far || dist_sq_block(eye, e.pos) > 3.24)
+            .cloned()
+            .collect()
+    });
+
+    if eligible.is_empty() {
+        return false;
+    }
+
+    // Stop all forward motion while sealing behind us.
+    runtime::with(|rt| {
+        rt.modules.stealth_tunnel.walk = false;
+        rt.modules.stealth_tunnel.jump = false;
+        rt.modules.stealth_tunnel.sneak = false;
+    });
+
+    // If a placement packet is already in flight and waiting for server confirmation, hold briefly.
+    if let Some(waiting) = eligible.iter().find(|e| matches!(e.status, BackfillStatus::AwaitingConfirm { .. })) {
+        runtime::with(|rt| {
+            rt.modules.stealth_tunnel.phase = Phase::Backfilling;
+            rt.modules.stealth_tunnel.status = format!(
+                "Confirming backfill {} {} {} ({} left)",
+                waiting.pos[0],
+                waiting.pos[1],
+                waiting.pos[2],
+                eligible.len()
+            );
+        });
+        return true;
+    }
+
+    let next = &eligible[0];
+
+    // Check if any dropped item is sitting right inside `next.pos` and close enough to magnet in.
+    let drop_inside = game.dropped.iter().any(|d| {
+        let dx = d.position.x - (f64::from(next.pos[0]) + 0.5);
+        let dy = d.position.y - (f64::from(next.pos[1]) + 0.5);
+        let dz = d.position.z - (f64::from(next.pos[2]) + 0.5);
+        (dx * dx + dy * dy + dz * dz) <= 0.65 * 0.65
+            && dist_sq_block(eye, next.pos) <= 2.2 * 2.2
+    });
+    if drop_inside && empty_slot_count(game) > 0 {
+        runtime::with(|rt| {
+            rt.modules.stealth_tunnel.phase = Phase::CollectingDrop { wait_ticks: 5, target_pos: next.pos };
+            rt.modules.stealth_tunnel.status = "Collecting drop before sealing".into();
+        });
+        return true;
+    }
+
+    // Locate the exact (or fallback if non-strict) block slot in hotbar/inventory.
+    let Some(slot) = find_block_slot(game, &next.expected_block, s.strict_stealth, &s.fallback_block) else {
+        // Maybe the exact block is still lying on the ground nearby!
+        let want_norm = normalize_drop_to_block(&next.expected_block);
+        if let Some(drop) = game.dropped.iter().find(|d| {
+            d.stack.item.as_ref() == want_norm
+                && dist_sq_block([d.position.x, d.position.y, d.position.z], next.pos) <= 9.0
+        }) {
+            let dp = [
+                drop.position.x.floor() as i32,
+                drop.position.y.floor() as i32,
+                drop.position.z.floor() as i32,
+            ];
+            runtime::with(|rt| {
+                rt.modules.stealth_tunnel.phase = Phase::CollectingDrop { wait_ticks: 14, target_pos: dp };
+                rt.modules.stealth_tunnel.status = format!("Picking up {} for backfill", want_norm.strip_prefix("minecraft:").unwrap_or(&want_norm));
+            });
+            return true;
+        }
+        // Check if a carried shulker box contains the exact missing backfill block!
+        let feet = mors_build::feet(game);
+        if try_start_shulker(game, s, eye, feet, history, ShulkerPurpose::RestockBlock(want_norm)) {
+            return true;
+        }
+        // Strict stealth: NEVER substitute a wrong block or walk away!
+        let short = next.expected_block.strip_prefix("minecraft:").unwrap_or(&next.expected_block);
+        pause_with_notice(
+            game,
+            "missing_block",
+            format!(
+                "Stealth Tunnel paused: missing {short} for exact backfill at {} {} {}",
+                next.pos[0], next.pos[1], next.pos[2]
+            ),
+            NoticeKind::Warn,
+        );
+        return true;
+    };
+
+    let Some(plan) = find_visible_place_face(
+        game,
+        eye,
+        next.pos,
+        next.expected_axis.as_deref(),
+        next.attempts,
+    ) else {
+        pause_with_notice(
+            game,
+            "no_place_face",
+            format!(
+                "Stealth Tunnel paused: no visible face to seal {} {} {}",
+                next.pos[0], next.pos[1], next.pos[2]
+            ),
+            NoticeKind::Warn,
+        );
+        return true;
+    };
+
+    // Visually rotate camera to aim directly at the placement face!
+    if !rotate_camera_to(game, s, eye, plan.hit_world) {
+        runtime::with(|rt| {
+            rt.modules.stealth_tunnel.phase = Phase::TurnToBackfill { target: next.pos };
+            rt.modules.stealth_tunnel.status = format!("Turning to backfill ({} left)", eligible.len());
+        });
+        return true;
+    }
+
+    if !bring_and_select(game, slot) {
+        return true;
+    }
+
+    send_place_plan(game, plan);
+    runtime::with(|rt| {
+        let st = &mut rt.modules.stealth_tunnel;
+        st.backfill.mark_sent(next.pos, tick_now, plan.face_idx);
+        st.aim_settled = false;
+        st.phase = Phase::Backfilling;
+        st.status = format!(
+            "Sealing {} {} {} ({} left)",
+            next.pos[0],
+            next.pos[1],
+            next.pos[2],
+            eligible.len()
+        );
+    });
+    true
+}
+
+// -----------------------------------------------------------------------------
+// 3D Corridor, Hazard & Backfill Overlay
+// -----------------------------------------------------------------------------
+
+pub(in crate::game) fn scene(game: &Game<'_>, scene: &mut Scene) {
+    if !game.playing() || game.player.is_none() {
+        return;
+    }
+    let (on, render, path, hazards, backfill, shulker_spot) = runtime::with(|rt| {
+        let r = &rt.registry;
+        let on = r.is_on(st::ID) && !r.panicked();
+        let render = r.bool(st::ID, "render_path");
+        if !on || !render {
+            return (false, false, Vec::new(), Vec::new(), Vec::new(), None);
+        }
+        let s = &rt.modules.stealth_tunnel;
+        (
+            true,
+            true,
+            s.path.clone(),
+            s.hazards.clone(),
+            s.backfill
+                .entries
+                .iter()
+                .map(|e| (e.pos, matches!(e.status, BackfillStatus::AwaitingConfirm { .. })))
+                .collect::<Vec<_>>(),
+            s.shulker.as_ref().map(|sh| sh.spot),
+        )
+    });
+    if !on || !render {
+        return;
+    }
+
+    // 1) Planned corridor ahead (cyan line + next-step outline).
+    if path.len() >= 2 {
+        for win in path.windows(2) {
+            let a = [f64::from(win[0][0]) + 0.5, f64::from(win[0][1]) + 0.15, f64::from(win[0][2]) + 0.5];
+            let b = [f64::from(win[1][0]) + 0.5, f64::from(win[1][1]) + 0.15, f64::from(win[1][2]) + 0.5];
+            scene.add(Shape::Line { from: a, to: b, color: 0xEE22D3EE, width: 2.2 }, true);
+        }
+    }
+    if let Some(&first) = path.first() {
+        let min = [f64::from(first[0]) + 0.05, f64::from(first[1]) + 0.02, f64::from(first[2]) + 0.05];
+        let max = [f64::from(first[0]) + 0.95, f64::from(first[1]) + 1.98, f64::from(first[2]) + 0.95];
+        scene.add(Shape::Outline { min, max, color: 0xCC22D3EE, width: 1.6 }, true);
+    }
+
+    // 2) Avoided hazards (lava, bedrock, gravel ceiling, caves).
+    for h in hazards {
+        let color = match h.kind {
+            HazardKind::Liquid => 0xDDFF4500,
+            HazardKind::Bedrock => 0x8894A3B8,
+            HazardKind::Falling => 0xCCFACC15,
+            HazardKind::Cave => 0x88F59E0B,
+            HazardKind::Unrestorable => 0xAAE879F9,
+        };
+        let min = [f64::from(h.pos[0]) + 0.04, f64::from(h.pos[1]) + 0.04, f64::from(h.pos[2]) + 0.04];
+        let max = [f64::from(h.pos[0]) + 0.96, f64::from(h.pos[1]) + 0.96, f64::from(h.pos[2]) + 0.96];
+        scene.add(Shape::Outline { min, max, color, width: 1.5 }, true);
+    }
+
+    // 3) Queued backfill cells behind the player (violet = pending, emerald = confirming).
+    for (p, confirming) in backfill {
+        let color = if confirming { 0xEE34D399 } else { 0xEE818CF8 };
+        let min = [f64::from(p[0]) + 0.03, f64::from(p[1]) + 0.03, f64::from(p[2]) + 0.03];
+        let max = [f64::from(p[0]) + 0.97, f64::from(p[1]) + 0.97, f64::from(p[2]) + 0.97];
+        scene.add(Shape::Outline { min, max, color, width: 2.0 }, true);
+    }
+
+    // 4) Active placed shulker box highlight (pink/magenta).
+    if let Some(sp) = shulker_spot {
+        let min = [f64::from(sp[0]) + 0.02, f64::from(sp[1]) + 0.02, f64::from(sp[2]) + 0.02];
+        let max = [f64::from(sp[0]) + 0.98, f64::from(sp[1]) + 0.98, f64::from(sp[2]) + 0.98];
+        scene.add(Shape::Outline { min, max, color: 0xEEF472B6, width: 2.4 }, true);
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -928,50 +2519,106 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                 if r.is_some() {
                     let _ = rt.registry.set(st::ID, "target_mode", ::mors::core::setting::Value::Choice(0));
                     let _ = rt.registry.set(st::ID, "waypoint", ::mors::core::setting::Value::Text(name.clone()));
+                    rt.modules.stealth_tunnel.path.clear();
+                    rt.modules.stealth_tunnel.locked_y = None;
+                    rt.modules.stealth_tunnel.pause_reason = None;
+                    rt.modules.stealth_tunnel.notified_key.clear();
+                    if rt.modules.stealth_tunnel.phase == Phase::Paused {
+                        rt.modules.stealth_tunnel.phase = Phase::Idle;
+                    }
                 }
                 r
             });
             match resolved {
-                Some(p) => vec![format!("Stealth Tunnel waypoint '{name}' -> {} {} {} ({})", p[0], p[1], p[2], short_dim(dim))],
+                Some(p) => vec![format!(
+                    "Stealth Tunnel waypoint '{name}' -> X {} Z {} (Y {} in {})",
+                    p[0], p[2], p[1], short_dim(dim)
+                )],
                 None => vec![format!("Waypoint '{name}' not found or unreachable from {}. See .tunnel list.", short_dim(dim))],
             }
         }
         Some("goto" | "coords") => {
-            if args.len() < 4 {
-                return vec!["Use .tunnel goto <x> <y> <z>".into()];
-            }
-            let Ok(x) = args[1].parse::<i64>() else { return vec!["X must be an integer.".into()] };
-            let Ok(y) = args[2].parse::<i64>() else { return vec!["Y must be an integer.".into()] };
-            let Ok(z) = args[3].parse::<i64>() else { return vec!["Z must be an integer.".into()] };
-            runtime::with(|rt| {
-                let _ = rt.registry.set(st::ID, "target_mode", ::mors::core::setting::Value::Choice(1));
-                let _ = rt.registry.set(st::ID, "target_x", ::mors::core::setting::Value::Int(x));
-                let _ = rt.registry.set(st::ID, "target_y", ::mors::core::setting::Value::Int(y.clamp(-64, 320)));
-                let _ = rt.registry.set(st::ID, "target_z", ::mors::core::setting::Value::Int(z));
-                if let Some(i) = rt.registry.index(st::ID) {
-                    rt.registry.set_on(i, true);
+            // Accept either `.tunnel goto <x> <z>` (keeps current Y) or `.tunnel goto <x> <y> <z>`
+            let parsed = if args.len() == 3 {
+                match (args[1].parse::<i64>(), args[2].parse::<i64>()) {
+                    (Ok(x), Ok(z)) => Ok((x, None, z)),
+                    _ => Err("Use .tunnel goto <x> <z> or .tunnel goto <x> <y> <z>"),
                 }
-            });
-            vec![format!("Stealth Tunnel targeting {x} {y} {z} (enabled).")]
+            } else if args.len() >= 4 {
+                match (args[1].parse::<i64>(), args[2].parse::<i64>(), args[3].parse::<i64>()) {
+                    (Ok(x), Ok(y), Ok(z)) => Ok((x, Some(y), z)),
+                    _ => Err("Coordinates must be integers."),
+                }
+            } else {
+                Err("Use .tunnel goto <x> <z> or .tunnel goto <x> <y> <z>")
+            };
+            match parsed {
+                Ok((x, y_opt, z)) => {
+                    runtime::with(|rt| {
+                        let _ = rt.registry.set(st::ID, "target_mode", ::mors::core::setting::Value::Choice(1));
+                        let _ = rt.registry.set(st::ID, "target_x", ::mors::core::setting::Value::Int(x));
+                        let _ = rt.registry.set(st::ID, "target_z", ::mors::core::setting::Value::Int(z));
+                        if let Some(y) = y_opt {
+                            let _ = rt.registry.set(st::ID, "target_y", ::mors::core::setting::Value::Int(y.clamp(-64, 320)));
+                        }
+                        rt.modules.stealth_tunnel.path.clear();
+                        rt.modules.stealth_tunnel.locked_y = None;
+                        rt.modules.stealth_tunnel.pause_reason = None;
+                        rt.modules.stealth_tunnel.notified_key.clear();
+                        rt.modules.stealth_tunnel.phase = Phase::Idle;
+                        if let Some(i) = rt.registry.index(st::ID) {
+                            rt.registry.set_on(i, true);
+                        }
+                    });
+                    if let Some(y) = y_opt {
+                        vec![format!("Stealth Tunnel targeting {x} {y} {z} (enabled).")]
+                    } else {
+                        vec![format!("Stealth Tunnel targeting X {x} Z {z} at current Y (enabled).")]
+                    }
+                }
+                Err(e) => vec![e.into()],
+            }
         }
         Some("straight") => {
             runtime::with(|rt| {
                 let _ = rt.registry.set(st::ID, "target_mode", ::mors::core::setting::Value::Choice(2));
                 rt.modules.stealth_tunnel.straight_dir = None;
+                rt.modules.stealth_tunnel.path.clear();
+                rt.modules.stealth_tunnel.locked_y = None;
+                rt.modules.stealth_tunnel.pause_reason = None;
+                rt.modules.stealth_tunnel.notified_key.clear();
+                if rt.modules.stealth_tunnel.phase == Phase::Paused {
+                    rt.modules.stealth_tunnel.phase = Phase::Idle;
+                }
             });
             vec!["Stealth Tunnel target set to straight ahead.".into()]
+        }
+        Some("resume") => {
+            runtime::with(|rt| {
+                let s = &mut rt.modules.stealth_tunnel;
+                s.pause_reason = None;
+                s.notified_key.clear();
+                s.path.clear();
+                s.locked_y = None;
+                for e in &mut s.backfill.entries {
+                    e.attempts = 0;
+                    e.status = BackfillStatus::Pending;
+                }
+                s.phase = Phase::Idle;
+            });
+            vec!["Stealth Tunnel resumed.".into()]
         }
         Some("list") => runtime::with(|rt| {
             let mut out = Vec::new();
             for w in &rt.modules.waypoints.book.points {
                 if let Some(p) = waypoints::placed(w, dim, true) {
                     out.push(format!(
-                        "- {} [{}] -> {} {} {}",
+                        "- {} [{}] -> X {} Z {} (Y {})",
                         w.name,
                         short_dim(&w.dim),
                         p[0].floor() as i32,
-                        p[1].floor() as i32,
-                        p[2].floor() as i32
+                        p[2].floor() as i32,
+                        p[1].floor() as i32
                     ));
                 }
             }
@@ -984,12 +2631,11 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
         Some("clear") => {
             runtime::with(|rt| {
                 rt.modules.stealth_tunnel.backfill.clear();
-                rt.modules.stealth_tunnel.seen_solids.clear();
+                rt.modules.stealth_tunnel.path.clear();
             });
             vec!["Stealth Tunnel backfill queue cleared.".into()]
         }
         Some("stop" | "off") => {
-            stop_baritone(game);
             restore_offhand_pickaxe(game);
             runtime::with(|rt| {
                 if let Some(i) = rt.registry.index(st::ID) {
@@ -1003,13 +2649,16 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
             let on = rt.registry.is_on(st::ID);
             let s = &rt.modules.stealth_tunnel;
             vec![format!(
-                "Stealth Tunnel: {} | size={} | queued={} | status={}",
+                "Stealth Tunnel: {} | phase={} | Y={:?} | queue={} | sealed={}/{} | {}",
                 if on { "ON" } else { "OFF" },
-                rt.registry.choice(st::ID, "size"),
+                s.phase.label(),
+                s.locked_y,
                 s.backfill.entries.len(),
+                s.blocks_backfilled,
+                s.blocks_dug,
                 if s.status.is_empty() { "idle" } else { s.status.as_str() }
             )]
         }),
-        _ => vec!["Use .tunnel [wp [name]|goto <x> <y> <z>|straight|list|status|clear|stop]".into()],
+        _ => vec!["Use .tunnel [wp [name]|goto <x> [y] <z>|straight|resume|list|status|clear|stop]".into()],
     }
 }

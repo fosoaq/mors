@@ -3451,11 +3451,11 @@ dependencies = [
 
 [[package]]
 name = "mors-core"
-version = "0.19.4"
+version = "0.19.5"
 
 [[package]]
 name = "mors-launcher"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "async-channel",
  "flate2",

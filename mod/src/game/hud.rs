@@ -1,7 +1,7 @@
 // The HUD, the game side: what its components show, read from the game; drawn while playing; moved
 // in the chat or the full editor (core `hud_layout`). Added as `game::mors_hud`.
 use crate::game::Game;
-use ::mors::core::hud_layout::{Drawn, Facts, Kind, Layout, Mode, Target};
+use ::mors::core::hud_layout::{Drawn, Facts, Kind, Layout, Mode, Target, TunnelHud};
 use ::mors::core::kit::{Ctx, Draw};
 use ::mors::core::modules::hud;
 use ::mors::core::runtime;
@@ -37,9 +37,52 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
         }
     }
     let totems = stacks.iter().find(|(id, _)| id == "minecraft:totem_of_undying").map_or(0, |(_, n)| *n);
+    let (stealth_tunnel_hud, hide_tunnel_hud) = runtime::with(|rt| {
+        use ::mors::core::modules::stealth_tunnel as st;
+        let on = rt.registry.is_on(st::ID) && !rt.registry.panicked();
+        let show = rt.registry.bool(st::ID, "hud_status");
+        if !show {
+            return (None, true);
+        }
+        if !on {
+            return (None, false);
+        }
+        let s = &rt.modules.stealth_tunnel;
+        let tone = match s.phase {
+            st::Phase::Paused => 3,
+            st::Phase::Repairing => 2,
+            st::Phase::TurnToBackfill { .. } | st::Phase::Backfilling | st::Phase::ArrivedSealing | st::Phase::Shulker => 1,
+            _ => 0,
+        };
+        let shulkers = (0..36)
+            .filter(|&i| game.stack_in(i).is_some_and(|st_i| st_i.item.ends_with("shulker_box")))
+            .count();
+        (
+            Some(TunnelHud {
+                phase: s.phase.label(),
+                tone,
+                strict: rt.registry.bool(st::ID, "strict_stealth"),
+                target: s.hud_target_label.clone(),
+                dist: s.hud_dist_blocks,
+                in_nether: dim == "minecraft:the_nether",
+                locked_y: s.locked_y,
+                queued: s.backfill.entries.len(),
+                sealed: s.blocks_backfilled,
+                dug: s.blocks_dug,
+                tool_dur: s.hud_tool_dur,
+                shulkers,
+                pause_reason: s.pause_reason.clone(),
+            }),
+            false,
+        )
+    });
+    let mut hidden = Vec::new();
+    if hide_tunnel_hud {
+        hidden.push(Kind::StealthTunnel);
+    }
     Facts {
         version: runtime::VERSION,
-        hidden: Vec::new(),
+        hidden,
         modules: hud.modules,
         notices: hud.notices,
         fps: game.fps.round().max(0.0) as u32,
@@ -101,6 +144,7 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
         preview: false,
         memory: if shows(Kind::Memory) { memory() } else { None },
         vanished: if shows(Kind::Vanished) { crate::game::remote::mors_watch::watching(game) } else { Vec::new() },
+        stealth_tunnel: if shows(Kind::StealthTunnel) { stealth_tunnel_hud } else { None },
     }
 }
 
