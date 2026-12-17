@@ -1992,6 +1992,7 @@ fn dig_stage(game: &mut Game<'_>, run: &Run) {
 
     // Out of room with the tunnel behind still open: put the spoils in a shulker and go on.
     if end == End::Room && try_start_shulker(game, &run.s, run.eye, run.feet, &run.history, ShulkerPurpose::StashOverflow) {
+        state(|t| t.room = None);
         return;
     }
     if state(|t| t.trail.len()) > 1 {
@@ -2070,12 +2071,16 @@ fn dig_ahead(game: &mut Game<'_>, run: &Run, turned: &mut bool) -> Result<Option
     let inv = inventory_counts(game);
     let mut broken = 0;
     let mut planned = false;
-    // Room left for what the next blocks drop.
-    let mut room = run::Room::new(
-        (0..36).filter_map(|i| game.stack_in(i)).map(|s| (s.item.as_ref(), s.count)),
-        empty_slot_count(game),
-        run.s.min_free_slots,
-    );
+    // Room left for what the next blocks drop. Counted once a stretch: counted again, drops
+    // already picked up would hand the slot kept free back as room.
+    if state(|t| t.room.is_none() || t.trail.len() <= 1) {
+        let room = run::Room::new(
+            (0..36).filter_map(|i| game.stack_in(i)).map(|s| (s.item.as_ref(), s.count)),
+            empty_slot_count(game),
+            run.s.min_free_slots,
+        );
+        state(|t| t.room = Some(room));
+    }
     for _ in 0..16 {
         let (from, len, full) = state(|t| {
             (*t.trail.last().unwrap_or(&run.feet), t.trail.len(), t.backfill.is_full())
@@ -2137,7 +2142,7 @@ fn dig_ahead(game: &mut Game<'_>, run: &Run, turned: &mut bool) -> Result<Option
         }
 
         // The whole step must fit in the inventory, so no drop stays in a wall.
-        let mut probe = room.clone();
+        let mut probe = state(|t| t.room.clone()).unwrap_or_default();
         let fits = closed.iter().all(|&p| {
             world_block_name(game, p).is_none_or(|n| probe.take(&normalize_drop_to_block(&n)))
         });
@@ -2209,7 +2214,8 @@ fn dig_ahead(game: &mut Game<'_>, run: &Run, turned: &mut bool) -> Result<Option
         match broke {
             Some(true) => {
                 broken += 1;
-                let _ = room.take(&normalize_drop_to_block(&name));
+                let drop = normalize_drop_to_block(&name);
+                state(|t| t.room.as_mut().map(|r| r.take(&drop)));
             }
             Some(false) => break,
             None => {

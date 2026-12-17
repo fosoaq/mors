@@ -717,6 +717,8 @@ pub struct State {
     /// Ticks a block to put back has been missing from the inventory.
     pub missing_ticks: u32,
     pub still_ticks: u32,
+    /// Inventory room left for this stretch's drops, counted down from where it began.
+    pub room: Option<run::Room>,
     /// The trail index where a dug block came back, and how often in a row.
     pub refused: (usize, u32),
     pub last_pos: [f64; 3],
@@ -760,6 +762,7 @@ impl State {
         self.stage = Stage::Dig;
         self.path.clear();
         self.missing_ticks = 0;
+        self.room = None;
     }
 
     /// Everything back to the start, the queue too (the game side says what was left open).
