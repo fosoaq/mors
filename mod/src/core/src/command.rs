@@ -69,7 +69,7 @@ const HELP: &[(&str, &str)] = &[
     (".seed [show|set <seed>|copy|forget|rescan|gui]", "world seed status, manual entry and Seed Cracker window"),
     (".esp [gui|toggle|by_seed|where|add|clear|status]", "Seed ESP picker, seed block search & source filters"),
     (".hunt [toggle|status|add|clear|unpin]", "Hunt compass & nearest target controls"),
-    (".tunnel [wp [name]|goto <x> <y> <z>|straight|list|status|clear|stop]", "Stealth Tunnel target, waypoint picker & status"),
+    (".tunnel [wp [name]|goto <x> <y> <z>|straight|seal|resume|list|status|clear|stop]", "Stealth Tunnel target, waypoint picker & status"),
     (".chatlog [status|test|reload]", "Chat Log status, webhook test and rules reload"),
     (".profile save|load|list|delete [name]", "saved states, settings and binds"),
     (".proxy add|use|off|remove|list [address]", "join servers through a SOCKS or HTTP proxy"),

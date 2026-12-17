@@ -1,7 +1,7 @@
-//! Stealth Tunnel: digs a stealthy 2x1 corridor toward a Waypoint, coordinates, or straight ahead
-//! at a locked altitude (ideal under the Nether bedrock ceiling), proactively routing around lava,
-//! bedrock, caves, and falling ceilings via a dedicated local A* planner, and strictly backfilling
-//! every dug block behind the player with visual camera turns and server-confirmed placement.
+//! Stealth Tunnel: digs a 2x1 corridor toward a Waypoint, coordinates, or straight ahead at a
+//! locked altitude (ideal under the Nether bedrock ceiling), routing around lava, bedrock, caves
+//! and falling ceilings with its own local A* planner. It works in segments: dig a stretch at a
+//! run, run back to its start, then walk forward again putting every block back behind.
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
@@ -15,12 +15,15 @@ use crate::modules::waypoints;
 use crate::registry::Registry;
 use crate::setting::Setting;
 
+pub mod run;
+
 pub const ID: &str = "stealth_tunnel";
 
 pub const TARGET_MODES: &[&str] = &["waypoint", "coords", "straight"];
 pub const ALTITUDE_MODES: &[&str] = &["keep_y", "custom_y", "match_target"];
 pub const ROTATION_MODES: &[&str] = &["smooth", "snap"];
 pub const FALLBACKS: &[&str] = &["netherrack", "cobblestone", "cobbled_deepslate", "stone", "any"];
+pub const HAZARD_MARKS: &[&str] = &["lava", "bedrock", "caves", "gravel", "no_silk"];
 
 /// Cardinal horizontal directions: +X (east), -X (west), +Z (south), -Z (north).
 pub const CARDINALS: [[i32; 3]; 4] = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
@@ -39,7 +42,7 @@ pub fn info() -> Info {
         ID,
         "Stealth Tunnel",
         Category::Movement,
-        "Digs a 2x1 tunnel at a locked height, routes around lava/bedrock/caves, and guarantees exact backfill behind you.",
+        "Digs a stretch of 2x1 tunnel at a run, runs back and walks through again putting every block back.",
     )
     .alias("stealth_miner")
     .alias("tunnel")
@@ -89,6 +92,41 @@ pub fn info() -> Info {
             .group("Altitude")
             .help("Temporarily dip 1-2 blocks if bedrock or lava completely blocks the locked height, then return."),
     )
+    // Speed
+    .setting(
+        Setting::int("segment", "Segment length", 24, 2, 96)
+            .group("Speed")
+            .unit("blocks")
+            .help("How far to dig before running back to seal. It also stops when the inventory can't take more."),
+    )
+    .setting(
+        Setting::bool("sprint", "Sprint", true)
+            .group("Speed")
+            .help("Sprint while digging ahead and running back (sealing walks backward, which can't sprint)."),
+    )
+    .setting(
+        Setting::int("dig_rate", "Blocks per tick", 2, 1, 4)
+            .group("Speed")
+            .help("Most instantly broken blocks in one tick. 2 keeps up with a sprint; 1 looks calmer."),
+    )
+    .setting(
+        Setting::int("place_delay", "Place delay", 1, 0, 6)
+            .group("Speed")
+            .unit("ticks")
+            .help("Ticks between placed blocks. 0 places two a tick."),
+    )
+    .setting(
+        Setting::choice("rotation", "Camera turn", ROTATION_MODES, "smooth")
+            .group("Speed")
+            .help("Turn the camera smoothly or snap it onto each block."),
+    )
+    .setting(
+        Setting::int("turn_speed", "Turn speed", 90, 20, 180)
+            .group("Speed")
+            .shown_when("rotation", &["smooth"])
+            .unit("°/t")
+            .help("Degrees per tick for smooth turns."),
+    )
     // Stealth & Backfill
     .setting(
         Setting::bool("strict_stealth", "Strict stealth", true)
@@ -99,23 +137,6 @@ pub fn info() -> Info {
         Setting::bool("use_seed", "Verify by seed", true)
             .group("Stealth & Backfill")
             .help("Cross-check dug blocks against the world seed terrain when seed is known."),
-    )
-    .setting(
-        Setting::int("stride", "Backfill stride", 2, 1, 4)
-            .group("Stealth & Backfill")
-            .help("How many blocks forward to dig before turning around to seal behind you (2-3 is safe and fast)."),
-    )
-    .setting(
-        Setting::choice("rotation", "Camera turn", ROTATION_MODES, "smooth")
-            .group("Stealth & Backfill")
-            .help("Visibly rotate camera smoothly or snap when digging and turning to backfill."),
-    )
-    .setting(
-        Setting::int("turn_speed", "Turn speed", 32, 10, 90)
-            .group("Stealth & Backfill")
-            .shown_when("rotation", &["smooth"])
-            .unit("°/t")
-            .help("Degrees per tick for smooth visual turns."),
     )
     .setting(
         Setting::bool("avoid_liquids", "Avoid lava/water", true)
@@ -211,9 +232,19 @@ pub fn info() -> Info {
     )
     // Visuals
     .setting(
-        Setting::bool("render_path", "3D corridor & hazards", true)
+        Setting::bool("render_path", "Show path", true)
             .group("Visuals")
-            .help("Show planned path ahead, avoided hazards, and queued backfill blocks in 3D."),
+            .help("The way ahead as a line and the destination, seen through walls."),
+    )
+    .setting(
+        Setting::bool("render_backfill", "Show unsealed", true)
+            .group("Visuals")
+            .help("Outline the dug stretch that still has to be sealed."),
+    )
+    .setting(
+        Setting::multi("hazard_marks", "Mark hazards", HAZARD_MARKS, &["lava", "caves", "gravel", "no_silk"])
+            .group("Visuals")
+            .help("Which blocks the route goes round are outlined near the path. Bedrock is off: under the Nether roof it is everywhere."),
     )
     .setting(
         Setting::bool("hud_status", "HUD status", true)
@@ -282,7 +313,10 @@ pub struct Settings {
     pub vertical_detour: bool,
     pub strict_stealth: bool,
     pub use_seed: bool,
-    pub stride: usize,
+    pub segment: usize,
+    pub sprint: bool,
+    pub dig_rate: usize,
+    pub place_delay: u32,
     pub rotation: RotationMode,
     pub turn_speed: f32,
     pub avoid_liquids: bool,
@@ -302,7 +336,6 @@ pub struct Settings {
     pub use_shulkers: bool,
     pub shulker_stash: bool,
     pub shulker_restock: bool,
-    pub render_path: bool,
     pub hud_status: bool,
 }
 
@@ -325,9 +358,12 @@ impl Settings {
             vertical_detour: r.bool(ID, "vertical_detour"),
             strict_stealth,
             use_seed: r.bool(ID, "use_seed"),
-            stride: r.int(ID, "stride").clamp(1, 4) as usize,
+            segment: r.int(ID, "segment").clamp(2, 96) as usize,
+            sprint: r.bool(ID, "sprint"),
+            dig_rate: r.int(ID, "dig_rate").clamp(1, 4) as usize,
+            place_delay: r.int(ID, "place_delay").clamp(0, 6) as u32,
             rotation: RotationMode::from_choice(r.choice(ID, "rotation")),
-            turn_speed: r.int(ID, "turn_speed").clamp(10, 90) as f32,
+            turn_speed: r.int(ID, "turn_speed").clamp(20, 180) as f32,
             avoid_liquids: r.bool(ID, "avoid_liquids"),
             avoid_caves: r.bool(ID, "avoid_caves"),
             avoid_falling: r.bool(ID, "avoid_falling"),
@@ -345,20 +381,19 @@ impl Settings {
             use_shulkers: r.bool(ID, "use_shulkers"),
             shulker_stash: r.bool(ID, "use_shulkers") && r.bool(ID, "shulker_stash"),
             shulker_restock: r.bool(ID, "use_shulkers") && r.bool(ID, "shulker_restock"),
-            render_path: r.bool(ID, "render_path"),
             hud_status: r.bool(ID, "hud_status"),
         }
     }
 }
 
 // -----------------------------------------------------------------------------
-// Backfill Queue (Guaranteed Confirmation & Multi-Tick AABB Clearance)
+// The blocks to put back
 // -----------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BackfillStatus {
     Pending,
-    AwaitingConfirm { sent_tick: u64, face_idx: u8 },
+    AwaitingConfirm { sent_tick: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -370,15 +405,18 @@ pub struct BackfillEntry {
     pub seeded: bool,
     pub status: BackfillStatus,
     pub attempts: u8,
+    /// The index on the segment's trail up to which this cell is walked through: it may be
+    /// sealed once the player is past it.
+    pub step: usize,
 }
 
-pub const DEFAULT_MAX_ENTRIES: usize = 256;
-pub const CONFIRM_TIMEOUT_TICKS: u64 = 6;
-pub const MAX_BACKFILL_ATTEMPTS: u8 = 12;
-/// Hard safety barrier: never walk away if any pending block gets farther than this from eye.
-pub const HARD_REACH_BARRIER: f64 = 3.15;
+pub const DEFAULT_MAX_ENTRIES: usize = 1024;
+pub const CONFIRM_TIMEOUT_TICKS: u64 = 12;
+pub const MAX_BACKFILL_ATTEMPTS: u8 = 8;
 /// Maximum reach for placing backfill blocks.
 pub const BACKFILL_REACH: f64 = 4.45;
+/// While an unsealed block behind is farther than this, the walk on waits.
+pub const HOLD_REACH: f64 = 3.8;
 
 #[derive(Clone, Debug)]
 pub struct BackfillQueue {
@@ -405,6 +443,15 @@ impl BackfillQueue {
         self.entries.is_empty()
     }
 
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// No room for another column's blocks: the segment ends here (nothing is ever dropped).
+    pub fn is_full(&self) -> bool {
+        self.entries.len() + 8 > self.max_entries
+    }
+
     pub fn contains(&self, pos: [i32; 3]) -> bool {
         self.entries.iter().any(|e| e.pos == pos)
     }
@@ -417,6 +464,7 @@ impl BackfillQueue {
         expected_axis: Option<String>,
         tick_dug: u64,
         seeded: bool,
+        step: usize,
     ) -> bool {
         if !is_restorable_block(&expected_block) {
             return false;
@@ -430,11 +478,11 @@ impl BackfillQueue {
                 existing.seeded = true;
             }
             existing.tick_dug = existing.tick_dug.min(tick_dug);
+            existing.step = existing.step.max(step);
             return false;
         }
-        let cap = self.max_entries.max(8);
-        while self.entries.len() >= cap {
-            self.entries.remove(0);
+        if self.entries.len() >= self.max_entries {
+            return false;
         }
         self.entries.push(BackfillEntry {
             pos,
@@ -444,8 +492,23 @@ impl BackfillQueue {
             seeded,
             status: BackfillStatus::Pending,
             attempts: 0,
+            step,
         });
         true
+    }
+
+    /// The trail walks through `pos` again at `step`: it stays open until the player is past.
+    pub fn keep_open(&mut self, pos: [i32; 3], step: usize) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.pos == pos) {
+            e.step = e.step.max(step);
+        }
+    }
+
+    /// A new segment starts where the player stands: what is still open belongs to its start.
+    pub fn restart(&mut self) {
+        for e in &mut self.entries {
+            e.step = 0;
+        }
     }
 
     /// Removes `pos` ONLY once the world confirms the block is solid. Returns true if it was queued.
@@ -455,16 +518,16 @@ impl BackfillQueue {
         self.entries.len() < before
     }
 
-    pub fn mark_sent(&mut self, pos: [i32; 3], tick_now: u64, face_idx: u8) {
+    pub fn mark_sent(&mut self, pos: [i32; 3], tick_now: u64) {
         if let Some(e) = self.entries.iter_mut().find(|e| e.pos == pos) {
-            e.status = BackfillStatus::AwaitingConfirm { sent_tick: tick_now, face_idx };
+            e.status = BackfillStatus::AwaitingConfirm { sent_tick: tick_now };
         }
     }
 
     /// Resets any `AwaitingConfirm` entry whose confirmation timed out so it gets retried.
     pub fn reset_stale_pending(&mut self, tick_now: u64, timeout: u64) {
         for e in &mut self.entries {
-            if let BackfillStatus::AwaitingConfirm { sent_tick, .. } = e.status
+            if let BackfillStatus::AwaitingConfirm { sent_tick } = e.status
                 && tick_now.saturating_sub(sent_tick) >= timeout
             {
                 e.status = BackfillStatus::Pending;
@@ -473,94 +536,40 @@ impl BackfillQueue {
         }
     }
 
-    pub fn any_awaiting(&self) -> bool {
-        self.entries.iter().any(|e| matches!(e.status, BackfillStatus::AwaitingConfirm { .. }))
-    }
-
     pub fn max_attempts_exceeded(&self) -> Option<[i32; 3]> {
         self.entries.iter().find(|e| e.attempts >= MAX_BACKFILL_ATTEMPTS).map(|e| e.pos)
     }
 
-    pub fn eligible(
-        &self,
-        player_history: &[[f64; 3]],
-        eye: [f64; 3],
-        reach: f64,
-    ) -> Vec<&BackfillEntry> {
-        self.eligible_excluding(player_history, eye, reach, &[])
+    /// The lowest trail index with a cell still open.
+    pub fn first_step(&self) -> Option<usize> {
+        self.entries.iter().map(|e| e.step).min()
     }
 
-    /// Eligible backfill cells that do not overlap ANY of the recent player AABBs and are NOT
-    /// in `exclude_ahead` (upcoming corridor cells in front of the player), sorted farthest-first
-    /// and bottom-before-top.
-    pub fn eligible_excluding(
-        &self,
-        player_history: &[[f64; 3]],
-        eye: [f64; 3],
-        reach: f64,
-        exclude_ahead: &[[i32; 3]],
-    ) -> Vec<&BackfillEntry> {
-        let max_sq = reach * reach;
-        let mut out: Vec<(f64, i32, &BackfillEntry)> = self
-            .entries
-            .iter()
-            .filter_map(|e| {
-                let d2 = dist_sq_block(eye, e.pos);
-                if d2 > max_sq
-                    || overlaps_any_player_pos(player_history, e.pos)
-                    || exclude_ahead.contains(&e.pos)
-                {
-                    return None;
-                }
-                Some((d2, e.pos[1], e))
-            })
-            .collect();
-        // Farthest first (quantized to 0.25 block buckets so feet & head of the same column stay paired),
-        // then lower Y (feet) before higher Y (head).
-        out.sort_by(|a, b| {
-            let da = (a.0.sqrt() * 4.0).round() as i64;
-            let db = (b.0.sqrt() * 4.0).round() as i64;
-            db.cmp(&da)
-                .then_with(|| a.1.cmp(&b.1))
-                .then_with(|| b.0.total_cmp(&a.0))
-        });
-        out.into_iter().map(|(_, _, e)| e).collect()
+    /// The cells the player, at trail index `at`, is past: farthest back first, feet before head.
+    pub fn behind(&self, at: usize) -> Vec<&BackfillEntry> {
+        let mut out: Vec<&BackfillEntry> = self.entries.iter().filter(|e| e.step < at).collect();
+        out.sort_by_key(|e| (e.step, e.pos[1]));
+        out
     }
 
-    /// True if we MUST stop walking forward and turn back to seal behind us right now:
-    /// either enough cleared blocks accumulated (`>= stride * 2`) OR any cleared block is nearing
-    /// the hard reach barrier (`>= HARD_REACH_BARRIER`).
-    pub fn must_backfill_now(
-        &self,
-        player_history: &[[f64; 3]],
-        eye: [f64; 3],
-        stride: usize,
-        exclude_ahead: &[[i32; 3]],
-    ) -> bool {
-        let elig = self.eligible_excluding(player_history, eye, BACKFILL_REACH, exclude_ahead);
-        if elig.is_empty() {
-            return false;
-        }
-        let threshold = (stride.max(1) * 2).max(2);
-        if elig.len() >= threshold {
-            return true;
-        }
-        let barrier_sq = HARD_REACH_BARRIER * HARD_REACH_BARRIER;
-        elig.iter().any(|e| dist_sq_block(eye, e.pos) >= barrier_sq)
+    /// How far the farthest cell behind is from the eye.
+    pub fn farthest_behind(&self, at: usize, eye: [f64; 3]) -> f64 {
+        self.entries.iter().filter(|e| e.step < at).map(|e| dist_sq_block(eye, e.pos)).fold(0.0, f64::max).sqrt()
     }
 
-    /// True if any entry is out of reach (should never happen under normal invariants; triggers pause).
-    pub fn any_out_of_reach(&self, eye: [f64; 3]) -> Option<[i32; 3]> {
-        let max_sq = (BACKFILL_REACH + 0.4) * (BACKFILL_REACH + 0.4);
-        self.entries
-            .iter()
-            .find(|e| dist_sq_block(eye, e.pos) > max_sq)
-            .map(|e| e.pos)
+    /// `behind` that can be placed now: in reach and clear of where the player just was.
+    pub fn eligible(&self, at: usize, history: &[[f64; 3]], eye: [f64; 3]) -> Vec<&BackfillEntry> {
+        let max_sq = BACKFILL_REACH * BACKFILL_REACH;
+        self.behind(at)
+            .into_iter()
+            .filter(|e| dist_sq_block(eye, e.pos) <= max_sq && !overlaps_any_player_pos(history, e.pos))
+            .collect()
     }
 }
 
 pub fn player_box(feet: [f64; 3]) -> ([f64; 3], [f64; 3]) {
-    let hw = 0.40;
+    // The body is 0.3 from its middle; a little over, as the server is a tick behind.
+    let hw = 0.33;
     ([feet[0] - hw, feet[1] - 0.05, feet[2] - hw], [feet[0] + hw, feet[1] + 1.88, feet[2] + hw])
 }
 
@@ -637,20 +646,26 @@ pub struct ShulkerSession {
     pub moved_any: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
+/// Where a segment is: digging ahead, running back to its start, or walking through again and
+/// putting the blocks back.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Stage {
+    #[default]
+    Dig,
+    Return,
+    Seal,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Phase {
     #[default]
     Idle,
-    AimDig { target: [i32; 3] },
-    Digging { target: [i32; 3] },
-    Walking { next_feet: [i32; 3], jump: bool },
-    CollectingDrop { wait_ticks: u8, target_pos: [i32; 3] },
-    TurnToBackfill { target: [i32; 3] },
-    Backfilling,
-    TurnForward { yaw: f32, pitch: f32 },
+    Digging,
+    Returning,
+    Sealing,
+    Collecting,
     Repairing,
     Shulker,
-    ArrivedSealing,
     Paused,
 }
 
@@ -658,16 +673,12 @@ impl Phase {
     pub fn label(self) -> &'static str {
         match self {
             Self::Idle => "Idle",
-            Self::AimDig { .. } => "Aiming to dig",
-            Self::Digging { .. } => "Digging",
-            Self::Walking { .. } => "Walking",
-            Self::CollectingDrop { .. } => "Collecting drop",
-            Self::TurnToBackfill { .. } => "Turning to backfill",
-            Self::Backfilling => "Backfilling",
-            Self::TurnForward { .. } => "Turning forward",
+            Self::Digging => "Digging",
+            Self::Returning => "Running back",
+            Self::Sealing => "Sealing",
+            Self::Collecting => "Picking up",
             Self::Repairing => "Repairing Mending",
             Self::Shulker => "Using shulker",
-            Self::ArrivedSealing => "Final seal",
             Self::Paused => "Paused",
         }
     }
@@ -677,6 +688,13 @@ impl Phase {
 pub struct State {
     pub backfill: BackfillQueue,
     pub phase: Phase,
+    pub stage: Stage,
+    /// The segment's feet cells: where it started, then every step dug.
+    pub trail: Vec<[i32; 3]>,
+    /// The index on the trail the player is at.
+    pub at: usize,
+    /// The keys held this tick.
+    pub keys: run::Keys,
     pub path: Vec<[i32; 3]>,
     pub hazards: Vec<Hazard>,
     pub locked_y: Option<i32>,
@@ -685,9 +703,7 @@ pub struct State {
     pub last_dir_idx: u8,
     pub player_history: Vec<[f64; 3]>,
     pub dig_progress: Option<([i32; 3], f32)>,
-    pub walk: bool,
-    pub jump: bool,
-    pub sneak: bool,
+    pub goal: Option<[i32; 3]>,
     pub repairing: bool,
     pub repair_origin_slot: Option<usize>,
     pub repair_ore_pos: Option<[i32; 3]>,
@@ -696,8 +712,16 @@ pub struct State {
     pub shulker_cooldown: u32,
     pub xp_throw_cooldown: u32,
     pub aim_settled: bool,
-    pub walk_stuck_ticks: u32,
-    pub last_feet: Option<[i32; 3]>,
+    /// Ticks until the next block may be placed.
+    pub place_wait: u32,
+    /// Ticks a block to put back has been missing from the inventory.
+    pub missing_ticks: u32,
+    pub still_ticks: u32,
+    /// The trail index where a dug block came back, and how often in a row.
+    pub refused: (usize, u32),
+    pub last_pos: [f64; 3],
+    /// End this segment now, seal it, then turn the module off (`.tunnel seal`).
+    pub wrap_up: bool,
     pub last_health: Option<f32>,
     pub ticks_since_replan: u32,
     pub tick_counter: u64,
@@ -709,16 +733,16 @@ pub struct State {
     pub hud_target_label: String,
     pub hud_dist_blocks: Option<f64>,
     pub hud_tool_dur: Option<(u32, u32)>,
+    /// Steps dug of the segment's length.
+    pub hud_segment: (usize, usize),
 }
 
 impl State {
     pub fn reset_motion(&mut self) {
-        self.walk = false;
-        self.jump = false;
-        self.sneak = false;
+        self.keys = run::Keys::default();
         self.dig_progress = None;
         self.aim_settled = false;
-        self.walk_stuck_ticks = 0;
+        self.still_ticks = 0;
     }
 
     pub fn push_player_pos(&mut self, pos: [f64; 3]) {
@@ -728,33 +752,20 @@ impl State {
         }
     }
 
-    pub fn reset_all(&mut self) {
-        self.reset_motion();
-        self.phase = Phase::Idle;
+    /// Starts a segment at `feet`, keeping what is still open.
+    pub fn new_segment(&mut self, feet: [i32; 3]) {
+        self.backfill.restart();
+        self.trail = vec![feet];
+        self.at = 0;
+        self.stage = Stage::Dig;
         self.path.clear();
-        self.hazards.clear();
-        self.locked_y = None;
-        self.last_dim = None;
-        self.straight_dir = None;
-        self.player_history.clear();
-        self.repairing = false;
-        self.repair_origin_slot = None;
-        self.repair_ore_pos = None;
-        self.repair_wait = 0;
-        self.shulker = None;
-        self.shulker_cooldown = 0;
-        self.xp_throw_cooldown = 0;
-        self.last_feet = None;
-        self.last_health = None;
-        self.ticks_since_replan = 0;
-        self.blocks_dug = 0;
-        self.blocks_backfilled = 0;
-        self.status.clear();
-        self.pause_reason = None;
-        self.notified_key.clear();
-        self.hud_target_label.clear();
-        self.hud_dist_blocks = None;
-        self.hud_tool_dur = None;
+        self.missing_ticks = 0;
+    }
+
+    /// Everything back to the start, the queue too (the game side says what was left open).
+    pub fn reset_all(&mut self) {
+        let tick_counter = self.tick_counter;
+        *self = Self { tick_counter, ..Self::default() };
     }
 }
 
@@ -835,7 +846,8 @@ impl PartialOrd for HeapNode {
 }
 
 fn push_hazard(hazards: &mut Vec<Hazard>, seen: &mut HashSet<[i32; 3]>, pos: [i32; 3], kind: HazardKind) {
-    if hazards.len() < 96 && seen.insert(pos) {
+    // Each kind has its own room, so a roof of bedrock doesn't crowd the lava out.
+    if hazards.iter().filter(|h| h.kind == kind).count() < 64 && seen.insert(pos) {
         hazards.push(Hazard { pos, kind });
     }
 }
@@ -2000,33 +2012,47 @@ mod tests {
     }
 
     #[test]
-    fn backfill_queue_enforces_confirmation_multitick_aabb_and_barrier() {
+    fn backfill_goes_farthest_back_first_and_only_behind_the_player() {
         let mut q = BackfillQueue::new(32);
-        q.record([-3, 120, 0], "minecraft:netherrack".into(), None, 1, false);
-        q.record([-3, 121, 0], "minecraft:netherrack".into(), None, 1, false);
-        q.record([-1, 120, 0], "minecraft:basalt".into(), Some("y".into()), 2, true);
+        for (x, step) in [(1, 1), (2, 2), (3, 3)] {
+            q.record([x, 121, 0], "minecraft:netherrack".into(), None, 1, false, step);
+            q.record([x, 120, 0], "minecraft:netherrack".into(), None, 1, false, step);
+        }
+        // Standing in x=3 (index 3): x=1 and x=2 are behind, x=3 is the own cell.
+        let eye = [3.5, 121.62, 0.5];
+        let history = [[3.5, 120.0, 0.5]];
+        let elig: Vec<[i32; 3]> = q.eligible(3, &history, eye).iter().map(|e| e.pos).collect();
+        assert_eq!(elig, [[1, 120, 0], [1, 121, 0], [2, 120, 0], [2, 121, 0]]);
+        assert!(q.farthest_behind(3, eye) > 2.0);
+        assert_eq!(q.first_step(), Some(1));
+        // Just left x=2: its cells still touch where the player was.
+        let moving = [[2.8, 120.0, 0.5], [3.2, 120.0, 0.5]];
+        assert_eq!(q.eligible(3, &moving, eye).len(), 2);
 
-        // Player just stepped from x=-0.2 to x=0.5: history still overlaps [-1, 120, 0]!
-        let history = [[-0.2, 120.0, 0.5], [0.5, 120.0, 0.5]];
-        let eye = [0.5, 121.62, 0.5];
-        let elig = q.eligible(&history, eye, BACKFILL_REACH);
-        assert_eq!(elig.len(), 2, "[-1,120,0] must wait until previous tick AABB clears");
-        // Farthest column (-3): feet (120) before head (121).
-        assert_eq!(elig[0].pos, [-3, 120, 0]);
-        assert_eq!(elig[1].pos, [-3, 121, 0]);
-        // Distance to [-3, 120, 0] is ~3.5 >= HARD_REACH_BARRIER -> must backfill now!
-        assert!(q.must_backfill_now(&history, eye, 3, &[]));
+        // Sending does not remove the entry; the timeout puts it back and counts.
+        q.mark_sent([1, 120, 0], 10);
+        assert!(q.contains([1, 120, 0]));
+        q.reset_stale_pending(10 + CONFIRM_TIMEOUT_TICKS, CONFIRM_TIMEOUT_TICKS);
+        assert_eq!(q.entries.iter().find(|e| e.pos == [1, 120, 0]).map(|e| e.attempts), Some(1));
+        assert!(q.mark_confirmed([1, 120, 0]));
+        assert!(!q.contains([1, 120, 0]));
 
-        // Sending does NOT remove entry; timeout resets it and bumps attempts.
-        q.mark_sent([-3, 120, 0], 10, 1);
-        assert!(q.contains([-3, 120, 0]));
-        q.reset_stale_pending(16, CONFIRM_TIMEOUT_TICKS);
-        assert_eq!(q.entries[0].status, BackfillStatus::Pending);
-        assert_eq!(q.entries[0].attempts, 1);
+        // Walked through again later on: open until then.
+        q.keep_open([1, 121, 0], 9);
+        assert!(q.behind(3).iter().all(|e| e.pos != [1, 121, 0]));
+        q.restart();
+        assert_eq!(q.first_step(), Some(0));
+    }
 
-        // Only confirmed world solid removes it.
-        assert!(q.mark_confirmed([-3, 120, 0]));
-        assert!(!q.contains([-3, 120, 0]));
+    #[test]
+    fn a_full_queue_refuses_instead_of_dropping() {
+        let mut q = BackfillQueue::new(10);
+        for x in 0..10 {
+            assert!(q.record([x, 70, 0], "minecraft:netherrack".into(), None, 1, false, 1));
+        }
+        assert!(q.is_full());
+        assert!(!q.record([99, 70, 0], "minecraft:netherrack".into(), None, 1, false, 1));
+        assert!(q.contains([0, 70, 0]));
     }
 
     #[test]

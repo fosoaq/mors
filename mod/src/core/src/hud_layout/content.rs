@@ -567,7 +567,8 @@ impl Part<'_> {
                     dist: Some(120.0),
                     in_nether: true,
                     locked_y: Some(120),
-                    queued: 2,
+                    segment: (12, 24),
+                    queued: 24,
                     sealed: 48,
                     dug: 50,
                     tool_dur: Some((1980, 2031)),
@@ -609,7 +610,8 @@ impl Part<'_> {
             stats_parts.push(format!("Y {y}"));
         }
         if show("tunnel.progress") {
-            stats_parts.push(format!("Queue {}", info.queued));
+            stats_parts.push(format!("Segment {}/{}", info.segment.0, info.segment.1));
+            stats_parts.push(format!("Unsealed {}", info.queued));
             stats_parts.push(format!("Sealed {}/{}", info.sealed, info.dug));
         }
         if show("tunnel.pick")

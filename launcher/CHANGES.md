@@ -1,3 +1,7 @@
+## 0.9.7
+
+- Updated the Profiles module catalog for the Stealth Tunnel speed settings (stretch length, sprint, blocks per tick, place delay) and its hazard marks.
+
 ## 0.9.6
 
 - Updated the Profiles module catalog for the redesigned Seed ESP block scan radius and the overhauled Villager Roller settings (searchable enchantment and trade item pickers, workstation selector, and trade side filter).

@@ -291,7 +291,7 @@ impl Kind {
                     choice("tunnel.target", "Target & distance", ON_OFF),
                     choice("tunnel.overworld", "Overworld equiv", ON_OFF),
                     choice("tunnel.y", "Locked Y", ON_OFF),
-                    choice("tunnel.progress", "Queue & sealed", ON_OFF),
+                    choice("tunnel.progress", "Segment & sealed", ON_OFF),
                     choice("tunnel.pick", "Pickaxe durability", ON_OFF),
                     choice("tunnel.shulkers", "Shulker boxes", ON_OFF),
                 ]
@@ -415,13 +415,16 @@ pub struct Target {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TunnelHud {
     pub phase: &'static str,
-    /// 0=normal (cyan), 1=backfill/shulker (violet), 2=repair (yellow), 3=paused (red).
+    /// 0=normal (cyan), 1=sealing/shulker (violet), 2=repair (yellow), 3=paused (red).
     pub tone: u8,
     pub strict: bool,
     pub target: String,
     pub dist: Option<f64>,
     pub in_nether: bool,
     pub locked_y: Option<i32>,
+    /// Steps of the stretch dug, and how long it is to be.
+    pub segment: (usize, usize),
+    /// Blocks dug out and not yet put back.
     pub queued: usize,
     pub sealed: u64,
     pub dug: u64,

@@ -44,22 +44,26 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
         (keys.forward, keys.backward, keys.left, keys.right) = (true, false, false, false);
         keys.analog = None;
     }
-    // Stealth Tunnel owns walking/stopping while actively tunneling or turning to backfill
-    // (prevents Auto Walk / Auto Run from pushing the player backward while backfilling).
+    // Stealth Tunnel owns the movement keys while it runs (so Auto Walk, Auto Run and Sprint
+    // don't push against it).
     let mut tunnel_active = false;
     if game.playing() {
+        use ::mors::core::modules::stealth_tunnel as st;
         let tunnel_move = runtime::with(|rt| {
-            let active = rt.registry.is_on(::mors::core::modules::stealth_tunnel::ID)
-                && rt.modules.stealth_tunnel.phase != ::mors::core::modules::stealth_tunnel::Phase::Paused;
-            active.then_some((rt.modules.stealth_tunnel.walk, rt.modules.stealth_tunnel.jump, rt.modules.stealth_tunnel.sneak))
+            let t = &rt.modules.stealth_tunnel;
+            let active = rt.registry.is_on(st::ID) && !matches!(t.phase, st::Phase::Paused | st::Phase::Idle);
+            active.then_some(t.keys)
         });
-        if let Some((walk, jump, sneak)) = tunnel_move {
+        if let Some(k) = tunnel_move {
             tunnel_active = true;
-            (keys.forward, keys.backward, keys.left, keys.right) = (walk, false, false, false);
+            (keys.forward, keys.backward, keys.left, keys.right) = (k.forward, k.backward, k.left, k.right);
             keys.analog = None;
-            keys.jump = jump;
-            keys.shift = sneak;
-            keys.sprint = false;
+            keys.jump = k.jump;
+            keys.shift = k.sneak;
+            keys.sprint = k.sprint;
+            if k.sprint {
+                keys.sprint_suppressed = false;
+            }
         }
     }
     // Auto Run: holds forward, sprint (optional), float-swim, and requests auto-jump climb.
@@ -106,7 +110,7 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
     let (on, omni, water) =
         runtime::with(|rt| (rt.registry.is_on(sprint::ID), rt.registry.bool(sprint::ID, "omni"), rt.registry.bool(sprint::ID, "water")));
     let wet = game.player.as_ref().is_some_and(|p| p.fluids.was_touching_water);
-    if on && (water || !wet) {
+    if on && !tunnel_active && (water || !wet) {
         let seen = sprint::Keys {
             forward: keys.forward,
             backward: keys.backward,

@@ -51,7 +51,7 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
         let tone = match s.phase {
             st::Phase::Paused => 3,
             st::Phase::Repairing => 2,
-            st::Phase::TurnToBackfill { .. } | st::Phase::Backfilling | st::Phase::ArrivedSealing | st::Phase::Shulker => 1,
+            st::Phase::Returning | st::Phase::Sealing | st::Phase::Shulker => 1,
             _ => 0,
         };
         let shulkers = (0..36)
@@ -66,6 +66,7 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
                 dist: s.hud_dist_blocks,
                 in_nether: dim == "minecraft:the_nether",
                 locked_y: s.locked_y,
+                segment: s.hud_segment,
                 queued: s.backfill.entries.len(),
                 sealed: s.blocks_backfilled,
                 dug: s.blocks_dug,
