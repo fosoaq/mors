@@ -1698,8 +1698,18 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     for p in queued {
         if Some(p) != digging && !mors_build::open(game, p) {
             state(|t| {
+                // Never sent for: the dig did not take, so it was not dug.
+                let untouched = t
+                    .backfill
+                    .entries
+                    .iter()
+                    .any(|e| e.pos == p && e.status == BackfillStatus::Pending && e.attempts == 0);
                 if t.backfill.mark_confirmed(p) {
-                    t.blocks_backfilled += 1;
+                    if untouched {
+                        t.blocks_dug = t.blocks_dug.saturating_sub(1);
+                    } else {
+                        t.blocks_backfilled += 1;
+                    }
                 }
             });
         }
@@ -1726,9 +1736,13 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         ensure_seed_chunk(game, wseed, dim, (feet[0] + dir[0] * 16) >> 4, (feet[2] + dir[2] * 16) >> 4);
         let unseeded: Vec<[i32; 3]> =
             state(|t| t.backfill.entries.iter().filter(|e| !e.seeded).map(|e| e.pos).collect());
+        let inv = if unseeded.is_empty() { HashMap::new() } else { inventory_counts(game) };
         for p in unseeded {
-            if let Some((name, axis)) = seed_block_info(game, wseed, dim, p)
+            let seen = state(|t| t.backfill.entries.iter().find(|e| e.pos == p).map(|e| e.expected_block.clone()));
+            if let Some(seen) = seen
+                && let Some((name, axis)) = seed_block_info(game, wseed, dim, p)
                 && is_restorable_block(&name)
+                && st::seed_overrides(&name, &seen, inv.contains_key(&name))
             {
                 state(|t| t.backfill.record(p, name, axis, tick_now, true, 0));
             }
@@ -2172,7 +2186,11 @@ fn dig_ahead(game: &mut Game<'_>, run: &Run, turned: &mut bool) -> Result<Option
         if is_restorable_block(&name) {
             let (expected, axis, seeded) = match run.seed {
                 Some(wseed) if run.s.use_seed => match seed_block_info(game, wseed, run.dim, dp) {
-                    Some((n, a)) if is_restorable_block(&n) => (n, a.or(axis), true),
+                    Some((n, a))
+                        if is_restorable_block(&n) && st::seed_overrides(&n, &name, inv.contains_key(&n)) =>
+                    {
+                        (n, a.or(axis), true)
+                    }
                     _ => (name.clone(), axis, false),
                 },
                 _ => (name.clone(), axis, false),
@@ -2731,6 +2749,7 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                 let on = rt.registry.is_on(st::ID);
                 if on {
                     rt.modules.stealth_tunnel.wrap_up = true;
+                    rt.modules.stealth_tunnel.missing_ticks = 0;
                     rt.modules.stealth_tunnel.pause_reason = None;
                     rt.modules.stealth_tunnel.notified_key.clear();
                     if rt.modules.stealth_tunnel.phase == Phase::Paused {

@@ -1431,6 +1431,13 @@ pub fn block_dig_cost(block_id: &str) -> u32 {
     }
 }
 
+/// Whether the block the world seed predicts goes back instead of the one seen. The seed does
+/// not know what players changed, so it wins only where a server may have shown a plain block in
+/// place of a hidden ore, and the ore is at hand.
+pub fn seed_overrides(seeded: &str, seen: &str, at_hand: bool) -> bool {
+    seeded == seen || (at_hand && (seeded.ends_with("_ore") || seeded == "minecraft:ancient_debris"))
+}
+
 pub fn is_restorable_block(block_id: &str) -> bool {
     let short = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
     !short.is_empty()
@@ -2042,6 +2049,14 @@ mod tests {
         assert!(q.behind(3).iter().all(|e| e.pos != [1, 121, 0]));
         q.restart();
         assert_eq!(q.first_step(), Some(0));
+    }
+
+    #[test]
+    fn the_seed_does_not_outvote_what_was_there() {
+        assert!(seed_overrides("minecraft:netherrack", "minecraft:netherrack", false));
+        assert!(!seed_overrides("minecraft:deepslate", "minecraft:netherrack", true));
+        assert!(seed_overrides("minecraft:ancient_debris", "minecraft:netherrack", true));
+        assert!(!seed_overrides("minecraft:iron_ore", "minecraft:stone", false));
     }
 
     #[test]
