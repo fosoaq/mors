@@ -332,23 +332,53 @@ pub fn check_early(home: &Home) {
     *EARLY.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::thread::spawn(move || ask_newest(&home)));
 }
 
-/// The newest release and its verified manifest. GitHub names the tag; the manifest is compared
-/// with the one the last check kept, so with nothing new its signature isn't fetched again.
+/// The newest release and its verified manifest. GitHub names the newest tag in one short answer;
+/// when it is the one the last check kept, that is the answer, and the manifest is compared in
+/// the background (a launcher can be added to a release later). A new tag brings its manifest and
+/// signature, both at once.
 fn ask_newest(home: &Home) -> Newest {
     let name = manifest::name(manifest::platform());
+    let Some(kept) = Known::read(home) else {
+        // Nothing kept: the newest manifest and its signature straight away, side by side.
+        let (manifest, signature) = std::thread::scope(|s| {
+            let signature = s.spawn(|| github::fetch_latest(&format!("{name}.minisig")));
+            (github::fetch_latest(&name), signature.join().unwrap_or_else(|_| Err("The release's signature did not download.".into())))
+        });
+        let ((tag, bytes), (signed_tag, signature)) = (manifest?, signature?);
+        let known = if tag == signed_tag {
+            Known { tag, manifest: text(bytes, "manifest")?, signature: text(signature, "signature")? }
+        } else {
+            // A release came out between the two.
+            fetch_known(&tag, &name)?
+        };
+        return keep(home, known);
+    };
     let tag = github::latest_tag(&name)?;
-    let kept = Known::read(home).filter(|k| k.tag == tag);
-    if let Some(kept) = kept {
-        if github::fetch_named(&tag, &name)? == kept.manifest.as_bytes() {
-            if let Ok(manifest) = kept.verified() {
-                return Ok((manifest.release(&tag), manifest));
-            }
+    if tag == kept.tag {
+        if let Ok(manifest) = kept.verified() {
+            let home = home.clone();
+            std::thread::spawn(move || {
+                if github::fetch_named(&kept.tag, &name).is_ok_and(|now| now != kept.manifest.as_bytes()) {
+                    if let Ok(known) = fetch_known(&kept.tag, &name) {
+                        let _ = keep(&home, known);
+                    }
+                }
+            });
+            return Ok((manifest.release(&tag), manifest));
         }
     }
-    let known = fetch_known(&tag, &name)?;
+    keep(home, fetch_known(&tag, &name)?)
+}
+
+/// A verified manifest, kept for the next start and the next check.
+fn keep(home: &Home, known: Known) -> Newest {
     let manifest = known.verified()?;
     known.write(home);
-    Ok((manifest.release(&tag), manifest))
+    Ok((manifest.release(&known.tag), manifest))
+}
+
+fn text(bytes: Vec<u8>, what: &str) -> Result<String, String> {
+    String::from_utf8(bytes).map_err(|_| format!("The release's {what} is not text."))
 }
 
 /// The manifest of the release tagged `tag` and its signature, both at once.
@@ -360,8 +390,8 @@ fn fetch_known(tag: &str, name: &str) -> Result<Known, String> {
     });
     Ok(Known {
         tag: tag.to_owned(),
-        manifest: String::from_utf8(bytes?).map_err(|_| "The release's manifest is not text.".to_string())?,
-        signature: String::from_utf8(signature?).map_err(|_| "The release's signature is not text.".to_string())?,
+        manifest: text(bytes?, "manifest")?,
+        signature: text(signature?, "signature")?,
     })
 }
 

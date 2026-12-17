@@ -116,6 +116,16 @@ pub fn latest_tag(name: &str) -> Result<String, String> {
     response.header("Location").and_then(tag_in).ok_or_else(|| format!("Nothing of {REPO} was found: there is no release yet."))
 }
 
+/// The newest release's file `name` and the release's tag, read from the way GitHub leads to it.
+pub fn fetch_latest(name: &str) -> Result<(String, Vec<u8>), String> {
+    let agent = agent()?;
+    let first = call(agent.get(&format!("https://github.com/{REPO}/releases/latest/download/{name}")).set("User-Agent", UA))?;
+    let tag = first.header("Location").and_then(tag_in).ok_or_else(|| format!("Nothing of {REPO} was found: there is no release yet."))?;
+    let mut bytes = Vec::new();
+    follow_redirect(&agent, first, 0)?.into_reader().take(1 << 20).read_to_end(&mut bytes).map_err(|e| format!("{name}: {e}"))?;
+    Ok((tag, bytes))
+}
+
 /// `…/releases/download/<tag>/<file>` → the tag.
 fn tag_in(location: &str) -> Option<String> {
     let tag = location.split_once(&format!("/{REPO}/releases/download/"))?.1.split('/').next()?;
