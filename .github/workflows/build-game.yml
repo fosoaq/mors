@@ -1,0 +1,39 @@
+# The game (and if asked the launcher) for any branch, kept for a day as this run's artifacts; nothing is published.
+# The macOS artifact holds the whole package (the client, horizon-ctl, horizon-server) to try in the game on a Mac.
+#   gh workflow run build-game.yml -R fosoaq/mors --ref <branch> [-f platforms=macos-arm64] [-f launcher=true]
+# The first build at a new Horizon pin builds the base on each system (hours) and keeps it in `deps`: start it early.
+name: build-game
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: "Which systems"
+        type: choice
+        options: [all, macos-arm64, linux-x64, windows-x64]
+        default: all
+      launcher:
+        description: "The launcher too"
+        type: boolean
+        default: false
+
+permissions:
+  # A new pin's base is kept in the `deps` release for the next runs.
+  contents: write
+
+jobs:
+  macos:
+    if: inputs.platforms == 'all' || inputs.platforms == 'macos-arm64'
+    uses: ./.github/workflows/macos.yml
+
+  linux:
+    if: inputs.platforms == 'all' || inputs.platforms == 'linux-x64'
+    uses: ./.github/workflows/linux.yml
+
+  windows:
+    if: inputs.platforms == 'all' || inputs.platforms == 'windows-x64'
+    uses: ./.github/workflows/windows.yml
+
+  launcher:
+    if: inputs.launcher
+    uses: ./.github/workflows/launcher.yml

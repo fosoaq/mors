@@ -1,0 +1,21 @@
+# The pull request's title becomes the squash commit's subject, and its text is public: both are checked whenever
+# they change (the ruleset on main requires this check). The commits themselves are checked by ci.yml.
+name: PR text
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-text:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Title and text
+        run: python3 -I .github/scripts/guard.py pr

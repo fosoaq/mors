@@ -27,9 +27,14 @@ env:
 
 jobs:
   feed:
+    # Only main's own workflow, in an environment only main may use: the deploy key in it can push to main.
+    if: github.ref == 'refs/heads/main'
+    environment: mods-feed
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Newer releases
         id: plan
         env:
@@ -60,10 +65,23 @@ jobs:
         if: steps.plan.outputs.count != '0'
         env:
           DONE: ${{ steps.apply.outputs.done }}
+          # The launcher reads the feed from main, which takes pull requests only: this deploy key may push past
+          # that rule (the ruleset's one exception), and only this step holds it.
+          DEPLOY_KEY: ${{ secrets.MODS_FEED_DEPLOY_KEY }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add mods
-          git diff --cached --quiet && exit 0
-          git commit -m "chore(mods): $DONE in the signed mods feed"
-          git push
+          # No hook of the checkout runs here: earlier steps built and ran code that could have left one.
+          g() { git -c core.hooksPath=/dev/null "$@"; }
+          g config user.name "github-actions[bot]"
+          g config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          g add mods
+          g diff --cached --quiet && exit 0
+          g commit -m "chore(mods): $DONE in the signed mods feed"
+          # Exactly one commit on top of what this run checked out, touching the feed only.
+          [ "$(g rev-parse HEAD^)" = "$GITHUB_SHA" ] || { echo "::error::not one commit on $GITHUB_SHA"; exit 1; }
+          outside=$(g diff --name-only "$GITHUB_SHA" HEAD | grep -v '^mods/' || true)
+          [ -z "$outside" ] || { echo "::error::the feed commit changes files outside mods/: $outside"; exit 1; }
+          key="$RUNNER_TEMP/deploy_key"
+          (umask 077 && printf '%s\n' "$DEPLOY_KEY" > "$key")
+          GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+            g push "git@github.com:$GITHUB_REPOSITORY.git" HEAD:main
+          rm -f "$key"

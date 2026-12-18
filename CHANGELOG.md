@@ -1,0 +1,12 @@
+# Changelog
+
+What changed for players in each Mors release. The launcher shows a release's section as "What's new"; the
+launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: https://github.com/fosoaq/mors/releases.
+
+## Unreleased
+
+## 0.19.9
+
+A fix in the launcher (0.9.9); the game itself is the same as in 0.19.8.
+
+- Play works again for token and cookie accounts. It could stop with "isn't registered by the launcher", usually after an update, and nothing short of playing with a Microsoft account got it going.

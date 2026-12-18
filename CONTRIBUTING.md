@@ -36,10 +36,14 @@ server, a game mode). A link to how another client does it is fine in the issue;
    developer base (README, "Building the client").
 4. Write everything in English; only the Russian translations (`ru_ru`, `launcher/lang/ru.json`) are Russian.
 
-### Commit messages
+### Commit messages and the changelog
 
 Lowercase conventional prefixes with the area as scope: `feat(kill_aura): ...`, `fix(esp): ...`, `perf:`,
 `refactor:`, `docs:`, `build:`, `ci:`, `chore:`. The subject says what changed for the player, not which function.
+A pull request is squashed into one commit whose subject is the PR's title, in the same form.
+
+A change players notice adds a line under `## Unreleased` in `CHANGELOG.md` (the launcher: `launcher/CHANGES.md`):
+English, written for players, the module's name in bold at the start. Releases are made from these lines.
 
 ### Licences
 
