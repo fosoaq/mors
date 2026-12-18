@@ -1,3 +1,5 @@
+## Unreleased
+
 ## 0.9.9
 
 - Play works again for token and cookie accounts. It could stop with "isn't registered by the launcher", usually after an update, and nothing short of playing with a Microsoft account got it going.

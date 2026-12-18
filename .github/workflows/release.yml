@@ -1,50 +1,44 @@
-# One button for a Mors release: builds the game for macOS, Linux and Windows (macos.yml, linux.yml,
-# windows.yml) and the launcher for all three (launcher.yml), names the launcher in the manifests, signs
-# every manifest with the release key (the MORS_SIGN_KEY and MORS_SIGN_PASSWORD secrets), checks the
-# whole release as the launcher does and only then makes it the latest.
+# A Mors release in one run. It starts by itself when main gets a version that has no release yet: a pull request
+# raised it with `tools/release.py bump`, and CI rehearsed this whole run on that PR before it could merge. Then:
+#   1. the commit is tagged and a prerelease made, its text written by `tools/release.py notes` from CHANGELOG.md
+#      and launcher/CHANGES.md (nobody writes release text by hand);
+#   2. the game is built for macOS, Linux and Windows (macos.yml, linux.yml, windows.yml) and, when the launcher's
+#      version is new, the launcher for all three (launcher.yml), each attaching its files to the prerelease;
+#   3. each platform's manifest names its launcher and is signed with the release key;
+#   4. everything is uploaded, the whole release checked as the launcher checks it, and only then made the latest.
+# The launcher never sees a half-made release: it reads `releases/latest`, and this stays a prerelease until step 4.
 #
-# Before pressing it:
-#   1. raise the version, check it in the game, commit and push (the patches too);
-#   2. `gh release create mors-vX.Y.Z --prerelease --target <full sha of main> --notes-file notes.md`:
-#      no files, only the notes.
-# Then: Actions -> release -> tag mors-vX.Y.Z. The release is a prerelease until the last step
-# passes, so the launcher never sees a half-made one.
+# By hand (Actions -> release -> Run workflow, on main): finishes a release whose run failed, or with `rehearsal`
+# builds and signs everything and publishes nothing. ci.yml calls it as a rehearsal on a PR that raises the version.
 #
-# Without a tag it is a rehearsal: the same builds, signed and checked here, and nothing is published.
-#
-# Baritone is compiled into Mors; the optional mods (EMI, Horizonmatica) have releases of their own and
-# reach players through the signed feed (mods-feed.yml), never through this one.
-#
-# The first run at a new Horizon pin builds the game's base on each system, which takes hours: run the
-# three workflows by themselves first (each keeps its base in the `deps` release).
+# The first build at a new Horizon pin builds the game's base on each system (hours): build-game.yml does that ahead
+# of the release. retry.yml runs again the jobs GitHub found no runner for.
 name: release
 
 on:
+  push:
+    branches: [main]
+    paths: [mod/horizon-mod.toml]
   workflow_dispatch:
     inputs:
-      tag:
-        description: "The release (mors-vX.Y.Z), created as a prerelease with its notes; empty for a rehearsal that publishes nothing"
-        required: false
-        default: ""
-      build_game:
-        description: "Build the game (macos.yml, linux.yml, windows.yml). false: the manifests already on the release are kept"
+      rehearsal:
+        description: "Build, sign and check everything, publish nothing"
         type: boolean
-        default: true
-      launcher_from:
-        description: "Used when build_launcher is false: the release whose launcher programs and installers are kept; empty = the latest"
-        required: false
-        default: ""
-      build_launcher:
-        description: "Build the launcher (launcher.yml). false: the launcher of launcher_from is kept"
+        default: false
+  workflow_call:
+    inputs:
+      rehearsal:
         type: boolean
+        required: false
         default: true
 
 permissions:
   contents: write
-  actions: write
+  actions: read
 
 concurrency:
-  group: release
+  # One real release at a time; a rehearsal never waits for anything.
+  group: ${{ inputs.rehearsal && format('release-rehearsal-{0}', github.run_id) || 'release' }}
   cancel-in-progress: false
 
 env:
@@ -52,43 +46,117 @@ env:
   PLATFORMS: "macos-arm64 linux-x64 windows-x64"
 
 jobs:
-  release:
+  prepare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 15
+    outputs:
+      go: ${{ steps.plan.outputs.go }}
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      build_launcher: ${{ steps.plan.outputs.build_launcher }}
+      launcher_from: ${{ steps.plan.outputs.launcher_from }}
     defaults:
       run:
         shell: bash
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ inputs.tag }}
-      BUILD_GAME: ${{ inputs.build_game }}
-      BUILD_LAUNCHER: ${{ inputs.build_launcher }}
-      LAUNCHER_FROM: ${{ inputs.launcher_from }}
+      REHEARSAL: ${{ inputs.rehearsal && 'true' || 'false' }}
     steps:
-      - name: Only from main
-        if: github.ref != 'refs/heads/main'
-        run: echo "::error::run this workflow from main"; exit 1
-
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: The release is there, still a prerelease, and of this version
+      - name: What to release
+        id: plan
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' mod/horizon-mod.toml | head -1)
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          if [ -z "$TAG" ]; then
-            [ "$BUILD_GAME" = true ] || { echo "::error::a rehearsal builds the game: there is no release to take it from"; exit 1; }
-            echo "A rehearsal of Mors $version: nothing is published."; exit 0
+          python3 -I tools/release.py check
+          version=$(python3 -I tools/release.py version)
+          lversion=$(python3 -I tools/release.py version --launcher)
+          tag="mors-v$version"
+          # The launcher is built when its version is new: the latest release doesn't carry it yet.
+          latest=$(gh release list --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName')
+          if gh release view "$latest" --json assets -q '.assets[].name' | grep -Fxq "mors-launcher-$lversion-linux-x64.tar.gz"; then
+            build_launcher=false; launcher_from=$latest
+          else
+            build_launcher=true; launcher_from=""
           fi
-          [ "$TAG" = "mors-v$version" ] || { echo "::error::$TAG, but mod/horizon-mod.toml says $version"; exit 1; }
-          gh release view "$TAG" --json isPrerelease,assets > rel.json
-          [ "$(jq -r .isPrerelease rel.json)" = true ] || { echo "::error::$TAG is not a prerelease"; exit 1; }
-          if [ "$BUILD_GAME" != true ]; then
-            for p in $PLATFORMS; do
-              jq -e --arg f "manifest-$p.json" '.assets[]|select(.name==$f)' rel.json > /dev/null || { echo "::error::manifest-$p.json is not on $TAG"; exit 1; }
-            done
+          go=true
+          if [ "$REHEARSAL" = true ]; then
+            tag=""
+            echo "A rehearsal of Mors $version, launcher $lversion (built: $build_launcher). Nothing is published."
+          elif [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::releases are made from main"; exit 1
+          elif pre=$(gh release view "$tag" --json isPrerelease -q .isPrerelease 2>/dev/null); then
+            if [ "$pre" = true ]; then
+              echo "$tag is still a prerelease: finishing it."
+            else
+              echo "$tag is released already: nothing to do."; go=false
+            fi
+          else
+            largs=(); [ "$build_launcher" = true ] && largs=(--launcher "$lversion")
+            python3 -I tools/release.py notes "$version" "${largs[@]}" --tag "$tag" > notes.md
+            gh release create "$tag" --prerelease --target "$GITHUB_SHA" --title "Mors $version" --notes-file notes.md
+            echo "$tag made as a prerelease at $GITHUB_SHA"
           fi
+          {
+            echo "go=$go"; echo "tag=$tag"; echo "version=$version"
+            echo "build_launcher=$build_launcher"; echo "launcher_from=$launcher_from"
+          } >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: prepare
+    if: needs.prepare.outputs.go == 'true'
+    uses: ./.github/workflows/macos.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+    secrets: inherit
+
+  linux:
+    needs: prepare
+    if: needs.prepare.outputs.go == 'true'
+    uses: ./.github/workflows/linux.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+    secrets: inherit
+
+  windows:
+    needs: prepare
+    if: needs.prepare.outputs.go == 'true'
+    uses: ./.github/workflows/windows.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+    secrets: inherit
+
+  launcher:
+    needs: prepare
+    if: needs.prepare.outputs.go == 'true' && needs.prepare.outputs.build_launcher == 'true'
+    uses: ./.github/workflows/launcher.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+    secrets: inherit
+
+  publish:
+    needs: [prepare, macos, linux, windows, launcher]
+    if: >-
+      always() && needs.prepare.outputs.go == 'true' &&
+      needs.macos.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' &&
+      (needs.launcher.result == 'success' || needs.launcher.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD_LAUNCHER: ${{ needs.prepare.outputs.build_launcher }}
+      LAUNCHER_FROM: ${{ needs.prepare.outputs.launcher_from }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: mors-release
         run: |
@@ -96,67 +164,11 @@ jobs:
           rustup default "$RUST"
           (cd launcher && cargo build --release --locked --no-default-features --bin mors-release)
 
-      - name: The game and the launcher, built by their workflows
-        run: |
-          start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          ws=()
-          if [ "$BUILD_GAME" = true ]; then ws+=(macos linux windows); fi
-          if [ "$BUILD_LAUNCHER" = true ]; then ws+=(launcher); fi
-          [ "${#ws[@]}" -gt 0 ] || { echo "nothing to build"; exit 0; }
-          for w in "${ws[@]}"; do gh workflow run "$w.yml" --ref "${GITHUB_REF_NAME}" -f "tag=$TAG"; done
-          # The runs these dispatches made.
-          ids=()
-          for w in "${ws[@]}"; do
-            id=""
-            for i in $(seq 90); do
-              # The newest dispatched runs of this workflow, from the API itself (the first of them made after $start).
-              runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$w.yml/runs" -X GET \
-                      -f event=workflow_dispatch -f per_page=20 || true)
-              id=$(jq -r --arg s "$start" '[.workflow_runs[]?|select(.created_at >= $s)]|sort_by(.created_at)|.[0].id // empty' <<< "${runs:-{\}}")
-              if [ -n "$id" ]; then break; fi
-              # Say what was seen: a run that exists but is not found must show in the log.
-              [ $((i % 6)) -ne 1 ] || echo "$w.yml: no run since $start yet (try $i); latest: $(jq -c '[.workflow_runs[0:3][]?|{id,created_at,status}]' <<< "${runs:-{\}}")"
-              sleep 10
-            done
-            [ -n "$id" ] || { echo "::error::$w.yml did not start"; exit 1; }
-            echo "$w: run $id"; ids+=("$id")
-          done
-          fail=0
-          passed() { gh run watch "$1" --interval 60 --exit-status > /dev/null; }
-          # Failed jobs that never started a step: GitHub had no runner for them (a Mac, mostly).
-          never_started() {
-            gh run view "$1" --json jobs -q '[.jobs[]|select(.conclusion=="failure" or .conclusion=="cancelled")|select((.steps|length)==0)]|length'
-          }
-          failed_jobs() {
-            gh run view "$1" --json jobs -q '[.jobs[]|select(.conclusion=="failure" or .conclusion=="cancelled")]|length'
-          }
-          for id in "${ids[@]}"; do
-            passed "$id" && continue
-            # Only what failed runs again. A job that got no runner is tried again and again (until this
-            # job's own time runs out); a job that ran and failed gets one more try.
-            real_retries=0
-            while true; do
-              none=$(never_started "$id"); all=$(failed_jobs "$id")
-              if [ "$none" != "$all" ]; then
-                real_retries=$((real_retries + 1))
-                if [ "$real_retries" -gt 1 ]; then echo "::error::run $id failed"; fail=1; break; fi
-                echo "::warning::run $id: a job failed, it runs again once"
-              else
-                echo "::warning::run $id: no runner for $none job(s), they run again"
-              fi
-              sleep 20
-              gh run rerun "$id" --failed || { echo "::error::run $id cannot be run again"; fail=1; break; }
-              sleep 20
-              passed "$id" && break
-            done
-          done
-          [ "$fail" = 0 ]
-          # A rehearsal's files are the runs' artifacts (of the game for Linux and Windows, the manifests).
-          if [ -z "$TAG" ]; then
-            mkdir -p built
-            for id in "${ids[@]}"; do gh run download "$id" -D "built/$id"; done
-            find built -type f | sort
-          fi
+      - name: A rehearsal's files, from this run's artifacts
+        if: needs.prepare.outputs.tag == ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: built
 
       - name: The launcher named in the manifests, signed
         # The signing key is read by this step only.
@@ -165,7 +177,7 @@ jobs:
           MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
         run: |
           rel=launcher/target/release/mors-release
-          # built_files DIR PATTERN...: what the workflows made, from the release or the runs' artifacts.
+          # built_files DIR PATTERN...: what the build workflows made, from the release or this run's artifacts.
           built_files() {
             local dir=$1 p; shift
             if [ -n "$TAG" ]; then
@@ -231,7 +243,7 @@ jobs:
           ls -la out-*
 
       - name: Upload, check, publish
-        if: inputs.tag != ''
+        if: needs.prepare.outputs.tag != ''
         run: |
           # Files first, the manifests last (a manifest never names a file that is not there). One name goes
           # up once: two files of the same name in one upload make GitHub answer 404.
@@ -248,25 +260,5 @@ jobs:
           gh release download "$TAG" -D chk -p 'manifest-*'
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > chk/assets.json
           launcher/target/release/mors-release verify chk
-          notes=$(gh release view "$TAG" --json body --jq .body)
-          if ! grep -q '^## Download$' <<<"$notes"; then
-            {
-              cat <<EOF
-          ## Download
-
-          You only need the **launcher**. It downloads the client itself and keeps both up to date.
-
-          | Your computer | File |
-          | --- | --- |
-          | Mac with Apple silicon (M1 or newer), macOS 13 or newer | [\`Mors-macOS-arm64.dmg\`](https://github.com/fosoaq/mors/releases/download/$TAG/Mors-macOS-arm64.dmg) |
-          | Windows, 64-bit | [\`Mors-Windows-x64.zip\`](https://github.com/fosoaq/mors/releases/download/$TAG/Mors-Windows-x64.zip) |
-          | Linux, 64-bit, glibc 2.39 or newer | [\`Mors-Linux-x64.tar.gz\`](https://github.com/fosoaq/mors/releases/download/$TAG/Mors-Linux-x64.tar.gz) |
-
-          There is no build for Intel Macs. The other files on this release are used by the launcher; “Source code” is added by GitHub and is not an app.
-          EOF
-              printf '\n%s\n' "$notes"
-            } > notes-with-download.md
-            gh release edit "$TAG" --notes-file notes-with-download.md
-          fi
           gh release edit "$TAG" --prerelease=false --latest
           echo "$TAG is the latest release"

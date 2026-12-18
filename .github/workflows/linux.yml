@@ -23,6 +23,17 @@ on:
         type: boolean
         default: false
 
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: false
+        default: ""
+      sdk_only:
+        type: boolean
+        required: false
+        default: false
+
 permissions:
   contents: write
 
@@ -49,7 +60,7 @@ jobs:
         # -eo pipefail: a failing program before `| tee` fails the step.
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # No token left in .git/config for the build's code to read.
           persist-credentials: false
@@ -319,7 +330,7 @@ jobs:
 
       - name: Keep a trial build for a day
         if: ${{ !inputs.sdk_only && inputs.tag == '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mors-linux-x64
           path: /mnt/work/dist/manifest-*.json

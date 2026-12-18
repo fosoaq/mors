@@ -1,12 +1,16 @@
+# Checks every pull request and every push to main. A pull request merges only when `ci-ok` passes (the ruleset on
+# main requires it); pr-text.yml checks the PR's title and text.
+#   guard      the public repository rules on the commits and the lines they add; the versions agree everywhere
+#   test       the client's core, the launcher without its window, the workflows themselves
+#   game       the game built for Linux on the kept base, when the client, the fork's patches or Baritone change
+#   rehearsal  a PR that raises the version gets the whole release built and signed (release.yml), so merging it
+#              can only publish what was seen working
 name: CI
 
-# On every push and pull request: the client's and the launcher's tests, and the workflows' own check.
-# The game, the launcher apps and releases have their own workflows, run by hand.
-
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
 
 permissions:
   contents: read
@@ -16,15 +20,61 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      base: ${{ steps.diff.outputs.base }}
+      game: ${{ steps.diff.outputs.game }}
+      release: ${{ steps.diff.outputs.release }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: What changed
+        id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # A brand new branch has no "before": compare with the first commit, so everything counts.
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || BASE=$(git rev-list --max-parents=0 "$HEAD" | tail -1)
+          files=$(git diff --name-only "$BASE" "$HEAD")
+          has() { grep -Eq "$1" <<< "$files" && echo true || echo false; }
+          version() { git show "$1:mod/horizon-mod.toml" | sed -n 's/^version = "\(.*\)"/\1/p' | head -1; }
+          {
+            echo "base=$BASE"
+            echo "game=$(has '^(mod/|horizon-patches/|mods/baritone|\.github/(deps\.sha256|scripts/|workflows/(linux|macos|windows)\.yml))')"
+            echo "release=$([ "$(version "$BASE")" != "$(version "$HEAD")" ] && echo true || echo false)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  guard:
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The public repository rules
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 -I .github/scripts/guard.py changes "$BASE" "$HEAD"
+      - name: The versions agree, the changelogs are well formed
+        run: python3 -I tools/release.py check
+
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: |
             mod/src/core
@@ -37,3 +87,41 @@ jobs:
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
           "$(go env GOPATH)/bin/actionlint" -shellcheck=
+
+  game:
+    needs: changes
+    if: >-
+      github.event_name == 'pull_request' && needs.changes.outputs.game == 'true' &&
+      needs.changes.outputs.release != 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      # A new pin's base is kept in the `deps` release for the next runs.
+      contents: write
+    uses: ./.github/workflows/linux.yml
+
+  rehearsal:
+    needs: changes
+    if: >-
+      github.event_name == 'pull_request' && needs.changes.outputs.release == 'true' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/release.yml
+    with:
+      rehearsal: true
+    secrets: inherit
+
+  ci-ok:
+    needs: [changes, guard, test, game, rehearsal]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every needed job passed or had nothing to do
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            case $r in success | skipped) ;; *) echo "::error::a job ended '$r'"; exit 1 ;; esac
+          done

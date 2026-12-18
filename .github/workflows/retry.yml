@@ -1,0 +1,31 @@
+# GitHub sometimes finds no runner for a job (a Mac, mostly): the job fails without running a single step. Such jobs
+# of a release run go again, up to three more times. A job that ran and failed is not retried: someone looks at it.
+name: retry
+
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Again, if no runner was found
+        run: |
+          jobs=$(gh run view "$RUN" -R "$GITHUB_REPOSITORY" --json jobs)
+          never=$(jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | select((.steps | length) == 0)] | length' <<< "$jobs")
+          ran=$(jq '[.jobs[] | select(.conclusion == "failure") | select((.steps | length) > 0)] | length' <<< "$jobs")
+          echo "jobs that found no runner: $never; jobs that ran and failed: $ran"
+          if [ "$never" -gt 0 ] && [ "$ran" -eq 0 ]; then
+            sleep 60
+            gh run rerun "$RUN" -R "$GITHUB_REPOSITORY" --failed
+          fi

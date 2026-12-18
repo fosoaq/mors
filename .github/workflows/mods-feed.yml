@@ -29,7 +29,9 @@ jobs:
   feed:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Newer releases
         id: plan
         env:
@@ -60,10 +62,17 @@ jobs:
         if: steps.plan.outputs.count != '0'
         env:
           DONE: ${{ steps.apply.outputs.done }}
+          # The launcher reads the feed from main, which takes pull requests only: this deploy key may push past
+          # that rule (the ruleset's one exception), and only this step holds it.
+          DEPLOY_KEY: ${{ secrets.MODS_FEED_DEPLOY_KEY }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add mods
           git diff --cached --quiet && exit 0
           git commit -m "chore(mods): $DONE in the signed mods feed"
-          git push
+          key="$RUNNER_TEMP/deploy_key"
+          (umask 077 && printf '%s\n' "$DEPLOY_KEY" > "$key")
+          GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+            git push "git@github.com:$GITHUB_REPOSITORY.git" HEAD:main
+          rm -f "$key"
