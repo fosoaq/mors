@@ -218,7 +218,9 @@ def bump(args):
     if part == "auto":
         part = "minor" if any(re.match(r"feat(\(|!|:)", s) for s in commits_since(tag)) else "patch"
     if lpart == "auto":
-        changed = bool(commits_since(tag, "launcher")) if tag else True
+        # The launcher counts as changed when anything but its changelog did.
+        changed = (any(f != "launcher/CHANGES.md" for f in git("diff", "--name-only", f"{tag}..HEAD", "--", "launcher").splitlines())
+                   if tag else True)
         if not changed and not launcher_notes:
             lpart = "none"
         else:
