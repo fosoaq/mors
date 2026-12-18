@@ -2,7 +2,10 @@
 //! top (shell layers, sides before the top, under the bed too, blocks, only while sneaking,
 //! switch back).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "bed_defender";
 
@@ -13,7 +16,20 @@ pub fn info() -> Info {
         .setting(Setting::bool("under", "Under the bed", true))
         .setting(Setting::bool("sneak", "Only while sneaking", false))
         .setting(Setting::int("per_tick", "Blocks per tick", 2, 1, 8))
-        .setting(Setting::list("blocks", "Blocks", &["obsidian", "crying_obsidian", "end_stone", "blackstone", "cobblestone", "stone", "oak_planks", "white_wool"]))
+        .setting(Setting::list(
+            "blocks",
+            "Blocks",
+            &[
+                "obsidian",
+                "crying_obsidian",
+                "end_stone",
+                "blackstone",
+                "cobblestone",
+                "stone",
+                "oak_planks",
+                "white_wool",
+            ],
+        ))
 }
 
 /// The cells of the shell around a bed's two cells, `layers` thick (by Manhattan distance), the

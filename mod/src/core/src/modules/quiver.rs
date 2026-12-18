@@ -2,15 +2,35 @@
 //! effects (effects, check effects, charge delay, only when the effect is missing). It turns
 //! itself off when every wanted arrow is shot.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "quiver";
 
-pub const EFFECTS: &[&str] = &["strength", "speed", "fire_resistance", "regeneration", "jump_boost", "slow_falling", "invisibility", "night_vision", "water_breathing", "resistance", "instant_health"];
+pub const EFFECTS: &[&str] = &[
+    "strength",
+    "speed",
+    "fire_resistance",
+    "regeneration",
+    "jump_boost",
+    "slow_falling",
+    "invisibility",
+    "night_vision",
+    "water_breathing",
+    "resistance",
+    "instant_health",
+];
 
 pub fn info() -> Info {
     Info::new(ID, "Quiver", Category::Combat, "Shoots your own tipped arrows up so their effects land on you.")
-        .setting(Setting::multi("effects", "Effects", EFFECTS, &["strength", "speed", "fire_resistance", "regeneration"]))
+        .setting(Setting::multi(
+            "effects",
+            "Effects",
+            EFFECTS,
+            &["strength", "speed", "fire_resistance", "regeneration"],
+        ))
         .setting(Setting::bool("missing", "Only missing", true).help("Not an effect you already have."))
         .setting(Setting::int("charge", "Charge", 6, 3, 20).unit(" ticks").help("How long the bow is drawn."))
 }

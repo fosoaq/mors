@@ -4,7 +4,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Label, Scene, Shape},
+    scene::{Label, Scene, Shape, argb},
     setting::Setting,
 };
 
@@ -71,7 +71,12 @@ pub fn draw(r: &Registry, items: &[Dropped], eye: [f64; 3], scene: &mut Scene) {
         }
         if names {
             let text = if d.count > 1 { format!("{} ×{}", pretty(&d.item), d.count) } else { pretty(&d.item) };
-            scene.labels.push(Label { at: [p[0], p[1] + 0.5, p[2]], lines: vec![(text, argb(c, Some(0xff)))], background: true, scale: 1.0 });
+            scene.labels.push(Label {
+                at: [p[0], p[1] + 0.5, p[2]],
+                lines: vec![(text, argb(c, Some(0xff)))],
+                background: true,
+                scale: 1.0,
+            });
         }
     }
 }

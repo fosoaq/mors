@@ -1,7 +1,10 @@
 //! HUD: what Mors writes on the screen while playing. Its components, where they stand and how they
 //! look are `hud_layout`'s.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 use std::collections::VecDeque;
 
 pub const ID: &str = "hud";
@@ -67,11 +70,8 @@ impl TpsTracker {
         if self.samples.len() < 2 || g1 <= g0 {
             return None;
         }
-        let span_ms = if now_ms.saturating_sub(t1) >= Self::STALL_MS {
-            now_ms.saturating_sub(t0)
-        } else {
-            t1.saturating_sub(t0)
-        };
+        let span_ms =
+            if now_ms.saturating_sub(t1) >= Self::STALL_MS { now_ms.saturating_sub(t0) } else { t1.saturating_sub(t0) };
         if span_ms < 400 {
             return None;
         }

@@ -53,8 +53,10 @@ pub(crate) fn through(builder: ureq::AgentBuilder, proxy: Option<&Proxy>) -> Res
         Kind::Socks4 => "socks4a",
         Kind::Http => "http",
     };
-    let who = if p.user.is_empty() && p.password.is_empty() { String::new() } else { format!("{}:{}@", p.user, p.password) };
-    let set = ureq::Proxy::new(format!("{scheme}://{who}{PROXY_NAME}:{}", p.port)).map_err(|_| "The proxy in use cannot be read: choose it again.".to_owned())?;
+    let who =
+        if p.user.is_empty() && p.password.is_empty() { String::new() } else { format!("{}:{}@", p.user, p.password) };
+    let set = ureq::Proxy::new(format!("{scheme}://{who}{PROXY_NAME}:{}", p.port))
+        .map_err(|_| "The proxy in use cannot be read: choose it again.".to_owned())?;
     let (host, port) = (p.host.clone(), p.port);
     let resolve = move |address: &str| -> std::io::Result<Vec<SocketAddr>> {
         match address.rsplit_once(':') {
@@ -78,7 +80,11 @@ impl Kept {
         self.agent_for(None, builder)
     }
 
-    fn agent_for(&self, now: Option<Proxy>, builder: impl FnOnce() -> ureq::AgentBuilder) -> Result<ureq::Agent, String> {
+    fn agent_for(
+        &self,
+        now: Option<Proxy>,
+        builder: impl FnOnce() -> ureq::AgentBuilder,
+    ) -> Result<ureq::Agent, String> {
         let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((made_for, agent)) = kept.as_ref() {
             if *made_for == now {

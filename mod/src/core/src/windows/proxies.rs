@@ -1,10 +1,12 @@
 //! Proxies: the one switch, the list with countries and pings, and the chosen one's fields.
 
 use super::{
-    Act, Hit, H, Pane, Part, ROW, Shell, Slide, Slot, Window, button_left_of, confirm, current, dialog, empty, heading, keep_selected, plate,
-    quality, row_plate,
+    Act, H, Hit, Pane, Part, ROW, Shell, Slide, Slot, Window, button_left_of, confirm, current, dialog, empty, heading,
+    keep_selected, plate, quality, row_plate,
 };
-use crate::kit::{self, Align, BAD, Ctx, DIM, Draw, FAINT, Field, INK, Look, Rect, S1, S2, S3, Scroll, Ui, WARN, medium};
+use crate::kit::{
+    self, Align, BAD, Ctx, DIM, Draw, FAINT, Field, INK, Look, Rect, S1, S2, S3, Scroll, Ui, WARN, medium,
+};
 use crate::proxy::{Kind, Proxy};
 use crate::share::{Checked, Proxies, ProxyEntry};
 use std::net::Ipv6Addr;
@@ -81,7 +83,12 @@ fn texts(p: &Proxy) -> [String; 4] {
 
 impl Edit {
     fn blank() -> Edit {
-        Edit { kind: Kind::Socks5, fields: [Field::new(""), Field::new(""), Field::new(""), Field::secret("")], base: None, error: None }
+        Edit {
+            kind: Kind::Socks5,
+            fields: [Field::new(""), Field::new(""), Field::new(""), Field::secret("")],
+            base: None,
+            error: None,
+        }
     }
 
     fn of(p: &Proxy) -> Edit {
@@ -128,14 +135,26 @@ impl Edit {
         if host.is_empty() {
             return Err("Enter the address.".into());
         }
-        if host.contains(|c: char| c.is_whitespace() || "/@".contains(c)) || (host.contains(':') && host.parse::<Ipv6Addr>().is_err()) {
+        if host.contains(|c: char| c.is_whitespace() || "/@".contains(c))
+            || (host.contains(':') && host.parse::<Ipv6Addr>().is_err())
+        {
             return Err("An address is a name or an IP, such as proxy.example.net.".into());
         }
-        let port = port.text.trim().parse::<u16>().ok().filter(|p| *p > 0).ok_or("The port is a number from 1 to 65535.")?;
-        let p = Proxy { kind: self.kind, host: host.to_owned(), port, user: user.text.trim().to_owned(), password: password.text.clone() };
+        let port =
+            port.text.trim().parse::<u16>().ok().filter(|p| *p > 0).ok_or("The port is a number from 1 to 65535.")?;
+        let p = Proxy {
+            kind: self.kind,
+            host: host.to_owned(),
+            port,
+            user: user.text.trim().to_owned(),
+            password: password.text.clone(),
+        };
         // Kept as a line of text: what does not come back from it the same would be lost.
         if Proxy::parse(&p.url()).as_ref() != Ok(&p) {
-            return Err("The login or the password cannot be kept: no spaces, no colon in the login, 255 characters at most.".into());
+            return Err(
+                "The login or the password cannot be kept: no spaces, no colon in the login, 255 characters at most."
+                    .into(),
+            );
         }
         Ok(p)
     }
@@ -296,7 +315,13 @@ impl ProxiesWindow {
     }
 
     fn shown(&self) -> Vec<&ProxyEntry> {
-        self.data.list.iter().filter(|e| self.shell.finds(&[&e.proxy.address(), e.country.as_deref().unwrap_or(""), e.proxy.kind.name()])).collect()
+        self.data
+            .list
+            .iter()
+            .filter(|e| {
+                self.shell.finds(&[&e.proxy.address(), e.country.as_deref().unwrap_or(""), e.proxy.kind.name()])
+            })
+            .collect()
     }
 
     /// The bar; where what is under it starts, and the Add button.
@@ -320,7 +345,8 @@ impl ProxiesWindow {
         let y = if one { inner[1] } else { inner[1] + H + 10.0 };
         let add = button_left_of(ui, right, y, "Add", Some("plus"), Look::Main, Hit::Add);
         let check = button_left_of(ui, add[0] - 10.0, y, "Check all", Some("refresh-cw"), checks, Hit::CheckAll);
-        let field = if one { [check[0] - 10.0 - search, y, search, H] } else { [inner[0], y, check[0] - 10.0 - inner[0], H] };
+        let field =
+            if one { [check[0] - 10.0 - search, y, search, H] } else { [inner[0], y, check[0] - 10.0 - inner[0], H] };
         self.shell.draw_field(ui, field, Some("search"), &self.shell.search, "Search", Slot::Search);
         let end = if one { field[0] - 10.0 } else { right };
         ui.line([x, inner[1], (end - x).max(0.0), H], words, medium(15), DIM, Align::Left);
@@ -339,14 +365,28 @@ impl ProxiesWindow {
         }
         let ping = [right - 96.0 - 14.0 - 84.0, r[1], 84.0, ROW];
         match e.checked {
-            Some(Checked::Answers { ms }) => drop(ui.line(ping, &format!("{ms} ms"), medium(15), quality(ms), Align::Right)),
+            Some(Checked::Answers { ms }) => {
+                drop(ui.line(ping, &format!("{ms} ms"), medium(15), quality(ms), Align::Right))
+            }
             Some(Checked::NoAnswer) => drop(ui.line(ping, "No answer", medium(15), BAD, Align::Right)),
             None => {}
         }
         let x = r[0] + 12.0;
         let room = ping[0] - 8.0 - x;
-        ui.line([x, r[1] + 9.0, room, 21.0], e.country.as_deref().unwrap_or(&e.proxy.host), medium(16), INK, Align::Left);
-        ui.line([x, r[1] + 30.0, room, 19.0], &format!("{}, {}", e.proxy.kind.name(), e.proxy.address()), medium(14), DIM, Align::Left);
+        ui.line(
+            [x, r[1] + 9.0, room, 21.0],
+            e.country.as_deref().unwrap_or(&e.proxy.host),
+            medium(16),
+            INK,
+            Align::Left,
+        );
+        ui.line(
+            [x, r[1] + 30.0, room, 19.0],
+            &format!("{}, {}", e.proxy.kind.name(), e.proxy.address()),
+            medium(14),
+            DIM,
+            Align::Left,
+        );
     }
 
     fn draw_side(&mut self, ui: &mut Ui<Hit>, r: Rect) {
@@ -429,11 +469,15 @@ impl ProxiesWindow {
             ui.unclip();
             ui.hit(r, Hit::Field(Slot::Dialog(0)));
             let mut y = r[1] + r[3] + 12.0;
-            let many = |n: usize, one: &str, more: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {more}") };
+            let many =
+                |n: usize, one: &str, more: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {more}") };
             let (text, ink) = match (list.len(), bad) {
                 (0, 0) => ("Also reads host:port and host:port:name:password.".to_owned(), DIM),
                 (n, 0) => (format!("{} found", many(n, "proxy", "proxies")), DIM),
-                (n, bad) => (format!("{} found, {} not understood", many(n, "proxy", "proxies"), many(bad, "line", "lines")), WARN),
+                (n, bad) => (
+                    format!("{} found, {} not understood", many(n, "proxy", "proxies"), many(bad, "line", "lines")),
+                    WARN,
+                ),
             };
             ui.line([at[0], y, w, 22.0], &text, font, ink, Align::Left);
             y += 22.0 + 16.0;
@@ -483,7 +527,13 @@ impl Part for ProxiesWindow {
                     row_plate(&mut ui, r, self.drafting());
                     ui.hit(r, Hit::Row(DRAFT.into()));
                     ui.line([r[0] + 12.0, r[1] + 9.0, r[2] - 24.0, 21.0], "New proxy", medium(16), INK, Align::Left);
-                    ui.line([r[0] + 12.0, r[1] + 30.0, r[2] - 24.0, 19.0], "Not added yet", medium(14), DIM, Align::Left);
+                    ui.line(
+                        [r[0] + 12.0, r[1] + 30.0, r[2] - 24.0, 19.0],
+                        "Not added yet",
+                        medium(14),
+                        DIM,
+                        Align::Left,
+                    );
                 } else {
                     self.draw_row(&mut ui, r, &shown[i - first]);
                 }
@@ -508,7 +558,11 @@ impl Part for ProxiesWindow {
             None => {}
         }
         if self.shell.menu {
-            let rows = [("plus", "One proxy", false), ("copy", "From the clipboard", false), ("pencil", "Write or paste a list", false)];
+            let rows = [
+                ("plus", "One proxy", false),
+                ("copy", "From the clipboard", false),
+                ("pencil", "Write or paste a list", false),
+            ];
             self.shell.draw_menu(&mut ui, add, &rows);
         }
         self.shell.draw_toast(&mut ui, win);
@@ -593,7 +647,9 @@ impl Part for ProxiesWindow {
         match &self.dialog {
             Some(Dialog::Many(_)) => vec![Slot::Dialog(0)],
             Some(Dialog::Remove(_)) => Vec::new(),
-            None if self.fields().is_some() => vec![Slot::Side(HOST), Slot::Side(PORT), Slot::Side(USER), Slot::Side(PASSWORD), Slot::Search],
+            None if self.fields().is_some() => {
+                vec![Slot::Side(HOST), Slot::Side(PORT), Slot::Side(USER), Slot::Side(PASSWORD), Slot::Search]
+            }
             None => vec![Slot::Search],
         }
     }
@@ -627,7 +683,9 @@ impl Part for ProxiesWindow {
 
     fn leave(&mut self, slot: Slot) -> Vec<Act> {
         let Slot::Side(n) = slot else { return Vec::new() };
-        if n == HOST && let Some(e) = self.fields_mut() {
+        if n == HOST
+            && let Some(e) = self.fields_mut()
+        {
             e.spread();
         }
         self.commit()

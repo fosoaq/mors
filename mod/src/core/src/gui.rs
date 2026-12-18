@@ -13,17 +13,19 @@ mod rows;
 mod tests;
 mod window;
 
+use crate::snap::Snap;
 use crate::{
     bind::{Bind, BindMode},
-    kit::{self, bold, ease, fade, medium, Align, Ctx, Field, Look, Rect, Scroll, DIM, FAINT, HOVER, INK, POP, S3, SOFT},
+    kit::{
+        self, Align, Ctx, DIM, FAINT, Field, HOVER, INK, Look, POP, Rect, S3, SOFT, Scroll, bold, ease, fade, medium,
+    },
     matching,
     module::Category,
     registry::Registry,
     setting::{Kind, Value},
 };
-use crate::snap::Snap;
 use places::Place;
-use rows::{Row, BIND};
+use rows::{BIND, Row};
 use std::collections::{HashMap, HashSet};
 use window::Window;
 
@@ -101,10 +103,28 @@ enum Hit {
     Setting(usize, usize),
     Reset(usize, usize),
     /// A slider over `[x0, x1]`; `part` 0 for the value, 1..=4 for a colour's H, S, V, A.
-    Slider { i: usize, j: usize, part: u8, x0: f32, x1: f32 },
-    Chip { i: usize, j: usize, k: usize },
-    Option { i: usize, j: usize, k: usize },
-    Swatch { i: usize, j: usize, rgba: u32 },
+    Slider {
+        i: usize,
+        j: usize,
+        part: u8,
+        x0: f32,
+        x1: f32,
+    },
+    Chip {
+        i: usize,
+        j: usize,
+        k: usize,
+    },
+    Option {
+        i: usize,
+        j: usize,
+        k: usize,
+    },
+    Swatch {
+        i: usize,
+        j: usize,
+        rgba: u32,
+    },
     Win(window::Hit),
     /// The dark behind a window.
     Shade,
@@ -113,7 +133,11 @@ enum Hit {
 /// A field being typed into (the search is always the fallback).
 #[derive(Clone, Debug, PartialEq)]
 enum Typing {
-    Text { i: usize, j: usize, field: Field },
+    Text {
+        i: usize,
+        j: usize,
+        field: Field,
+    },
     /// The next key becomes the module's bind.
     Bind(usize),
 }
@@ -237,7 +261,10 @@ fn category_icon(c: Category) -> &'static str {
 impl ClickGui {
     pub fn new() -> ClickGui {
         ClickGui {
-            panels: Category::ALL.iter().map(|&category| Panel { category, open: true, place: None, scroll: Scroll::default() }).collect(),
+            panels: Category::ALL
+                .iter()
+                .map(|&category| Panel { category, open: true, place: None, scroll: Scroll::default() })
+                .collect(),
             tools: [None; 3],
             expanded: HashSet::new(),
             groups: HashSet::new(),
@@ -359,7 +386,11 @@ impl ClickGui {
     }
 
     fn modules_of(&self, r: &Registry, c: Category) -> Vec<usize> {
-        let mut v: Vec<usize> = r.infos().filter(|(i, info)| info.category == c && !r.state(*i).hidden && self.matches(r, *i)).map(|(i, _)| i).collect();
+        let mut v: Vec<usize> = r
+            .infos()
+            .filter(|(i, info)| info.category == c && !r.state(*i).hidden && self.matches(r, *i))
+            .map(|(i, _)| i)
+            .collect();
         v.sort_by_key(|&i| r.info(i).name);
         v
     }
@@ -405,8 +436,11 @@ impl ClickGui {
         match self.popup {
             Some(Popup::Choice { i, j, anchor }) => self.dropdown(&mut ui, r, i, j, anchor),
             Some(Popup::Profiles(by)) => {
-                let rows: Vec<(&'static str, &str, bool)> =
-                    self.profiles.iter().map(|p| (if *p == self.profile { "check" } else { "" }, p.as_str(), false)).collect();
+                let rows: Vec<(&'static str, &str, bool)> = self
+                    .profiles
+                    .iter()
+                    .map(|p| (if *p == self.profile { "check" } else { "" }, p.as_str(), false))
+                    .collect();
                 if rows.is_empty() {
                     self.popup = None;
                 } else {
@@ -426,7 +460,8 @@ impl ClickGui {
 
     fn tools_frame(&mut self, ui: &mut Ui<'_>, screen: [f32; 2], rects: &mut Vec<(Part, Rect, bool)>) {
         let at = |gui: &Self, part: Part, size: [f32; 2]| {
-            let place = gui.tools[part.tool().unwrap_or(0)].unwrap_or_else(|| Place::of(home(part, size, screen), screen));
+            let place =
+                gui.tools[part.tool().unwrap_or(0)].unwrap_or_else(|| Place::of(home(part, size, screen), screen));
             let [x, y] = place.at(size, screen);
             [x, y, size[0], size[1]]
         };
@@ -442,12 +477,26 @@ impl ClickGui {
         ui.glass(s, 14.0);
         ui.hit(s, Hit::Drag(Part::Search));
         self.search.focused = self.typing.is_none() && self.window.is_none();
-        ui.field([s[0] + 6.0, s[1] + 6.0, SEARCH_W, 36.0], Some("search"), &self.search, "Search modules and settings", Hit::Search);
+        ui.field(
+            [s[0] + 6.0, s[1] + 6.0, SEARCH_W, 36.0],
+            Some("search"),
+            &self.search,
+            "Search modules and settings",
+            Hit::Search,
+        );
         rects.push((Part::Search, s, false));
 
         // Profile, Edit HUD, Reset layout.
-        let who = if self.profile.is_empty() { "Profile".to_owned() } else { kit::elide(&self.profile, 150.0, medium(15), ui.cx.width) };
-        let buttons: [(&str, &'static str, Hit); 3] = [(who.as_str(), "sliders-horizontal", Hit::Profile), ("Edit HUD", "layout-dashboard", Hit::EditHud), ("Reset layout", "rotate-ccw", Hit::ResetLayout)];
+        let who = if self.profile.is_empty() {
+            "Profile".to_owned()
+        } else {
+            kit::elide(&self.profile, 150.0, medium(15), ui.cx.width)
+        };
+        let buttons: [(&str, &'static str, Hit); 3] = [
+            (who.as_str(), "sliders-horizontal", Hit::Profile),
+            ("Edit HUD", "layout-dashboard", Hit::EditHud),
+            ("Reset layout", "rotate-ccw", Hit::ResetLayout),
+        ];
         let widths: Vec<f32> = buttons.iter().map(|(t, i, _)| ui.button_width(t, Some(i))).collect();
         let total = widths.iter().sum::<f32>() + 6.0 * 2.0 + 12.0;
         let g = at(self, Part::Group, [total, 48.0]);
@@ -468,7 +517,14 @@ impl ClickGui {
     }
 
     /// Every panel; the module pointed at, if any, with its row.
-    fn panels_frame(&mut self, ui: &mut Ui<'_>, r: &Registry, accent: kit::Argb, screen: [f32; 2], rects: &mut Vec<(Part, Rect, bool)>) -> Option<(usize, Rect)> {
+    fn panels_frame(
+        &mut self,
+        ui: &mut Ui<'_>,
+        r: &Registry,
+        accent: kit::Argb,
+        screen: [f32; 2],
+        rects: &mut Vec<(Part, Rect, bool)>,
+    ) -> Option<(usize, Rect)> {
         let searching = !self.search.text.trim().is_empty();
         let shown: Vec<(usize, Vec<usize>)> = (0..self.panels.len())
             .filter_map(|p| {
@@ -543,12 +599,22 @@ impl ClickGui {
         let name = cat.name();
         let nw = ui.text([x + 36.0, y + (HEADER - bold(15).line()) / 2.0], name, bold(15), INK);
         let on = mods.iter().filter(|&&i| r.state(i).on).count();
-        ui.text([x + 36.0 + nw + 8.0, y + (HEADER - medium(12).line()) / 2.0 + 1.0], &format!("{on}/{}", mods.len()), medium(12), DIM);
+        ui.text(
+            [x + 36.0 + nw + 8.0, y + (HEADER - medium(12).line()) / 2.0 + 1.0],
+            &format!("{on}/{}", mods.len()),
+            medium(12),
+            DIM,
+        );
         let fold = [x + W - 8.0 - 22.0, y + 7.0, 22.0, 22.0];
         if ui.hover(fold) {
             ui.rect(fold, 6.0, S3);
         }
-        ui.icon_in(fold, if open { "chevron-down" } else { "chevron-right" }, 14.0, if ui.hover(fold) { INK } else { FAINT });
+        ui.icon_in(
+            fold,
+            if open { "chevron-down" } else { "chevron-right" },
+            14.0,
+            if ui.hover(fold) { INK } else { FAINT },
+        );
         ui.hit(fold, Hit::Fold(p));
 
         let view = [x, y + HEADER, W, h - HEADER];
@@ -599,7 +665,15 @@ impl ClickGui {
         ui.scrollbar(view, &self.panels[p].scroll);
     }
 
-    fn module_row(&mut self, ui: &mut Ui<'_>, r: &Registry, accent: kit::Argb, i: usize, row: Rect, tip: &mut Option<(usize, Rect)>) {
+    fn module_row(
+        &mut self,
+        ui: &mut Ui<'_>,
+        r: &Registry,
+        accent: kit::Argb,
+        i: usize,
+        row: Rect,
+        tip: &mut Option<(usize, Rect)>,
+    ) {
         let info = r.info(i);
         let state = r.state(i);
         let over = ui.hover(row) && self.press.is_none();
@@ -621,7 +695,13 @@ impl ClickGui {
         let bind = state.bind.key.as_deref().map(crate::bind::label);
         let bw = bind.as_deref().map_or(0.0, |b| ui.width(b, medium(12)));
         let name_w = W - 11.0 - 28.0 - if bw > 0.0 { bw + 8.0 } else { 0.0 };
-        let ink = if state.on { accent } else if over { 0xFFFF_FFFF } else { SOFT };
+        let ink = if state.on {
+            accent
+        } else if over {
+            0xFFFF_FFFF
+        } else {
+            SOFT
+        };
         ui.line([row[0] + 11.0, row[1], name_w, ROW], info.name, medium(14), ink, Align::Left);
         if let Some(b) = bind {
             ui.text([chevron[0] - 4.0 - bw, row[1] + (ROW - medium(12).line()) / 2.0], &b, medium(12), DIM);
@@ -632,7 +712,12 @@ impl ClickGui {
             if on_chevron {
                 ui.rect(chevron, 5.0, 0x24FF_FFFF);
             }
-            ui.icon_in(chevron, if open { "chevron-down" } else { "chevron-right" }, 12.0, if on_chevron { 0xFFFF_FFFF } else { FAINT });
+            ui.icon_in(
+                chevron,
+                if open { "chevron-down" } else { "chevron-right" },
+                12.0,
+                if on_chevron { 0xFFFF_FFFF } else { FAINT },
+            );
             ui.hit(chevron, Hit::Chevron(i));
         }
     }
@@ -691,7 +776,9 @@ impl ClickGui {
                 (Popup::Choice { .. }, Some(Hit::Option { i, j, k })) if button == 0 => {
                     let _ = r.set_value(i, j, Value::Choice(k));
                 }
-                (Popup::Profiles(_), Some(Hit::Pick(k))) if button == 0 => self.profile_asked = self.profiles.get(k).cloned(),
+                (Popup::Profiles(_), Some(Hit::Pick(k))) if button == 0 => {
+                    self.profile_asked = self.profiles.get(k).cloned()
+                }
                 _ => {}
             }
             return USED;
@@ -699,7 +786,8 @@ impl ClickGui {
         if self.window.is_some() {
             return self.press_window(r, hit, button);
         }
-        if !matches!((&hit, &self.typing), (Some(Hit::Setting(i, j)), Some(Typing::Text { i: ti, j: tj, .. })) if (i, j) == (ti, tj)) {
+        if !matches!((&hit, &self.typing), (Some(Hit::Setting(i, j)), Some(Typing::Text { i: ti, j: tj, .. })) if (i, j) == (ti, tj))
+        {
             self.commit(r);
         }
         let Some(hit) = hit else { return USED };
@@ -717,7 +805,8 @@ impl ClickGui {
             } else if button == 0 {
                 let origin = self.rect_of(part).map_or([0.0, 0.0], |rr| [rr[0], rr[1]]);
                 let then = (!matches!(hit, Hit::Drag(_))).then(|| hit.clone());
-                self.press = Some(Press { part, grab: [p[0] - origin[0], p[1] - origin[1]], from: p, then, moved: false });
+                self.press =
+                    Some(Press { part, grab: [p[0] - origin[0], p[1] - origin[1]], from: p, then, moved: false });
             }
             return USED;
         }
@@ -906,7 +995,9 @@ impl ClickGui {
             Some(Hit::Slider { i, j, part: 0, .. }) => {
                 let fine = if self.shift { 0.1 } else { 1.0 };
                 let value = match (&r.info(i).settings[j].kind, &r.state(i).values[j]) {
-                    (Kind::Int { min, max, step, .. }, Value::Int(n)) => Value::Int((n + step.max(&1) * delta.signum() as i64).clamp(*min, *max)),
+                    (Kind::Int { min, max, step, .. }, Value::Int(n)) => {
+                        Value::Int((n + step.max(&1) * delta.signum() as i64).clamp(*min, *max))
+                    }
                     (Kind::Float { min, max, step, .. }, Value::Float(n)) => {
                         let s = if *step > 0.0 { *step } else { (max - min) / 100.0 };
                         Value::Float(((n + s * fine * f64::from(delta.signum())).clamp(*min, *max) * 1e6).round() / 1e6)

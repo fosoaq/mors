@@ -101,18 +101,40 @@ impl Cli {
     /// mods (`mors` and `baritone`, taken from `stock_build`, the installed Mors version's build):
     /// unpacked together into one staging folder, which Horizon's `native-build` compiles as the
     /// instance's next version. The player has agreed to run native code before this is called.
-    pub fn build_native(&self, stock_build: &str, base: &str, revision: &str, sdk: &std::path::Path, skip: &std::collections::HashSet<String>, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    pub fn build_native(
+        &self,
+        stock_build: &str,
+        base: &str,
+        revision: &str,
+        sdk: &std::path::Path,
+        skip: &std::collections::HashSet<String>,
+        log: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         let versions = self.launcher.join("versions");
         let stock_mods = versions.join(stock_build).join("horizon-native-mods");
         if !stock_mods.join("mors").join("horizon-mod.toml").is_file() {
             return Err("The installed Mors build has no source of Mors to build beside your mods.".into());
         }
         let stage = self.launcher.join("mors-native-stage");
-        for why in crate::native::stage(&self.native_home(), &stock_mods, &stage, revision, &crate::mods::disabled_ids(&self.instance_home()).into_iter().chain(skip.iter().cloned()).collect())? {
+        for why in crate::native::stage(
+            &self.native_home(),
+            &stock_mods,
+            &stage,
+            revision,
+            &crate::mods::disabled_ids(&self.instance_home()).into_iter().chain(skip.iter().cloned()).collect(),
+        )? {
             log(format!("Left out: {why}"));
         }
         let stage_arg = stage.to_string_lossy().into_owned();
-        let mut command = self.command(&["native-build", &stage_arg, "--instance", INSTANCE, "--version", base, "--trust-native-code"])?;
+        let mut command = self.command(&[
+            "native-build",
+            &stage_arg,
+            "--instance",
+            INSTANCE,
+            "--version",
+            base,
+            "--trust-native-code",
+        ])?;
         command.env("HORIZON_LAUNCHER_DEVELOPER_SDK", sdk);
         #[cfg(windows)]
         if let Ok(exe) = std::env::current_exe() {
@@ -149,7 +171,13 @@ impl Cli {
         let _ = (a.join(), b.join());
         let result = match child.wait() {
             Ok(s) if s.success() => Ok(()),
-            _ => Err(if !first_error.is_empty() { first_error } else if last.is_empty() { "The build failed.".into() } else { last }),
+            _ => Err(if !first_error.is_empty() {
+                first_error
+            } else if last.is_empty() {
+                "The build failed.".into()
+            } else {
+                last
+            }),
         };
         let _ = std::fs::remove_dir_all(&stage);
         result
@@ -184,10 +212,8 @@ impl Cli {
         each: &mut dyn FnMut(Line),
         pid: &mut dyn FnMut(u32),
     ) -> Result<(String, String, bool), String> {
-        let mut child = self
-            .command(args)?
-            .spawn()
-            .map_err(|e| format!("Horizon's launcher program did not start: {e}"))?;
+        let mut child =
+            self.command(args)?.spawn().map_err(|e| format!("Horizon's launcher program did not start: {e}"))?;
         pid(child.id());
         let (tx, rx) = mpsc::channel();
         let out = child.stdout.take().unwrap();
@@ -226,11 +252,7 @@ impl Cli {
         let (out, err, ok) = self.stream(args, &mut |line| match line {
             Line::Out(s) | Line::Err(s) => log(s),
         })?;
-        if ok {
-            Ok(out)
-        } else {
-            Err(last_words(&err, &out))
-        }
+        if ok { Ok(out) } else { Err(last_words(&err, &out)) }
     }
 
     /// Runs a command, its output kept to itself: stdout, or the program's own words on failure.
@@ -253,21 +275,25 @@ impl Cli {
         on_pid: &mut dyn FnMut(u32),
     ) -> Result<String, String> {
         let mut name = None;
-        let (out, err, ok) = self.stream_with_pid(&["account", "sign-in"], &mut |line| match line {
-            Line::Err(s) => {
-                if let Some((link, code)) = device_code(&s) {
-                    on_code(&link, &code);
-                } else {
+        let (out, err, ok) = self.stream_with_pid(
+            &["account", "sign-in"],
+            &mut |line| match line {
+                Line::Err(s) => {
+                    if let Some((link, code)) = device_code(&s) {
+                        on_code(&link, &code);
+                    } else {
+                        log(s);
+                    }
+                }
+                Line::Out(s) => {
+                    if let Some(n) = s.strip_prefix("Signed in as ").and_then(|n| n.strip_suffix('.')) {
+                        name = Some(n.to_owned());
+                    }
                     log(s);
                 }
-            }
-            Line::Out(s) => {
-                if let Some(n) = s.strip_prefix("Signed in as ").and_then(|n| n.strip_suffix('.')) {
-                    name = Some(n.to_owned());
-                }
-                log(s);
-            }
-        }, on_pid)?;
+            },
+            on_pid,
+        )?;
         match (ok, name) {
             (true, Some(name)) => Ok(name),
             (true, None) => Ok(String::new()),
@@ -302,7 +328,9 @@ impl Cli {
         match self.run(&["prepare", "--version", version], log) {
             Ok(_) => Ok(()),
             Err(local_error) => {
-                log(format!("No usable local Minecraft installation was found ({local_error}); downloading the pinned files from Mojang."));
+                log(format!(
+                    "No usable local Minecraft installation was found ({local_error}); downloading the pinned files from Mojang."
+                ));
                 let source = self.launcher.join("versions").join(resources_from);
                 let destination = self.launcher.join("minecraft");
                 crate::minecraft::download(&source, &destination, log)
@@ -393,7 +421,13 @@ impl Cli {
     /// Starts the game; its lines go to `tx` while it runs. `ping`: the game may send Horizon's
     /// anonymous "I'm playing" ping. The program and the game run in a process group of their own,
     /// so [`stop`] ends both.
-    pub fn play(&self, tx: mpsc::Sender<Line>, ping: bool, account_id: Option<&str>, extra: &[String]) -> Result<Child, String> {
+    pub fn play(
+        &self,
+        tx: mpsc::Sender<Line>,
+        ping: bool,
+        account_id: Option<&str>,
+        extra: &[String],
+    ) -> Result<Child, String> {
         let mut command = self.command(&["play", "--instance", INSTANCE])?;
         // The lists the game shares with the launcher, and the program that signs in for it.
         command.env(SHARED_ENV, &crate::net::shared().dir);
@@ -433,9 +467,15 @@ impl Cli {
         }
         let version_dir = self.launcher.join("versions").join(version);
         let resource_dir = self.launcher.join("versions").join(resources_from);
-        let lock = std::fs::read(resource_dir.join("research-lock.json")).map_err(|e| format!("Minecraft's prepared files are missing: {e}"))?;
-        let lock: serde_json::Value = serde_json::from_slice(&lock).map_err(|_| "Minecraft's prepared files did not read.")?;
-        let minecraft = lock.pointer("/minecraft/version").and_then(serde_json::Value::as_str).filter(|v| !v.is_empty()).ok_or("Minecraft's prepared version is missing.")?;
+        let lock = std::fs::read(resource_dir.join("research-lock.json"))
+            .map_err(|e| format!("Minecraft's prepared files are missing: {e}"))?;
+        let lock: serde_json::Value =
+            serde_json::from_slice(&lock).map_err(|_| "Minecraft's prepared files did not read.")?;
+        let minecraft = lock
+            .pointer("/minecraft/version")
+            .and_then(serde_json::Value::as_str)
+            .filter(|v| !v.is_empty())
+            .ok_or("Minecraft's prepared version is missing.")?;
         let resources = resource_dir.join(".local").join("horizon-client").join(minecraft);
         if !resources.join("horizon-resources.json").is_file() {
             return Err("Minecraft's files are not prepared yet. Try Play again after preparation.".into());
@@ -457,7 +497,8 @@ impl Cli {
             "uuid": session.uuid.as_str(),
             "access_token": session.token.as_str(),
             "user_type": "msa",
-        })).map_err(|_| "The signed-in session did not encode.")?;
+        }))
+        .map_err(|_| "The signed-in session did not encode.")?;
         // Horizon's launcher program registers these for the games it starts; this one is Mors'.
         let program_dir = program.parent().ok_or("The installed game program has no folder.")?;
         crate::leases::register(&self.launcher, &[program_dir, &resources])
@@ -531,7 +572,9 @@ impl Cli {
 }
 
 fn version_tag(tag: &str) -> bool {
-    !tag.is_empty() && tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) && !tag.starts_with('.')
+    !tag.is_empty()
+        && tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && !tag.starts_with('.')
 }
 
 /// Whether a process started earlier is still running.
@@ -587,11 +630,7 @@ pub(crate) fn last_words(err: &str, out: &str) -> String {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let tail = &lines[lines.len().saturating_sub(3)..];
     let said = tail.join(" ").trim().trim_start_matches("error: ").to_owned();
-    if said.is_empty() {
-        "Horizon's launcher program failed without saying why.".into()
-    } else {
-        said
-    }
+    if said.is_empty() { "Horizon's launcher program failed without saying why.".into() } else { said }
 }
 
 /// `To sign in, open LINK in a browser and enter the code CODE` → (LINK, CODE).

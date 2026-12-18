@@ -165,19 +165,18 @@ pub fn key_words(key: &str) -> String {
 /// Brings the profiles from Mors up to date: the signed index from GitHub, then each profile whose
 /// checksum changed, unless the player changed their copy. How many were updated.
 pub fn sync(shared: &Shared) -> Result<usize, String> {
-    let index_bytes = github::raw("profiles/index.json").map_err(|e| {
-        if e.starts_with("Nothing of") {
-            "Mors hasn't published profiles yet.".to_string()
-        } else {
-            e
-        }
-    })?;
+    let index_bytes = github::raw("profiles/index.json")
+        .map_err(|e| if e.starts_with("Nothing of") { "Mors hasn't published profiles yet.".to_string() } else { e })?;
     let signature = String::from_utf8(github::raw("profiles/index.json.minisig")?).map_err(|e| e.to_string())?;
     manifest::signed(&index_bytes, &signature, manifest::PUBLIC_KEY)?;
-    let index: Index = serde_json::from_slice(&index_bytes).map_err(|e| format!("The profiles' index did not read: {e}"))?;
+    let index: Index =
+        serde_json::from_slice(&index_bytes).map_err(|e| format!("The profiles' index did not read: {e}"))?;
     let mut updated = 0;
     for p in &index.profiles {
-        if !p.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || p.name.is_empty() || p.name.len() > 27 {
+        if !p.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            || p.name.is_empty()
+            || p.name.len() > 27
+        {
             continue;
         }
         if shared.from_mors(&p.name).is_some_and(|had| sha(had.as_bytes()) == p.sha256) {
@@ -197,7 +196,9 @@ pub fn sync(shared: &Shared) -> Result<usize, String> {
 mod tests {
     #[test]
     fn a_profile_reads_over_the_defaults() {
-        let s = states("# mors profile 1\non better_chat\noff inventory_move\nbind kill_aura none toggle\nbind fullbright b hold\nset kill_aura range 6.0\n");
+        let s = states(
+            "# mors profile 1\non better_chat\noff inventory_move\nbind kill_aura none toggle\nbind fullbright b hold\nset kill_aura range 6.0\n",
+        );
         let get = |id: &str| s.iter().find(|m| m.id == id).unwrap().clone();
         assert!(get("better_chat").on);
         assert!(!get("inventory_move").on, "on by default, off here");
@@ -227,6 +228,9 @@ mod tests {
 
     #[test]
     fn a_profile_says_what_it_is_for() {
-        assert_eq!(about("# mors profile 1\n# about: For fights.\non better_chat\n# about: And more.\n"), "For fights. And more.");
+        assert_eq!(
+            about("# mors profile 1\n# about: For fights.\non better_chat\n# about: And more.\n"),
+            "For fights. And more."
+        );
     }
 }

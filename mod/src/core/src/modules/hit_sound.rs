@@ -29,7 +29,10 @@ pub fn info() -> Info {
         .setting(Setting::choice("sound", "Sound", names, "Morse"))
         .setting(Setting::int("volume", "Volume", 80, 0, 200).unit(" %"))
         .setting(Setting::float("pitch", "Pitch", 1.0, 0.5, 2.0, 0.05))
-        .setting(Setting::float("variation", "Variation", 0.08, 0.0, 0.5, 0.01).help("Each hit's pitch differs by up to this."))
+        .setting(
+            Setting::float("variation", "Variation", 0.08, 0.0, 0.5, 0.01)
+                .help("Each hit's pitch differs by up to this."),
+        )
         .setting(Setting::bool("confirmed", "Only landed hits", true).help("Waits for the server to say the hit hurt."))
         .setting(Setting::int("gap", "Least gap", 40, 0, 500).unit(" ms"))
         .setting(Setting::bool("mute", "Mute the game's hit sounds", false))

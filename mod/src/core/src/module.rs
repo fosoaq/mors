@@ -78,12 +78,7 @@ impl Info {
     }
 
     pub fn setting(mut self, setting: Setting) -> Info {
-        assert!(
-            self.settings.iter().all(|s| s.id != setting.id),
-            "{}: two settings named {}",
-            self.id,
-            setting.id
-        );
+        assert!(self.settings.iter().all(|s| s.id != setting.id), "{}: two settings named {}", self.id, setting.id);
         self.settings.push(setting);
         self
     }

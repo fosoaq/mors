@@ -1,6 +1,9 @@
 //! Fast Climb: climbs ladders and vines faster (speed).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "fast_climb";
 

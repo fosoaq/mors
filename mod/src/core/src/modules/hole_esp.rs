@@ -4,7 +4,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Scene, Shape},
+    scene::{Scene, Shape, argb},
     setting::Setting,
 };
 
@@ -35,7 +35,13 @@ pub enum Wall {
 pub fn wall(id: &str) -> Wall {
     match id.strip_prefix("minecraft:").unwrap_or(id) {
         "bedrock" => Wall::Bedrock,
-        "obsidian" | "crying_obsidian" | "respawn_anchor" | "reinforced_deepslate" | "netherite_block" | "ender_chest" | "anvil" => Wall::Blast,
+        "obsidian"
+        | "crying_obsidian"
+        | "respawn_anchor"
+        | "reinforced_deepslate"
+        | "netherite_block"
+        | "ender_chest"
+        | "anvil" => Wall::Blast,
         "air" | "cave_air" | "void_air" => Wall::Open,
         _ => Wall::Other,
     }
@@ -90,7 +96,9 @@ pub fn hole_at(at: [i32; 3], doubles: bool, block: &impl Fn(i32, i32, i32) -> Wa
     if doubles {
         for (dx, dz) in [(1, 0), (0, 1)] {
             let other = [x + dx, y, z + dz];
-            if room(other[0], other[1], other[2]) && let Some(s) = try_cells(&[at, other]) {
+            if room(other[0], other[1], other[2])
+                && let Some(s) = try_cells(&[at, other])
+            {
                 return Some(Hole { cells: vec![at, other], safety: s });
             }
         }

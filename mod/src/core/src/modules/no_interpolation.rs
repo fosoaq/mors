@@ -2,7 +2,10 @@
 //! ticks (or jump there). Reduce by: the type's update interval, 3 ticks for most mobs, less that
 //! many, at least 0. Takes effect for an entity the next time it comes into view.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "no_interpolation";
 

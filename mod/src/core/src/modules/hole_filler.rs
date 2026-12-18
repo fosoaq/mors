@@ -2,16 +2,27 @@
 //! (blocks, range, doubles, only near targets with a range, ignore safe holes, delay, blocks per
 //! tick, rotate, swing).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "hole_filler";
 
 pub fn info() -> Info {
     Info::new(ID, "Hole Filler", Category::Combat, "Fills the holes around you so enemies can't hide in them.")
-        .setting(Setting::list("blocks", "Blocks", &["minecraft:obsidian", "minecraft:crying_obsidian", "minecraft:cobweb", "minecraft:cobblestone"]))
+        .setting(Setting::list(
+            "blocks",
+            "Blocks",
+            &["minecraft:obsidian", "minecraft:crying_obsidian", "minecraft:cobweb", "minecraft:cobblestone"],
+        ))
         .setting(Setting::float("range", "Range", 4.5, 1.0, 6.0, 0.5).unit("blocks"))
         .setting(Setting::bool("near_targets", "Only near players", true))
-        .setting(Setting::float("target_range", "Player range", 3.0, 1.0, 8.0, 0.5).unit("blocks").shown_when("near_targets", &["on"]))
+        .setting(
+            Setting::float("target_range", "Player range", 3.0, 1.0, 8.0, 0.5)
+                .unit("blocks")
+                .shown_when("near_targets", &["on"]),
+        )
         .setting(Setting::bool("own", "Not my own", true).help("Leaves the hole you stand in or next to alone."))
         .setting(Setting::int("delay", "Delay", 1, 0, 20).unit("ticks"))
         .setting(Setting::int("per_tick", "Blocks per tick", 2, 1, 8))
@@ -21,7 +32,11 @@ pub fn info() -> Info {
 /// Whether `p` is a hole: open with room for a player, walled on four sides and below.
 pub fn hole(open: impl Fn([i32; 3]) -> bool, solid: impl Fn([i32; 3]) -> bool, p: [i32; 3]) -> bool {
     let [x, y, z] = p;
-    open(p) && open([x, y + 1, z]) && open([x, y + 2, z]) && solid([x, y - 1, z]) && [[x + 1, y, z], [x - 1, y, z], [x, y, z + 1], [x, y, z - 1]].iter().all(|&q| solid(q))
+    open(p)
+        && open([x, y + 1, z])
+        && open([x, y + 2, z])
+        && solid([x, y - 1, z])
+        && [[x + 1, y, z], [x - 1, y, z], [x, y, z + 1], [x, y, z - 1]].iter().all(|&q| solid(q))
 }
 
 #[derive(Default)]

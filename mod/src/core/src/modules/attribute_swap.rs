@@ -2,17 +2,38 @@
 //! after, so its enchantments and attributes count (simple target slot, smart mode with shield
 //! breaker, mace on a fall, swap back delay).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "attribute_swap";
 
 pub fn info() -> Info {
     Info::new(ID, "Attribute Swap", Category::Combat, "Hits with another hotbar item, swapped in for the blow.")
-        .setting(Setting::choice("mode", "Mode", &["slot", "smart"], "smart").help("A fixed slot, or the item that suits the hit."))
+        .setting(
+            Setting::choice("mode", "Mode", &["slot", "smart"], "smart")
+                .help("A fixed slot, or the item that suits the hit."),
+        )
         .setting(Setting::int("slot", "Target slot", 1, 1, 9).shown_when("mode", &["slot"]))
-        .setting(Setting::bool("shield", "Shield breaker", true).group("Smart").help("An axe against a raised shield.").shown_when("mode", &["smart"]))
-        .setting(Setting::bool("mace", "Mace on a fall", true).group("Smart").help("A mace when falling 1.5 blocks or more.").shown_when("mode", &["smart"]))
-        .setting(Setting::bool("fire", "Fire aspect", true).group("Smart").help("A fire aspect item against a mob not burning.").shown_when("mode", &["smart"]))
+        .setting(
+            Setting::bool("shield", "Shield breaker", true)
+                .group("Smart")
+                .help("An axe against a raised shield.")
+                .shown_when("mode", &["smart"]),
+        )
+        .setting(
+            Setting::bool("mace", "Mace on a fall", true)
+                .group("Smart")
+                .help("A mace when falling 1.5 blocks or more.")
+                .shown_when("mode", &["smart"]),
+        )
+        .setting(
+            Setting::bool("fire", "Fire aspect", true)
+                .group("Smart")
+                .help("A fire aspect item against a mob not burning.")
+                .shown_when("mode", &["smart"]),
+        )
         .setting(Setting::int("back", "Swap back delay", 1, 0, 10).unit(" ticks"))
 }
 

@@ -236,7 +236,12 @@ mod tests {
         let want = 800.0 - (4.0 - std::f32::consts::PI) * 36.0;
         assert!((area(&fill(&round, 0.25)) - want).abs() < 1.0, "{}", area(&fill(&round, 0.25)));
         // Nothing outside the rect but the half pixel of fade.
-        assert!(fill(&round, 0.25).iter().flatten().all(|v| v.at[0] >= 9.87 && v.at[0] <= 50.13 && v.at[1] >= 9.87 && v.at[1] <= 30.13));
+        assert!(
+            fill(&round, 0.25)
+                .iter()
+                .flatten()
+                .all(|v| v.at[0] >= 9.87 && v.at[0] <= 50.13 && v.at[1] >= 9.87 && v.at[1] <= 30.13)
+        );
     }
 
     #[test]
@@ -260,7 +265,19 @@ mod tests {
         // Right-aligned rows, the upper the wider.
         let rows = [[0.0, 0.0, 100.0, 16.0], [30.0, 16.0, 70.0, 16.0], [50.0, 32.0, 50.0, 16.0]];
         let outline = stack(&rows);
-        assert_eq!(outline, vec![[100.0, 0.0], [100.0, 48.0], [50.0, 48.0], [50.0, 32.0], [30.0, 32.0], [30.0, 16.0], [0.0, 16.0], [0.0, 0.0]]);
+        assert_eq!(
+            outline,
+            vec![
+                [100.0, 0.0],
+                [100.0, 48.0],
+                [50.0, 48.0],
+                [50.0, 32.0],
+                [30.0, 32.0],
+                [30.0, 16.0],
+                [0.0, 16.0],
+                [0.0, 0.0]
+            ]
+        );
         let want = 1600.0 + 1120.0 + 800.0;
         assert!((area(&fill(&outline, 0.25)) - want).abs() < 1.0);
         // Rounded: the corners turning outwards lose area, the ones turning inwards gain it.

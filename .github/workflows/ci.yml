@@ -1,6 +1,7 @@
 # Checks every pull request and every push to main. A pull request merges only when `ci-ok` passes (the ruleset on
 # main requires it); pr-text.yml checks the PR's title and text.
 #   guard      the public repository rules on the commits and the lines they add; the versions agree everywhere
+#   fmt        rustfmt on all the Rust code (rustfmt.toml); clippy on the core and the launcher, report only for now
 #   test       the client's core, the launcher without its window, the workflows themselves
 #   game       the game built for Linux on the kept base, when the client, the fork's patches or Baritone change
 #   rehearsal  a PR that raises the version gets the whole release built and signed (release.yml), so merging it
@@ -66,6 +67,34 @@ jobs:
       - name: The versions agree, the changelogs are well formed
         run: python3 -I tools/release.py check
 
+  fmt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            mod/src/core
+            launcher
+      - name: Format
+        run: |
+          # The client's crate needs the game to build, so its files are checked one by one; rustfmt follows
+          # their modules. The launcher's vendored crates are other people's code and keep their own format.
+          git ls-files 'mod/*.rs' | xargs rustfmt --check --edition 2024
+          cargo fmt --check --manifest-path launcher/Cargo.toml
+      # Report only for now: the warnings are listed, they do not fail the run.
+      - name: Clippy (report)
+        continue-on-error: true
+        run: |
+          cargo clippy --locked --manifest-path mod/src/core/Cargo.toml --all-targets
+          cargo clippy --locked --no-default-features --manifest-path launcher/Cargo.toml --all-targets
+
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -112,7 +141,7 @@ jobs:
     secrets: inherit
 
   ci-ok:
-    needs: [changes, guard, test, game, rehearsal]
+    needs: [changes, guard, fmt, test, game, rehearsal]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

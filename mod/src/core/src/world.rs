@@ -17,7 +17,11 @@ impl Class {
         } else {
             match category {
                 "monster" => Class::Hostile,
-                "creature" | "ambient" | "water_creature" | "water_ambient" | "underground_water_creature"
+                "creature"
+                | "ambient"
+                | "water_creature"
+                | "water_ambient"
+                | "underground_water_creature"
                 | "axolotls" => Class::Passive,
                 _ => Class::Other,
             }

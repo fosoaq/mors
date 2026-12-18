@@ -8,7 +8,7 @@ use ::mors::core::runtime;
 use horizon_client::text::Text;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::{Duration, SystemTime};
 
 const RULES_FILE: &str = "rules.txt";

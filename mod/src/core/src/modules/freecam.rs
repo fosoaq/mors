@@ -29,14 +29,38 @@ pub fn info() -> Info {
     Info::new(ID, "Freecam", Category::Render, "The camera flies away from the player, who stays where they are.")
         .bind("f4")
         .safe()
-        .setting(Setting::float("speed", "Speed", 10.0, MIN_SPEED, MAX_SPEED, 0.5).unit(" b/s").help("Blocks a second; the wheel changes it while flying."))
-        .setting(Setting::float("vspeed", "Vertical speed", 10.0, MIN_SPEED, MAX_SPEED, 0.5).unit(" b/s").help("Up and down (jump, sneak)."))
-        .setting(Setting::float("fast", "Sprint ×", 3.0, 1.0, 10.0, 0.5).help("The sprint key multiplies the speed by this."))
-        .setting(Setting::bool("wheel", "Wheel sets speed", true).help("The mouse wheel changes the speed, not the hotbar slot."))
-        .setting(Setting::bool("interact", "Interact", true).help("Attack and use act on what the camera looks at, when the player can reach it."))
-        .setting(Setting::bool("look_at", "Look at", true).help("The player turns to what the camera looks at, so it can be reached.").shown_when("interact", &["on"]))
+        .setting(
+            Setting::float("speed", "Speed", 10.0, MIN_SPEED, MAX_SPEED, 0.5)
+                .unit(" b/s")
+                .help("Blocks a second; the wheel changes it while flying."),
+        )
+        .setting(
+            Setting::float("vspeed", "Vertical speed", 10.0, MIN_SPEED, MAX_SPEED, 0.5)
+                .unit(" b/s")
+                .help("Up and down (jump, sneak)."),
+        )
+        .setting(
+            Setting::float("fast", "Sprint ×", 3.0, 1.0, 10.0, 0.5)
+                .help("The sprint key multiplies the speed by this."),
+        )
+        .setting(
+            Setting::bool("wheel", "Wheel sets speed", true)
+                .help("The mouse wheel changes the speed, not the hotbar slot."),
+        )
+        .setting(
+            Setting::bool("interact", "Interact", true)
+                .help("Attack and use act on what the camera looks at, when the player can reach it."),
+        )
+        .setting(
+            Setting::bool("look_at", "Look at", true)
+                .help("The player turns to what the camera looks at, so it can be reached.")
+                .shown_when("interact", &["on"]),
+        )
         .setting(Setting::multi("cancel_on", "Leave on", CANCEL_ON, &["death"]).help("What ends the flight."))
-        .setting(Setting::bool("keep_sneak", "Keep sneaking", true).help("A player who sneaked before flying stays sneaking."))
+        .setting(
+            Setting::bool("keep_sneak", "Keep sneaking", true)
+                .help("A player who sneaked before flying stays sneaking."),
+        )
 }
 
 /// `steps` of the wheel (up faster) from `speed`: the new speed.
@@ -107,7 +131,14 @@ impl Cam {
 }
 
 /// Why the flight ends now, if it does: `cancel_on` holds the chosen reasons.
-pub fn leave(cancel_on: &[&str], health: f32, was: f32, dead: bool, teleported: bool, moved: f64) -> Option<&'static str> {
+pub fn leave(
+    cancel_on: &[&str],
+    health: f32,
+    was: f32,
+    dead: bool,
+    teleported: bool,
+    moved: f64,
+) -> Option<&'static str> {
     let on = |r: &str| cancel_on.contains(&r);
     if dead {
         // Death always ends it (the camera cannot stay with no player); the choice is whether

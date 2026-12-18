@@ -1,7 +1,10 @@
 //! Notifier: tells you about players (totem pops with counts, visual range: players coming into
 //! and leaving sight, pearls thrown).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 use std::collections::HashMap;
 
 pub const ID: &str = "notifier";

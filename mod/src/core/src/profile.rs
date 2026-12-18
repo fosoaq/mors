@@ -23,7 +23,8 @@ pub const HEADER: &str = "# mors profile 1";
 const SECRET: &[(&str, &str)] = &[("auto_login", "password"), ("swarm", "key")];
 
 /// Settings that moved to another module: a line for the old one still sets the new one.
-const MOVED: &[((&str, &str), (&str, &str))] = &[(("click_gui", "blur"), ("blur", "menu")), (("click_gui", "blur_radius"), ("blur", "radius"))];
+const MOVED: &[((&str, &str), (&str, &str))] =
+    &[(("click_gui", "blur"), ("blur", "menu")), (("click_gui", "blur_radius"), ("blur", "radius"))];
 
 /// A profile's name as a file takes it.
 pub use crate::share::valid_name;
@@ -112,7 +113,9 @@ pub fn save_over(r: &Registry, old: &str) -> String {
         let mut words = line.split(' ');
         let (verb, id, setting) = (words.next().unwrap_or(""), words.next().unwrap_or(""), words.next().unwrap_or(""));
         let strange = match r.index(id) {
-            _ if verb == "friend" || is_secret(id, setting) || MOVED.iter().any(|(from, _)| *from == (id, setting)) => false,
+            _ if verb == "friend" || is_secret(id, setting) || MOVED.iter().any(|(from, _)| *from == (id, setting)) => {
+                false
+            }
             None => matches!(verb, "on" | "off" | "hide" | "show" | "bind" | "set"),
             Some(i) => verb == "set" && r.info(i).index_of(setting).is_none(),
         };
@@ -257,7 +260,8 @@ mod tests {
     #[test]
     fn unknown_lines_warn_and_the_rest_loads() {
         let mut r = sample();
-        let text = format!("{HEADER}\non gone_module\nset kill_aura range 5\nset kill_aura nope 1\nset zoom factor big\n");
+        let text =
+            format!("{HEADER}\non gone_module\nset kill_aura range 5\nset kill_aura nope 1\nset zoom factor big\n");
         let warnings = load(&mut r, &text);
         assert_eq!(warnings.len(), 3, "{warnings:?}");
         assert_eq!(r.float("kill_aura", "range"), 5.0);
@@ -289,7 +293,8 @@ mod tests {
         load(&mut again, &save(&r));
         load_secrets(&mut again, &kept);
         assert_eq!(secrets(&again), kept);
-        let (clean, found) = split_secrets("on auto_login\nset auto_login password hunter 2\nset auto_login command /l\n");
+        let (clean, found) =
+            split_secrets("on auto_login\nset auto_login password hunter 2\nset auto_login command /l\n");
         assert_eq!(clean, "on auto_login\nset auto_login command /l\n");
         assert_eq!(found[0].value, "hunter 2");
     }

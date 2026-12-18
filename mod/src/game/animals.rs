@@ -5,8 +5,8 @@ use crate::game::Game;
 use ::mors::core::modules::{auto_breed as ab, auto_mount as am, auto_nametag as an, auto_shearer as ash};
 use ::mors::core::runtime;
 use horizon_client::actions::Action;
-use horizon_protocol::packets::play::{self, Serverbound as S};
 use horizon_protocol::packets::Empty;
+use horizon_protocol::packets::play::{self, Serverbound as S};
 
 const PLAYER: &str = "minecraft:player";
 
@@ -28,11 +28,23 @@ fn flame(game: &mut Game<'_>, now: u64) {
     use ::mors::core::modules::flamethrower as ft;
     let o = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(ft::ID) && !r.panicked()).then(|| (r.float(ft::ID, "distance"), r.list(ft::ID, "entities").to_vec(), r.bool(ft::ID, "babies"), r.bool(ft::ID, "put_out"), r.bool(ft::ID, "anti_break"), r.int(ft::ID, "interval") as u64, rt.modules.flamethrower.clone()))
+        (r.is_on(ft::ID) && !r.panicked()).then(|| {
+            (
+                r.float(ft::ID, "distance"),
+                r.list(ft::ID, "entities").to_vec(),
+                r.bool(ft::ID, "babies"),
+                r.bool(ft::ID, "put_out"),
+                r.bool(ft::ID, "anti_break"),
+                r.int(ft::ID, "interval") as u64,
+                rt.modules.flamethrower.clone(),
+            )
+        })
     });
     let Some((distance, list, babies, put_out, anti_break, interval, mut st)) = o else { return };
     // Out with the fires lit a while ago.
-    let fire = |game: &Game<'_>, p: [i32; 3]| game.pack.assets.registry.state(game.world.block(p[0], p[1], p[2])).is_some_and(|s| s.name.ends_with("fire"));
+    let fire = |game: &Game<'_>, p: [i32; 3]| {
+        game.pack.assets.registry.state(game.world.block(p[0], p[1], p[2])).is_some_and(|s| s.name.ends_with("fire"))
+    };
     let (old, keep): (Vec<_>, Vec<_>) = st.lit.into_iter().partition(|(_, t)| now >= t + 6);
     st.lit = keep;
     if put_out {
@@ -71,7 +83,15 @@ fn flame(game: &mut Game<'_>, now: u64) {
             game.selected = slot;
             game.remote_send_carried();
             let seq = game.next_sequence();
-            game.send(S::UseItemOn(play::UseItemOn { hand: 0, pos: under, face: 1, cursor: [0.5, 1.0, 0.5], inside: false, world_border: false, sequence: seq }));
+            game.send(S::UseItemOn(play::UseItemOn {
+                hand: 0,
+                pos: under,
+                face: 1,
+                cursor: [0.5, 1.0, 0.5],
+                inside: false,
+                world_border: false,
+                sequence: seq,
+            }));
             game.swing_arm();
             game.send(S::Punch(Empty));
             game.selected = before;
@@ -125,17 +145,22 @@ fn breed(game: &mut Game<'_>, now: u64) {
         let r = &rt.registry;
         (r.is_on(ab::ID), r.list(ab::ID, "entities").to_vec(), r.float(ab::ID, "range"), r.int(ab::ID, "delay") as u32)
     });
-    if !on || runtime::with(|rt| {
-        let s = &mut rt.modules.auto_breed;
-        s.wait = s.wait.saturating_sub(1);
-        s.fed.retain(|(_, t)| now.saturating_sub(*t) < ab::COOLDOWN);
-        s.wait > 0
-    }) {
+    if !on
+        || runtime::with(|rt| {
+            let s = &mut rt.modules.auto_breed;
+            s.wait = s.wait.saturating_sub(1);
+            s.fed.retain(|(_, t)| now.saturating_sub(*t) < ab::COOLDOWN);
+            s.wait > 0
+        })
+    {
         return;
     }
     for (i, kind, _) in near(game, range) {
         let m = &game.mobs[i];
-        if m.extra.age < 0 || !ab::wanted(&list, &kind) || runtime::with(|rt| rt.modules.auto_breed.fed.iter().any(|(id, _)| *id == m.id as u32)) {
+        if m.extra.age < 0
+            || !ab::wanted(&list, &kind)
+            || runtime::with(|rt| rt.modules.auto_breed.fed.iter().any(|(id, _)| *id == m.id as u32))
+        {
             continue;
         }
         let foods = ab::foods(&kind);
@@ -155,12 +180,14 @@ fn shear(game: &mut Game<'_>, now: u64) {
         let r = &rt.registry;
         (r.is_on(ash::ID), r.float(ash::ID, "range"), r.bool(ash::ID, "anti_break"), r.int(ash::ID, "delay") as u32)
     });
-    if !on || runtime::with(|rt| {
-        let s = &mut rt.modules.auto_shearer;
-        s.wait = s.wait.saturating_sub(1);
-        s.sheared.retain(|(_, t)| now.saturating_sub(*t) < 40);
-        s.wait > 0
-    }) {
+    if !on
+        || runtime::with(|rt| {
+            let s = &mut rt.modules.auto_shearer;
+            s.wait = s.wait.saturating_sub(1);
+            s.sheared.retain(|(_, t)| now.saturating_sub(*t) < 40);
+            s.wait > 0
+        })
+    {
         return;
     }
     let items = game.items();
@@ -172,7 +199,11 @@ fn shear(game: &mut Game<'_>, now: u64) {
     };
     for (i, kind, _) in near(game, range) {
         let m = &game.mobs[i];
-        if kind != "minecraft:sheep" || m.extra.sheared || m.extra.age < 0 || runtime::with(|rt| rt.modules.auto_shearer.sheared.iter().any(|(id, _)| *id == m.id as u32)) {
+        if kind != "minecraft:sheep"
+            || m.extra.sheared
+            || m.extra.age < 0
+            || runtime::with(|rt| rt.modules.auto_shearer.sheared.iter().any(|(id, _)| *id == m.id as u32))
+        {
             continue;
         }
         let id = m.id as u32;
@@ -188,20 +219,32 @@ fn shear(game: &mut Game<'_>, now: u64) {
 fn nametag(game: &mut Game<'_>) {
     let (on, list, range, rename, delay) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(an::ID), r.list(an::ID, "entities").to_vec(), r.float(an::ID, "range"), r.bool(an::ID, "rename"), r.int(an::ID, "delay") as u32)
+        (
+            r.is_on(an::ID),
+            r.list(an::ID, "entities").to_vec(),
+            r.float(an::ID, "range"),
+            r.bool(an::ID, "rename"),
+            r.int(an::ID, "delay") as u32,
+        )
     });
-    if !on || runtime::with(|rt| {
-        let s = &mut rt.modules.auto_nametag;
-        s.wait = s.wait.saturating_sub(1);
-        s.wait > 0
-    }) {
+    if !on
+        || runtime::with(|rt| {
+            let s = &mut rt.modules.auto_nametag;
+            s.wait = s.wait.saturating_sub(1);
+            s.wait > 0
+        })
+    {
         return;
     }
     // A name tag with a name (a blank one names nothing).
     let Some(slot) = hotbar(game, |s| &*s.item == "minecraft:name_tag" && s.custom_name().is_some()) else { return };
     for (i, kind, _) in near(game, range) {
         let m = &game.mobs[i];
-        if kind == PLAYER || !ab::wanted(&list, &kind) || (!rename && m.custom_name.is_some()) || runtime::with(|rt| rt.modules.auto_nametag.done.contains(&(m.id as u32))) {
+        if kind == PLAYER
+            || !ab::wanted(&list, &kind)
+            || (!rename && m.custom_name.is_some())
+            || runtime::with(|rt| rt.modules.auto_nametag.done.contains(&(m.id as u32)))
+        {
             continue;
         }
         let id = m.id as u32;

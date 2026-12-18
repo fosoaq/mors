@@ -1,7 +1,10 @@
 //! Flag Check: tells you when the server pulls you back (a setback, the usual sign an anticheat
 //! flagged a move) and how often (chat message, notification, after joining).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "flag_check";
 
@@ -10,7 +13,11 @@ pub fn info() -> Info {
         .safe()
         .setting(Setting::bool("chat", "Chat message", true))
         .setting(Setting::bool("notification", "Notification", false))
-        .setting(Setting::int("after", "After joining", 40, 0, 400).unit("ticks").help("Teleports this soon after joining or after a command you send are not flags."))
+        .setting(
+            Setting::int("after", "After joining", 40, 0, 400)
+                .unit("ticks")
+                .help("Teleports this soon after joining or after a command you send are not flags."),
+        )
 }
 
 #[derive(Default)]

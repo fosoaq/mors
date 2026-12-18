@@ -78,7 +78,11 @@ fn broker(args: &[&str], secret: Option<&str>, line: &mut dyn FnMut(&str, &str))
         return Ok(());
     }
     let words = String::from_utf8_lossy(&end.stderr);
-    Err(words.lines().rev().find(|l| !l.trim().is_empty()).map_or_else(|| "That did not work.".into(), |l| l.trim().to_owned()))
+    Err(words
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .map_or_else(|| "That did not work.".into(), |l| l.trim().to_owned()))
 }
 
 fn spawn(f: impl FnOnce() + Send + 'static) {
@@ -228,7 +232,11 @@ pub(in crate::game) fn act(game: &mut Game<'_>, acts: Vec<Act>) {
                 window(|w| w.busy(Some("Removing")));
                 spawn(move || {
                     // An offline name is only in the list: no program is needed to take it out.
-                    let r = if id.starts_with("offline:") { forget(&id) } else { broker(&["remove", &id], None, &mut |_, _| {}) };
+                    let r = if id.starts_with("offline:") {
+                        forget(&id)
+                    } else {
+                        broker(&["remove", &id], None, &mut |_, _| {})
+                    };
                     reply(Reply::Say(r.as_ref().map_or_else(Clone::clone, |()| "Removed".into()), r.is_ok()));
                 });
             }
@@ -255,12 +263,24 @@ pub(in crate::game) fn act(game: &mut Game<'_>, acts: Vec<Act>) {
             Act::AddRefresh { token, app } => match app {
                 Some(app) => spawn(move || add(&["add-refresh", &app], &token)),
                 None => {
-                    window(|w| if let Window::Accounts(w) = w { w.refresh_needs_app() });
+                    window(|w| {
+                        if let Window::Accounts(w) = w {
+                            w.refresh_needs_app()
+                        }
+                    });
                 }
             },
             Act::AddOffline { name } => {
                 let id = format!("offline:{name}");
-                let account = Account { id, name: name.clone(), uuid: None, kind: AccountKind::Offline, expires: None, ended: false, proxy: None };
+                let account = Account {
+                    id,
+                    name: name.clone(),
+                    uuid: None,
+                    kind: AccountKind::Offline,
+                    expires: None,
+                    ended: false,
+                    proxy: None,
+                };
                 reply(Reply::Done(s.add_account(account, None).map(|()| name)));
             }
             Act::UseProxy(id) => {
@@ -278,10 +298,11 @@ pub(in crate::game) fn act(game: &mut Game<'_>, acts: Vec<Act>) {
             Act::SetProxyOn(on) => {
                 let r = if let Some(acc_id) = ::mors::active_account() {
                     if on {
-                        let pick = s
-                            .proxies()
-                            .ok()
-                            .and_then(|p| p.current.filter(|id| p.list.iter().any(|e| e.id == *id)).or_else(|| p.list.first().map(|e| e.id.clone())));
+                        let pick = s.proxies().ok().and_then(|p| {
+                            p.current
+                                .filter(|id| p.list.iter().any(|e| e.id == *id))
+                                .or_else(|| p.list.first().map(|e| e.id.clone()))
+                        });
                         match pick {
                             Some(pid) => s.set_account_proxy(&acc_id, Some(&pid)),
                             None => Err("Add a proxy first.".into()),
@@ -296,7 +317,9 @@ pub(in crate::game) fn act(game: &mut Game<'_>, acts: Vec<Act>) {
             }
             Act::AddProxy(p) => add_proxies(vec![p]),
             Act::AddProxies(text) => add_proxies(::mors::core::windows::proxies::found(&text).0),
-            Act::AddProxiesFromClipboard => add_proxies(::mors::core::windows::proxies::found(&game.clipboard.text()).0),
+            Act::AddProxiesFromClipboard => {
+                add_proxies(::mors::core::windows::proxies::found(&game.clipboard.text()).0)
+            }
             Act::EditProxy { id, proxy } => {
                 change(
                     s.edit_proxies(|p| {
@@ -326,7 +349,11 @@ pub(in crate::game) fn act(game: &mut Game<'_>, acts: Vec<Act>) {
                 change(s.use_profile(&n), "");
             }
             Act::NewProfile(n) => {
-                let from = s.profiles().ok().and_then(|l| l.into_iter().find(|p| p.current)).map_or_else(|| "Default".into(), |p| p.name);
+                let from = s
+                    .profiles()
+                    .ok()
+                    .and_then(|l| l.into_iter().find(|p| p.current))
+                    .map_or_else(|| "Default".into(), |p| p.name);
                 change(s.copy_profile(&from, &n), "");
             }
             Act::RenameProfile { from, to } => {
@@ -352,7 +379,11 @@ pub(in crate::game) fn act(game: &mut Game<'_>, acts: Vec<Act>) {
             }
             Act::ListVersions(name) => {
                 let v = s.profile_versions(&name);
-                window(|w| if let Window::Profiles(w) = w { w.set_versions(&name, v) });
+                window(|w| {
+                    if let Window::Profiles(w) = w {
+                        w.set_versions(&name, v)
+                    }
+                });
             }
             // The game has no file picker of its own: a file put in the folder is there at once.
             Act::ImportProfile => {
@@ -363,8 +394,12 @@ pub(in crate::game) fn act(game: &mut Game<'_>, acts: Vec<Act>) {
             Act::ExportProfile(n) => {
                 let to = home().map_or_else(|| s.dir.join("exports"), |h| h.join("Downloads"));
                 let file = to.join(format!("{n}.mors"));
-                let r = s.export_profile(&n).and_then(|text| std::fs::create_dir_all(&to).and_then(|()| std::fs::write(&file, text)).map_err(|e| e.to_string()));
-                if change(r, &format!("{n}.mors is in {}", to.file_name().unwrap_or_default().to_string_lossy())).is_some() {
+                let r = s.export_profile(&n).and_then(|text| {
+                    std::fs::create_dir_all(&to).and_then(|()| std::fs::write(&file, text)).map_err(|e| e.to_string())
+                });
+                if change(r, &format!("{n}.mors is in {}", to.file_name().unwrap_or_default().to_string_lossy()))
+                    .is_some()
+                {
                     folder(&to);
                 }
             }
@@ -385,7 +420,11 @@ fn folder(path: &std::path::Path) {
 
 fn link_open(link: &str) {
     // Only ever Microsoft's sign-in page, whatever came out of the other program.
-    if link.starts_with("https://www.microsoft.com/") || link.starts_with("https://microsoft.com/") || link.starts_with("https://login.microsoftonline.com/") || link.starts_with("https://login.live.com/") {
+    if link.starts_with("https://www.microsoft.com/")
+        || link.starts_with("https://microsoft.com/")
+        || link.starts_with("https://login.microsoftonline.com/")
+        || link.starts_with("https://login.live.com/")
+    {
         let _ = horizon_client::desktop::open_uri(link);
     }
 }
@@ -430,7 +469,11 @@ fn add_proxies(found: Vec<proxy::Proxy>) {
     });
     change(r, &if n == 1 { "Added".to_owned() } else { format!("Added {n}") });
     if let Some(id) = first {
-        window(|w| if let Window::Proxies(w) = w { w.select(&id) });
+        window(|w| {
+            if let Window::Proxies(w) = w {
+                w.select(&id)
+            }
+        });
     }
 }
 
@@ -493,7 +536,8 @@ fn follow_account(asked: bool) {
         return;
     }
     // The launcher started the game with this very account: nothing to ask for.
-    let same = |c: &horizon_client::auth::AuthSession| a.uuid.as_ref().is_some_and(|u| *u == format!("{:032x}", c.uuid));
+    let same =
+        |c: &horizon_client::auth::AuthSession| a.uuid.as_ref().is_some_and(|u| *u == format!("{:032x}", c.uuid));
     if horizon_client::auth::current().is_some_and(|c| same(&c) && !c.expired()) {
         return;
     }
@@ -506,7 +550,11 @@ fn follow_account(asked: bool) {
             "token" => token = value.to_owned(),
             _ => {}
         });
-        let result = r.and_then(|()| uuid.filter(|_| !name.is_empty() && !token.is_empty()).map(|u| (name, u, token)).ok_or_else(|| "The sign-in did not read.".into()));
+        let result = r.and_then(|()| {
+            uuid.filter(|_| !name.is_empty() && !token.is_empty())
+                .map(|u| (name, u, token))
+                .ok_or_else(|| "The sign-in did not read.".into())
+        });
         reply(Reply::Login { id, result });
     });
 }
@@ -521,13 +569,25 @@ pub(in crate::game) fn frame() {
             Reply::Say(text, good) => say(&text, good),
             Reply::Code(link, code) => {
                 link_open(&link);
-                window(|w| if let Window::Accounts(w) = w { w.sign_in_code(&link, &code) });
+                window(|w| {
+                    if let Window::Accounts(w) = w {
+                        w.sign_in_code(&link, &code)
+                    }
+                });
             }
             Reply::Done(r) => {
-                window(|w| if let Window::Accounts(w) = w { w.sign_in_done(r) });
+                window(|w| {
+                    if let Window::Accounts(w) = w {
+                        w.sign_in_done(r)
+                    }
+                });
             }
             Reply::NeedsApp => {
-                window(|w| if let Window::Accounts(w) = w { w.refresh_needs_app() });
+                window(|w| {
+                    if let Window::Accounts(w) = w {
+                        w.refresh_needs_app()
+                    }
+                });
             }
             Reply::Login { id, result } => {
                 // Another was chosen while this one was asked for.
@@ -638,7 +698,9 @@ fn skin(who: &str) -> Option<(String, bool)> {
                 key
             }
         };
-        if let Ok(bytes) = std::fs::read(skin_file(&key.to_ascii_lowercase())) && bytes.len() == 1 + 64 * 64 * 4 {
+        if let Ok(bytes) = std::fs::read(skin_file(&key.to_ascii_lowercase()))
+            && bytes.len() == 1 + 64 * 64 * 4
+        {
             let texture = format!("mors:skin/{}", key.to_ascii_lowercase());
             ::mors::upload(texture.clone(), bytes[1..].to_vec());
             all.insert(who, Wanted { key, skin: Skin::Ready { texture, slim: bytes[0] == 1 } });
@@ -686,12 +748,21 @@ pub(in crate::game) fn head(game: &Game<'_>, batch: &mut HudBatch, who: &str, at
         return;
     }
     // 4. Tab player's real-UUID default skin if published, else offline UUID default skin.
-    if let Some(sprite) = obj_sprite && pieces(game, batch, sprite, &face) {
+    if let Some(sprite) = obj_sprite
+        && pieces(game, batch, sprite, &face)
+    {
         return;
     }
-    let uuid = (who.len() == 32).then(|| u128::from_str_radix(who, 16).ok()).flatten().unwrap_or_else(|| horizon_protocol::crypto::offline_uuid(who));
+    let uuid = (who.len() == 32)
+        .then(|| u128::from_str_radix(who, 16).ok())
+        .flatten()
+        .unwrap_or_else(|| horizon_protocol::crypto::offline_uuid(who));
     if !pieces(game, batch, horizon_client::tab_list::default_skin(uuid), &face) {
-        crate::game::mors_gui::draw_all(game, batch, vec![kit::Draw::Icon { name: "user", at, size, color: kit::FAINT }]);
+        crate::game::mors_gui::draw_all(
+            game,
+            batch,
+            vec![kit::Draw::Icon { name: "user", at, size, color: kit::FAINT }],
+        );
     }
 }
 

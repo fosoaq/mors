@@ -13,7 +13,8 @@ pub(in crate::game) fn heard(text: &str) {
         }
         let (math, retype, delay) = (r.bool(cg::ID, "math"), r.bool(cg::ID, "retype"), r.int(cg::ID, "delay"));
         let prefix = r.text(cg::ID, "prefix").to_owned();
-        let salt = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as u64);
+        let salt =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as u64);
         rt.modules.auto_chat_game.heard(text, math, retype, delay, salt, &prefix);
     });
 }
@@ -21,7 +22,9 @@ pub(in crate::game) fn heard(text: &str) {
 /// Once a tick: the answer, when its time has come.
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
     let say = runtime::with(|rt| {
-        if rt.registry.is_on(cg::ID) { rt.modules.auto_chat_game.tick() } else {
+        if rt.registry.is_on(cg::ID) {
+            rt.modules.auto_chat_game.tick()
+        } else {
             rt.modules.auto_chat_game.reset();
             None
         }

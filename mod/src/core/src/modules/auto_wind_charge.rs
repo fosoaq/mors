@@ -1,7 +1,10 @@
 //! Auto Wind Charge: a wind charge thrown at your feet as you jump sends you higher. Only the
 //! packet looks down; the view stays.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_wind_charge";
 

@@ -60,13 +60,18 @@ pub const MOTTOS: [Motto; 8] = [
     motto("omnia mors aequat", "death makes all things equal", "смерть всех уравнивает"),
     motto("hodie mihi, cras tibi", "today it is me, tomorrow you", "сегодня мне, завтра тебе"),
     motto("mors ultima linea rerum est", "death is the last line of all things", "смерть — последняя черта всего"),
-    motto("pallida mors aequo pulsat pede", "pale death knocks at every door alike", "бледная смерть стучится ко всем равно"),
+    motto(
+        "pallida mors aequo pulsat pede",
+        "pale death knocks at every door alike",
+        "бледная смерть стучится ко всем равно",
+    ),
     motto("quod sumus, hoc eritis", "what we are, you will be", "чем стали мы, тем станете и вы"),
     motto("mors omnibus communis", "death comes to all", "смерть — общий удел"),
 ];
 /// In Russian, now and then: mors is also a cranberry drink. The joke is Russian in either
 /// translation.
-pub const JOKE: Motto = motto("mors certa, морс клюквенный", "смерть неизбежна, морс клюквенный", "смерть неизбежна, морс клюквенный");
+pub const JOKE: Motto =
+    motto("mors certa, морс клюквенный", "смерть неизбежна, морс клюквенный", "смерть неизбежна, морс клюквенный");
 
 /// "MORS" in Morse code.
 pub const MORSE: &str = "-- --- .-. ...";
@@ -170,7 +175,10 @@ pub struct State {
 impl Choice {
     /// Whether the title's own request does it (`ClientHost::request_title`), not the page.
     pub fn request(self) -> bool {
-        !matches!(self, Choice::Modules | Choice::Hud | Choice::Profiles | Choice::Accounts | Choice::Proxies | Choice::Menu)
+        !matches!(
+            self,
+            Choice::Modules | Choice::Hud | Choice::Profiles | Choice::Accounts | Choice::Proxies | Choice::Menu
+        )
     }
 }
 
@@ -242,7 +250,8 @@ pub fn panorama(size: [f32; 2], yaw_deg: f32) -> Vec<Draw> {
         let at = |i: usize, j: usize| corners[j * (CELLS + 1) + i];
         for j in 0..CELLS {
             for i in 0..CELLS {
-                let (Some(a), Some(b), Some(c), Some(d)) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)) else {
+                let (Some(a), Some(b), Some(c), Some(d)) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1))
+                else {
                     continue;
                 };
                 let xs = [a[0], b[0], c[0], d[0]];
@@ -256,7 +265,12 @@ pub fn panorama(size: [f32; 2], yaw_deg: f32) -> Vec<Draw> {
                 }
                 let (u0, u1) = (i as f32 / CELLS as f32, (i + 1) as f32 / CELLS as f32);
                 let (v0, v1) = (j as f32 / CELLS as f32, (j + 1) as f32 / CELLS as f32);
-                out.push(Draw::Picture { name, quad: [a, b, c, d], uv: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], tint: 0xFFFF_FFFF });
+                out.push(Draw::Picture {
+                    name,
+                    quad: [a, b, c, d],
+                    uv: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]],
+                    tint: 0xFFFF_FFFF,
+                });
             }
         }
     }
@@ -279,21 +293,43 @@ impl State {
     }
 
     /// A main button: a glass plate, its icon (accent under the pointer) and its words.
-    fn button(&mut self, page: &mut Page<'_>, r: kit::Rect, (choice, icon, label): (Choice, &'static str, &str), p: f32, step_ms: f32) {
+    fn button(
+        &mut self,
+        page: &mut Page<'_>,
+        r: kit::Rect,
+        (choice, icon, label): (Choice, &'static str, &str),
+        p: f32,
+        step_ms: f32,
+    ) {
         let lit = self.lit(choice, page.hover(r), step_ms);
         page.rect(r, 16.0, tone(kit::mix(FILL, FILL_HOVER, lit), p));
         // The icon and the label as one group, in the middle of the button.
         let tw = page.width(label, medium(40));
         let left = r[0] + ((r[2] - (42.0 + 24.0 + tw)) / 2.0).max(8.0).round();
         page.icon(icon, [left, r[1] + (r[3] - 42.0) / 2.0], 42.0, tone(kit::mix(kit::DIM, page.cx.accent, lit), p));
-        page.line([left + 66.0, r[1], tw + 2.0, r[3]], label, medium(40), tone(kit::mix(TEXT, BRIGHT, lit), p), Align::Left);
+        page.line(
+            [left + 66.0, r[1], tw + 2.0, r[3]],
+            label,
+            medium(40),
+            tone(kit::mix(TEXT, BRIGHT, lit), p),
+            Align::Left,
+        );
         page.hit(r, choice);
     }
 
     /// The corner's icon buttons ending at `right`, `bottom`, the last in the very corner: in
     /// one row, or in rows of `columns` upwards. `mors`: Mors' own menu is the one showing.
     #[allow(clippy::too_many_arguments)]
-    fn corner(&mut self, page: &mut Page<'_>, right: f32, bottom: f32, columns: usize, p: f32, mors: bool, step_ms: f32) {
+    fn corner(
+        &mut self,
+        page: &mut Page<'_>,
+        right: f32,
+        bottom: f32,
+        columns: usize,
+        p: f32,
+        mors: bool,
+        step_ms: f32,
+    ) {
         let mut tip = None;
         for (k, (choice, icon, label)) in CORNER.into_iter().rev().enumerate() {
             let (column, row) = (k % columns, k / columns);
@@ -362,7 +398,15 @@ impl State {
     pub fn original(&mut self, cx: &Ctx<'_>, gui: f32) -> Vec<Draw> {
         let step = self.step(cx.now_ms);
         let mut page = Page::new(cx);
-        self.corner(&mut page, cx.size[0] - MARGIN, cx.size[1] - ORIGINAL_BOTTOM, original_columns(cx.size, gui), 1.0, false, step);
+        self.corner(
+            &mut page,
+            cx.size[0] - MARGIN,
+            cx.size[1] - ORIGINAL_BOTTOM,
+            original_columns(cx.size, gui),
+            1.0,
+            false,
+            step,
+        );
         self.hits = page.hits;
         page.draws
     }
@@ -394,7 +438,12 @@ impl State {
         let step = step_ms / MOTTO_FADE_MS;
         self.motto_shown = (self.motto_shown + if pointed { step } else { -step }).clamp(0.0, 1.0);
         let shown = kit::ease(self.motto_shown);
-        page.text([((w - latin_w) / 2.0).round(), y], motto.latin, medium(40), tone(kit::mix(MOTTO_INK, MOTTO_HOVER, shown), p));
+        page.text(
+            [((w - latin_w) / 2.0).round(), y],
+            motto.latin,
+            medium(40),
+            tone(kit::mix(MOTTO_INK, MOTTO_HOVER, shown), p),
+        );
         if self.motto_shown > 0.0 {
             page.text([((w - meaning_w) / 2.0).round(), y + 48.0], meaning, medium(34), tone(MOTTO_MEANING, p * shown));
         }
@@ -456,7 +505,9 @@ impl State {
         // sound plays it, and the motto.
         let logo = if self.splashed { 1.0 } else { p };
         let starts = morse_starts();
-        let my = head_draws(&mut page.draws, cx.size, cx.accent, logo, &|k| kit::ease((elapsed - starts[k] * MORSE_UNIT_MS) / 90.0));
+        let my = head_draws(&mut page.draws, cx.size, cx.accent, logo, &|k| {
+            kit::ease((elapsed - starts[k] * MORSE_UNIT_MS) / 90.0)
+        });
         self.motto_line(&mut page, motto, facts.russian, my + 28.0, p, step);
 
         // The main buttons, in the black hole's shadow below the disk.
@@ -481,7 +532,12 @@ impl State {
             let tw = page.width(&shown, medium(34));
             page.text([((w - tw) / 2.0).round(), h - MARGIN - 38.0], &shown, medium(34), tone(TRACK_INK, p));
         }
-        page.text([MARGIN + 6.0, h - MARGIN - 38.0], &format!("Mors {}", facts.version), medium(34), tone(VERSION_INK, p));
+        page.text(
+            [MARGIN + 6.0, h - MARGIN - 38.0],
+            &format!("Mors {}", facts.version),
+            medium(34),
+            tone(VERSION_INK, p),
+        );
 
         self.hits = page.hits;
         page.draws
@@ -541,7 +597,11 @@ fn head_draws(out: &mut Vec<Draw>, [w, h]: [f32; 2], accent: u32, p: f32, lit: &
                 continue;
             }
         };
-        out.push(Draw::Rect { r: [x, my, len, dot], radius: 4.0, color: tone(accent | 0xFF00_0000, p * (0.15 + 0.85 * lit(k))) });
+        out.push(Draw::Rect {
+            r: [x, my, len, dot],
+            radius: 4.0,
+            color: tone(accent | 0xFF00_0000, p * (0.15 + 0.85 * lit(k))),
+        });
         x += len + gap;
         k += 1;
     }
@@ -587,9 +647,13 @@ mod tests {
         for size in [[800.0, 600.0], [1280.0, 720.0], HD, [2520.0, 1080.0], [1080.0, 1080.0]] {
             s.frame(&cx(size, AWAY, 9_000), &facts());
             for (n, (r, c)) in s.hits.iter().enumerate() {
-                assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= size[0] && r[1] + r[3] <= size[1], "{c:?} {r:?} in {size:?}");
+                assert!(
+                    r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= size[0] && r[1] + r[3] <= size[1],
+                    "{c:?} {r:?} in {size:?}"
+                );
                 for (o, other) in &s.hits[..n] {
-                    let apart = r[0] >= o[0] + o[2] || r[0] + r[2] <= o[0] || r[1] >= o[1] + o[3] || r[1] + r[3] <= o[1];
+                    let apart =
+                        r[0] >= o[0] + o[2] || r[0] + r[2] <= o[0] || r[1] >= o[1] + o[3] || r[1] + r[3] <= o[1];
                     assert!(apart, "{c:?} on {other:?} in {size:?}");
                 }
             }
@@ -753,7 +817,13 @@ mod tests {
     fn over_the_games_menu_only_the_corner_and_clear_of_its_buttons() {
         let mut s = State::default();
         // Screens in the game's GUI pixels, with its GUI scale: its smallest, and larger ones.
-        for (gui, scale) in [([320.0, 240.0], 2.0), ([427.0, 240.0], 3.0), ([640.0, 360.0], 3.0), ([480.0, 270.0], 4.0), ([860.0, 360.0], 4.0)] {
+        for (gui, scale) in [
+            ([320.0, 240.0], 2.0),
+            ([427.0, 240.0], 3.0),
+            ([640.0, 360.0], 3.0),
+            ([480.0, 270.0], 4.0),
+            ([860.0, 360.0], 4.0),
+        ] {
             let fit = kit::fit_by_gui(gui, scale, 100.0);
             let [w, h] = fit.size;
             let per = 1.0 / fit.k;
@@ -763,7 +833,10 @@ mod tests {
             let game = [w / 2.0 - 100.0 * per, h / 4.0 + 48.0 * per, 200.0 * per, 116.0 * per];
             for (r, c) in &s.hits {
                 assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= w && r[1] + r[3] <= h, "{c:?} {r:?} in {gui:?}");
-                let apart = r[0] >= game[0] + game[2] || r[0] + r[2] <= game[0] || r[1] >= game[1] + game[3] || r[1] + r[3] <= game[1];
+                let apart = r[0] >= game[0] + game[2]
+                    || r[0] + r[2] <= game[0]
+                    || r[1] >= game[1] + game[3]
+                    || r[1] + r[3] <= game[1];
                 assert!(apart, "{c:?} {r:?} on the game's buttons in {gui:?}");
             }
             assert_eq!(s.press(centre(&s, Choice::Modules)), Some(Choice::Modules));

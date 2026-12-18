@@ -1,6 +1,9 @@
 //! Long Jump: jumps far (vanilla mode: a horizontal boost as the jump starts).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "long_jump";
 

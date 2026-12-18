@@ -2,7 +2,11 @@
 //! choice, or a rainbow, through `render_worn_equipment`'s tint. A tint multiplies, so a dark
 //! item stays dark.
 
-use crate::{module::{Category, Info}, registry::Registry, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    registry::Registry,
+    setting::Setting,
+};
 
 pub const ID: &str = "item_chams";
 

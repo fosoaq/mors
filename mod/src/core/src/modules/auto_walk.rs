@@ -1,6 +1,9 @@
 //! Auto Walk: walks on its own (simple direction, stop on own input, forward only).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_walk";
 pub const DIRECTIONS: &[&str] = &["forward", "backward", "left", "right"];
@@ -8,8 +11,11 @@ pub const DIRECTIONS: &[&str] = &["forward", "backward", "left", "right"];
 pub fn info() -> Info {
     Info::new(ID, "Auto Walk", Category::Movement, "Walks on its own.")
         .setting(Setting::choice("direction", "Direction", DIRECTIONS, "forward"))
-        .setting(Setting::bool("stop_on_input", "Stop on input", false).help("Turns itself off when you press a movement key."))
-        .setting(Setting::bool("jump", "Jump", false).help("Also holds jump (swims up, hops).") )
+        .setting(
+            Setting::bool("stop_on_input", "Stop on input", false)
+                .help("Turns itself off when you press a movement key."),
+        )
+        .setting(Setting::bool("jump", "Jump", false).help("Also holds jump (swims up, hops)."))
 }
 
 /// Which key it holds: `[forward, backward, left, right]`.

@@ -1,7 +1,10 @@
 //! Step: steps up whole blocks (height, active when sneaking / not sneaking) through the game's
 //! own `step_height` attribute; a Jump mode (hops up) for servers that watch the step height.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "step";
 pub const MODES: &[&str] = &["vanilla", "jump"];
@@ -11,7 +14,10 @@ pub const DEFAULT_HEIGHT: f64 = 0.6;
 
 pub fn info() -> Info {
     Info::new(ID, "Step", Category::Movement, "Walks up blocks as if they were slabs.")
-        .setting(Setting::choice("mode", "Mode", MODES, "vanilla").help("Vanilla: a higher step. Jump: hops up when you walk into a block."))
+        .setting(
+            Setting::choice("mode", "Mode", MODES, "vanilla")
+                .help("Vanilla: a higher step. Jump: hops up when you walk into a block."),
+        )
         .setting(Setting::float("height", "Height", 1.0, 0.6, 3.0, 0.1).unit("blocks").shown_when("mode", &["vanilla"]))
         .setting(Setting::choice("when", "Active when", WHEN, "always"))
 }

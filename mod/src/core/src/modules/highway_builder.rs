@@ -6,7 +6,10 @@
 //! The road is counted in slices across it: slice 0 where you stood, growing the way you faced.
 //! Lane 0 is the one you walk; the others lie to both sides of it.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "highway_builder";
 
@@ -14,13 +17,24 @@ pub fn info() -> Info {
     Info::new(ID, "Highway Builder", Category::World, "Digs and paves a road the way you face, and walks it.")
         .setting(Setting::int("width", "Width", 3, 1, 5))
         .setting(Setting::int("height", "Height", 3, 2, 5))
-        .setting(Setting::choice("floor", "Floor", &["fill", "replace"], "fill").help("Replace: every floor block one of the list."))
-        .setting(Setting::list("blocks", "Blocks", &["obsidian", "crying_obsidian", "cobblestone", "cobbled_deepslate", "netherrack", "stone", "dirt"]))
+        .setting(
+            Setting::choice("floor", "Floor", &["fill", "replace"], "fill")
+                .help("Replace: every floor block one of the list."),
+        )
+        .setting(Setting::list(
+            "blocks",
+            "Blocks",
+            &["obsidian", "crying_obsidian", "cobblestone", "cobbled_deepslate", "netherrack", "stone", "dirt"],
+        ))
         .setting(Setting::bool("railings", "Railings", true))
         .setting(Setting::bool("above_rails", "Mine above railings", true).shown_when("railings", &["true"]))
         .setting(Setting::bool("liquids", "Plug liquids", true))
         .setting(Setting::int("per_tick", "Blocks placed a tick", 1, 1, 4))
-        .setting(Setting::int("spare", "Spare tools", 10, 0, 100).unit(" uses").help("A tool with fewer uses left isn't used."))
+        .setting(
+            Setting::int("spare", "Spare tools", 10, 0, 100)
+                .unit(" uses")
+                .help("A tool with fewer uses left isn't used."),
+        )
 }
 
 pub type Cell = [i32; 3];
@@ -32,7 +46,9 @@ pub enum Found {
     Empty,
     Liquid,
     /// A block; whether it is one the road is made of.
-    Block { listed: bool },
+    Block {
+        listed: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,7 +171,16 @@ mod tests {
     use std::collections::HashMap;
 
     fn road() -> Road {
-        Road { origin: [0, 64, 0], ahead: [0, 1], width: 3, height: 3, replace: false, railings: true, above_rails: true, liquids: true }
+        Road {
+            origin: [0, 64, 0],
+            ahead: [0, 1],
+            width: 3,
+            height: 3,
+            replace: false,
+            railings: true,
+            above_rails: true,
+            liquids: true,
+        }
     }
 
     #[test]

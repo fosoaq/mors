@@ -7,7 +7,8 @@ fn mors_extended_firework(_done: (), game: &mut Game<'_>) {
     }
     let Some(Some((speed, push, pull))) = ::mors::core::runtime::try_with(|rt| {
         let r = &rt.registry;
-        (r.is_on(ef::ID) && !r.panicked()).then(|| (r.float(ef::ID, "speed"), r.float(ef::ID, "push"), r.float(ef::ID, "pull")))
+        (r.is_on(ef::ID) && !r.panicked())
+            .then(|| (r.float(ef::ID, "speed"), r.float(ef::ID, "push"), r.float(ef::ID, "pull")))
     }) else {
         return;
     };

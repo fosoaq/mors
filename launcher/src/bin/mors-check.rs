@@ -14,7 +14,8 @@ fn main() {
     }
     let home = Home::locate();
     let steps: Vec<String> = std::env::args().skip(1).collect();
-    let steps = if steps.is_empty() { vec!["look".into(), "check".into(), "install".into(), "ready".into()] } else { steps };
+    let steps =
+        if steps.is_empty() { vec!["look".into(), "check".into(), "install".into(), "ready".into()] } else { steps };
     for name in steps {
         let step: fn(&Home, &flow::Tx) = match name.as_str() {
             "look" => flow::look,

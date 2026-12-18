@@ -1,7 +1,10 @@
 //! No Slow: no slowdown while eating, drinking, blocking or drawing a bow, and optionally while
 //! sneaking.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "no_slow";
 /// The game's `sneaking_speed` default.

@@ -1,7 +1,10 @@
 //! Better Tooltips: more on an item's tooltip — durability as numbers, the stack's count and its
 //! item id.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "better_tooltips";
 
@@ -17,7 +20,13 @@ pub fn info() -> Info {
 pub fn durability(damage: u32, max: u32) -> (String, u32) {
     let left = max.saturating_sub(damage);
     let share = if max == 0 { 0.0 } else { left as f32 / max as f32 };
-    let color = if share > 0.5 { 0xFF55FF55 } else if share > 0.2 { 0xFFFFFF55 } else { 0xFFFF5555 };
+    let color = if share > 0.5 {
+        0xFF55FF55
+    } else if share > 0.2 {
+        0xFFFFFF55
+    } else {
+        0xFFFF5555
+    };
     (format!("Durability: {left} / {max}"), color)
 }
 

@@ -2,8 +2,8 @@
 // command (`/b mine ...`, which that mod answers; nothing reaches the server). Added as `game::mors_miner`.
 use crate::game::Game;
 use ::mors::core::modules::infinity_miner as im;
-use ::mors::core::runtime;
 use ::mors::core::registry::NoticeKind;
+use ::mors::core::runtime;
 use horizon_items::items::ItemStack;
 
 /// Looks once every this many ticks.
@@ -73,7 +73,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
             if let Some(i) = rt.registry.index(im::ID) {
                 rt.registry.set_on(i, false);
             }
-            rt.registry.notify(NoticeKind::Warn, "Infinity Miner needs the Baritone mod (install it from the mod list)");
+            rt.registry
+                .notify(NoticeKind::Warn, "Infinity Miner needs the Baritone mod (install it from the mod list)");
         });
         return;
     }
@@ -102,7 +103,10 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         return;
     }
     let (blocks, repair, repair_blocks, below, above, when_full) = o;
-    let feet = game.player.as_ref().map(|p| [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32]);
+    let feet = game
+        .player
+        .as_ref()
+        .map(|p| [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32]);
     if home.is_none() {
         runtime::with(|rt| rt.modules.infinity_miner.home = feet);
     }
@@ -116,11 +120,14 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
             "Walk home" if home.is_some() => {
                 let h = home.unwrap_or([0, 0, 0]);
                 send(game, &format!("b goto {} {} {}", h[0], h[1], h[2]));
-                runtime::with(|rt| rt.registry.notify(NoticeKind::Info, "Infinity Miner: inventory full, walking home"));
+                runtime::with(|rt| {
+                    rt.registry.notify(NoticeKind::Info, "Infinity Miner: inventory full, walking home")
+                });
             }
             "Log out" => {
                 send(game, "b stop");
-                let _ = game.disconnect(Some(horizon_client::text::Text::literal("Infinity Miner: the inventory is full")));
+                let _ =
+                    game.disconnect(Some(horizon_client::text::Text::literal("Infinity Miner: the inventory is full")));
             }
             _ => {
                 send(game, "b stop");
@@ -135,7 +142,9 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     let list = if want == im::Mode::Target { &blocks } else { &repair_blocks };
     let Some(line) = im::command(list) else {
-        runtime::with(|rt| rt.registry.notify(NoticeKind::Warn, "Infinity Miner: the block list is empty or has an invalid name"));
+        runtime::with(|rt| {
+            rt.registry.notify(NoticeKind::Warn, "Infinity Miner: the block list is empty or has an invalid name")
+        });
         runtime::with(|rt| rt.modules.infinity_miner.mode = Some(want));
         return;
     };

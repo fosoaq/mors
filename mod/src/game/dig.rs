@@ -5,8 +5,8 @@
 use crate::game::Game;
 use ::mors::core::modules::{auto_farm as af, nuker as nk, vein_miner as vm};
 use ::mors::core::runtime;
-use horizon_protocol::packets::play::{self, Serverbound as S};
 use horizon_protocol::packets::Empty;
+use horizon_protocol::packets::play::{self, Serverbound as S};
 
 /// PlayerAction codes as this client sends them (see `remote_mining_body`).
 const START: i32 = 0;
@@ -33,13 +33,16 @@ fn rebreak(game: &mut Game<'_>) {
     use ::mors::core::modules::instant_rebreak as ir;
     let o = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(ir::ID) && !r.panicked()).then(|| (r.int(ir::ID, "delay") as u32, r.bool(ir::ID, "pickaxe"), rt.modules.instant_rebreak))
+        (r.is_on(ir::ID) && !r.panicked())
+            .then(|| (r.int(ir::ID, "delay") as u32, r.bool(ir::ID, "pickaxe"), rt.modules.instant_rebreak))
     });
     let Some((delay, pickaxe, mut st)) = o else { return };
     let Some(pos) = st.pos else { return };
     if st.wait > 0 {
         st.wait -= 1;
-    } else if block_name(game, pos).is_some() && !(pickaxe && !game.held().is_some_and(|h| h.item.ends_with("_pickaxe"))) {
+    } else if block_name(game, pos).is_some()
+        && !(pickaxe && !game.held().is_some_and(|h| h.item.ends_with("_pickaxe")))
+    {
         let Some(eye) = game.eye_position() else { return };
         if nk::distance(eye, pos) <= 6.0 {
             dig_step(game, pos, true);
@@ -55,7 +58,15 @@ fn city(game: &mut Game<'_>) {
     use ::mors::core::modules::auto_city as ac;
     let o = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(ac::ID) && !r.panicked() && rt.modules.packet_mine.queue.is_empty()).then(|| (r.float(ac::ID, "target_range"), r.float(ac::ID, "break_range"), r.bool(ac::ID, "turn_off"), r.bool(ac::ID, "mobs"), std::mem::take(&mut rt.modules.city_dug)))
+        (r.is_on(ac::ID) && !r.panicked() && rt.modules.packet_mine.queue.is_empty()).then(|| {
+            (
+                r.float(ac::ID, "target_range"),
+                r.float(ac::ID, "break_range"),
+                r.bool(ac::ID, "turn_off"),
+                r.bool(ac::ID, "mobs"),
+                std::mem::take(&mut rt.modules.city_dug),
+            )
+        })
     });
     let Some((target_range, break_range, turn_off, mobs, dug)) = o else { return };
     if dug && turn_off {
@@ -66,7 +77,11 @@ fn city(game: &mut Game<'_>) {
         });
         return;
     }
-    let Some(p) = city_sides(game, target_range, break_range, mobs).into_iter().find(|&p| game.destroy_progress(p) > 0.0) else { return };
+    let Some(p) =
+        city_sides(game, target_range, break_range, mobs).into_iter().find(|&p| game.destroy_progress(p) > 0.0)
+    else {
+        return;
+    };
     runtime::with(|rt| {
         rt.modules.packet_mine.add(p, 20);
         rt.modules.city_dug = true;
@@ -78,11 +93,16 @@ fn city(game: &mut Game<'_>) {
 pub(in crate::game) fn city_sides(game: &Game<'_>, target_range: f64, break_range: f64, mobs: bool) -> Vec<[i32; 3]> {
     use ::mors::core::modules::auto_city as ac;
     let Some(eye) = game.eye_position() else { return Vec::new() };
-    let Some((_, feet, _, _)) = crate::game::remote::mors_combat::enemy(game, target_range, true, mobs) else { return Vec::new() };
+    let Some((_, feet, _, _)) = crate::game::remote::mors_combat::enemy(game, target_range, true, mobs) else {
+        return Vec::new();
+    };
     let feet = [feet[0].floor() as i32, (feet[1] + 0.1).floor() as i32, feet[2].floor() as i32];
     ac::sides(feet, eye)
         .into_iter()
-        .filter(|&p| block_name(game, p).is_some_and(|n| n != "minecraft:bedrock" && n != "minecraft:barrier") && nk::distance(eye, p) <= break_range)
+        .filter(|&p| {
+            block_name(game, p).is_some_and(|n| n != "minecraft:bedrock" && n != "minecraft:barrier")
+                && nk::distance(eye, p) <= break_range
+        })
         .collect()
 }
 
@@ -90,7 +110,13 @@ pub(in crate::game) fn city_sides(game: &Game<'_>, target_range: f64, break_rang
 /// from the hotbar, then mined with a pickaxe without silk touch; until enough obsidian.
 fn echest(game: &mut Game<'_>) {
     use ::mors::core::modules::echest_farmer as ef;
-    let (on, amount, mut st) = runtime::with(|rt| (rt.registry.is_on(ef::ID) && !rt.registry.panicked(), rt.registry.int(ef::ID, "amount") as u32, rt.modules.echest));
+    let (on, amount, mut st) = runtime::with(|rt| {
+        (
+            rt.registry.is_on(ef::ID) && !rt.registry.panicked(),
+            rt.registry.int(ef::ID, "amount") as u32,
+            rt.modules.echest,
+        )
+    });
     let save = |st: ef::State| runtime::with(|rt| rt.modules.echest = st);
     let stop = |why: &str| {
         let why = why.to_string();
@@ -128,7 +154,11 @@ fn echest(game: &mut Game<'_>) {
         save(st);
         return;
     }
-    let obsidian: u32 = (0..36).filter_map(|i| game.stack_in(i)).filter(|s| &*s.item == "minecraft:obsidian").map(|s| s.count as u32).sum();
+    let obsidian: u32 = (0..36)
+        .filter_map(|i| game.stack_in(i))
+        .filter(|s| &*s.item == "minecraft:obsidian")
+        .map(|s| s.count as u32)
+        .sum();
     if obsidian >= amount {
         stop("E-Chest Farmer: done");
         return;
@@ -140,7 +170,10 @@ fn echest(game: &mut Game<'_>) {
     }
     match block_name(game, spot).as_deref() {
         Some("minecraft:ender_chest") => {
-            let pick = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| s.item.ends_with("_pickaxe") && s.enchantment_level("minecraft:silk_touch") == 0));
+            let pick = (0..9).find(|&i| {
+                game.stack_in(i)
+                    .is_some_and(|s| s.item.ends_with("_pickaxe") && s.enchantment_level("minecraft:silk_touch") == 0)
+            });
             let Some(pick) = pick else {
                 stop("E-Chest Farmer: no pickaxe without silk touch in the hotbar");
                 return;
@@ -194,7 +227,8 @@ fn echest(game: &mut Game<'_>) {
 /// Auto Break: the attack button held while the crosshair is on a block, let go after.
 fn auto_break(game: &mut Game<'_>) {
     use ::mors::core::modules::auto_break as ab;
-    let (on, held) = runtime::with(|rt| (rt.registry.is_on(ab::ID) && !rt.registry.panicked(), rt.modules.auto_breaking));
+    let (on, held) =
+        runtime::with(|rt| (rt.registry.is_on(ab::ID) && !rt.registry.panicked(), rt.modules.auto_breaking));
     let aiming = on && game.playing() && game.pick().is_some() && game.crosshair_entity(true).is_none();
     if aiming {
         game.left = true;
@@ -324,7 +358,11 @@ fn packet_mine(game: &mut Game<'_>) {
         let r = &rt.registry;
         // Auto City digs through this queue too.
         let city = r.is_on(::mors::core::modules::auto_city::ID) || rt.modules.city_dug;
-        let range = if city { r.float(::mors::core::modules::auto_city::ID, "break_range").max(r.float(pm::ID, "range")) } else { r.float(pm::ID, "range") };
+        let range = if city {
+            r.float(::mors::core::modules::auto_city::ID, "break_range").max(r.float(pm::ID, "range"))
+        } else {
+            r.float(pm::ID, "range")
+        };
         ((r.is_on(pm::ID) || city) && !r.panicked(), range, rt.modules.packet_mine.clone())
     });
     if !on {
@@ -554,23 +592,24 @@ fn use_on(game: &mut Game<'_>, pos: [i32; 3], face: u8) {
 }
 
 fn farm(game: &mut Game<'_>) {
-    let (on, range, crops, grown_only, replant, plant, bonemeal, fortune, delay, per_tick, back, swing_on) = runtime::with(|rt| {
-        let r = &rt.registry;
-        (
-            r.is_on(af::ID),
-            r.float(af::ID, "range"),
-            r.list(af::ID, "crops").to_vec(),
-            r.bool(af::ID, "grown_only"),
-            r.bool(af::ID, "replant"),
-            r.bool(af::ID, "plant"),
-            r.bool(af::ID, "bonemeal"),
-            r.bool(af::ID, "fortune"),
-            r.int(af::ID, "delay") as u32,
-            r.int(af::ID, "per_tick") as usize,
-            r.bool(af::ID, "switch_back"),
-            r.bool(af::ID, "swing"),
-        )
-    });
+    let (on, range, crops, grown_only, replant, plant, bonemeal, fortune, delay, per_tick, back, swing_on) =
+        runtime::with(|rt| {
+            let r = &rt.registry;
+            (
+                r.is_on(af::ID),
+                r.float(af::ID, "range"),
+                r.list(af::ID, "crops").to_vec(),
+                r.bool(af::ID, "grown_only"),
+                r.bool(af::ID, "replant"),
+                r.bool(af::ID, "plant"),
+                r.bool(af::ID, "bonemeal"),
+                r.bool(af::ID, "fortune"),
+                r.int(af::ID, "delay") as u32,
+                r.int(af::ID, "per_tick") as usize,
+                r.bool(af::ID, "switch_back"),
+                r.bool(af::ID, "swing"),
+            )
+        });
     if !on || !game.playing() || game.using.is_some() {
         if !on && let Some(slot) = runtime::with(|rt| rt.modules.auto_farm.switched_from.take()) {
             if back {
@@ -638,7 +677,12 @@ fn farm(game: &mut Game<'_>) {
                 let above = [pos[0], pos[1] + 1, pos[2]];
                 if block_name(game, above).is_none() {
                     let slot = (0..9).find(|&i| {
-                        game.stack_in(i).is_some_and(|s| crops.iter().filter_map(|c| af::seed(c)).any(|seed| seed == &*s.item && af::soil(seed) == name))
+                        game.stack_in(i).is_some_and(|s| {
+                            crops
+                                .iter()
+                                .filter_map(|c| af::seed(c))
+                                .any(|seed| seed == &*s.item && af::soil(seed) == name)
+                        })
                     });
                     if let Some(slot) = slot {
                         take(game, slot);
@@ -653,7 +697,10 @@ fn farm(game: &mut Game<'_>) {
         let below = block_name(game, [pos[0], pos[1] - 1, pos[2]]).unwrap_or_default();
         match af::act(&name, age(game, pos), &below, grown_only, bonemeal) {
             Some(af::Act::Harvest) => {
-                if fortune && let Some(slot) = (0..9).max_by_key(|&i| game.stack_in(i).map_or(0, |s| s.enchantment_level("minecraft:fortune"))) {
+                if fortune
+                    && let Some(slot) =
+                        (0..9).max_by_key(|&i| game.stack_in(i).map_or(0, |s| s.enchantment_level("minecraft:fortune")))
+                {
                     if game.stack_in(slot).is_some_and(|s| s.enchantment_level("minecraft:fortune") > 0) {
                         take(game, slot);
                     }
@@ -704,14 +751,21 @@ fn farm(game: &mut Game<'_>) {
 fn vein(game: &mut Game<'_>) {
     let (on, list, max, range, diagonal) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(vm::ID), r.list(vm::ID, "blocks").to_vec(), r.int(vm::ID, "max") as usize, r.float(vm::ID, "range"), r.bool(vm::ID, "diagonal"))
+        (
+            r.is_on(vm::ID),
+            r.list(vm::ID, "blocks").to_vec(),
+            r.int(vm::ID, "max") as usize,
+            r.float(vm::ID, "range"),
+            r.bool(vm::ID, "diagonal"),
+        )
     });
     if !on {
         runtime::with(|rt| rt.modules.vein_miner = Default::default());
         return;
     }
     // The block the player digs; once it is gone, its vein is queued.
-    let digging = game.remote.as_ref().and_then(|r| r.is_destroying.then_some(r.destroying).flatten()).map(|(p, _, _)| p);
+    let digging =
+        game.remote.as_ref().and_then(|r| r.is_destroying.then_some(r.destroying).flatten()).map(|(p, _, _)| p);
     if let Some(p) = digging {
         if let Some(name) = block_name(game, p).filter(|n| vm::wanted(&list, n)) {
             runtime::with(|rt| rt.modules.vein_miner.digging = Some((p, name)));

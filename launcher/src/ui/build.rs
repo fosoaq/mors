@@ -2,11 +2,11 @@
 //! progress, log and result. Play and Library both show the same state (`Launcher::nb`); the log
 //! itself lives only on Play's Build tab.
 
-use super::{t, theme::*, Ask, Launcher, Page, PlayTab};
-use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, SharedString};
+use super::{Ask, Launcher, Page, PlayTab, t, theme::*};
+use gpui::{ClickEvent, Context, FontWeight, SharedString, div, prelude::*, px, rgb};
 use mors_launcher::{
-    mods::What,
     i18n::{tr, trf},
+    mods::What,
     native::{self, Report, Step, Update},
 };
 use std::{io::Write, path::PathBuf, time::Instant};
@@ -92,7 +92,9 @@ fn step_words(step: &Option<Step>) -> SharedString {
         Some(Step::Unpacking) => t("Unpacking the mod tools"),
         Some(Step::Preparing) => t("Getting the game ready for your mods"),
         Some(Step::Compiling(0)) => t("Building Mors and Baritone"),
-        Some(Step::Compiling(n)) => trf("Building Mors, Baritone and {n} of your mods", &[("n", &n.to_string())]).into(),
+        Some(Step::Compiling(n)) => {
+            trf("Building Mors, Baritone and {n} of your mods", &[("n", &n.to_string())]).into()
+        }
     }
 }
 
@@ -107,12 +109,22 @@ fn names(list: &[String]) -> String {
 impl Launcher {
     /// The titles of the native mods that are on but not part of the game's build yet.
     pub fn pending_native(&self) -> Vec<String> {
-        self.mods.installed.iter().filter(|i| i.what == What::Native && i.on && !i.built).map(|i| i.title.clone()).collect()
+        self.mods
+            .installed
+            .iter()
+            .filter(|i| i.what == What::Native && i.on && !i.built)
+            .map(|i| i.title.clone())
+            .collect()
     }
 
     /// The mods the build holds that the next one would take out: turned off, or their file is gone.
     fn stale_native(&self) -> Vec<String> {
-        self.mods.installed.iter().filter(|i| i.what == What::Built || (i.what == What::Native && !i.on && i.built)).map(|i| i.title.clone()).collect()
+        self.mods
+            .installed
+            .iter()
+            .filter(|i| i.what == What::Built || (i.what == What::Native && !i.on && i.built))
+            .map(|i| i.title.clone())
+            .collect()
     }
 
     /// Whether the build panel (Play's Build tab) has anything to show.
@@ -178,7 +190,10 @@ impl Launcher {
         if self.playing {
             note = format!("{note} {}", tr("The game is running: the new build starts with its next launch."));
         }
-        note = format!("{note} {}", tr("Native mods run with full access to your computer: build only mods whose source you have read."));
+        note = format!(
+            "{note} {}",
+            tr("Native mods run with full access to your computer: build only mods whose source you have read.")
+        );
         self.ask = Some(Ask {
             title: tr(title).into_owned(),
             note,
@@ -197,7 +212,8 @@ impl Launcher {
         let horizon = home.load().client.map(|c| c.horizon).unwrap_or_default();
         let logs = home.root.join("build-logs");
         let _ = std::fs::create_dir_all(&logs);
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let stamp =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let file = logs.join(format!("build-{stamp}.log"));
         prune_logs(&logs);
         BUILDING.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -271,14 +287,25 @@ impl Launcher {
     /// The bar and words of a build under way, or how the last one ended; nothing otherwise.
     pub fn build_status(&mut self, width: f32, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let show_log = |cx: &mut Context<Self>| {
-            link("build-show-log", t("Show log")).text_size(px(12.5)).text_color(rgb(ACCENT)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_build_log(cx)))
+            link("build-show-log", t("Show log"))
+                .text_size(px(12.5))
+                .text_color(rgb(ACCENT))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_build_log(cx)))
         };
         if self.nb.running {
             let (at, all) = self.nb.place();
             let frac = self.nb.bytes.filter(|(_, t)| *t > 0).map_or(0., |(d, t)| (d as f32 / t as f32).min(1.));
             let share = ((at - 1) as f32 + frac) / all as f32;
-            let words = trf("{at} of {all} · {step}", &[("at", &at.to_string()), ("all", &all.to_string()), ("step", &step_words(&self.nb.step))]);
-            let more = self.nb.bytes.filter(|(_, t)| *t > 0).map(|(d, t)| trf("{done} of {total} MB", &[("done", &format!("{:.0}", d as f64 / 1e6)), ("total", &format!("{:.0}", t as f64 / 1e6))]));
+            let words = trf(
+                "{at} of {all} · {step}",
+                &[("at", &at.to_string()), ("all", &all.to_string()), ("step", &step_words(&self.nb.step))],
+            );
+            let more = self.nb.bytes.filter(|(_, t)| *t > 0).map(|(d, t)| {
+                trf(
+                    "{done} of {total} MB",
+                    &[("done", &format!("{:.0}", d as f64 / 1e6)), ("total", &format!("{:.0}", t as f64 / 1e6))],
+                )
+            });
             return Some(
                 div()
                     .flex()
@@ -299,12 +326,21 @@ impl Launcher {
         }
         let result = self.nb.result.clone()?;
         let dismiss = |cx: &mut Context<Self>| {
-            link("build-dismiss", t("Dismiss")).text_size(px(12.5)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.nb.result = None;
-                cx.notify();
-            }))
+            link("build-dismiss", t("Dismiss")).text_size(px(12.5)).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.nb.result = None;
+                    cx.notify();
+                },
+            ))
         };
-        let row = |color: u32, words: String| div().flex().items_center().gap(px(8.)).child(div().size(px(6.)).rounded_full().bg(rgb(color))).child(text(12.5, INK).max_w(px(560.)).child(words));
+        let row = |color: u32, words: String| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
+                .child(text(12.5, INK).max_w(px(560.)).child(words))
+        };
         Some(match result {
             Err(e) => div()
                 .flex()
@@ -317,10 +353,14 @@ impl Launcher {
                         .flex()
                         .items_center()
                         .gap(px(2.))
-                        .child(link("build-again", t("Try again")).text_size(px(12.5)).text_color(rgb(ACCENT)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.ask_build(false);
-                            cx.notify();
-                        })))
+                        .child(
+                            link("build-again", t("Try again")).text_size(px(12.5)).text_color(rgb(ACCENT)).on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.ask_build(false);
+                                    cx.notify();
+                                }),
+                            ),
+                        )
                         .child(show_log(cx))
                         .child(dismiss(cx)),
                 )
@@ -332,7 +372,13 @@ impl Launcher {
                     .flex_col()
                     .items_start()
                     .gap(px(4.))
-                    .child(row(WARN, trf("{mods} did not build, so the game is without {them}. The rest is built.", &[("mods", &names(&ids)), ("them", &tr(if ids.len() == 1 { "it" } else { "them" }))])))
+                    .child(row(
+                        WARN,
+                        trf(
+                            "{mods} did not build, so the game is without {them}. The rest is built.",
+                            &[("mods", &names(&ids)), ("them", &tr(if ids.len() == 1 { "it" } else { "them" }))],
+                        ),
+                    ))
                     .child(div().flex().items_center().gap(px(2.)).child(show_log(cx)).child(dismiss(cx)))
                     .into_any_element()
             }
@@ -340,7 +386,14 @@ impl Launcher {
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .child(row(GOOD, if report.built.is_empty() { tr("Built. The game has Mors and Baritone.").into_owned() } else { trf("Built {mods}. It works from the game's next start.", &[("mods", &names(&report.built))]) }))
+                .child(row(
+                    GOOD,
+                    if report.built.is_empty() {
+                        tr("Built. The game has Mors and Baritone.").into_owned()
+                    } else {
+                        trf("Built {mods}. It works from the game's next start.", &[("mods", &names(&report.built))])
+                    },
+                ))
                 .child(div().w(px(8.)))
                 .child(dismiss(cx))
                 .into_any_element(),
@@ -365,11 +418,13 @@ impl Launcher {
                     cx.open_with_system(f);
                 }
             }))
-            .child(icon_text_button("build-folder", "folder-open", t("Logs folder")).on_click(move |_: &ClickEvent, _, cx| {
-                if let Some(d) = &folder {
-                    cx.reveal_path(file.as_deref().filter(|f| f.is_file()).unwrap_or(d));
-                }
-            }))
+            .child(icon_text_button("build-folder", "folder-open", t("Logs folder")).on_click(
+                move |_: &ClickEvent, _, cx| {
+                    if let Some(d) = &folder {
+                        cx.reveal_path(file.as_deref().filter(|f| f.is_file()).unwrap_or(d));
+                    }
+                },
+            ))
             .into_any_element()
     }
 
@@ -390,7 +445,11 @@ impl Launcher {
                 .items_center()
                 .gap(px(6.))
                 .child(text(12.5, DIM).max_w(px(520.)).child(words))
-                .child(link("play-without", t("Play without them")).text_size(px(12.5)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.play_without_build(cx))))
+                .child(
+                    link("play-without", t("Play without them"))
+                        .text_size(px(12.5))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.play_without_build(cx))),
+                )
                 .into_any_element(),
         )
     }
@@ -405,26 +464,57 @@ impl Launcher {
         let body = match status {
             Some(s) => s,
             None => {
-                let words = if pending.len() == 1 { trf("{mods} waits for a build.", &[("mods", &names(&pending))]) } else { trf("{n} mods wait for a build: {mods}.", &[("n", &pending.len().to_string()), ("mods", &names(&pending))]) };
+                let words = if pending.len() == 1 {
+                    trf("{mods} waits for a build.", &[("mods", &names(&pending))])
+                } else {
+                    trf(
+                        "{n} mods wait for a build: {mods}.",
+                        &[("n", &pending.len().to_string()), ("mods", &names(&pending))],
+                    )
+                };
                 div()
                     .flex()
                     .items_center()
                     .gap(px(14.))
                     .child(text(13., INK).font_weight(FontWeight::MEDIUM).child(words))
-                    .child(primary("banner-build", t("Build")).h(px(32.)).min_w(px(0.)).px(px(16.)).text_size(px(13.)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.ask_build(false);
-                        cx.notify();
-                    })))
+                    .child(
+                        primary("banner-build", t("Build"))
+                            .h(px(32.))
+                            .min_w(px(0.))
+                            .px(px(16.))
+                            .text_size(px(13.))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.ask_build(false);
+                                cx.notify();
+                            })),
+                    )
                     .into_any_element()
             }
         };
-        Some(div().flex().items_center().px(px(16.)).py(px(12.)).mb(px(6.)).rounded(px(12.)).bg(rgb(S1())).child(body).into_any_element())
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .px(px(16.))
+                .py(px(12.))
+                .mb(px(6.))
+                .rounded(px(12.))
+                .bg(rgb(S1()))
+                .child(body)
+                .into_any_element(),
+        )
     }
 }
 
 /// Keeps the newest build logs.
 fn prune_logs(dir: &std::path::Path) {
-    let mut files: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "log")).collect();
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "log"))
+        .collect();
     files.sort();
     while files.len() >= KEPT_LOGS {
         let _ = std::fs::remove_file(files.remove(0));

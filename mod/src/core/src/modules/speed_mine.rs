@@ -2,7 +2,10 @@
 //! Servers time digs themselves: a vanilla server refuses a block broken well before its own
 //! clock (Fast Break's 0.7 rule).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "speed_mine";
 

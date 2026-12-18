@@ -3,7 +3,10 @@
 //! ingredient in turn once the last is used up (the potion, longer or stronger, splash and
 //! lingering, off when out of items, close when done).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_brewer";
 
@@ -33,16 +36,38 @@ pub const POTIONS: &[(&str, &[&str])] = &[
 
 /// The potions' names, as the choice lists them (the same order as `POTIONS`).
 pub const NAMES: &[&str] = &[
-    "strength", "swiftness", "fire_resistance", "healing", "regeneration", "night_vision", "invisibility", "water_breathing",
-    "leaping", "slow_falling", "turtle_master", "poison", "harming", "slowness", "weakness", "wind_charged", "weaving",
-    "oozing", "infested",
+    "strength",
+    "swiftness",
+    "fire_resistance",
+    "healing",
+    "regeneration",
+    "night_vision",
+    "invisibility",
+    "water_breathing",
+    "leaping",
+    "slow_falling",
+    "turtle_master",
+    "poison",
+    "harming",
+    "slowness",
+    "weakness",
+    "wind_charged",
+    "weaving",
+    "oozing",
+    "infested",
 ];
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Brewer", Category::World, "Brews the potion you choose in the stand you open.")
         .setting(Setting::choice("potion", "Potion", NAMES, "strength"))
-        .setting(Setting::choice("modifier", "Modifier", &["none", "longer", "stronger"], "none").help("Redstone or glowstone after the potion."))
-        .setting(Setting::choice("form", "Form", &["drink", "splash", "lingering"], "drink").help("Gunpowder, then dragon's breath for lingering."))
+        .setting(
+            Setting::choice("modifier", "Modifier", &["none", "longer", "stronger"], "none")
+                .help("Redstone or glowstone after the potion."),
+        )
+        .setting(
+            Setting::choice("form", "Form", &["drink", "splash", "lingering"], "drink")
+                .help("Gunpowder, then dragon's breath for lingering."),
+        )
         .setting(Setting::bool("off", "Off when out of items", true))
         .setting(Setting::bool("close", "Close when out of items", false))
 }
@@ -82,7 +107,13 @@ mod tests {
     #[test]
     fn recipes() {
         assert!(super::NAMES.iter().zip(super::POTIONS).all(|(n, p)| *n == p.0));
-        assert_eq!(super::ingredients("strength", "longer", "splash"), ["nether_wart", "blaze_powder", "redstone", "gunpowder"]);
-        assert_eq!(super::ingredients("weakness", "none", "lingering"), ["fermented_spider_eye", "gunpowder", "dragon_breath"]);
+        assert_eq!(
+            super::ingredients("strength", "longer", "splash"),
+            ["nether_wart", "blaze_powder", "redstone", "gunpowder"]
+        );
+        assert_eq!(
+            super::ingredients("weakness", "none", "lingering"),
+            ["fermented_spider_eye", "gunpowder", "dragon_breath"]
+        );
     }
 }

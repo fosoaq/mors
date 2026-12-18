@@ -2,7 +2,9 @@
 // Pay All, Auto Login, Middle Click, and the player's state Speed Mine's hook reads. Added as
 // `game::remote::mors_misc`, inside the server client's module.
 use crate::game::Game;
-use ::mors::core::modules::{auto_login as al, message_aura as ma, middle_click as mc, no_miss_cooldown, no_rotate, pay_all as pa, speed_mine};
+use ::mors::core::modules::{
+    auto_login as al, message_aura as ma, middle_click as mc, no_miss_cooldown, no_rotate, pay_all as pa, speed_mine,
+};
 use ::mors::core::runtime;
 use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
 
@@ -66,7 +68,17 @@ fn book_bot(game: &mut Game<'_>) {
     let o = runtime::with(|rt| {
         let r = &rt.registry;
         (r.is_on(bb::ID) && !r.panicked()).then(|| {
-            (r.choice(bb::ID, "mode").to_string(), r.int(bb::ID, "pages") as usize, r.int(bb::ID, "characters") as usize, r.int(bb::ID, "delay") as u32, r.bool(bb::ID, "sign"), r.text(bb::ID, "title").to_string(), r.bool(bb::ID, "count"), rt.modules.book, rt.modules.server_ticks)
+            (
+                r.choice(bb::ID, "mode").to_string(),
+                r.int(bb::ID, "pages") as usize,
+                r.int(bb::ID, "characters") as usize,
+                r.int(bb::ID, "delay") as u32,
+                r.bool(bb::ID, "sign"),
+                r.text(bb::ID, "title").to_string(),
+                r.bool(bb::ID, "count"),
+                rt.modules.book,
+                rt.modules.server_ticks,
+            )
         })
     });
     let Some((mode, pages, chars, delay, sign, base, count, (wait, written), tick)) = o else {
@@ -82,7 +94,10 @@ fn book_bot(game: &mut Game<'_>) {
             if let Some(i) = rt.registry.index(bb::ID) {
                 rt.registry.set_on(i, false);
             }
-            rt.registry.notify(::mors::core::NoticeKind::Info, format!("Book Bot: {written} books written, no book and quill left"));
+            rt.registry.notify(
+                ::mors::core::NoticeKind::Info,
+                format!("Book Bot: {written} books written, no book and quill left"),
+            );
             rt.modules.book = (0, 0);
         });
         return;
@@ -116,7 +131,8 @@ fn derp_info(game: &mut Game<'_>) {
         let r = &rt.registry;
         let off = r.panicked();
         (
-            (r.is_on(sd::ID) && !off).then(|| (r.int(sd::ID, "delay").max(1) as u64, r.choice(sd::ID, "mode").to_string())),
+            (r.is_on(sd::ID) && !off)
+                .then(|| (r.int(sd::ID, "delay").max(1) as u64, r.choice(sd::ID, "mode").to_string())),
             (r.is_on(sd::HAND) && !off).then(|| r.int(sd::HAND, "delay").max(1) as u64),
             rt.modules.derping,
             rt.modules.server_ticks,
@@ -156,7 +172,12 @@ fn track_inventories(game: &Game<'_>) {
     let mut seen: Vec<(String, Vec<String>)> = Vec::new();
     for m in game.mobs.iter().filter(|m| !m.removed && m.kind.id == "minecraft:player" && Some(m.id as i64) != me) {
         let Some(name) = game.remote_player_name(m.id) else { continue };
-        let items: Vec<String> = [MAINHAND, OFFHAND].into_iter().chain(ARMOR).filter_map(|s| m.extra.equipment.get(s)).map(|s| s.item.to_string()).collect();
+        let items: Vec<String> = [MAINHAND, OFFHAND]
+            .into_iter()
+            .chain(ARMOR)
+            .filter_map(|s| m.extra.equipment.get(s))
+            .map(|s| s.item.to_string())
+            .collect();
         seen.push((name.to_string(), items));
     }
     runtime::with(|rt| {
@@ -185,7 +206,12 @@ fn fake_coords(game: &Game<'_>) {
 /// Damage: one hurt of the amount asked, then off.
 fn damage(game: &mut Game<'_>) {
     use ::mors::core::modules::damage as dm;
-    let Some((amount, hop)) = runtime::with(|rt| (rt.registry.is_on(dm::ID) && !rt.registry.panicked()).then(|| (rt.registry.int(dm::ID, "amount"), rt.registry.choice(dm::ID, "mode") == "hop"))) else { return };
+    let Some((amount, hop)) = runtime::with(|rt| {
+        (rt.registry.is_on(dm::ID) && !rt.registry.panicked())
+            .then(|| (rt.registry.int(dm::ID, "amount"), rt.registry.choice(dm::ID, "mode") == "hop"))
+    }) else {
+        return;
+    };
     if game.player.is_none() || game.remote.is_none() {
         return;
     }
@@ -237,7 +263,9 @@ pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &play::Clientbound) {
             runtime::with(|rt| rt.modules.anticheat.ping(p.id));
         }
         C::KeepAlive(k) => runtime::with(|rt| rt.modules.anticheat.keep_alive(k.id)),
-        C::CustomPayload(c) if c.channel == "minecraft:register" => runtime::with(|rt| rt.modules.anticheat.register(&c.data)),
+        C::CustomPayload(c) if c.channel == "minecraft:register" => {
+            runtime::with(|rt| rt.modules.anticheat.register(&c.data))
+        }
         // Auto Crafter: the recipe book's crafting recipes and what each makes.
         C::RecipeBookAdd(p) => {
             use horizon_protocol::packets::recipes::{RecipeDisplay as D, SlotDisplay as Sd};
@@ -272,7 +300,10 @@ pub(in crate::game) fn packet(game: &mut Game<'_>, packet: &play::Clientbound) {
     if let C::PlayerPosition(p) = packet {
         flagged(game, p);
     }
-    if matches!(packet, C::PlayerPosition(_)) && game.player.is_some() && runtime::with(|rt| rt.registry.is_on(no_rotate::ID)) {
+    if matches!(packet, C::PlayerPosition(_))
+        && game.player.is_some()
+        && runtime::with(|rt| rt.registry.is_on(no_rotate::ID))
+    {
         let look = (game.yaw, game.pitch);
         runtime::with(|rt| rt.modules.keep_look = Some(look));
     }
@@ -291,7 +322,12 @@ fn friend(game: &Game<'_>, id: u32) -> bool {
 fn aura(game: &mut Game<'_>) {
     let (on, message, command, skip_friends) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(ma::ID), r.text(ma::ID, "message").to_owned(), r.text(ma::ID, "command").to_owned(), r.bool(ma::ID, "friends"))
+        (
+            r.is_on(ma::ID),
+            r.text(ma::ID, "message").to_owned(),
+            r.text(ma::ID, "command").to_owned(),
+            r.bool(ma::ID, "friends"),
+        )
     });
     if !on {
         runtime::with(|rt| rt.modules.message_aura.greeted.clear());
@@ -327,7 +363,13 @@ fn aura(game: &mut Game<'_>) {
 fn pay(game: &mut Game<'_>) {
     let (on, amount, command, delay, skip_friends) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(pa::ID), r.text(pa::ID, "amount").trim().to_owned(), r.text(pa::ID, "command").trim().to_owned(), r.int(pa::ID, "delay") as u32, r.bool(pa::ID, "friends"))
+        (
+            r.is_on(pa::ID),
+            r.text(pa::ID, "amount").trim().to_owned(),
+            r.text(pa::ID, "command").trim().to_owned(),
+            r.int(pa::ID, "delay") as u32,
+            r.bool(pa::ID, "friends"),
+        )
     });
     if !on {
         runtime::with(|rt| rt.modules.pay_all.queue = None);
@@ -390,7 +432,11 @@ fn login(game: &mut Game<'_>) {
     let (password, command, only) = runtime::with(|rt| {
         let r = &rt.registry;
         rt.modules.auto_login.done = true;
-        (r.text(al::ID, "password").to_owned(), r.text(al::ID, "command").trim().to_owned(), r.list(al::ID, "servers").to_vec())
+        (
+            r.text(al::ID, "password").to_owned(),
+            r.text(al::ID, "command").trim().to_owned(),
+            r.list(al::ID, "servers").to_vec(),
+        )
     });
     // The password goes only to a server listed exactly, never to any other.
     let address = game.server_address().unwrap_or_default();
@@ -514,7 +560,13 @@ pub(in crate::game) fn flag_lines() -> Vec<String> {
 /// Name Collector: names on the player list not yet written down are appended to the server's file.
 fn names(game: &Game<'_>) {
     use ::mors::core::modules::name_collector as nc;
-    let (on, notify, tick) = runtime::with(|rt| (rt.registry.is_on(nc::ID) && !rt.registry.panicked(), rt.registry.bool(nc::ID, "notify"), rt.modules.server_ticks));
+    let (on, notify, tick) = runtime::with(|rt| {
+        (
+            rt.registry.is_on(nc::ID) && !rt.registry.panicked(),
+            rt.registry.bool(nc::ID, "notify"),
+            rt.modules.server_ticks,
+        )
+    });
     if !on || tick % 20 != 0 {
         return;
     }
@@ -525,9 +577,15 @@ fn names(game: &Game<'_>) {
     let fresh: Vec<String> = NAMES.with_borrow_mut(|(server, known)| {
         if *server != address {
             *server = address.clone();
-            *known = std::fs::read_to_string(&path).unwrap_or_default().lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect();
+            *known = std::fs::read_to_string(&path)
+                .unwrap_or_default()
+                .lines()
+                .map(|l| l.trim().to_owned())
+                .filter(|l| !l.is_empty())
+                .collect();
         }
-        let mut new: Vec<String> = r.tab_players.values().map(|p| p.name.clone()).filter(|n| !n.is_empty() && !known.contains(n)).collect();
+        let mut new: Vec<String> =
+            r.tab_players.values().map(|p| p.name.clone()).filter(|n| !n.is_empty() && !known.contains(n)).collect();
         new.sort();
         new.dedup();
         known.extend(new.iter().cloned());
@@ -542,7 +600,9 @@ fn names(game: &Game<'_>) {
         let _ = f.write_all((fresh.join("\n") + "\n").as_bytes());
     }
     if notify {
-        runtime::with(|rt| rt.registry.notify(::mors::core::registry::NoticeKind::Info, format!("New names: {}", fresh.join(", "))));
+        runtime::with(|rt| {
+            rt.registry.notify(::mors::core::registry::NoticeKind::Info, format!("New names: {}", fresh.join(", ")))
+        });
     }
 }
 
@@ -599,7 +659,18 @@ pub(in crate::game) fn admin_command(game: &Game<'_>, rest: &[&str]) -> Vec<Stri
                     aim: r.choice(at::ID, "storm_aim"),
                 }
             });
-            (0..s.count).map(|i| at::fireball_command([eye[0], eye[1], eye[2]], [f64::from(look[0]), f64::from(look[1]), f64::from(look[2])], i, s.count, &s, rng)).collect()
+            (0..s.count)
+                .map(|i| {
+                    at::fireball_command(
+                        [eye[0], eye[1], eye[2]],
+                        [f64::from(look[0]), f64::from(look[1]), f64::from(look[2])],
+                        i,
+                        s.count,
+                        &s,
+                        rng,
+                    )
+                })
+                .collect()
         }
         Some("strike") => {
             let s = runtime::with(|rt| {
@@ -616,7 +687,11 @@ pub(in crate::game) fn admin_command(game: &Game<'_>, rest: &[&str]) -> Vec<Stri
             let center = game
                 .clip_ray(eye, [f64::from(look[0]), f64::from(look[1]), f64::from(look[2])], 128.0)
                 .map(|h| [f64::from(h.pos[0]) + 0.5, f64::from(h.pos[1]) as f64 + 1.0, f64::from(h.pos[2]) + 0.5])
-                .unwrap_or([eye[0] + f64::from(look[0]) * 32.0, eye[1] + f64::from(look[1]) * 32.0, eye[2] + f64::from(look[2]) * 32.0]);
+                .unwrap_or([
+                    eye[0] + f64::from(look[0]) * 32.0,
+                    eye[1] + f64::from(look[1]) * 32.0,
+                    eye[2] + f64::from(look[2]) * 32.0,
+                ]);
             (0..s.count).map(|i| at::airstrike_command(center, i, &s, rng)).collect()
         }
         _ => return vec!["Use .admin storm or .admin strike (needs op on the server).".into()],
@@ -686,8 +761,15 @@ pub(in crate::game) fn fake_player(game: &mut Game<'_>) {
         return;
     }
     let Some((at, yaw, pitch)) = runtime::with(|rt| rt.modules.fake_player.follow(now, delay)) else { return };
-    let _ = game.apply_packet(C::EntityPositionSync(play::EntityPositionSync { id, path: play::PositionPath::Linear(at), yaw, pitch, on_ground: true }));
-    let _ = game.apply_packet(C::RotateHead(play::RotateHead { id, head_yaw: horizon_protocol::buf::pack_degrees(yaw) }));
+    let _ = game.apply_packet(C::EntityPositionSync(play::EntityPositionSync {
+        id,
+        path: play::PositionPath::Linear(at),
+        yaw,
+        pitch,
+        on_ground: true,
+    }));
+    let _ =
+        game.apply_packet(C::RotateHead(play::RotateHead { id, head_yaw: horizon_protocol::buf::pack_degrees(yaw) }));
 }
 
 fn spawn_fake(game: &mut Game<'_>, name: &str, (at, yaw, pitch): ::mors::core::modules::fake_player::Step) {
@@ -781,7 +863,10 @@ pub(in crate::game) fn discord(game: &Game<'_>) {
             if s.told.is_none() {
                 s.told = Some(dp::Status::NoDiscord);
                 s.link = None;
-                rt.registry.notify(NoticeKind::Warn, "Discord Presence needs your application's ID: .set discord_presence app_id <digits>");
+                rt.registry.notify(
+                    NoticeKind::Warn,
+                    "Discord Presence needs your application's ID: .set discord_presence app_id <digits>",
+                );
             }
             return;
         };
@@ -808,7 +893,9 @@ pub(in crate::game) fn discord(game: &Game<'_>) {
             s.told = Some(status.clone());
             let (kind, text) = match status {
                 dp::Status::Shown => (NoticeKind::Good, "Discord Presence: shown.".to_owned()),
-                dp::Status::NoDiscord => (NoticeKind::Warn, "Discord Presence: no Discord app is running here.".to_owned()),
+                dp::Status::NoDiscord => {
+                    (NoticeKind::Warn, "Discord Presence: no Discord app is running here.".to_owned())
+                }
                 dp::Status::Refused(why) => (NoticeKind::Bad, format!("Discord Presence: Discord refused: {why}")),
             };
             rt.registry.notify(kind, text);

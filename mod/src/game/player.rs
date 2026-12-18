@@ -1,8 +1,8 @@
 // Player and combat modules, the game side: Auto Totem, Auto Respawn, Auto Tool, Sleep Walker. Added as `game::mors_player`.
 use crate::game::{Game, Screen};
+use ::mors::core::NoticeKind;
 use ::mors::core::modules::{auto_respawn, auto_tool, auto_totem as at, sleep_walker};
 use ::mors::core::runtime;
-use ::mors::core::NoticeKind;
 use horizon_client::items::ItemStack;
 use horizon_client::menu::Input;
 
@@ -18,13 +18,20 @@ fn totems(game: &Game<'_>) -> Vec<bool> {
 fn seen(game: &Game<'_>, totems: &[bool]) -> at::Seen {
     let (on, mode, limit, elytra, fall) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(at::ID), r.choice(at::ID, "mode"), r.int(at::ID, "health") as f32, r.bool(at::ID, "elytra"), r.bool(at::ID, "fall"))
+        (
+            r.is_on(at::ID),
+            r.choice(at::ID, "mode"),
+            r.int(at::ID, "health") as f32,
+            r.bool(at::ID, "elytra"),
+            r.bool(at::ID, "fall"),
+        )
     });
     let always = match mode {
         "strict" => true,
-        "smart" => game.player.as_ref().is_some_and(|p| {
-            at::danger(p.health.health(), limit, p.fall_flying, elytra, p.fall_distance, fall)
-        }),
+        "smart" => game
+            .player
+            .as_ref()
+            .is_some_and(|p| at::danger(p.health.health(), limit, p.fall_flying, elytra, p.fall_distance, fall)),
         _ => false,
     };
     at::Seen {
@@ -141,7 +148,11 @@ pub(in crate::game) fn auto_tool(game: &mut Game<'_>) {
             "none" => "none",
             _ => "fortune",
         };
-        let anti = if r.bool(auto_tool::ID, "anti_break") { r.int(auto_tool::ID, "anti_break_pct") as f32 / 100.0 } else { 0.0 };
+        let anti = if r.bool(auto_tool::ID, "anti_break") {
+            r.int(auto_tool::ID, "anti_break_pct") as f32 / 100.0
+        } else {
+            0.0
+        };
         (
             r.is_on(auto_tool::ID),
             auto_tool::Options { prefer, silk_ender: r.bool(auto_tool::ID, "silk_ender"), anti_break: anti },
@@ -166,7 +177,10 @@ pub(in crate::game) fn auto_tool(game: &mut Game<'_>) {
         return;
     };
     let registry = game.pack.assets.registry;
-    let Some(block) = registry.state(game.world.block(hit.pos[0], hit.pos[1], hit.pos[2])).map(|s| s.name.clone()) else { return };
+    let Some(block) = registry.state(game.world.block(hit.pos[0], hit.pos[1], hit.pos[2])).map(|s| s.name.clone())
+    else {
+        return;
+    };
     let tools: Vec<auto_tool::Tool> = (0..9)
         .map(|slot| {
             let stack = game.stack_in(slot);

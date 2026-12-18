@@ -1,9 +1,9 @@
 //! Kit overlay window for Seed Cracker: current seed (click to copy), multi-dimension clue
 //! breakdown, manual seed entry (`Field`), and Paste / Apply / Rescan / Forget / Close actions.
 
-use super::{crack, SeedState};
+use super::{SeedState, crack};
 use crate::kit::{
-    self, bold, medium, Align, Ctx, Draw, Field, Look, Rect, BAD, BG, DIM, ENTER, ESCAPE, GOOD, INK, S2, S3, SOFT,
+    self, Align, BAD, BG, Ctx, DIM, Draw, ENTER, ESCAPE, Field, GOOD, INK, Look, Rect, S2, S3, SOFT, bold, medium,
 };
 
 type H<'a> = kit::Ui<'a, Hit>;
@@ -50,11 +50,7 @@ impl Default for SeedWindow {
 
 impl SeedWindow {
     pub fn new() -> Self {
-        Self {
-            input: Field { focused: true, ..Field::default() },
-            feedback: None,
-            hits: Vec::new(),
-        }
+        Self { input: Field { focused: true, ..Field::default() }, feedback: None, hits: Vec::new() }
     }
 
     pub fn frame(&mut self, cx: &Ctx<'_>, state: &SeedState) -> Vec<Draw> {
@@ -110,10 +106,20 @@ impl SeedWindow {
             let (percent, _, bits, _) = state.progress_info();
             let lines = [
                 format!("End: {} / 10 pillars  ·  {} cities  ·  {} gateways", sum.pillars, sum.cities, sum.gateways),
-                format!("Overworld: {} temples  ·  {} monuments  ·  {} mineshafts", sum.temples, sum.monuments, sum.mineshafts),
+                format!(
+                    "Overworld: {} temples  ·  {} monuments  ·  {} mineshafts",
+                    sum.temples, sum.monuments, sum.mineshafts
+                ),
                 format!("Overworld+: {} portals  ·  {} strongholds", sum.portals, sum.strongholds),
-                format!("Nether: {} fortresses  ·  {} bastions  ·  {} portals", sum.fortresses, sum.bastions, sum.nether_portals),
-                format!("Progress: {percent} ({bits:.1} bits collected · pillar target {:.0}, lift target {:.0})", crack::PILLAR_BITS_NEEDED, crack::LIFT_ALL_BITS_NEEDED),
+                format!(
+                    "Nether: {} fortresses  ·  {} bastions  ·  {} portals",
+                    sum.fortresses, sum.bastions, sum.nether_portals
+                ),
+                format!(
+                    "Progress: {percent} ({bits:.1} bits collected · pillar target {:.0}, lift target {:.0})",
+                    crack::PILLAR_BITS_NEEDED,
+                    crack::LIFT_ALL_BITS_NEEDED
+                ),
             ];
             for (idx, line) in lines.iter().enumerate() {
                 let color = if idx == 4 { cx.accent } else { SOFT };
@@ -121,7 +127,13 @@ impl SeedWindow {
                 cy += 21.0;
             }
         } else {
-            ui.line(info_box, "Join a singleplayer world or multiplayer server to collect clues.", medium(14), DIM, Align::Middle);
+            ui.line(
+                info_box,
+                "Join a singleplayer world or multiplayer server to collect clues.",
+                medium(14),
+                DIM,
+                Align::Middle,
+            );
         }
 
         // Manual seed field + Paste + Apply row.
@@ -154,9 +166,27 @@ impl SeedWindow {
         let by = y + h - 22.0 - 38.0;
         let bw = ((w - 48.0 - 16.0) / 3.0).floor();
         let has_world = state.current.is_some();
-        ui.button([x + 24.0, by, bw, 38.0], "Rescan Area", Some("rotate-ccw"), if has_world { Look::Plain } else { Look::Off }, Hit::Rescan);
-        ui.button([x + 24.0 + bw + 8.0, by, bw, 38.0], "Forget World", Some("trash-2"), if has_world { Look::Bad } else { Look::Off }, Hit::Forget);
-        ui.button([x + 24.0 + 2.0 * (bw + 8.0), by, w - 48.0 - 2.0 * (bw + 8.0), 38.0], "Close", None, Look::Plain, Hit::Close);
+        ui.button(
+            [x + 24.0, by, bw, 38.0],
+            "Rescan Area",
+            Some("rotate-ccw"),
+            if has_world { Look::Plain } else { Look::Off },
+            Hit::Rescan,
+        );
+        ui.button(
+            [x + 24.0 + bw + 8.0, by, bw, 38.0],
+            "Forget World",
+            Some("trash-2"),
+            if has_world { Look::Bad } else { Look::Off },
+            Hit::Forget,
+        );
+        ui.button(
+            [x + 24.0 + 2.0 * (bw + 8.0), by, w - 48.0 - 2.0 * (bw + 8.0), 38.0],
+            "Close",
+            None,
+            Look::Plain,
+            Hit::Close,
+        );
 
         self.hits = ui.hits;
         ui.draws

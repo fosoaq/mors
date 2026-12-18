@@ -1,6 +1,9 @@
 //! High Jump: jumps higher (multiplier; the jump's speed raised as it leaves the ground).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "high_jump";
 

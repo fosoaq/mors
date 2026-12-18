@@ -154,10 +154,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load(home: &Home) -> Settings {
-        fs::read(home.root.join("settings.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        fs::read(home.root.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
     pub fn save(&self, home: &Home) -> Result<(), String> {
@@ -184,7 +181,8 @@ mod tests {
 
     #[test]
     fn the_trial_look_of_0_5_0_does_not_carry_over() {
-        let s: Settings = serde_json::from_str(r#"{"hole_layout": "full", "hole_art": "classic", "palette": "oled"}"#).unwrap();
+        let s: Settings =
+            serde_json::from_str(r#"{"hole_layout": "full", "hole_art": "classic", "palette": "oled"}"#).unwrap();
         assert_eq!(s.hole_place, HoleLayout::Tall);
         assert_eq!(s.hole_picture, "approach");
         assert_eq!(s.colours, "graphite");

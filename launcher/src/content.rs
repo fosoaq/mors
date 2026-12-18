@@ -99,9 +99,35 @@ impl Sort {
 
 /// Loaders and platforms Modrinth lists among a project's categories: not shown as categories.
 const LOADERS: &[&str] = &[
-    "fabric", "forge", "neoforge", "quilt", "iris", "optifine", "minecraft", "bukkit", "spigot", "paper", "purpur", "folia",
-    "sponge", "velocity", "bungeecord", "waterfall", "datapack", "liteloader", "modloader", "rift", "babric", "bta-babric",
-    "java-agent", "legacy-fabric", "nilloader", "ornithe", "canvas", "vanilla", "geyser",
+    "fabric",
+    "forge",
+    "neoforge",
+    "quilt",
+    "iris",
+    "optifine",
+    "minecraft",
+    "bukkit",
+    "spigot",
+    "paper",
+    "purpur",
+    "folia",
+    "sponge",
+    "velocity",
+    "bungeecord",
+    "waterfall",
+    "datapack",
+    "liteloader",
+    "modloader",
+    "rift",
+    "babric",
+    "bta-babric",
+    "java-agent",
+    "legacy-fabric",
+    "nilloader",
+    "ornithe",
+    "canvas",
+    "vanilla",
+    "geyser",
 ];
 
 /// One search hit.
@@ -131,7 +157,15 @@ pub struct Page {
 /// A search like Horizon's own browser makes it: made for Horizon's Minecraft (unless
 /// `everything`), mods the server needs too (client-only ones almost never run), the loaders
 /// Horizon ports from.
-pub fn search(kind: Kind, text: &str, sort: Sort, category: Option<&str>, everything: bool, offset: u64, limit: u64) -> Result<Page, String> {
+pub fn search(
+    kind: Kind,
+    text: &str,
+    sort: Sort,
+    category: Option<&str>,
+    everything: bool,
+    offset: u64,
+    limit: u64,
+) -> Result<Page, String> {
     let mut facets: Vec<Vec<String>> = vec![vec![format!("project_type:{}", kind.project_type())]];
     if !everything && matches!(kind, Kind::Mod | Kind::Resource | Kind::Datapack) {
         facets.push(vec![format!("versions:{GAME}")]);
@@ -143,7 +177,9 @@ pub fn search(kind: Kind, text: &str, sort: Sort, category: Option<&str>, everyt
         facets.push(vec!["categories!=modded".into()]);
     }
     match kind {
-        Kind::Mod => facets.push(["neoforge", "fabric", "forge", "quilt"].iter().map(|l| format!("categories:{l}")).collect()),
+        Kind::Mod => {
+            facets.push(["neoforge", "fabric", "forge", "quilt"].iter().map(|l| format!("categories:{l}")).collect())
+        }
         Kind::Shader => facets.push(["iris", "optifine"].iter().map(|l| format!("categories:{l}")).collect()),
         _ => {}
     }
@@ -196,7 +232,9 @@ pub fn categories(kind: Kind) -> Result<Vec<String>, String> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|c| c["project_type"].as_str() == Some(kind.project_type()) && c["header"].as_str() == Some("categories"))
+        .filter(|c| {
+            c["project_type"].as_str() == Some(kind.project_type()) && c["header"].as_str() == Some("categories")
+        })
         .map(|c| s(&c["name"]))
         .collect();
     out.sort();
@@ -230,7 +268,9 @@ pub fn project(id: &str) -> Result<Project, String> {
     let p = get(&format!("{API}/project/{id}"))?;
     let slug = s(&p["slug"]);
     let mut links = Vec::new();
-    for (key, name) in [("source_url", "Source code"), ("issues_url", "Issues"), ("wiki_url", "Wiki"), ("discord_url", "Discord")] {
+    for (key, name) in
+        [("source_url", "Source code"), ("issues_url", "Issues"), ("wiki_url", "Wiki"), ("discord_url", "Discord")]
+    {
         if let Some(u) = p[key].as_str().filter(|u| u.starts_with("https://")) {
             links.push((name, u.to_owned()));
         }
@@ -255,7 +295,10 @@ pub fn project(id: &str) -> Result<Project, String> {
         follows: p["followers"].as_u64().unwrap_or(0),
         updated: s(&p["updated"]),
         published: s(&p["published"]),
-        license: p["license"]["name"].as_str().filter(|n| !n.is_empty()).map_or_else(|| s(&p["license"]["id"]), str::to_owned),
+        license: p["license"]["name"]
+            .as_str()
+            .filter(|n| !n.is_empty())
+            .map_or_else(|| s(&p["license"]["id"]), str::to_owned),
         categories: strings(&p["categories"]),
         versions: versions.into_iter().rev().take(6).collect(),
         gallery: gallery.into_iter().map(|(_, u)| u).take(4).collect(),
@@ -293,7 +336,11 @@ pub fn picture(cache: &Path, url: &str) -> Option<Vec<u8>> {
         return Some(bytes);
     }
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(agent().ok()?.get(url).call().ok()?.into_reader(), 8 << 20), &mut bytes).ok()?;
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(agent().ok()?.get(url).call().ok()?.into_reader(), 8 << 20),
+        &mut bytes,
+    )
+    .ok()?;
     let _ = fs::create_dir_all(cache);
     let _ = fs::write(&file, &bytes);
     Some(bytes)
@@ -327,7 +374,13 @@ pub fn changes(notes: &str) -> String {
     let rank = |l: &str| l.trim_start().chars().take_while(|&c| c == '#').count();
     let mut lines = notes.lines();
     let found = lines.by_ref().find(|l| {
-        rank(l) > 0 && l.trim_start().trim_start_matches('#').trim().to_lowercase().replace('\u{2019}', "'").starts_with("what's new")
+        rank(l) > 0
+            && l.trim_start()
+                .trim_start_matches('#')
+                .trim()
+                .to_lowercase()
+                .replace('\u{2019}', "'")
+                .starts_with("what's new")
     });
     match found {
         Some(heading) => {
@@ -360,7 +413,9 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
             if !h.is_empty() {
                 out.push(Block::Heading(h));
             }
-        } else if let Some(item) = l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")).or_else(|| l.strip_prefix("+ ")) {
+        } else if let Some(item) =
+            l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")).or_else(|| l.strip_prefix("+ "))
+        {
             flush(&mut para, &mut out);
             let item = clean(item);
             if !item.is_empty() {
@@ -535,7 +590,8 @@ mod tests {
 
     #[test]
     fn a_release_shows_only_what_changed() {
-        let page = "## Download\n| a | b |\n\n## What\u{2019}s new in 1.2\n\nBetter.\n### Fixes\n- one\n\n## Checksums\nabc";
+        let page =
+            "## Download\n| a | b |\n\n## What\u{2019}s new in 1.2\n\nBetter.\n### Fixes\n- one\n\n## Checksums\nabc";
         assert_eq!(changes(page), "\nBetter.\n### Fixes\n- one\n");
         // The older releases have no such heading.
         assert_eq!(changes("2 new modules:\n- one"), "2 new modules:\n- one");
@@ -543,7 +599,9 @@ mod tests {
 
     #[test]
     fn markdown_reads_as_plain_blocks() {
-        let b = blocks("# Hello **world**\n\nSome [link](https://x) and ![pic](a.png) text\nnext line\n\n- one\n* two <br>");
+        let b = blocks(
+            "# Hello **world**\n\nSome [link](https://x) and ![pic](a.png) text\nnext line\n\n- one\n* two <br>",
+        );
         assert_eq!(
             b,
             vec![

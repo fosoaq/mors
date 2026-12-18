@@ -18,19 +18,23 @@ pub fn info() -> Info {
     .alias("silent")
     .alias("sculk_silent")
     .setting(
-        Setting::bool("visual_crouch", "Visual crouch", true)
-            .help("Show crouched player pose and lower 1st-person eye locally so you clearly see Silent Sneak is active."),
+        Setting::bool("visual_crouch", "Visual crouch", true).help(
+            "Show crouched player pose and lower 1st-person eye locally so you clearly see Silent Sneak is active.",
+        ),
     )
     .setting(
-        Setting::bool("drop_on_use", "Release on interact", true)
-            .help("Temporarily drop added sneak when right-clicking blocks/mobs so chests and villagers open normally."),
+        Setting::bool("drop_on_use", "Release on interact", true).help(
+            "Temporarily drop added sneak when right-clicking blocks/mobs so chests and villagers open normally.",
+        ),
     )
     .setting(
         Setting::int("use_cooldown", "Interact cooldown", 4, 1, 20)
             .shown_when("drop_on_use", &["on"])
             .help("Ticks to keep added sneak off after entity interaction."),
     )
-    .setting(Setting::bool("hud_badge", "HUD badge", true).help("Show a compact indicator while Silent Sneak is active."))
+    .setting(
+        Setting::bool("hud_badge", "HUD badge", true).help("Show a compact indicator while Silent Sneak is active."),
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

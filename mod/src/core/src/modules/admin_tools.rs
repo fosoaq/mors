@@ -6,7 +6,10 @@
 //! There is deliberately no "force OP" (spraying passwords at a login plugin to seize operator):
 //! it is an attack on a server's accounts, not a creative helper.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "admin_tools";
 

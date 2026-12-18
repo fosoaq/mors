@@ -1,13 +1,23 @@
 //! No Interact: right clicks on chosen blocks and mobs, and hits on chosen mobs, never reach the
 //! server (block interact, entity hit, entity interact, friends, babies, nametagged).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "no_interact";
 
 pub fn info() -> Info {
     Info::new(ID, "No Interact", Category::Player, "Keeps you from using the blocks and mobs you name.")
-        .setting(Setting::list("blocks", "Blocks", &["minecraft:anvil", "minecraft:chipped_anvil", "minecraft:damaged_anvil"]).help("Right clicks on these blocks are dropped."))
+        .setting(
+            Setting::list(
+                "blocks",
+                "Blocks",
+                &["minecraft:anvil", "minecraft:chipped_anvil", "minecraft:damaged_anvil"],
+            )
+            .help("Right clicks on these blocks are dropped."),
+        )
         .setting(Setting::list("mobs", "Mobs", &["minecraft:villager"]).help("Right clicks on these mobs are dropped."))
         .setting(Setting::bool("hit_friends", "No hitting friends", true))
         .setting(Setting::bool("hit_babies", "No hitting babies", false))

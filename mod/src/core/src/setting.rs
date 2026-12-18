@@ -5,15 +5,27 @@
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Bool,
-    Int { min: i64, max: i64, step: i64, unit: &'static str },
-    Float { min: f64, max: f64, step: f64, unit: &'static str },
+    Int {
+        min: i64,
+        max: i64,
+        step: i64,
+        unit: &'static str,
+    },
+    Float {
+        min: f64,
+        max: f64,
+        step: f64,
+        unit: &'static str,
+    },
     /// One of named options.
     Choice(&'static [&'static str]),
     /// Any of named options (up to 64).
     Multi(&'static [&'static str]),
     /// RGBA.
     Color,
-    Text { max: usize },
+    Text {
+        max: usize,
+    },
     /// Ids (blocks, items, entities, names).
     List,
     /// Clickable button row in the menu (opens a dedicated picker/window; not persisted).
@@ -167,13 +179,13 @@ impl Setting {
                 }
                 Ok(Value::Multi(bits))
             }
-            Kind::Color => color(text).map(Value::Color).ok_or_else(|| {
-                format!("{} is a colour: #rrggbb or #rrggbbaa", self.name)
-            }),
+            Kind::Color => {
+                color(text).map(Value::Color).ok_or_else(|| format!("{} is a colour: #rrggbb or #rrggbbaa", self.name))
+            }
             Kind::Text { max } => Ok(Value::Text(text.chars().take(*max).collect())),
-            Kind::List => Ok(Value::List(
-                text.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect(),
-            )),
+            Kind::List => {
+                Ok(Value::List(text.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect()))
+            }
             Kind::Action(_) => Ok(Value::Action),
         }
     }
@@ -222,16 +234,13 @@ impl Setting {
 fn option(options: &[&str], text: &str) -> Option<usize> {
     let wanted = text.to_ascii_lowercase().replace([' ', '_', '-'], "");
     let norm = |o: &&str| o.to_ascii_lowercase().replace([' ', '_', '-'], "");
-    options
-        .iter()
-        .position(|o| norm(o) == wanted)
-        .or_else(|| {
-            let mut hits = options.iter().enumerate().filter(|(_, o)| norm(o).starts_with(&wanted));
-            match (hits.next(), hits.next()) {
-                (Some((i, _)), None) if !wanted.is_empty() => Some(i),
-                _ => None,
-            }
-        })
+    options.iter().position(|o| norm(o) == wanted).or_else(|| {
+        let mut hits = options.iter().enumerate().filter(|(_, o)| norm(o).starts_with(&wanted));
+        match (hits.next(), hits.next()) {
+            (Some((i, _)), None) if !wanted.is_empty() => Some(i),
+            _ => None,
+        }
+    })
 }
 
 fn color(text: &str) -> Option<u32> {

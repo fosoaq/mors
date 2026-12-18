@@ -1,7 +1,10 @@
 //! Teams: players of your own team are never targeted (Kill Aura, Trigger Bot, Aim Assist and the
 //! like): scoreboard team, name colour.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "teams";
 
@@ -12,7 +15,12 @@ pub fn info() -> Info {
 }
 
 /// Whether two players' teams (name and colour, if any) make them allies.
-pub fn allied(own: Option<(&str, Option<&str>)>, other: Option<(&str, Option<&str>)>, scoreboard: bool, color: bool) -> bool {
+pub fn allied(
+    own: Option<(&str, Option<&str>)>,
+    other: Option<(&str, Option<&str>)>,
+    scoreboard: bool,
+    color: bool,
+) -> bool {
     let (Some((a, ac)), Some((b, bc))) = (own, other) else { return false };
     (scoreboard && a == b) || (color && ac.is_some() && ac == bc && ac != Some("reset") && ac != Some("white"))
 }

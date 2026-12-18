@@ -5,7 +5,7 @@ use crate::{
     accounts, broker,
     cli::{self, Cli},
     disk, github,
-    home::{ClientInstalled, CliInstalled, Home, State},
+    home::{CliInstalled, ClientInstalled, Home, State},
     i18n::{tr, trf},
     manifest, net, update,
 };
@@ -30,19 +30,15 @@ static RUNNING_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static LAUNCH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// Live game windows started by Mors (pruning any whose PID has exited).
 pub fn running_entries(home: &Home) -> Vec<RunningEntry> {
     let _g = RUNNING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = running_path(home);
-    let list: Vec<RunningEntry> = fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let list: Vec<RunningEntry> =
+        fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let live: Vec<RunningEntry> = list.iter().filter(|e| cli::pid_alive(e.pid)).cloned().collect();
     if live.len() != list.len() {
         if let Ok(text) = serde_json::to_string(&live) {
@@ -55,10 +51,8 @@ pub fn running_entries(home: &Home) -> Vec<RunningEntry> {
 fn record_running(home: &Home, entry: RunningEntry) {
     let _g = RUNNING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = running_path(home);
-    let mut list: Vec<RunningEntry> = fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let mut list: Vec<RunningEntry> =
+        fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     list.retain(|e| e.pid != entry.pid && cli::pid_alive(e.pid));
     list.push(entry);
     if let Ok(text) = serde_json::to_string(&list) {
@@ -69,10 +63,8 @@ fn record_running(home: &Home, entry: RunningEntry) {
 pub fn clear_running(home: &Home, pid: u32) {
     let _g = RUNNING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = running_path(home);
-    let mut list: Vec<RunningEntry> = fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let mut list: Vec<RunningEntry> =
+        fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let before = list.len();
     list.retain(|e| e.pid != pid && cli::pid_alive(e.pid));
     if list.len() != before {
@@ -199,7 +191,8 @@ pub fn use_account(home: &Home, tx: &Tx, id: &str) {
             }
             account(&cli, tx);
         } else {
-            let start = accounts::token_for_start(&net::shared().accounts().unwrap_or_default()).map(|a| a.name.clone());
+            let start =
+                accounts::token_for_start(&net::shared().accounts().unwrap_or_default()).map(|a| a.name.clone());
             say(tx, Event::Account(start));
         }
         Ok(())
@@ -342,7 +335,10 @@ fn ask_newest(home: &Home) -> Newest {
         // Nothing kept: the newest manifest and its signature straight away, side by side.
         let (manifest, signature) = std::thread::scope(|s| {
             let signature = s.spawn(|| github::fetch_latest(&format!("{name}.minisig")));
-            (github::fetch_latest(&name), signature.join().unwrap_or_else(|_| Err("The release's signature did not download.".into())))
+            (
+                github::fetch_latest(&name),
+                signature.join().unwrap_or_else(|_| Err("The release's signature did not download.".into())),
+            )
         });
         let ((tag, bytes), (signed_tag, signature)) = (manifest?, signature?);
         let known = if tag == signed_tag {
@@ -388,11 +384,7 @@ fn fetch_known(tag: &str, name: &str) -> Result<Known, String> {
         let bytes = github::fetch_named(tag, name);
         (bytes, signature.join().unwrap_or_else(|_| Err("The release's signature did not download.".into())))
     });
-    Ok(Known {
-        tag: tag.to_owned(),
-        manifest: text(bytes?, "manifest")?,
-        signature: text(signature?, "signature")?,
-    })
+    Ok(Known { tag: tag.to_owned(), manifest: text(bytes?, "manifest")?, signature: text(signature?, "signature")? })
 }
 
 /// Downloads the launcher `offer` names, beside whatever else runs.
@@ -447,7 +439,13 @@ pub fn install_tag(home: &Home, tx: &Tx, tag: &str) {
 
 /// `before` and `all`: the bytes of this step's earlier files and of all of them, so its progress
 /// runs once from nothing to the end.
-pub(crate) fn download(release: &github::Release, file: &manifest::FileRef, dest: &Path, tx: &Tx, (before, all): (u64, u64)) -> Result<(), String> {
+pub(crate) fn download(
+    release: &github::Release,
+    file: &manifest::FileRef,
+    dest: &Path,
+    tx: &Tx,
+    (before, all): (u64, u64),
+) -> Result<(), String> {
     let asset = release.asset(&file.file)?;
     if asset.size != file.size {
         return Err(format!("{} is not the size the manifest names.", file.file));
@@ -492,10 +490,11 @@ pub fn download_update(home: &Home, tx: &Tx) {
 
 /// Puts the downloaded release into place.
 pub fn apply_update(home: &Home, tx: &Tx) {
-    let result = nothing_runs(home).and_then(|()| update::apply(home, tx, &update::Area::background(home))).map(|version| {
-        say(tx, Event::Installed(Some(version)));
-        say_known(home, tx);
-    });
+    let result =
+        nothing_runs(home).and_then(|()| update::apply(home, tx, &update::Area::background(home))).map(|version| {
+            say(tx, Event::Installed(Some(version)));
+            say_known(home, tx);
+        });
     say(tx, Event::Done(result));
 }
 
@@ -563,7 +562,15 @@ pub fn play_second(home: &Home, tx: &Tx, version: &str, extra: &[String]) {
                 brand_when_written(home, &ready.cli);
             }
             let child = match &ready.token {
-                Some(session) => ready.cli.play_token(&ready.version, &ready.resources_from, session, lines, ping, Some(&ready.account_id), extra)?,
+                Some(session) => ready.cli.play_token(
+                    &ready.version,
+                    &ready.resources_from,
+                    session,
+                    lines,
+                    ping,
+                    Some(&ready.account_id),
+                    extra,
+                )?,
                 None => ready.cli.play(lines, ping, Some(&ready.account_id), extra)?,
             };
             ((ready, rx), child)
@@ -711,17 +718,10 @@ fn ready_for(home: &Home, tx: &Tx, wanted_account: Option<&str>) -> Result<Ready
     let target_id = wanted_account.or(all.current.as_deref());
     let target_acc = target_id.and_then(|id| all.list.iter().find(|a| a.id == id));
 
-    let chosen_token = target_acc
-        .filter(|a| accounts::is_token(a))
-        .map(|a| a.id.clone())
-        .or_else(|| {
-            let has_ms = cli.accounts().ok().is_some_and(|list| accounts::for_start(&list, &all).is_some());
-            if has_ms {
-                None
-            } else {
-                accounts::token_for_start(&all).map(|a| a.id.clone())
-            }
-        });
+    let chosen_token = target_acc.filter(|a| accounts::is_token(a)).map(|a| a.id.clone()).or_else(|| {
+        let has_ms = cli.accounts().ok().is_some_and(|list| accounts::for_start(&list, &all).is_some());
+        if has_ms { None } else { accounts::token_for_start(&all).map(|a| a.id.clone()) }
+    });
 
     let (token, boot_id, boot_name) = if let Some(id) = chosen_token {
         // Check the Minecraft profile before using the direct Launch API path. This validates
@@ -828,7 +828,15 @@ pub fn play_account(home: &Home, tx: &Tx, account_id: Option<String>, extra: &[S
                 brand_when_written(home, &ready.cli);
             }
             let child = match &ready.token {
-                Some(session) => ready.cli.play_token(&ready.version, &ready.resources_from, session, lines, ping, Some(&ready.account_id), extra)?,
+                Some(session) => ready.cli.play_token(
+                    &ready.version,
+                    &ready.resources_from,
+                    session,
+                    lines,
+                    ping,
+                    Some(&ready.account_id),
+                    extra,
+                )?,
                 None => ready.cli.play(lines, ping, Some(&ready.account_id), extra)?,
             };
             ((ready, rx), child)

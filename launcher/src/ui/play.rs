@@ -1,15 +1,16 @@
 //! The Play page: the version, the time played and who plays now, the button that knows the next
 //! step, then the screenshots and the game's log.
 
-use super::{field::Key, log::Which, t, theme::*, Ask, Launcher, LogLevel, Menu, Page, PlayTab, SIDE_W, TITLE_H};
+use super::{Ask, Launcher, LogLevel, Menu, Page, PlayTab, SIDE_W, TITLE_H, field::Key, log::Which, t, theme::*};
 use gpui::{
-    div, img, prelude::*, px, rgb, Animation, AnimationExt, ClickEvent, Context, FontWeight, KeyDownEvent, ObjectFit,
-    SharedString, Window,
+    Animation, AnimationExt, ClickEvent, Context, FontWeight, KeyDownEvent, ObjectFit, SharedString, Window, div, img,
+    prelude::*, px, rgb,
 };
 use mors_launcher::{
-    cli, manifest, flow,
+    cli, flow,
     game::{self, Level},
     i18n::{self, tr, trf},
+    manifest,
     settings::{GameWindow, HoleLayout},
 };
 use std::{
@@ -52,7 +53,11 @@ pub fn auto_game_size(sw: f32, sh: f32) -> (f32, f32) {
 
 /// A gradient of the page's own colour, from `from` to `to` opacity (angle as CSS: 180 = down).
 fn fade(angle: f32, from: u8, to: u8, start: f32, end: f32) -> gpui::Background {
-    gpui::linear_gradient(angle, gpui::linear_color_stop(dim_rgba(BG(), from), start), gpui::linear_color_stop(dim_rgba(BG(), to), end))
+    gpui::linear_gradient(
+        angle,
+        gpui::linear_color_stop(dim_rgba(BG(), from), start),
+        gpui::linear_color_stop(dim_rgba(BG(), to), end),
+    )
 }
 
 /// MORS in Morse: −− −−− ·−· ··· (true = dash), a gap between letters.
@@ -161,7 +166,14 @@ impl Launcher {
     pub fn game_window_args(&self, cx: &gpui::App) -> Vec<String> {
         let screen = cx.primary_display().map(|d| d.visible_bounds().size);
         let (sw, sh) = screen.map_or((1440., 900.), |s| (f32::from(s.width), f32::from(s.height)));
-        let size = |w: f32, h: f32| vec!["--width".to_owned(), (w.round() as u32).to_string(), "--height".to_owned(), (h.round() as u32).to_string()];
+        let size = |w: f32, h: f32| {
+            vec![
+                "--width".to_owned(),
+                (w.round() as u32).to_string(),
+                "--height".to_owned(),
+                (h.round() as u32).to_string(),
+            ]
+        };
         match self.settings.game_window {
             GameWindow::Fullscreen => vec!["--fullscreen".into()],
             // Less the window's title bar.
@@ -252,25 +264,22 @@ impl Launcher {
                     pill = pill.child(text(11.5, FAINT).child(format!("· {}", tr("Direct"))));
                 }
             }
-            pill.child(text(11.5, FAINT).child(elapsed))
-                .child(
-                    tip(
-                        div()
-                            .id(("sess-stop", pid as usize))
-                            .size(px(22.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|st| st.bg(rgb(S3())))
-                            .child(icon("x", 12., DIM))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.stop_session(pid, cx);
-                            })),
-                        t("Close the game"),
-                    ),
-                )
+            pill.child(text(11.5, FAINT).child(elapsed)).child(tip(
+                div()
+                    .id(("sess-stop", pid as usize))
+                    .size(px(22.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|st| st.bg(rgb(S3())))
+                    .child(icon("x", 12., DIM))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.stop_session(pid, cx);
+                    })),
+                t("Close the game"),
+            ))
         });
         let mut row = div().flex().flex_wrap().items_center().gap(px(8.)).children(pills);
         if multi {
@@ -319,7 +328,15 @@ impl Launcher {
     /// The newer release under the button: coming down, waiting for the game to close, offered,
     /// or just come in.
     fn update_line(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let on_its_way = |words: String| div().flex().items_center().gap(px(12.)).child(morse_dots()).child(text(12.5, DIM).child(words)).into_any_element();
+        let on_its_way = |words: String| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(morse_dots())
+                .child(text(12.5, DIM).child(words))
+                .into_any_element()
+        };
         if let Some(v) = &self.applying {
             return on_its_way(trf("Installing Mors {v}…", &[("v", v)]));
         }
@@ -330,16 +347,20 @@ impl Launcher {
         });
         if let Some(v) = coming {
             return on_its_way(match &self.installed {
-                Some(cur) => trf("Mors {v} is on its way. Play starts {cur} until it is in.", &[("v", &v), ("cur", cur)]),
+                Some(cur) => {
+                    trf("Mors {v} is on its way. Play starts {cur} until it is in.", &[("v", &v), ("cur", cur)])
+                }
                 None => trf("Mors {v} is on its way.", &[("v", &v)]),
             });
         }
         let row = || div().flex().items_center().gap(px(2.));
         let notes = |id: &'static str, version: String, cx: &mut Context<Self>| {
-            link(id, t("What's new")).text_size(px(12.5)).text_color(rgb(ACCENT)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.open_notes(&version);
-                cx.notify();
-            }))
+            link(id, t("What's new")).text_size(px(12.5)).text_color(rgb(ACCENT)).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.open_notes(&version);
+                    cx.notify();
+                },
+            ))
         };
         if let Some(new) = self.pending().map(str::to_owned) {
             if let Some((_, why)) = self.update_failed.as_ref().filter(|(v, _)| *v == new) {
@@ -348,14 +369,30 @@ impl Launcher {
                     .flex_col()
                     .items_start()
                     .gap(px(4.))
-                    .child(text(12.5, BAD).max_w(px(620.)).child(trf("Mors {v} was not installed: {why}", &[("v", &new), ("why", why)])))
-                    .child(link("update-again", t("Try again")).ml(px(-8.)).text_size(px(12.5)).text_color(rgb(ACCENT)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_update(cx))))
+                    .child(
+                        text(12.5, BAD)
+                            .max_w(px(620.))
+                            .child(trf("Mors {v} was not installed: {why}", &[("v", &new), ("why", why)])),
+                    )
+                    .child(
+                        link("update-again", t("Try again"))
+                            .ml(px(-8.))
+                            .text_size(px(12.5))
+                            .text_color(rgb(ACCENT))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_update(cx))),
+                    )
                     .into_any_element();
             }
             if self.waiting.as_deref() == Some(new.as_str()) && !self.offers_update() {
-                return text(12.5, DIM).child(trf("Mors {v} is downloaded: it installs when the game closes.", &[("v", &new)])).into_any_element();
+                return text(12.5, DIM)
+                    .child(trf("Mors {v} is downloaded: it installs when the game closes.", &[("v", &new)]))
+                    .into_any_element();
             }
-            let size = self.releases.iter().find(|r| r.version() == Some(new.as_str())).and_then(|r| r.package_size(manifest::platform()));
+            let size = self
+                .releases
+                .iter()
+                .find(|r| r.version() == Some(new.as_str()))
+                .and_then(|r| r.package_size(manifest::platform()));
             let mut words = trf("Mors {new} is out.", &[("new", &new)]);
             if let Some(size) = size.filter(|_| self.offers_update() && self.waiting.is_none()) {
                 words = format!("{words} {}", trf("{size} MB to download.", &[("size", &mb(size))]));
@@ -371,7 +408,11 @@ impl Launcher {
                 }
             } else {
                 // Removed by hand: Play stays Play, the update is here when wanted.
-                line = line.child(link("update-anyway", t("Update")).text_size(px(12.5)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_update(cx))));
+                line = line.child(
+                    link("update-anyway", t("Update"))
+                        .text_size(px(12.5))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_update(cx))),
+                );
             }
             return line.into_any_element();
         }
@@ -386,7 +427,9 @@ impl Launcher {
 
     /// When you last played and for how long, beside the buttons: a small word over a number.
     fn facts(&self) -> gpui::AnyElement {
-        if self.since.is_none() && self.instance.as_ref().is_none_or(|i| i.played_secs == 0 && i.last_played_ms.is_none()) {
+        if self.since.is_none()
+            && self.instance.as_ref().is_none_or(|i| i.played_secs == 0 && i.last_played_ms.is_none())
+        {
             return div().into_any_element();
         }
         let mut row = div().flex().items_end().gap(px(30.));
@@ -417,11 +460,7 @@ impl Launcher {
             row = row.child(stat(t("Play time"), i18n::played(i.played_secs)));
         }
         // On a plate of the ··· button's shade: the black hole's disk passes behind it.
-        row.px(px(16.))
-            .py(px(10.))
-            .rounded(px(12.))
-            .bg(rgb(S1()))
-            .into_any_element()
+        row.px(px(16.)).py(px(10.)).rounded(px(12.)).bg(rgb(S1())).into_any_element()
     }
 
     pub fn play_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -472,12 +511,12 @@ impl Launcher {
             .flex()
             .items_center()
             .gap(px(2.))
-            .child(icon_tab("tab-shots", "image", t("Screenshots"), self.play_tab == PlayTab::Shots).on_click(cx.listener(
-                |this, _: &ClickEvent, _, cx| {
+            .child(icon_tab("tab-shots", "image", t("Screenshots"), self.play_tab == PlayTab::Shots).on_click(
+                cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.play_tab = PlayTab::Shots;
                     cx.notify();
-                },
-            )))
+                }),
+            ))
             .child(icon_tab("tab-log", "scroll-text", t("Log"), self.play_tab == PlayTab::Log).on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     this.play_tab = PlayTab::Log;
@@ -485,10 +524,12 @@ impl Launcher {
                 },
             )))
             .when(self.has_build_log(), |d| {
-                d.child(icon_tab("tab-build", "box", t("Build"), self.play_tab == PlayTab::Build).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.play_tab = PlayTab::Build;
-                    cx.notify();
-                })))
+                d.child(icon_tab("tab-build", "box", t("Build"), self.play_tab == PlayTab::Build).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.play_tab = PlayTab::Build;
+                        cx.notify();
+                    }),
+                ))
             });
         let header_right = match self.play_tab {
             PlayTab::Shots => self.shots_folder(cx).into_any_element(),
@@ -531,14 +572,23 @@ impl Launcher {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(title)).line_height(px(title * 1.15)).text_color(rgb(INK)).child(name))
+                .child(
+                    div()
+                        .font_family(LOGO)
+                        .font_weight(FontWeight::BOLD)
+                        .text_size(px(title))
+                        .line_height(px(title * 1.15))
+                        .text_color(rgb(INK))
+                        .child(name),
+                )
                 .child(text(13.5, DIM).child(t("A client for Horizon"))),
         );
         // A log that fits under the tabs takes the room left there; else the window whole, once the
         // page is scrolled to it. The screenshots' grid is at least as tall, so the tabs stand in
         // the same place whichever is open.
         let rest = page_h - hero_h - LOG_ABOVE - TABS_ABOVE - TABS_ROW - TABS_BELOW - PAGE_FOOT;
-        let tall = if rest >= LOG_FITS { rest } else { (page_h - TABS_ROW - TABS_BELOW - PAGE_FOOT - 16.).max(LOG_MIN) };
+        let tall =
+            if rest >= LOG_FITS { rest } else { (page_h - TABS_ROW - TABS_BELOW - PAGE_FOOT - 16.).max(LOG_MIN) };
         let below = match self.play_tab {
             PlayTab::Shots => self.shots_view(tall, page_h, window, cx).into_any_element(),
             PlayTab::Log => self.log_view(tall, cx),
@@ -567,10 +617,16 @@ impl Launcher {
                             .gap(px(8.))
                             .child(self.primary_view(cx))
                             .child(div().relative().child(version_pick).when(self.menu == Menu::Version, |d| {
-                                d.child(gpui::deferred(div().absolute().top(px(52.)).left_0().child(self.version_menu(cx))).with_priority(1))
+                                d.child(
+                                    gpui::deferred(div().absolute().top(px(52.)).left_0().child(self.version_menu(cx)))
+                                        .with_priority(1),
+                                )
                             }))
                             .child(div().relative().child(more).when(self.menu == Menu::More, |d| {
-                                d.child(gpui::deferred(div().absolute().top(px(52.)).left_0().child(self.more_menu(cx))).with_priority(1))
+                                d.child(
+                                    gpui::deferred(div().absolute().top(px(52.)).left_0().child(self.more_menu(cx)))
+                                        .with_priority(1),
+                                )
                             }))
                             .child(div().flex_1())
                             .child(self.facts()),
@@ -599,16 +655,9 @@ impl Launcher {
             .relative()
             .size_full()
             .when(full, |d| {
-                d.child(
-                    img(picture)
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .object_fit(ObjectFit::Cover),
-                )
-                .child(div().absolute().top_0().left_0().size_full().bg(fade(180., 0x00, 0xe0, 0.35, 1.)))
-                .child(div().absolute().top_0().left_0().size_full().bg(fade(90., 0xa0, 0x00, 0., 0.55)))
+                d.child(img(picture).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover))
+                    .child(div().absolute().top_0().left_0().size_full().bg(fade(180., 0x00, 0xe0, 0.35, 1.)))
+                    .child(div().absolute().top_0().left_0().size_full().bg(fade(90., 0xa0, 0x00, 0., 0.55)))
             })
             .child(content)
     }
@@ -654,7 +703,8 @@ impl Launcher {
         let in_view = row_at(seen)..(row_at(seen + page_h) + 1).min(rows);
         let order = in_view.clone().chain(in_view.end..near.end).chain((near.start..in_view.start).rev());
         let count = self.shots.len();
-        self.thumbs.wanted = order.flat_map(|r| r * cols..((r + 1) * cols).min(count)).map(|i| self.shots[i].clone()).collect();
+        self.thumbs.wanted =
+            order.flat_map(|r| r * cols..((r + 1) * cols).min(count)).map(|i| self.shots[i].clone()).collect();
         self.make_thumbs(cx);
         self.let_go_of_thumbs(near.start * cols..(near.end * cols).min(count), cx);
         let cells = (drawn.start * cols..(drawn.end * cols).min(count))
@@ -686,9 +736,12 @@ impl Launcher {
             .min_h(px(least))
             .child(
                 // Where the grid stands in the page, for the next frame's rows.
-                gpui::canvas(move |bounds, _, _| grid_top.set(f32::from(bounds.top() - page.bounds().top() - page.offset().y)), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
+                gpui::canvas(
+                    move |bounds, _, _| grid_top.set(f32::from(bounds.top() - page.bounds().top() - page.offset().y)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
             )
             .child(
                 div()
@@ -733,7 +786,8 @@ impl Launcher {
                             this.thumbs.made.insert(shot.path.clone(), (shot.size, t));
                         }
                         None => {
-                            let tries = this.thumbs.failed.get(&shot.path).filter(|f| f.0 == shot.size).map_or(0, |f| f.1);
+                            let tries =
+                                this.thumbs.failed.get(&shot.path).filter(|f| f.0 == shot.size).map_or(0, |f| f.1);
                             this.thumbs.failed.insert(shot.path.clone(), (shot.size, tries + 1, Instant::now()));
                         }
                     }
@@ -793,29 +847,35 @@ impl Launcher {
     /// Twice a second: new screenshots, and new lines of the game's log while it is shown or the
     /// game runs. Each look is a file's stamp; only a change reads more.
     pub fn watch_play_page(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(LOOK_EVERY).await;
-            let Ok(look) = this.update(cx, |this, _| this.instance.as_ref().map(|i| (i.home.clone(), this.thumbs.stamp))) else { break };
-            let Some((home, stamp_was)) = look else { continue };
-            let stamp = cx
-                .background_executor()
-                .spawn({
-                    let home = home.clone();
-                    async move { game::screenshots_stamp(&home) }
-                })
-                .await;
-            let alive = this.update(cx, |this, cx| {
-                if stamp != stamp_was {
-                    this.thumbs.stamp = stamp;
-                    this.thumbs.settle = Some(Instant::now() + SETTLE);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(LOOK_EVERY).await;
+                let Ok(look) =
+                    this.update(cx, |this, _| this.instance.as_ref().map(|i| (i.home.clone(), this.thumbs.stamp)))
+                else {
+                    break;
+                };
+                let Some((home, stamp_was)) = look else { continue };
+                let stamp = cx
+                    .background_executor()
+                    .spawn({
+                        let home = home.clone();
+                        async move { game::screenshots_stamp(&home) }
+                    })
+                    .await;
+                let alive = this.update(cx, |this, cx| {
+                    if stamp != stamp_was {
+                        this.thumbs.stamp = stamp;
+                        this.thumbs.settle = Some(Instant::now() + SETTLE);
+                    }
+                    if this.thumbs.settle.is_some_and(|until| Instant::now() < until) {
+                        this.read_shots(cx);
+                    }
+                    this.follow_log(&home, cx);
+                });
+                if alive.is_err() {
+                    break;
                 }
-                if this.thumbs.settle.is_some_and(|until| Instant::now() < until) {
-                    this.read_shots(cx);
-                }
-                this.follow_log(&home, cx);
-            });
-            if alive.is_err() {
-                break;
             }
         })
         .detach();
@@ -911,7 +971,14 @@ impl Launcher {
             .size_full()
             .overflow_hidden()
             .when(zoom > 1.01, |d| d.when(dragging, |d| d.cursor_grabbing()).when(!dragging, |d| d.cursor_grab()))
-            .child(img(path.clone()).absolute().left(px((cw - dw) / 2. + px_)).top(px((ch - dh) / 2. + py_)).w(px(dw)).h(px(dh)))
+            .child(
+                img(path.clone())
+                    .absolute()
+                    .left(px((cw - dw) / 2. + px_))
+                    .top(px((ch - dh) / 2. + py_))
+                    .w(px(dw))
+                    .h(px(dh)),
+            )
             .on_scroll(cx.listener(move |this, ev: &gpui::ScrollEvent, _, cx| {
                 let steps = match ev.delta {
                     gpui::ScrollDelta::Lines(p) => p.y,
@@ -1007,36 +1074,44 @@ impl Launcher {
                         )
                         .on_click(|_: &ClickEvent, window, _| window.toggle_fullscreen()),
                     )
-                    .child(tool("v-copy", "copy", t("Copy")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if let Ok(bytes) = std::fs::read(&path2) {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)));
-                            this.toast(tr("Copied to the clipboard.").into_owned());
-                        }
-                    })))
-                    .child(tool("v-open", "external-link", t("Open in another app")).on_click(move |_: &ClickEvent, _, cx| cx.open_with_system(&path3)))
-                    .child(tool("v-reveal", "folder-open", t("Show in folder")).on_click(move |_: &ClickEvent, _, cx| cx.reveal_path(&path4)))
+                    .child(tool("v-copy", "copy", t("Copy")).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            if let Ok(bytes) = std::fs::read(&path2) {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(
+                                    gpui::ImageFormat::Png,
+                                    bytes,
+                                )));
+                                this.toast(tr("Copied to the clipboard.").into_owned());
+                            }
+                        },
+                    )))
                     .child(
-                        tool("v-delete", "trash-2", t("Delete"))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.ask = Some(Ask::new(
-                                    "Delete this screenshot?",
-                                    "",
-                                    "It goes to the trash; you can bring it back from there.",
-                                    "Delete",
-                                    move |this, cx| this.delete_shot(i, cx),
-                                ));
-                                cx.notify();
-                            })),
+                        tool("v-open", "external-link", t("Open in another app"))
+                            .on_click(move |_: &ClickEvent, _, cx| cx.open_with_system(&path3)),
                     )
-                    .child(div().w(px(8.)))
                     .child(
-                        tool("v-close", "x", t("Close · Esc"))
-                            .bg(rgb(S1()))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.viewer = None;
-                                cx.notify();
-                            })),
-                    ),
+                        tool("v-reveal", "folder-open", t("Show in folder"))
+                            .on_click(move |_: &ClickEvent, _, cx| cx.reveal_path(&path4)),
+                    )
+                    .child(tool("v-delete", "trash-2", t("Delete")).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            this.ask = Some(Ask::new(
+                                "Delete this screenshot?",
+                                "",
+                                "It goes to the trash; you can bring it back from there.",
+                                "Delete",
+                                move |this, cx| this.delete_shot(i, cx),
+                            ));
+                            cx.notify();
+                        },
+                    )))
+                    .child(div().w(px(8.)))
+                    .child(tool("v-close", "x", t("Close · Esc")).bg(rgb(S1())).on_click(cx.listener(
+                        |this, _: &ClickEvent, _, cx| {
+                            this.viewer = None;
+                            cx.notify();
+                        },
+                    ))),
             )
             .child(
                 div()
@@ -1054,13 +1129,15 @@ impl Launcher {
                         cx.notify();
                     })))
                     .child(div().flex_1().h_full().min_w(px(0.)).rounded(px(10.)).overflow_hidden().child(picture))
-                    .child(side("next", "chevron-right", i + 1 < count).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        let last = this.shots.len().saturating_sub(1);
-                        this.viewer = this.viewer.map(|i| (i + 1).min(last));
-                        this.viewer_zoom = 1.;
-                        this.viewer_pan = (0., 0.);
-                        cx.notify();
-                    }))),
+                    .child(side("next", "chevron-right", i + 1 < count).on_click(cx.listener(
+                        |this, _: &ClickEvent, _, cx| {
+                            let last = this.shots.len().saturating_sub(1);
+                            this.viewer = this.viewer.map(|i| (i + 1).min(last));
+                            this.viewer_zoom = 1.;
+                            this.viewer_pan = (0., 0.);
+                            cx.notify();
+                        },
+                    ))),
             )
             .into_any_element()
     }
@@ -1074,7 +1151,9 @@ impl Launcher {
                 .spawn(async move {
                     let state = home.load();
                     let c = state.cli.filter(|c| c.present()).ok_or("Install Mors first.")?;
-                    cli::Cli::new(c.program, &home).run_quiet(&["screenshots", "delete", &shot.name, "--instance", cli::INSTANCE]).map(drop)
+                    cli::Cli::new(c.program, &home)
+                        .run_quiet(&["screenshots", "delete", &shot.name, "--instance", cli::INSTANCE])
+                        .map(drop)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -1096,7 +1175,12 @@ impl Launcher {
     fn log_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (warns, errs) = (self.log.warnings, self.log.errors);
         // The count has a place of its own wide enough for it: a new warning moves nothing.
-        let lv = |this: &Launcher, id: &'static str, label: SharedString, count: Option<usize>, level: LogLevel, cx: &mut Context<Self>| {
+        let lv = |this: &Launcher,
+                  id: &'static str,
+                  label: SharedString,
+                  count: Option<usize>,
+                  level: LogLevel,
+                  cx: &mut Context<Self>| {
             let count = count.map(|n| if n > 9999 { "9999+".to_owned() } else { n.to_string() });
             tab(id, label, this.log_level == level)
                 .children(count.map(|n| div().min_w(px(30.)).text_color(rgb(FAINT)).child(n)))
@@ -1133,12 +1217,15 @@ impl Launcher {
             .child(div().w(px(6.)))
             .child({
                 let dir = self.instance.as_ref().map(|i| i.home.join("logs"));
-                tip(icon_text_button("open-logs", "folder-open", t("Logs folder")), t("latest.log and the crash reports"))
-                    .on_click(move |_: &ClickEvent, _, cx| {
-                        if let Some(d) = &dir {
-                            cx.open_with_system(d);
-                        }
-                    })
+                tip(
+                    icon_text_button("open-logs", "folder-open", t("Logs folder")),
+                    t("latest.log and the crash reports"),
+                )
+                .on_click(move |_: &ClickEvent, _, cx| {
+                    if let Some(d) = &dir {
+                        cx.open_with_system(d);
+                    }
+                })
             })
     }
 
@@ -1154,7 +1241,11 @@ impl Launcher {
     }
 
     fn log_view(&mut self, height: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let empty = if self.log.is_empty() { t("The game's log shows here as soon as it starts.") } else { t("No line matches. Clear the search or pick All.") };
+        let empty = if self.log.is_empty() {
+            t("The game's log shows here as soon as it starts.")
+        } else {
+            t("No line matches. Clear the search or pick All.")
+        };
         let log_file = self.instance.as_ref().map(|i| game::log_path(&i.home));
         // The panel takes the room the row under it leaves.
         let panel = self.log_panel(Which::Game, height - 44., empty, cx);
@@ -1174,11 +1265,13 @@ impl Launcher {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(switch("follow", self.log.following()).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                let on = !this.log.following();
-                                this.log.follow(on);
-                                cx.notify();
-                            })))
+                            .child(switch("follow", self.log.following()).on_click(cx.listener(
+                                |this, _: &ClickEvent, _, cx| {
+                                    let on = !this.log.following();
+                                    this.log.follow(on);
+                                    cx.notify();
+                                },
+                            )))
                             .child(text(12.5, DIM).child(t("Follow new lines"))),
                     )
                     .child(div().flex_1())
@@ -1213,7 +1306,10 @@ impl Launcher {
                         this.share_log(cx);
                     })))
                     .when_some(log_file, |d, f| {
-                        d.child(link("log-open", t("Open file")).on_click(move |_: &ClickEvent, _, cx| cx.open_with_system(&f)))
+                        d.child(
+                            link("log-open", t("Open file"))
+                                .on_click(move |_: &ClickEvent, _, cx| cx.open_with_system(&f)),
+                        )
                     }),
             )
             .into_any_element()
@@ -1284,12 +1380,16 @@ impl Launcher {
                         this.start(cx, move |h, tx| mors_launcher::flow::activate(h, tx, &v));
                     }))
             }))
-            .child(menu_item("ver-all").text_color(rgb(DIM)).child(icon("history", 15., DIM)).child(t("All versions…")).on_click(cx.listener(
-                |this, _: &ClickEvent, _, cx| {
-                    this.set_page(Page::Versions);
-                    cx.notify();
-                },
-            )))
+            .child(
+                menu_item("ver-all")
+                    .text_color(rgb(DIM))
+                    .child(icon("history", 15., DIM))
+                    .child(t("All versions…"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.set_page(Page::Versions);
+                        cx.notify();
+                    })),
+            )
     }
 
     /// "···": the game folder, a desktop shortcut, sharing the log.
@@ -1307,31 +1407,37 @@ impl Launcher {
                         })),
                 )
             })
-            .child(menu_item("more-shortcut").child(icon("monitor", 15., DIM)).child(two_lines(t("Desktop shortcut"), Some(t("Plays Mors in one click")))).on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.menu = Menu::None;
-                    cx.spawn(async move |this, cx| {
-                        let r = cx
-                            .background_executor()
-                            .spawn(async move { mors_launcher::shortcut::make().map(drop) })
-                            .await;
-                        let _ = this.update(cx, |this, cx| {
-                            this.toast(match r {
-                                Ok(()) => tr("The shortcut is on the desktop.").into_owned(),
-                                Err(e) => e,
+            .child(
+                menu_item("more-shortcut")
+                    .child(icon("monitor", 15., DIM))
+                    .child(two_lines(t("Desktop shortcut"), Some(t("Plays Mors in one click"))))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.menu = Menu::None;
+                        cx.spawn(async move |this, cx| {
+                            let r = cx
+                                .background_executor()
+                                .spawn(async move { mors_launcher::shortcut::make().map(drop) })
+                                .await;
+                            let _ = this.update(cx, |this, cx| {
+                                this.toast(match r {
+                                    Ok(()) => tr("The shortcut is on the desktop.").into_owned(),
+                                    Err(e) => e,
+                                });
+                                cx.notify();
                             });
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                }),
-            ))
-            .child(menu_item("more-share").child(icon("share-2", 15., DIM)).child(two_lines(t("Share the last log"), Some(t("Uploads it to mclo.gs, the link copied")))).on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.menu = Menu::None;
-                    this.share_log(cx);
-                }),
-            ))
+                        })
+                        .detach();
+                    })),
+            )
+            .child(
+                menu_item("more-share")
+                    .child(icon("share-2", 15., DIM))
+                    .child(two_lines(t("Share the last log"), Some(t("Uploads it to mclo.gs, the link copied"))))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.menu = Menu::None;
+                        this.share_log(cx);
+                    })),
+            )
     }
 }
 
@@ -1341,7 +1447,10 @@ pub fn status_words_pub(status: &str) -> SharedString {
 
 /// A step's words in the window's language (the ones with a version in them too).
 fn status_words(status: &str) -> SharedString {
-    for (prefix, key) in [("Downloading Mors ", "Downloading Mors {v}…"), ("Downloading Horizon's launcher ", "Downloading Horizon's program {v}…")] {
+    for (prefix, key) in [
+        ("Downloading Mors ", "Downloading Mors {v}…"),
+        ("Downloading Horizon's launcher ", "Downloading Horizon's program {v}…"),
+    ] {
         if let Some(v) = status.strip_prefix(prefix) {
             return trf(key, &[("v", v.trim_end_matches('…'))]).into();
         }
@@ -1371,21 +1480,19 @@ fn morse_in(color: u32) -> gpui::Div {
             let i = n;
             n += 1;
             row = row.child(
-                div()
-                    .h(px(3.))
-                    .w(px(if dash { 11. } else { 3. }))
-                    .rounded(px(2.))
-                    .bg(rgb(color))
-                    .with_animation(("morse", i), Animation::new(Duration::from_millis(2400)).repeat(), move |d, delta| {
+                div().h(px(3.)).w(px(if dash { 11. } else { 3. })).rounded(px(2.)).bg(rgb(color)).with_animation(
+                    ("morse", i),
+                    Animation::new(Duration::from_millis(2400)).repeat(),
+                    move |d, delta| {
                         let lit = (delta * total as f32) as usize;
                         d.opacity(if lit == i || lit == i + 1 { 1. } else { 0.25 })
-                    }),
+                    },
+                ),
             );
         }
     }
     row
 }
-
 
 pub fn ago(when: SystemTime) -> String {
     let secs = SystemTime::now().duration_since(when).map(|d| d.as_secs()).unwrap_or(0);
@@ -1396,18 +1503,23 @@ pub fn ago(when: SystemTime) -> String {
         3600..=86_399 => (secs / 3600, if ru { "ч" } else { "h" }),
         _ => {
             let d = secs / 86_400;
-            let w = if ru { i18n::plural_ru(d, "день", "дня", "дней") } else if d == 1 { "day" } else { "days" };
+            let w = if ru {
+                i18n::plural_ru(d, "день", "дня", "дней")
+            } else if d == 1 {
+                "day"
+            } else {
+                "days"
+            };
             (d, w)
         }
     };
-    if ru {
-        format!("{n} {unit} назад")
-    } else {
-        format!("{n} {unit} ago")
-    }
+    if ru { format!("{n} {unit} назад") } else { format!("{n} {unit} ago") }
 }
 
 fn dirs_downloads() -> std::path::PathBuf {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
     home.join("Downloads")
 }

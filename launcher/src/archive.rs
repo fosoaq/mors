@@ -1,6 +1,6 @@
 //! `.tar.gz` archives: unpacking into the launcher's folders, and packing for releases.
 
-use flate2::{read::GzDecoder, write::GzEncoder, Compression};
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use std::{
     fs,
     io::{BufReader, BufWriter},
@@ -13,8 +13,7 @@ pub fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
     let mut tar = tar::Archive::new(GzDecoder::new(BufReader::new(file)));
     tar.set_preserve_permissions(true);
     tar.set_preserve_mtime(true);
-    tar.unpack(into)
-        .map_err(|e| format!("{} did not unpack: {e}", archive.display()))
+    tar.unpack(into).map_err(|e| format!("{} did not unpack: {e}", archive.display()))
 }
 
 /// One folder of an archive: `source` packed as `name`, leaving out the top-level entries
@@ -45,17 +44,13 @@ pub fn pack(out: &Path, folders: &[Folder]) -> Result<(), String> {
                 header.set_size(bytes.len() as u64);
                 header.set_mode(0o644);
                 header.set_cksum();
-                tar.append_data(&mut header, &name, bytes.as_slice())
-                    .map_err(|e| e.to_string())?;
+                tar.append_data(&mut header, &name, bytes.as_slice()).map_err(|e| e.to_string())?;
             } else {
-                tar.append_path_with_name(&path, &name)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                tar.append_path_with_name(&path, &name).map_err(|e| format!("{}: {e}", path.display()))?;
             }
         }
     }
-    tar.into_inner()
-        .and_then(|gz| gz.finish())
-        .map_err(|e| format!("{}: {e}", out.display()))?;
+    tar.into_inner().and_then(|gz| gz.finish()).map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(())
 }
 

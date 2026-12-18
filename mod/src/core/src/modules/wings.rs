@@ -3,7 +3,11 @@
 //! tints a white wool texture. Drawn by an entity layer (lib.rs `wings_layer`), so every player in
 //! view can wear them.
 
-use crate::{module::{Category, Info}, registry::Registry, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    registry::Registry,
+    setting::Setting,
+};
 
 pub const ID: &str = "wings";
 
@@ -13,8 +17,16 @@ pub fn info() -> Info {
         .setting(Setting::choice("style", "Style", &["Feathers", "Bat"], "Feathers"))
         .setting(Setting::color("color", "Colour", 0xf2f2ffff))
         .setting(Setting::float("size", "Size", 1.0, 0.5, 2.5, 0.05).unit("×"))
-        .setting(Setting::float("spread", "Spread", 35.0, 0.0, 80.0, 1.0).unit("°").help("How far the wings are swept back."))
-        .setting(Setting::float("flap", "Flap", 12.0, 0.0, 40.0, 1.0).unit("°").help("How far they beat; 0 holds them still."))
+        .setting(
+            Setting::float("spread", "Spread", 35.0, 0.0, 80.0, 1.0)
+                .unit("°")
+                .help("How far the wings are swept back."),
+        )
+        .setting(
+            Setting::float("flap", "Flap", 12.0, 0.0, 40.0, 1.0)
+                .unit("°")
+                .help("How far they beat; 0 holds them still."),
+        )
         .setting(Setting::float("speed", "Flap speed", 0.8, 0.1, 3.0, 0.05).unit(" Hz"))
 }
 
@@ -74,7 +86,13 @@ pub fn pieces(bat: bool) -> Vec<Piece> {
         for i in 0..14 {
             let t = i as f32 / 13.0;
             let scallop = 2.5 * (t * std::f32::consts::PI * 3.0).sin().abs();
-            out.push(Piece { length: 20.0 - 12.0 * t - scallop, top: -(i as f32), bottom: -(i as f32) - 1.0, thick: 0.5, bone: false });
+            out.push(Piece {
+                length: 20.0 - 12.0 * t - scallop,
+                top: -(i as f32),
+                bottom: -(i as f32) - 1.0,
+                thick: 0.5,
+                bone: false,
+            });
         }
         out.push(Piece { length: 22.0, top: 0.0, bottom: -1.0, thick: 1.0, bone: true });
         out.push(Piece { length: 15.0, top: -5.0, bottom: -6.0, thick: 1.0, bone: true });

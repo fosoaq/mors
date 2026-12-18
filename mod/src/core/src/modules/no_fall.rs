@@ -2,7 +2,10 @@
 //! falling, so it never counts a fall; no ground spoof while a mace is held, so its smash still
 //! counts).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "no_fall";
 

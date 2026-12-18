@@ -2,11 +2,11 @@
 //! selected with the mouse and copied with the system's shortcut. The wheel over it first brings
 //! the whole log into view, then turns the log.
 
-use super::{theme::*, Launcher};
+use super::{Launcher, theme::*};
 use gpui::{
-    canvas, div, list, point, prelude::*, px, rgb, App, Context, DispatchPhase, FollowMode, HighlightStyle, HitboxBehavior,
-    ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollEvent, SharedString, StyledText, Window,
+    App, Context, DispatchPhase, FollowMode, HighlightStyle, HitboxBehavior, ListAlignment, ListState, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, StyledText, Window, canvas,
+    div, list, point, prelude::*, px, rgb,
 };
 use mors_launcher::game::Level;
 use std::{
@@ -244,7 +244,8 @@ impl LogPane {
 
     /// What Copy takes: the selection, or with none every line the filter shows.
     pub fn copied(&self) -> String {
-        self.selected().unwrap_or_else(|| self.shown.borrow().iter().map(|l| l.text.as_ref()).collect::<Vec<_>>().join("\n"))
+        self.selected()
+            .unwrap_or_else(|| self.shown.borrow().iter().map(|l| l.text.as_ref()).collect::<Vec<_>>().join("\n"))
     }
 
     /// The text at `at`: above or below what is in view, its first or last line.
@@ -265,7 +266,8 @@ impl LogPane {
         // Laid out as the row is, so the same letters stand under the pointer.
         let style = gpui::TextStyle { font_family: MONO.into(), ..Default::default() };
         let run = style.to_run(text.len());
-        let lines = window.text_system().shape_text(text.clone(), px(SIZE), &[run], Some(view.size.width), None).ok()?;
+        let lines =
+            window.text_system().shape_text(text.clone(), px(SIZE), &[run], Some(view.size.width), None).ok()?;
         let inside = point(at.x - row.left(), y - row.top());
         let byte = lines.first()?.closest_index_for_position(inside, px(LINE)).unwrap_or_else(|nearest| nearest);
         Some((i, byte.min(text.len())))
@@ -307,7 +309,11 @@ impl LogPane {
         drag.at = at;
         let (start, by) = (drag.start, drag.by);
         let here = self.around(place, by);
-        let s = if here.0 < start.0 { Selection { from: start.1, to: here.0 } } else { Selection { from: start.0, to: here.1 } };
+        let s = if here.0 < start.0 {
+            Selection { from: start.1, to: here.0 }
+        } else {
+            Selection { from: start.0, to: here.1 }
+        };
         self.selection.set((s.from != s.to).then_some(s));
     }
 
@@ -315,7 +321,13 @@ impl LogPane {
     fn pull(&mut self, window: &Window) {
         let Some(at) = self.drag.as_ref().map(|d| d.at) else { return };
         let view = self.list.viewport_bounds();
-        let by = if at.y < view.top() { at.y - view.top() } else if at.y > view.bottom() { at.y - view.bottom() } else { return };
+        let by = if at.y < view.top() {
+            at.y - view.top()
+        } else if at.y > view.bottom() {
+            at.y - view.bottom()
+        } else {
+            return;
+        };
         self.list.scroll_by(by.clamp(px(-60.), px(60.)) * 0.5);
         self.reach(at, window);
     }
@@ -384,7 +396,13 @@ impl Launcher {
     }
 
     /// The log itself: `height` points tall, `empty` in place of no lines.
-    pub fn log_panel(&mut self, which: Which, height: f32, empty: SharedString, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub fn log_panel(
+        &mut self,
+        which: Which,
+        height: f32,
+        empty: SharedString,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let me = cx.entity();
         let pane = self.pane(which);
         let (shown, selection, state) = (pane.shown.clone(), pane.selection.clone(), pane.list.clone());
@@ -398,8 +416,22 @@ impl Launcher {
                 Level::Info => DIM,
             };
             let part = selection.get().and_then(|s| s.part(i, line.text.len()));
-            let marked = part.map(|r| (r, HighlightStyle { color: Some(rgb(INK).into()), background_color: Some(dim_rgba(ACCENT, 0x50).into()), ..Default::default() }));
-            div().w_full().min_h(px(LINE)).text_color(rgb(color)).child(StyledText::new(line.text.clone()).with_highlights(marked)).into_any_element()
+            let marked = part.map(|r| {
+                (
+                    r,
+                    HighlightStyle {
+                        color: Some(rgb(INK).into()),
+                        background_color: Some(dim_rgba(ACCENT, 0x50).into()),
+                        ..Default::default()
+                    },
+                )
+            });
+            div()
+                .w_full()
+                .min_h(px(LINE))
+                .text_color(rgb(color))
+                .child(StyledText::new(line.text.clone()).with_highlights(marked))
+                .into_any_element()
         });
         // Over the window, not only the log: a selection goes on past the log's edge, and the
         // wheel is taken before the page and the list see it.
@@ -470,17 +502,19 @@ impl Launcher {
     }
 
     fn pull_while_held(&mut self, which: Which, window: &mut Window, cx: &mut Context<Self>) {
-        cx.spawn_in(window, async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(30)).await;
-            let held = this.update_in(cx, |this, window, cx| {
-                let pane = this.pane(which);
-                pane.pull(window);
-                let held = pane.drag.is_some();
-                cx.notify();
-                held
-            });
-            if !matches!(held, Ok(true)) {
-                break;
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(30)).await;
+                let held = this.update_in(cx, |this, window, cx| {
+                    let pane = this.pane(which);
+                    pane.pull(window);
+                    let held = pane.drag.is_some();
+                    cx.notify();
+                    held
+                });
+                if !matches!(held, Ok(true)) {
+                    break;
+                }
             }
         })
         .detach();

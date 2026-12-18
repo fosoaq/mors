@@ -1,13 +1,26 @@
 //! Surround: obsidian around your feet against crystals (blocks, center, only on ground, toggle on
 //! Y change, toggle on complete, place below, blocks per tick, rotate, swing).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "surround";
 
 pub fn info() -> Info {
     Info::new(ID, "Surround", Category::Combat, "Surrounds your feet with obsidian.")
-        .setting(Setting::list("blocks", "Blocks", &["minecraft:obsidian", "minecraft:crying_obsidian", "minecraft:netherite_block", "minecraft:ender_chest", "minecraft:respawn_anchor"]))
+        .setting(Setting::list(
+            "blocks",
+            "Blocks",
+            &[
+                "minecraft:obsidian",
+                "minecraft:crying_obsidian",
+                "minecraft:netherite_block",
+                "minecraft:ender_chest",
+                "minecraft:respawn_anchor",
+            ],
+        ))
         .setting(Setting::int("per_tick", "Blocks per tick", 2, 1, 8))
         .setting(Setting::bool("below", "Place below", true).help("Also the block under you, if missing."))
         .setting(Setting::bool("double", "Double height", false).help("A second ring at head height."))

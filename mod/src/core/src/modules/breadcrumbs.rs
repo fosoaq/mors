@@ -4,7 +4,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Scene, Shape},
+    scene::{Scene, Shape, argb},
     setting::Setting,
 };
 use std::collections::VecDeque;
@@ -35,7 +35,8 @@ impl Trail {
             self.dim = dim.to_owned();
             self.points.clear();
         }
-        let far = self.points.back().is_none_or(|p| (0..3).map(|i| (p[i] - at[i]).powi(2)).sum::<f64>() >= spacing * spacing);
+        let far =
+            self.points.back().is_none_or(|p| (0..3).map(|i| (p[i] - at[i]).powi(2)).sum::<f64>() >= spacing * spacing);
         if far {
             self.points.push_back(at);
         }

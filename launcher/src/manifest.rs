@@ -132,8 +132,8 @@ fn key_line(text: &str) -> &str {
 pub fn signed(bytes: &[u8], signature: &str, key: &str) -> Result<(), String> {
     let key = minisign_verify::PublicKey::from_base64(key_line(key))
         .map_err(|e| format!("The launcher's release key does not read: {e}"))?;
-    let signature = minisign_verify::Signature::decode(signature)
-        .map_err(|e| format!("The signature does not read: {e}"))?;
+    let signature =
+        minisign_verify::Signature::decode(signature).map_err(|e| format!("The signature does not read: {e}"))?;
     key.verify(bytes, &signature, false).map_err(|_| "Not signed by Mors' key: refused.".to_string())
 }
 

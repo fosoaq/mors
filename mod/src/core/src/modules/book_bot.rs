@@ -2,13 +2,19 @@
 //! text, pages, characters, delay, sign with a title and its count). The file is `book.txt` in
 //! Mors' data folder.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "book_bot";
 
 pub fn info() -> Info {
     Info::new(ID, "Book Bot", Category::Player, "Writes your book and quills full of text.")
-        .setting(Setting::choice("mode", "Mode", &["random", "ascii", "file"], "random").help("Random characters, random ASCII, or book.txt from Mors' folder."))
+        .setting(
+            Setting::choice("mode", "Mode", &["random", "ascii", "file"], "random")
+                .help("Random characters, random ASCII, or book.txt from Mors' folder."),
+        )
         .setting(Setting::int("pages", "Pages", 50, 1, 100))
         .setting(Setting::int("characters", "Characters a page", 128, 1, 1024).shown_when("mode", &["random", "ascii"]))
         .setting(Setting::int("delay", "Delay", 20, 1, 200).unit(" ticks"))

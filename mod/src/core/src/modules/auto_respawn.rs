@@ -1,6 +1,9 @@
 //! Auto Respawn: back from the death screen after a short wait.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_respawn";
 

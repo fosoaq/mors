@@ -1,7 +1,10 @@
 //! Bow Aimbot: aims the drawn bow at the nearest target, with the arrow's drop and the target's
 //! movement (range, entities, nametagged, pause on combat, predict, fov).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "bow_aimbot";
 

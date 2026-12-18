@@ -2,14 +2,20 @@
 //! alone by Kill Aura, Trigger Bot and the ESPs (not on the player list, a duplicate of a listed
 //! name, no game mode).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "anti_bot";
 
 pub fn info() -> Info {
     Info::new(ID, "Anti Bot", Category::Combat, "Ignores fake players (bots and NPCs).")
         .setting(Setting::bool("tab", "Not on the player list", true))
-        .setting(Setting::bool("name", "Odd names", true).help("Names a real account cannot have (spaces, colour codes, too long)."))
+        .setting(
+            Setting::bool("name", "Odd names", true)
+                .help("Names a real account cannot have (spaces, colour codes, too long)."),
+        )
 }
 
 /// Whether a player entity is a bot by these checks.

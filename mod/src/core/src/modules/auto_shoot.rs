@@ -2,7 +2,10 @@
 //! aimed in the throw itself (the view doesn't turn), leading a moving one (range, the throwables,
 //! the delay, gravity per item, not while Kill Aura fights).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_shoot";
 

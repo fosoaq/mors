@@ -3,7 +3,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Label, Scene, Shape},
+    scene::{Label, Scene, Shape, argb},
     setting::Setting,
 };
 
@@ -36,10 +36,23 @@ pub fn draw(r: &Registry, tnts: &[([f64; 3], u32)], eye: [f64; 3], scene: &mut S
         }
         let c = color(fuse);
         if boxed {
-            scene.add(Shape::Outline { min: [p[0] - 0.49, p[1], p[2] - 0.49], max: [p[0] + 0.49, p[1] + 0.98, p[2] + 0.49], color: argb(c, Some(0xff)), width: 1.5 }, true);
+            scene.add(
+                Shape::Outline {
+                    min: [p[0] - 0.49, p[1], p[2] - 0.49],
+                    max: [p[0] + 0.49, p[1] + 0.98, p[2] + 0.49],
+                    color: argb(c, Some(0xff)),
+                    width: 1.5,
+                },
+                true,
+            );
         }
         let text = format!("{:.1}s", f64::from(fuse) / 20.0);
-        scene.labels.push(Label { at: [p[0], p[1] + 1.3, p[2]], lines: vec![(text, argb(c, Some(0xff)))], background: true, scale: 1.0 });
+        scene.labels.push(Label {
+            at: [p[0], p[1] + 1.3, p[2]],
+            lines: vec![(text, argb(c, Some(0xff)))],
+            background: true,
+            scale: 1.0,
+        });
     }
 }
 

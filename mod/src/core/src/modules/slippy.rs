@@ -1,22 +1,37 @@
 //! Slippy: the blocks under you are as slippery as you set (friction, list mode, ignored / allowed
 //! blocks). Only your own movement slides; mobs, items and boats keep the blocks' own friction.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "slippy";
 
 pub fn info() -> Info {
     Info::new(ID, "Slippy", Category::Movement, "Makes the blocks you walk on slippery.")
-        .setting(Setting::float("friction", "Friction", 1.0, 0.01, 1.1, 0.01).help("Ice is 0.98, most blocks 0.6; above 1 you speed up."))
+        .setting(
+            Setting::float("friction", "Friction", 1.0, 0.01, 1.1, 0.01)
+                .help("Ice is 0.98, most blocks 0.6; above 1 you speed up."),
+        )
         .setting(Setting::choice("list_mode", "List mode", &["blacklist", "whitelist"], "blacklist"))
-        .setting(Setting::list("ignored", "Ignored blocks", &[]).shown_when("list_mode", &["blacklist"]).help("Block ids you keep your grip on."))
-        .setting(Setting::list("allowed", "Allowed blocks", &["ice", "packed_ice"]).shown_when("list_mode", &["whitelist"]).help("The only block ids that slide."))
+        .setting(
+            Setting::list("ignored", "Ignored blocks", &[])
+                .shown_when("list_mode", &["blacklist"])
+                .help("Block ids you keep your grip on."),
+        )
+        .setting(
+            Setting::list("allowed", "Allowed blocks", &["ice", "packed_ice"])
+                .shown_when("list_mode", &["whitelist"])
+                .help("The only block ids that slide."),
+        )
 }
 
 /// Whether a block (`minecraft:stone`) slides under the list mode and its list.
 pub fn slides(mode: &str, list: &[String], block: &str) -> bool {
     let name = block.strip_prefix("minecraft:").unwrap_or(block);
-    let listed = list.iter().map(|l| l.trim()).any(|l| !l.is_empty() && l.strip_prefix("minecraft:").unwrap_or(l) == name);
+    let listed =
+        list.iter().map(|l| l.trim()).any(|l| !l.is_empty() && l.strip_prefix("minecraft:").unwrap_or(l) == name);
     if mode == "whitelist" { listed } else { !listed }
 }
 

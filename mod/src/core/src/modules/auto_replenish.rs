@@ -1,7 +1,10 @@
 //! Auto Replenish: refills hotbar stacks from the inventory (minimum count, delay, off hand,
 //! unstackables, excluded items).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_replenish";
 
@@ -10,7 +13,10 @@ pub fn info() -> Info {
         .setting(Setting::int("min", "Refill below", 8, 1, 63).help("A stack with fewer items is topped up."))
         .setting(Setting::int("delay", "Delay", 1, 0, 20).unit("ticks"))
         .setting(Setting::bool("offhand", "Off hand", true))
-        .setting(Setting::bool("unstackable", "Unstackables", true).help("A used-up tool or potion is replaced by the same kind."))
+        .setting(
+            Setting::bool("unstackable", "Unstackables", true)
+                .help("A used-up tool or potion is replaced by the same kind."),
+        )
         .setting(Setting::list("skip", "Leave items", &[]).help("Item ids never refilled."))
 }
 

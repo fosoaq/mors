@@ -2,7 +2,10 @@
 //! factor); only storage menus (chests, barrels, shulker boxes, dispensers), never a furnace or a
 //! villager.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "chest_stealer";
 pub const ORDERS: &[&str] = &["in_order", "random"];
@@ -12,7 +15,10 @@ pub fn info() -> Info {
         .setting(Setting::int("delay", "Delay", 2, 0, 20).unit("ticks").help("Between two stacks."))
         .setting(Setting::int("start", "Start after", 3, 0, 40).unit("ticks").help("After the chest opens."))
         .setting(Setting::choice("order", "Order", ORDERS, "in_order"))
-        .setting(Setting::bool("close", "Close when done", true).help("Closes the chest once empty or the inventory is full."))
+        .setting(
+            Setting::bool("close", "Close when done", true)
+                .help("Closes the chest once empty or the inventory is full."),
+        )
         .setting(Setting::list("skip", "Leave items", &[]).help("Item ids left in the chest."))
 }
 

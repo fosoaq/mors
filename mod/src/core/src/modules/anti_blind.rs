@@ -1,6 +1,9 @@
 //! Anti Blind: the blinding effects taken off on this client.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "anti_blind";
 pub const EFFECTS: &[&str] = &["blindness", "darkness", "nausea"];

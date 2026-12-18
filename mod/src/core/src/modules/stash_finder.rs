@@ -2,16 +2,30 @@
 //! coordinates, and written to `stashes.txt` (storage blocks, minimum count, minimum distance,
 //! notifications).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "stash_finder";
-pub const STORAGE: &[&str] = &["chest", "trapped_chest", "barrel", "shulker_box", "ender_chest", "hopper", "dispenser", "dropper", "furnace"];
+pub const STORAGE: &[&str] =
+    &["chest", "trapped_chest", "barrel", "shulker_box", "ender_chest", "hopper", "dispenser", "dropper", "furnace"];
 
 pub fn info() -> Info {
     Info::new(ID, "Stash Finder", Category::World, "Reports chunks full of chests, barrels and shulkers.")
-        .setting(Setting::multi("blocks", "Storage blocks", STORAGE, &["chest", "trapped_chest", "barrel", "shulker_box"]))
+        .setting(Setting::multi(
+            "blocks",
+            "Storage blocks",
+            STORAGE,
+            &["chest", "trapped_chest", "barrel", "shulker_box"],
+        ))
         .setting(Setting::int("min", "Minimum count", 6, 1, 100))
-        .setting(Setting::int("distance", "Minimum distance", 0, 0, 100000).step(100.0).unit("blocks").help("From 0 0: stashes near spawn are skipped."))
+        .setting(
+            Setting::int("distance", "Minimum distance", 0, 0, 100000)
+                .step(100.0)
+                .unit("blocks")
+                .help("From 0 0: stashes near spawn are skipped."),
+        )
 }
 
 /// The storage kind a block id counts as (`shulker_box` for every coloured one).

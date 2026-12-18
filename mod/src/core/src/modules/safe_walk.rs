@@ -2,13 +2,21 @@
 //! also when sprinting, in the air too). The game's own sneak edge-holding does the stopping: the
 //! module sneaks just before the edge would drop the player.
 
-use crate::{module::{Category, Info}, moves::Footprint, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    moves::Footprint,
+    setting::Setting,
+};
 
 pub const ID: &str = "safe_walk";
 
 pub fn info() -> Info {
     Info::new(ID, "Safe Walk", Category::Movement, "Stops you at edges, as sneaking does.")
-        .setting(Setting::int("fall", "Minimum fall", 2, 1, 30).unit("blocks").help("Edges with less of a drop are walked off."))
+        .setting(
+            Setting::int("fall", "Minimum fall", 2, 1, 30)
+                .unit("blocks")
+                .help("Edges with less of a drop are walked off."),
+        )
         .setting(Setting::float("edge", "Edge distance", 0.0, 0.0, 0.3, 0.01).help("How far before the edge it stops."))
         .setting(Setting::bool("sprinting", "While sprinting", true).help("Also stops a sprint at the edge."))
 }

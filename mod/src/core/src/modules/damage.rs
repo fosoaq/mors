@@ -3,7 +3,10 @@
 //! ground. Packets: a burst of tiny hops in one go (a server that takes one move a tick kicks for
 //! it).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "damage";
 

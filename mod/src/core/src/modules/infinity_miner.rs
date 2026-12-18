@@ -4,15 +4,27 @@
 //! inventory is full it stops, walks home or logs out.
 //! Needs the Baritone mod (`/b`); without it the module turns itself off and says so.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "infinity_miner";
 
 pub fn info() -> Info {
     Info::new(ID, "Infinity Miner", Category::World, "Mines the blocks you list on its own (needs the Baritone mod).")
-        .setting(Setting::list("blocks", "Blocks", &["diamond_ore", "deepslate_diamond_ore"]).help("What to mine (block ids)."))
-        .setting(Setting::bool("repair", "Repair the tool", true).help("When the pickaxe is worn, mine the repair blocks for experience until it is mended (needs Mending)."))
-        .setting(Setting::list("repair_blocks", "Repair blocks", &["coal_ore", "deepslate_coal_ore", "redstone_ore", "deepslate_redstone_ore", "nether_quartz_ore"]))
+        .setting(
+            Setting::list("blocks", "Blocks", &["diamond_ore", "deepslate_diamond_ore"])
+                .help("What to mine (block ids)."),
+        )
+        .setting(Setting::bool("repair", "Repair the tool", true).help(
+            "When the pickaxe is worn, mine the repair blocks for experience until it is mended (needs Mending).",
+        ))
+        .setting(Setting::list(
+            "repair_blocks",
+            "Repair blocks",
+            &["coal_ore", "deepslate_coal_ore", "redstone_ore", "deepslate_redstone_ore", "nether_quartz_ore"],
+        ))
         .setting(Setting::int("repair_below", "Repair below", 20, 1, 99).unit("%"))
         .setting(Setting::int("mine_above", "Mine again above", 70, 1, 99).unit("%"))
         .setting(Setting::choice("when_full", "When the inventory is full", &["Stop", "Walk home", "Log out"], "Stop"))
@@ -77,7 +89,10 @@ mod tests {
     #[test]
     fn the_command_takes_clean_block_ids_only() {
         let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(command(&l(&["minecraft:Diamond_Ore", "deepslate_diamond_ore"])).as_deref(), Some("b mine diamond_ore deepslate_diamond_ore"));
+        assert_eq!(
+            command(&l(&["minecraft:Diamond_Ore", "deepslate_diamond_ore"])).as_deref(),
+            Some("b mine diamond_ore deepslate_diamond_ore")
+        );
         assert_eq!(command(&l(&["iron_ore; stop", "gold ore", ""])), None);
         assert_eq!(command(&[]), None);
     }

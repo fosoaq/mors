@@ -2,7 +2,10 @@
 //! (delay, random or every layer). Hand Derp, in the same packet, swaps your main hand back and
 //! forth.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "skin_derp";
 pub const HAND: &str = "hand_derp";
@@ -10,7 +13,10 @@ pub const HAND: &str = "hand_derp";
 pub fn info() -> Info {
     Info::new(ID, "Skin Derp", Category::Player, "Makes your skin's layers flicker.")
         .setting(Setting::int("delay", "Delay", 2, 1, 40).unit(" ticks"))
-        .setting(Setting::choice("mode", "Mode", &["random", "blink", "wave"], "random").help("Random layers, all on and off, or one after another."))
+        .setting(
+            Setting::choice("mode", "Mode", &["random", "blink", "wave"], "random")
+                .help("Random layers, all on and off, or one after another."),
+        )
 }
 
 pub fn hand_info() -> Info {
@@ -24,7 +30,13 @@ pub const ALL: u8 = 0x7F;
 /// The layers shown at step `n`.
 pub fn layers(mode: &str, n: u64) -> u8 {
     match mode {
-        "blink" => if n % 2 == 0 { ALL } else { 0 },
+        "blink" => {
+            if n % 2 == 0 {
+                ALL
+            } else {
+                0
+            }
+        }
         "wave" => 1 << (n % 7),
         _ => {
             // splitmix64: a different mix of layers each step.

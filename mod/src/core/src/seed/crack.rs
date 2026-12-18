@@ -183,7 +183,9 @@ impl Clue {
                     && (min[1]..=max[1]).contains(&c[1])
                     && JavaRandom::large_feature(seed, c[0], c[1]).next_int(5) >= 2
             }),
-            Self::Mineshaft(c) => JavaRandom::large_feature(seed, c[0], c[1]).next_double() < f64::from(MINESHAFT_CHANCE),
+            Self::Mineshaft(c) => {
+                JavaRandom::large_feature(seed, c[0], c[1]).next_double() < f64::from(MINESHAFT_CHANCE)
+            }
             Self::Gateways(mask) => gateways_open(seed, *mask),
             Self::Stronghold { chunk, reach } => stronghold_near(seed, *chunk, *reach),
         }
@@ -205,7 +207,11 @@ impl Clue {
                 (0..k).map(|i| ((20 - i) as f64 / (i + 1) as f64).log2()).sum()
             }
             Self::Stronghold { reach, .. } => {
-                if *reach <= STRONGHOLD_REACH_EYES { 3.5 } else { 2.0 }
+                if *reach <= STRONGHOLD_REACH_EYES {
+                    3.5
+                } else {
+                    2.0
+                }
             }
         }
     }
@@ -364,7 +370,8 @@ pub fn plan(pillars: &[Option<u8>; 10], clues: &[Clue]) -> Plan {
     let by_pillars = seen >= PILLARS_NEEDED && bits >= PILLAR_BITS_NEEDED + orders.log2();
     let by_lifting = lifted >= LIFT_BITS_NEEDED && bits >= LIFT_ALL_BITS_NEEDED;
     let a = seen as f64 / 10.0 * 0.4 + (bits / PILLAR_BITS_NEEDED).min(1.0) * 0.6;
-    let b = 0.5 * (f64::from(lifted) / f64::from(LIFT_BITS_NEEDED)).min(1.0) + 0.5 * (bits / LIFT_ALL_BITS_NEEDED).min(1.0);
+    let b =
+        0.5 * (f64::from(lifted) / f64::from(LIFT_BITS_NEEDED)).min(1.0) + 0.5 * (bits / LIFT_ALL_BITS_NEEDED).min(1.0);
     let ready = by_pillars || by_lifting;
     let progress = if ready { 1.0 } else { a.max(b).min(0.99) as f32 };
     Plan { ready, pillars: by_pillars, progress, bits }
@@ -439,7 +446,13 @@ fn search_pillars(
     out
 }
 
-fn search_lifted(clues: &[Clue], tolerance: u32, cap: usize, threads: usize, progress: &(dyn Fn(f64) + Sync)) -> Vec<i64> {
+fn search_lifted(
+    clues: &[Clue],
+    tolerance: u32,
+    cap: usize,
+    threads: usize,
+    progress: &(dyn Fn(f64) + Sync),
+) -> Vec<i64> {
     const LOW: u64 = 1 << 20;
     let mask20 = LOW - 1;
     let lifts: Vec<(i32, [i32; 2], u64, u64, u64)> = clues
@@ -555,7 +568,9 @@ pub fn world_seeds_of(lows: &[i64], hashed: i64, hash: &(dyn Fn(i64) -> i64 + Sy
         let chunks: Vec<_> = lows.chunks(lows.len().div_ceil(threads).max(1)).collect();
         let handles: Vec<_> = chunks
             .into_iter()
-            .map(|part| scope.spawn(move || part.iter().flat_map(|&l| world_seeds(l, hashed, hash)).collect::<Vec<_>>()))
+            .map(|part| {
+                scope.spawn(move || part.iter().flat_map(|&l| world_seeds(l, hashed, hash)).collect::<Vec<_>>())
+            })
             .collect();
         handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
@@ -565,10 +580,7 @@ pub fn world_seeds_of(lows: &[i64], hashed: i64, hash: &(dyn Fn(i64) -> i64 + Sy
 }
 
 pub fn world_seeds(low: i64, hashed: i64, hash: impl Fn(i64) -> i64) -> Vec<i64> {
-    (0..0x10000i64)
-        .map(|high| (high << 48) | (low & MASK as i64))
-        .filter(|&seed| hash(seed) == hashed)
-        .collect()
+    (0..0x10000i64).map(|high| (high << 48) | (low & MASK as i64)).filter(|&seed| hash(seed) == hashed).collect()
 }
 
 #[cfg(test)]
@@ -678,7 +690,10 @@ mod tests {
         let clue = Clue::bastion([start[0] - 3, start[1] - 5], [start[0] + 4, start[1] + 2]);
         assert_eq!(clue.holds(seed), pick >= 2);
         let p_start = RUINED_PORTALS.start(seed, [-2, 5]);
-        let among = Clue::start_among(RUINED_PORTALS, vec![p_start, [p_start[0] + 1, p_start[1]], [p_start[0], p_start[1] - 1]]);
+        let among = Clue::start_among(
+            RUINED_PORTALS,
+            vec![p_start, [p_start[0] + 1, p_start[1]], [p_start[0], p_start[1] - 1]],
+        );
         assert!(among.holds(seed) && !among.holds(seed ^ 0x55));
     }
 

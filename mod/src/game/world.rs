@@ -1,9 +1,12 @@
 // The world for modules, the game side: entity snapshots, the frame's scene drawn into the view,
 // its labels on the HUD, and ESP's glow. Added as `game::mors_world`.
 use crate::game::Game;
-use ::mors::core::modules::{tnt_timer, anti_bot, block_esp, block_outline, void_esp, breadcrumbs, esp, hole_esp, item_esp, logout_spots, nametags, new_chunks, notifier, storage_esp, tracers, trajectories, waypoints};
+use ::mors::core::modules::{
+    anti_bot, block_esp, block_outline, breadcrumbs, esp, hole_esp, item_esp, logout_spots, nametags, new_chunks,
+    notifier, storage_esp, tnt_timer, tracers, trajectories, void_esp, waypoints,
+};
 use ::mors::core::runtime;
-use ::mors::core::scene::{box_edges, box_faces, Label, Scene, Shape};
+use ::mors::core::scene::{Label, Scene, Shape, box_edges, box_faces};
 use ::mors::core::world::{Class, Entity, View};
 use horizon_client::hud::HudBatch;
 use horizon_client::world_geometry::WorldGeometry;
@@ -43,7 +46,10 @@ pub(in crate::game) fn is_bot(game: &Game<'_>, id: u32) -> bool {
         let r = &rt.registry;
         (r.is_on(anti_bot::ID), r.bool(anti_bot::ID, "tab"), r.bool(anti_bot::ID, "name"))
     });
-    if !on || game.remote_player_name(id).is_none() && game.mobs.iter().find(|m| m.id == id).is_none_or(|m| m.kind.id != "minecraft:player") {
+    if !on
+        || game.remote_player_name(id).is_none()
+            && game.mobs.iter().find(|m| m.id == id).is_none_or(|m| m.kind.id != "minecraft:player")
+    {
         return false;
     }
     let listed = game.remote_player_uuid(id).is_some_and(|u| crate::game::remote::mors_watch::tab(game, u).is_some());
@@ -62,7 +68,9 @@ pub(in crate::game) fn teammate(game: &Game<'_>, id: u32) -> bool {
     }
     let Some(name) = game.remote_player_name(id) else { return false };
     let own = game.remote.as_ref().map(|r| r.profile_name.as_str()).unwrap_or_default();
-    let team_of = |n: &str| game.score.board.teams.iter().find(|t| t.players.contains(n)).map(|t| (t.name.as_str(), t.color.as_deref()));
+    let team_of = |n: &str| {
+        game.score.board.teams.iter().find(|t| t.players.contains(n)).map(|t| (t.name.as_str(), t.color.as_deref()))
+    };
     teams::allied(team_of(own), team_of(name), by_team, by_color)
 }
 
@@ -122,13 +130,18 @@ pub(in crate::game) fn lock_on(game: &Game<'_>, id: u32) {
 /// Stash Finder: chunks with enough storage blocks, reported once each, every 5 seconds.
 fn stashes_tick(game: &Game<'_>) {
     use ::mors::core::modules::stash_finder as sf;
-    let (on, tick) = runtime::with(|rt| (rt.registry.is_on(sf::ID) && !rt.registry.panicked(), rt.modules.server_ticks));
+    let (on, tick) =
+        runtime::with(|rt| (rt.registry.is_on(sf::ID) && !rt.registry.panicked(), rt.modules.server_ticks));
     if !on || tick % 100 != 0 || game.player.is_none() {
         return;
     }
     let (min, distance, kinds) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.int(sf::ID, "min") as usize, r.int(sf::ID, "distance") as f64, sf::STORAGE.iter().copied().filter(|k| r.has(sf::ID, "blocks", k)).collect::<Vec<_>>())
+        (
+            r.int(sf::ID, "min") as usize,
+            r.int(sf::ID, "distance") as f64,
+            sf::STORAGE.iter().copied().filter(|k| r.has(sf::ID, "blocks", k)).collect::<Vec<_>>(),
+        )
     });
     let registry = game.pack.assets.registry;
     let mut chunks: HashMap<(i32, i32), (usize, [i32; 3])> = HashMap::new();
@@ -170,14 +183,30 @@ fn owner_labels(game: &Game<'_>, partial: f64, scene: &mut Scene) {
     let Some(p) = game.player.as_ref().filter(|_| on) else { return };
     for m in game.mobs.iter().filter(|m| !m.removed) {
         let Some(owner) = m.extra.owner else { continue };
-        let at = [lerp(m.previous.x, m.position.x, partial), lerp(m.previous.y, m.position.y, partial), lerp(m.previous.z, m.position.z, partial)];
-        if (at[0] - p.position.x).powi(2) + (at[1] - p.position.y).powi(2) + (at[2] - p.position.z).powi(2) > range * range {
+        let at = [
+            lerp(m.previous.x, m.position.x, partial),
+            lerp(m.previous.y, m.position.y, partial),
+            lerp(m.previous.z, m.position.z, partial),
+        ];
+        if (at[0] - p.position.x).powi(2) + (at[1] - p.position.y).powi(2) + (at[2] - p.position.z).powi(2)
+            > range * range
+        {
             continue;
         }
         let uuid = mo::uuid(owner);
-        let name = game.remote.as_ref().and_then(|r| r.tab_players.get(&uuid)).map(|t| t.name.clone()).unwrap_or_else(|| format!("{:08x}…", (uuid >> 96) as u32));
+        let name = game
+            .remote
+            .as_ref()
+            .and_then(|r| r.tab_players.get(&uuid))
+            .map(|t| t.name.clone())
+            .unwrap_or_else(|| format!("{:08x}…", (uuid >> 96) as u32));
         let top = m.bounds().max_position().y;
-        scene.labels.push(Label { at: [at[0], at[1] + (top - m.position.y) + 0.5, at[2]], lines: vec![(name, ::mors::core::scene::argb(0xFFAA00FF, Some(0xff)))], background: true, scale: 1.0 });
+        scene.labels.push(Label {
+            at: [at[0], at[1] + (top - m.position.y) + 0.5, at[2]],
+            lines: vec![(name, ::mors::core::scene::argb(0xFFAA00FF, Some(0xff)))],
+            background: true,
+            scale: 1.0,
+        });
     }
 }
 
@@ -231,12 +260,22 @@ fn plates_tick(game: &Game<'_>) {
                     continue;
                 }
                 let n = st.name.to_string();
-                let Some(foot) = [[1, 0], [-1, 0], [0, 1], [0, -1]].iter().map(|d| [x + d[0], y, z + d[1]]).find(|p| name(p[0], p[1], p[2]).is_some_and(|m| m == n)) else { continue };
+                let Some(foot) = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+                    .iter()
+                    .map(|d| [x + d[0], y, z + d[1]])
+                    .find(|p| name(p[0], p[1], p[2]).is_some_and(|m| m == n))
+                else {
+                    continue;
+                };
                 let walls = bd::shell([[x, y, z], foot], layers, false, false)
                     .into_iter()
                     .filter_map(|c| name(c[0], c[1], c[2]))
                     .filter(|m| !m.ends_with("_bed"));
-                let at = [(f64::from(x) + f64::from(foot[0])) / 2.0 + 0.5, f64::from(y) + 1.6, (f64::from(z) + f64::from(foot[2])) / 2.0 + 0.5];
+                let at = [
+                    (f64::from(x) + f64::from(foot[0])) / 2.0 + 0.5,
+                    f64::from(y) + 1.6,
+                    (f64::from(z) + f64::from(foot[2])) / 2.0 + 0.5,
+                ];
                 plates.push(bp::Plate { at, blocks: bp::counted(walls) });
             }
         }
@@ -247,7 +286,12 @@ fn plates_tick(game: &Game<'_>) {
 fn holes_tick(game: &Game<'_>) {
     let (on, range, height, doubles) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(hole_esp::ID), r.int(hole_esp::ID, "range") as i32, r.int(hole_esp::ID, "height") as i32, r.bool(hole_esp::ID, "doubles"))
+        (
+            r.is_on(hole_esp::ID),
+            r.int(hole_esp::ID, "range") as i32,
+            r.int(hole_esp::ID, "height") as i32,
+            r.bool(hole_esp::ID, "doubles"),
+        )
     });
     let due = HOLES.with_borrow_mut(|(t, h)| {
         *t += 1;
@@ -261,7 +305,11 @@ fn holes_tick(game: &Game<'_>) {
     let mut cache: HashMap<[i32; 3], hole_esp::Wall> = HashMap::new();
     let block = |x: i32, y: i32, z: i32| {
         *cache.entry([x, y, z]).or_insert_with(|| {
-            if game.res.facts().is_air(game.world.block(x, y, z)) { hole_esp::Wall::Open } else { hole_esp::wall(&block_id(game, x, y, z)) }
+            if game.res.facts().is_air(game.world.block(x, y, z)) {
+                hole_esp::Wall::Open
+            } else {
+                hole_esp::wall(&block_id(game, x, y, z))
+            }
         })
     };
     let block = std::cell::RefCell::new(block);
@@ -281,7 +329,8 @@ fn holes_tick(game: &Game<'_>) {
 
 /// Void ESP: open blocks in the bedrock floor (and the Nether's roof) around the player.
 fn voids_tick(game: &Game<'_>) {
-    let (on, range) = runtime::with(|rt| (rt.registry.is_on(void_esp::ID), rt.registry.int(void_esp::ID, "range") as i32));
+    let (on, range) =
+        runtime::with(|rt| (rt.registry.is_on(void_esp::ID), rt.registry.int(void_esp::ID, "range") as i32));
     let due = VOIDS.with_borrow_mut(|(t, v)| {
         *t += 1;
         if !on {
@@ -322,7 +371,13 @@ fn full_block(game: &Game<'_>, x: i32, y: i32, z: i32) -> bool {
 /// Light Overlay: the spawnable spots around the player, every 10 ticks.
 fn lights_tick(game: &Game<'_>) {
     use ::mors::core::modules::light_overlay as lo;
-    let (on, h, v) = runtime::with(|rt| (rt.registry.is_on(lo::ID), rt.registry.int(lo::ID, "horizontal") as i32, rt.registry.int(lo::ID, "vertical") as i32));
+    let (on, h, v) = runtime::with(|rt| {
+        (
+            rt.registry.is_on(lo::ID),
+            rt.registry.int(lo::ID, "horizontal") as i32,
+            rt.registry.int(lo::ID, "vertical") as i32,
+        )
+    });
     let due = LIGHTS.with_borrow_mut(|(t, l)| {
         *t += 1;
         if !on {
@@ -339,7 +394,10 @@ fn lights_tick(game: &Game<'_>) {
                 continue;
             }
             for y in cy - v..=cy + v {
-                if !game.res.facts().is_air(game.world.block(x, y, z)) || !game.res.facts().is_air(game.world.block(x, y + 1, z)) || !full_block(game, x, y - 1, z) {
+                if !game.res.facts().is_air(game.world.block(x, y, z))
+                    || !game.res.facts().is_air(game.world.block(x, y + 1, z))
+                    || !full_block(game, x, y - 1, z)
+                {
                     continue;
                 }
                 if let Some(always) = lo::danger(game.world.light(x, y, z)) {
@@ -354,7 +412,13 @@ fn lights_tick(game: &Game<'_>) {
 /// Tunnel ESP: 1×2 tunnels around the player, every 40 ticks; only runs of `min_length` cells.
 fn tunnels_tick(game: &Game<'_>) {
     use ::mors::core::modules::tunnel_esp as te;
-    let (on, range, min_len) = runtime::with(|rt| (rt.registry.is_on(te::ID), rt.registry.int(te::ID, "range") as i32, rt.registry.int(te::ID, "min_length") as usize));
+    let (on, range, min_len) = runtime::with(|rt| {
+        (
+            rt.registry.is_on(te::ID),
+            rt.registry.int(te::ID, "range") as i32,
+            rt.registry.int(te::ID, "min_length") as usize,
+        )
+    });
     let due = TUNNELS.with_borrow_mut(|(t, c)| {
         *t += 1;
         if !on {
@@ -385,7 +449,13 @@ fn tunnels_tick(game: &Game<'_>) {
         .iter()
         .filter(|&(c, &along_x)| {
             let step = if along_x { [1, 0, 0] } else { [0, 0, 1] };
-            let run = |sign: i32| (1..).take_while(|&i| cells.get(&[c[0] + step[0] * i * sign, c[1], c[2] + step[2] * i * sign]) == Some(&along_x)).count();
+            let run = |sign: i32| {
+                (1..)
+                    .take_while(|&i| {
+                        cells.get(&[c[0] + step[0] * i * sign, c[1], c[2] + step[2] * i * sign]) == Some(&along_x)
+                    })
+                    .count()
+            };
             1 + run(1) + run(-1) >= min_len
         })
         .map(|(c, _)| *c)
@@ -403,7 +473,8 @@ fn trajectory(game: &Game<'_>, camera: [f64; 3]) -> Option<(Vec<[f64; 3]>, bool)
     let held = game.held()?.item.to_string();
     let draw = game.using.filter(|(slot, _)| *slot == game.selected).map(|(_, t)| t);
     let f = trajectories::flight(&held, draw, always)?;
-    let own = if own { [p.velocity.x, if p.ground.on_ground { 0.0 } else { p.velocity.y }, p.velocity.z] } else { [0.0; 3] };
+    let own =
+        if own { [p.velocity.x, if p.ground.on_ground { 0.0 } else { p.velocity.y }, p.velocity.z] } else { [0.0; 3] };
     let v = trajectories::launch(f, game.yaw, game.pitch, own);
     let start = [camera[0], camera[1] - 0.1, camera[2]];
     let me = p.entity_id;
@@ -414,7 +485,8 @@ fn trajectory(game: &Game<'_>, camera: [f64; 3]) -> Option<(Vec<[f64; 3]>, bool)
         steps += 1;
         for k in 1..=4 {
             let t = f64::from(k) / 4.0;
-            let at = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t];
+            let at =
+                [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t];
             let (bx, by, bz) = (at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
             let solid = world.block_collision_boxes(bx, by, bz).iter().any(|b| {
                 let (lo, hi) = (b.min_position(), b.max_position());
@@ -427,7 +499,12 @@ fn trajectory(game: &Game<'_>, camera: [f64; 3]) -> Option<(Vec<[f64; 3]>, bool)
                 let hit = game.mobs.iter().filter(|m| !m.removed && m.alive() && m.id as i32 != me).any(|m| {
                     let b = m.bounds();
                     let (lo, hi) = (b.min_position(), b.max_position());
-                    at[0] >= lo.x - 0.3 && at[0] <= hi.x + 0.3 && at[1] >= lo.y - 0.3 && at[1] <= hi.y + 0.3 && at[2] >= lo.z - 0.3 && at[2] <= hi.z + 0.3
+                    at[0] >= lo.x - 0.3
+                        && at[0] <= hi.x + 0.3
+                        && at[1] >= lo.y - 0.3
+                        && at[1] <= hi.y + 0.3
+                        && at[2] >= lo.z - 0.3
+                        && at[2] <= hi.z + 0.3
                 });
                 if hit {
                     entity = true;
@@ -472,7 +549,9 @@ pub(in crate::game) fn packet(game: &Game<'_>, packet: &horizon_protocol::packet
     }
     let dim = game.dim.id().to_owned();
     match packet {
-        C::BlockUpdate(u) if flowing(u.state as u32) => runtime::with(|rt| rt.modules.new_chunks.flowed(&dim, u.pos[0], u.pos[2])),
+        C::BlockUpdate(u) if flowing(u.state as u32) => {
+            runtime::with(|rt| rt.modules.new_chunks.flowed(&dim, u.pos[0], u.pos[2]))
+        }
         C::SectionBlocksUpdate(u) => {
             if u.changes.iter().any(|c| flowing((*c >> 12) as u32)) {
                 runtime::with(|rt| rt.modules.new_chunks.flowed(&dim, u.section[0] * 16, u.section[2] * 16));
@@ -489,10 +568,14 @@ pub(in crate::game) fn packet(game: &Game<'_>, packet: &horizon_protocol::packet
     let uuid = game.remote_player_uuid(e.id as u32).map(|u| format!("{u:032x}"));
     runtime::with(|rt| {
         let r = &rt.registry;
-        if !r.is_on(notifier::ID) || !r.bool(notifier::ID, "pops") || (!r.bool(notifier::ID, "friends") && r.is_friend(&name, uuid.as_deref())) {
+        if !r.is_on(notifier::ID)
+            || !r.bool(notifier::ID, "pops")
+            || (!r.bool(notifier::ID, "friends") && r.is_friend(&name, uuid.as_deref()))
+        {
             return;
         }
-        let line = if e.event == 35 { Some(rt.modules.notifier.popped(&name)) } else { rt.modules.notifier.died(&name) };
+        let line =
+            if e.event == 35 { Some(rt.modules.notifier.popped(&name)) } else { rt.modules.notifier.died(&name) };
         if let Some(line) = line {
             rt.registry.notify(::mors::core::NoticeKind::Warn, line);
         }
@@ -545,14 +628,19 @@ fn trails_tick(game: &Game<'_>, es: &[Entity]) {
     });
     let seen: Vec<logout_spots::Seen> = es
         .iter()
-        .filter(|e| e.class == Class::Player && e.uuid.is_some_and(|u| crate::game::remote::mors_watch::tab(game, u).is_some()))
-        .filter_map(|e| Some(logout_spots::Seen { uuid: e.uuid?, name: e.name.clone()?, min: e.min, max: e.max, health: e.health }))
+        .filter(|e| {
+            e.class == Class::Player && e.uuid.is_some_and(|u| crate::game::remote::mors_watch::tab(game, u).is_some())
+        })
+        .filter_map(|e| {
+            Some(logout_spots::Seen { uuid: e.uuid?, name: e.name.clone()?, min: e.min, max: e.max, health: e.health })
+        })
         .collect();
     let listed = |u: u128| crate::game::remote::mors_watch::tab(game, u).is_some();
     let now = now_ms();
     sight_tick(game, es, fresh);
     runtime::with(|rt| {
-        let (spacing, max) = (rt.registry.float(breadcrumbs::ID, "spacing"), rt.registry.int(breadcrumbs::ID, "max") as usize);
+        let (spacing, max) =
+            (rt.registry.float(breadcrumbs::ID, "spacing"), rt.registry.int(breadcrumbs::ID, "max") as usize);
         if rt.registry.is_on(breadcrumbs::ID) {
             rt.modules.trail.step(&dim, at, spacing, max);
         }
@@ -654,7 +742,11 @@ fn storages(game: &Game<'_>) -> Vec<storage_esp::Storage> {
             };
             let at = [c.position.x, c.position.y, c.position.z];
             if near(at) {
-                out.push(storage_esp::Storage { id: id.into(), min: [at[0] - 0.49, at[1], at[2] - 0.49], max: [at[0] + 0.49, at[1] + 0.7, at[2] + 0.49] });
+                out.push(storage_esp::Storage {
+                    id: id.into(),
+                    min: [at[0] - 0.49, at[1], at[2] - 0.49],
+                    max: [at[0] + 0.49, at[1] + 0.7, at[2] + 0.49],
+                });
             }
         }
     }
@@ -679,7 +771,13 @@ fn blocks(game: &Game<'_>) -> Vec<block_esp::Found> {
     let (on, list, range, max, join) = runtime::with(|rt| {
         let r = &rt.registry;
         let id = block_esp::ID;
-        (r.is_on(id), r.list(id, "blocks").to_vec(), r.float(id, "range"), r.int(id, "max").max(1) as usize, r.bool(id, "join"))
+        (
+            r.is_on(id),
+            r.list(id, "blocks").to_vec(),
+            r.float(id, "range"),
+            r.int(id, "max").max(1) as usize,
+            r.bool(id, "join"),
+        )
     });
     let Some(p) = game.player.as_ref().filter(|_| on && !list.is_empty()) else {
         BLOCKS.with_borrow_mut(|b| *b = None);
@@ -689,7 +787,11 @@ fn blocks(game: &Game<'_>) -> Vec<block_esp::Found> {
         if cache.as_ref().is_none_or(|c| c.list != list) {
             let registry = game.pack.assets.registry;
             let table = (0..registry.len())
-                .map(|i| registry.state(horizon_world::registry::BlockStateId(i as u32)).map_or(0, |s| block_esp::kind_of(&list, &s.name)))
+                .map(|i| {
+                    registry
+                        .state(horizon_world::registry::BlockStateId(i as u32))
+                        .map_or(0, |s| block_esp::kind_of(&list, &s.name))
+                })
                 .collect();
             *cache = Some(BlockScan { list, table, chunks: HashMap::new() });
         }
@@ -698,7 +800,9 @@ fn blocks(game: &Game<'_>) -> Vec<block_esp::Found> {
         let (px, pz) = ((me[0].floor() as i32) >> 4, (me[2].floor() as i32) >> 4);
         let reach = (range / 16.0).ceil() as i32 + 1;
         let chunks = &game.world.chunks;
-        c.chunks.retain(|&(x, z), _| (x - px).abs() <= reach && (z - pz).abs() <= reach && chunks.get_chunk(x, z).is_some());
+        c.chunks.retain(|&(x, z), _| {
+            (x - px).abs() <= reach && (z - pz).abs() <= reach && chunks.get_chunk(x, z).is_some()
+        });
         let mut budget = SCANS_PER_TICK;
         'rings: for ring in 0..=reach {
             for dx in -ring..=ring {
@@ -722,7 +826,10 @@ fn blocks(game: &Game<'_>) -> Vec<block_esp::Found> {
                         .blocks_where(|s| kind(s) != 0)
                         .into_iter()
                         .take(PER_CHUNK)
-                        .map(|b| block_esp::Hit { kind: kind(chunk.block(b.x & 15, b.y, b.z & 15)), pos: [b.x, b.y, b.z] })
+                        .map(|b| block_esp::Hit {
+                            kind: kind(chunk.block(b.x & 15, b.y, b.z & 15)),
+                            pos: [b.x, b.y, b.z],
+                        })
                         .collect();
                     hits.retain(|h| h.kind != 0);
                     c.chunks.insert((x, z), (stamps, hits));
@@ -771,7 +878,10 @@ fn waypoints_tick(game: &Game<'_>) {
         if let Some((k, text)) = old {
             save_waypoints(game, &k, &text);
         }
-        let book = key.as_ref().and_then(|k| std::fs::read_to_string(waypoints_file(game, k)).ok()).map_or_else(Default::default, |t| waypoints::Book::parse(&t));
+        let book = key
+            .as_ref()
+            .and_then(|k| std::fs::read_to_string(waypoints_file(game, k)).ok())
+            .map_or_else(Default::default, |t| waypoints::Book::parse(&t));
         runtime::with(|rt| {
             let w = &mut rt.modules.waypoints;
             w.world = key.clone();
@@ -781,13 +891,20 @@ fn waypoints_tick(game: &Game<'_>) {
     }
     let Some(key) = key else { return };
     let dead = game.screen == crate::game::Screen::Dead;
-    let at = game.player.as_ref().map(|p| [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32]);
+    let at = game
+        .player
+        .as_ref()
+        .map(|p| [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32]);
     let dim = game.dim.id().to_owned();
     let text = runtime::with(|rt| {
         let keep = rt.registry.int(waypoints::ID, "deaths").max(0) as usize;
         let on = rt.registry.is_on(waypoints::ID);
         let w = &mut rt.modules.waypoints;
-        if dead && !w.was_dead && on && let Some(at) = at {
+        if dead
+            && !w.was_dead
+            && on
+            && let Some(at) = at
+        {
             w.book.died(at, &dim, keep, 0xff4040ff);
         }
         w.was_dead = dead;
@@ -800,7 +917,9 @@ fn waypoints_tick(game: &Game<'_>) {
 
 /// `.wp ...`: the lines for chat.
 pub(in crate::game) fn waypoint_command(game: &Game<'_>, rest: &[&str]) -> Vec<String> {
-    let Some(p) = game.player.as_ref().filter(|_| world_key(game).is_some()) else { return vec!["Not in a world.".into()] };
+    let Some(p) = game.player.as_ref().filter(|_| world_key(game).is_some()) else {
+        return vec!["Not in a world.".into()];
+    };
     let pos = [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32];
     let dim = game.dim.id().to_owned();
     runtime::with(|rt| {
@@ -857,7 +976,8 @@ pub(in crate::game) fn chams(id: u32) -> Option<u32> {
 /// The game asks an entity's outline colour: ESP's glow wins over none.
 pub(in crate::game) fn outline(entity_id: u32, outline: &mut Option<u32>) {
     if outline.is_none() {
-        *outline = GLOW.with_borrow(|g| g.get(&entity_id).copied())
+        *outline = GLOW
+            .with_borrow(|g| g.get(&entity_id).copied())
             .or_else(|| crate::game::remote::mors_seed_esp::outline(entity_id));
     }
 }
@@ -878,7 +998,11 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         .dropped
         .iter()
         .map(|d| item_esp::Dropped {
-            position: [lerp(d.previous.x, d.position.x, partial), lerp(d.previous.y, d.position.y, partial), lerp(d.previous.z, d.position.z, partial)],
+            position: [
+                lerp(d.previous.x, d.position.x, partial),
+                lerp(d.previous.y, d.position.y, partial),
+                lerp(d.previous.z, d.position.z, partial),
+            ],
             item: d.stack.item.to_string(),
             count: d.stack.count,
         })
@@ -894,8 +1018,22 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         rt.registry.is_on(ce::ID).then(|| (rt.registry.float(ce::ID, "range"), rt.registry.bool(ce::ID, "mobs")))
     })
     .and_then(|(range, mobs)| crate::game::remote::mors_dig::city_sides(game, range, range, mobs).first().copied());
-    let rebreak = runtime::with(|rt| rt.modules.instant_rebreak.pos).filter(|p| !game.res.facts().is_air(game.world.block(p[0], p[1], p[2])));
-    let tnts: Vec<([f64; 3], u32)> = game.tnts.iter().map(|t| ([lerp(t.previous.x, t.position.x, partial), lerp(t.previous.y, t.position.y, partial), lerp(t.previous.z, t.position.z, partial)], t.fuse.max(0) as u32)).collect();
+    let rebreak = runtime::with(|rt| rt.modules.instant_rebreak.pos)
+        .filter(|p| !game.res.facts().is_air(game.world.block(p[0], p[1], p[2])));
+    let tnts: Vec<([f64; 3], u32)> = game
+        .tnts
+        .iter()
+        .map(|t| {
+            (
+                [
+                    lerp(t.previous.x, t.position.x, partial),
+                    lerp(t.previous.y, t.position.y, partial),
+                    lerp(t.previous.z, t.position.z, partial),
+                ],
+                t.fuse.max(0) as u32,
+            )
+        })
+        .collect();
     runtime::with(|rt| {
         let r = &rt.registry;
         if r.panicked() || r.is_on(::mors::core::modules::hide::ID) {
@@ -911,7 +1049,8 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
             Some(p) => {
                 let mut named = es.clone();
                 for e in &mut named {
-                    if let Some(n) = e.name.as_deref().and_then(|n| ::mors::core::modules::name_protect::replace(n, p)) {
+                    if let Some(n) = e.name.as_deref().and_then(|n| ::mors::core::modules::name_protect::replace(n, p))
+                    {
                         e.name = Some(n);
                     }
                 }
@@ -939,7 +1078,13 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         TUNNELS.with_borrow(|(_, t)| ::mors::core::modules::tunnel_esp::draw(r, t, &mut scene));
         block_outline::draw(r, aimed, &mut scene);
         if let Some(p) = game.player.as_ref() {
-            ::mors::core::modules::claim_esp::draw(r, &rt.modules.claim_esp, &dim, [p.position.x, p.position.y, p.position.z], &mut scene);
+            ::mors::core::modules::claim_esp::draw(
+                r,
+                &rt.modules.claim_esp,
+                &dim,
+                [p.position.x, p.position.y, p.position.z],
+                &mut scene,
+            );
         }
         if let Some(p) = game.player.as_ref() {
             new_chunks::draw(r, &rt.modules.new_chunks, &dim, [p.position.x, p.position.y, p.position.z], &mut scene);
@@ -993,11 +1138,17 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
 fn sky(game: &Game<'_>, draw: &mut WorldGeometry) {
     let Some(view) = view(game) else { return };
     let dim = game.dim.id().to_owned();
-    let Some((look, color, uv)) = runtime::with(|rt| ::mors::core::modules::skybox::sky(&rt.registry, &dim)) else { return };
+    let Some((look, color, uv)) = runtime::with(|rt| ::mors::core::modules::skybox::sky(&rt.registry, &dim)) else {
+        return;
+    };
     let Ok(id) = mod_api::Identifier::parse(look.id()) else { return };
-    let Ok(slot) = game.pack.render.render_pipeline(&id).and_then(|h| game.pack.render.mod_pipelines.slot(h)) else { return };
-    let quads: Vec<mod_api::PipelineQuad> =
-        ::mors::core::modules::skybox::faces(view.camera).into_iter().map(|corners| mod_api::PipelineQuad::new(corners, [uv; 4], color)).collect();
+    let Ok(slot) = game.pack.render.render_pipeline(&id).and_then(|h| game.pack.render.mod_pipelines.slot(h)) else {
+        return;
+    };
+    let quads: Vec<mod_api::PipelineQuad> = ::mors::core::modules::skybox::faces(view.camera)
+        .into_iter()
+        .map(|corners| mod_api::PipelineQuad::new(corners, [uv; 4], color))
+        .collect();
     let _ = draw.pipeline_quads(slot, &quads);
 }
 
@@ -1072,7 +1223,9 @@ pub(in crate::game) fn labels(game: &Game<'_>, batch: &mut HudBatch) {
 /// Whether a mob is invisible, True Sight's showing aside.
 pub(in crate::game) fn really_invisible(m: &horizon_client::mobs::Mob) -> bool {
     let combined = runtime::try_with(|rt| rt.modules.combine_mobs.hidden.contains(&m.id)) == Some(true);
-    (m.invisible && !combined) || m.has_effect("minecraft:invisibility") || runtime::try_with(|rt| rt.modules.true_sight.is_hidden(m.id)) == Some(true)
+    (m.invisible && !combined)
+        || m.has_effect("minecraft:invisibility")
+        || runtime::try_with(|rt| rt.modules.true_sight.is_hidden(m.id)) == Some(true)
 }
 
 /// Combine Mobs, each frame after True Sight: a pile's others hidden, those no longer in one given
@@ -1171,7 +1324,11 @@ fn damage_tick(game: &Game<'_>) {
         (r.is_on(dp::ID) && !r.panicked(), r.bool(dp::ID, "heals"), (r.float(dp::ID, "duration") * 1000.0) as u64)
     });
     let seen: Vec<(u32, f32, [f64; 3])> = if on {
-        entities(game, 1.0).iter().filter(|e| e.alive || e.health <= 0.0).map(|e| (e.id, e.health, [e.position[0], e.max[1], e.position[2]])).collect()
+        entities(game, 1.0)
+            .iter()
+            .filter(|e| e.alive || e.health <= 0.0)
+            .map(|e| (e.id, e.health, [e.position[0], e.max[1], e.position[2]]))
+            .collect()
     } else {
         Vec::new()
     };

@@ -3,7 +3,10 @@
 //! switch back, range, interact delay, use delay). Column crops (sugar cane, cactus, bamboo) keep
 //! their bottom block.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_farm";
 pub const CROPS: &[&str] = &[
@@ -28,7 +31,9 @@ pub fn info() -> Info {
         .setting(Setting::bool("grown_only", "Fully grown only", true))
         .setting(Setting::bool("replant", "Replant", true).help("Plants the seed again where a crop was harvested."))
         .setting(Setting::bool("plant", "Plant bare farmland", false))
-        .setting(Setting::bool("bonemeal", "Bone meal", false).help("Grows young crops with bone meal from the hotbar."))
+        .setting(
+            Setting::bool("bonemeal", "Bone meal", false).help("Grows young crops with bone meal from the hotbar."),
+        )
         .setting(Setting::bool("fortune", "Prefer Fortune", true).help("Harvests with a Fortune tool from the hotbar."))
         .setting(Setting::int("delay", "Delay", 2, 0, 20).unit("ticks").help("Between actions."))
         .setting(Setting::int("per_tick", "Max per tick", 2, 1, 8).help("Harvests a tick."))
@@ -99,7 +104,11 @@ pub fn act(block: &str, age: Option<u32>, below: &str, grown_only: bool, bonemea
     let full = grown_age(block)?;
     let grown = age.unwrap_or(0) >= full;
     if grown || !grown_only {
-        return Some(if block == "minecraft:sweet_berry_bush" { if age.unwrap_or(0) >= 2 { Act::Pick } else { return None } } else { Act::Harvest });
+        return Some(if block == "minecraft:sweet_berry_bush" {
+            if age.unwrap_or(0) >= 2 { Act::Pick } else { return None }
+        } else {
+            Act::Harvest
+        });
     }
     // Nether wart takes no bone meal.
     (bonemeal && block != "minecraft:nether_wart").then_some(Act::Grow)

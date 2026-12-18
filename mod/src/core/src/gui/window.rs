@@ -2,9 +2,9 @@
 //! switch. The entries are what the game knows (blocks, items), the setting's defaults and what is
 //! already chosen; with nothing known, a typed id can still be added.
 
-use super::{Hit as Top, ClickGui};
+use super::{ClickGui, Hit as Top};
 use crate::{
-    kit::{self, bold, medium, Align, Field, Look, Scroll, DIM, INK, S2, S3},
+    kit::{self, Align, DIM, Field, INK, Look, S2, S3, Scroll, bold, medium},
     matching,
     registry::Registry,
     setting::Value,
@@ -132,12 +132,26 @@ impl ClickGui {
         ui.field([x + 22.0, y + 64.0, w - 44.0, 40.0], Some("search"), &win.search, "Search", Top::Win(Hit::Search));
         let chosen = chosen_of(r, i, j);
         let chosen_label = if chosen.is_empty() { "Chosen".to_owned() } else { format!("Chosen ({})", chosen.len()) };
-        ui.choices([x + 22.0, y + 114.0, 220.0, 34.0], &["All", &chosen_label], usize::from(win.chosen), false, |n| Top::Win(Hit::Tab(n == 1)));
+        ui.choices([x + 22.0, y + 114.0, 220.0, 34.0], &["All", &chosen_label], usize::from(win.chosen), false, |n| {
+            Top::Win(Hit::Tab(n == 1))
+        });
         let changed = r.state(i).values[j] != s.default;
         let rw = ui.button_width("Reset", Some("rotate-ccw"));
-        ui.button([x + w - 22.0 - rw, y + 114.0, rw, 34.0], "Reset", Some("rotate-ccw"), if changed { Look::Plain } else { Look::Off }, Top::Win(Hit::Reset));
+        ui.button(
+            [x + w - 22.0 - rw, y + 114.0, rw, 34.0],
+            "Reset",
+            Some("rotate-ccw"),
+            if changed { Look::Plain } else { Look::Off },
+            Top::Win(Hit::Reset),
+        );
         let cw = ui.button_width("Clear", Some("trash-2"));
-        ui.button([x + w - 22.0 - rw - 8.0 - cw, y + 114.0, cw, 34.0], "Clear", Some("trash-2"), if chosen.is_empty() { Look::Off } else { Look::Bad }, Top::Win(Hit::Clear));
+        ui.button(
+            [x + w - 22.0 - rw - 8.0 - cw, y + 114.0, cw, 34.0],
+            "Clear",
+            Some("trash-2"),
+            if chosen.is_empty() { Look::Off } else { Look::Bad },
+            Top::Win(Hit::Clear),
+        );
 
         let is_enchant = s.id.contains("enchant");
         let all = self.entries(r, i, j);
@@ -155,7 +169,13 @@ impl ClickGui {
         let off = win.scroll.lay((lead + shown.len()) as f32 * ROW, list[3]);
         ui.clip(list);
         if lead + shown.len() == 0 {
-            ui.line([list[0], list[1] + 20.0, list[2], 24.0], if win.chosen { "Nothing chosen yet" } else { "Nothing here" }, medium(15), DIM, Align::Middle);
+            ui.line(
+                [list[0], list[1] + 20.0, list[2], 24.0],
+                if win.chosen { "Nothing chosen yet" } else { "Nothing here" },
+                medium(15),
+                DIM,
+                Align::Middle,
+            );
         }
         let first = (-off / ROW).floor().max(0.0) as usize;
         let last = ((list[3] - off) / ROW).ceil().max(0.0) as usize;
@@ -167,7 +187,13 @@ impl ClickGui {
             }
             if n < lead {
                 ui.icon_in([rr[0] + 10.0, rr[1], 24.0, ROW], "plus", 17.0, ui.cx.accent);
-                ui.line([rr[0] + 46.0, rr[1], rr[2] - 60.0, ROW], &format!("Add {typed}"), medium(15), INK, Align::Left);
+                ui.line(
+                    [rr[0] + 46.0, rr[1], rr[2] - 60.0, ROW],
+                    &format!("Add {typed}"),
+                    medium(15),
+                    INK,
+                    Align::Left,
+                );
                 ui.hit(rr, Top::Win(Hit::Typed(typed.clone())));
                 continue;
             }
@@ -182,14 +208,22 @@ impl ClickGui {
             };
             ui.draws.push(kit::Draw::Stack { id: icon_id, at: [rr[0] + 10.0, rr[1] + 7.0], size: 24.0 });
             let right_pad = if is_enchant { 116.0 } else { 64.0 };
-            ui.line([rr[0] + 46.0, rr[1], rr[2] - 46.0 - right_pad, ROW], &nice(id), medium(15), if on || over { INK } else { kit::SOFT }, Align::Left);
-            if is_enchant
-                && let Some(max) = crate::modules::villager_roller::max_enchant_level(id)
-            {
+            ui.line(
+                [rr[0] + 46.0, rr[1], rr[2] - 46.0 - right_pad, ROW],
+                &nice(id),
+                medium(15),
+                if on || over { INK } else { kit::SOFT },
+                Align::Left,
+            );
+            if is_enchant && let Some(max) = crate::modules::villager_roller::max_enchant_level(id) {
                 let tag = format!("Max {}", crate::modules::villager_roller::roman(max));
                 ui.line([rr[0] + rr[2] - 110.0, rr[1], 56.0, ROW], &tag, medium(12), DIM, Align::Right);
             }
-            ui.switch([rr[0] + rr[2] - 44.0, rr[1] + 10.0], if on { 1.0 } else { 0.0 }, Top::Win(Hit::Entry(id.to_owned())));
+            ui.switch(
+                [rr[0] + rr[2] - 44.0, rr[1] + 10.0],
+                if on { 1.0 } else { 0.0 },
+                Top::Win(Hit::Entry(id.to_owned())),
+            );
             ui.hit(rr, Top::Win(Hit::Entry(id.to_owned())));
         }
         ui.unclip();
@@ -226,7 +260,10 @@ impl ClickGui {
         let Some(win) = &self.window else { return };
         let (i, j) = (win.i, win.j);
         let typed = typed_id(&win.search.text);
-        if !typed.is_empty() && !chosen_of(r, i, j).iter().any(|c| plain(c) == typed) && !self.entries(r, i, j).iter().any(|id| plain(id) == typed) {
+        if !typed.is_empty()
+            && !chosen_of(r, i, j).iter().any(|c| plain(c) == typed)
+            && !self.entries(r, i, j).iter().any(|id| plain(id) == typed)
+        {
             toggle(r, i, j, &typed);
         }
     }

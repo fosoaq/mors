@@ -4,9 +4,9 @@
 //! the exact XP seed rapidly, then puts your original item right back.
 //! Added as `crate::game::mors_enchant`.
 
-use super::stations::Kind;
 use super::Game;
-use ::mors::core::modules::enchant_reveal::{self as en, ProbePhase, Tracker, MAX_SHOWN_SEEDS};
+use super::stations::Kind;
+use ::mors::core::modules::enchant_reveal::{self as en, MAX_SHOWN_SEEDS, ProbePhase, Tracker};
 use ::mors::core::runtime;
 use horizon_client::hud::HudBatch;
 use horizon_client::items::ItemStack;
@@ -119,14 +119,9 @@ fn hint(game: &Game<'_>, seen: &Seen, seeds: &[i32], shelves: &[i32]) -> Option<
     if items.is_empty() {
         return None;
     }
-    let with: Vec<(i32, i32)> = seeds
-        .iter()
-        .map(|&s| (s, fit(game, seen, shelves, s).unwrap_or(shelves[0])))
-        .collect();
-    let probes: Vec<Vec<_>> = items
-        .iter()
-        .map(|item| with.iter().map(|&(s, b)| outcome(game, s, b, item)).collect())
-        .collect();
+    let with: Vec<(i32, i32)> = seeds.iter().map(|&s| (s, fit(game, seen, shelves, s).unwrap_or(shelves[0]))).collect();
+    let probes: Vec<Vec<_>> =
+        items.iter().map(|item| with.iter().map(|&(s, b)| outcome(game, s, b, item)).collect()).collect();
     let (i, worst) = en::best_probe(&probes)?;
     Some((hover_name(&game.pack.names, items[i]), worst))
 }
@@ -341,12 +336,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
                 });
             }
         }
-        ProbePhase::Cycling {
-            original_at_slot,
-            mut pending_slots,
-            cooldown,
-            anchor_signature,
-        } => {
+        ProbePhase::Cycling { original_at_slot, mut pending_slots, cooldown, anchor_signature } => {
             if anchor_signature.0 != low || anchor_signature.1 != table_pos {
                 // Table or XP seed changed: restore original immediately.
                 if swap_table_with_slot(game, original_at_slot) {
@@ -396,7 +386,11 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
             // Pick next distinct probe (preferring best_probe when narrow enough).
             let seeds_left = TRACK.with_borrow(|t| t.seeds().to_vec());
             let next_idx = if seeds_left.len() > 1 && seeds_left.len() <= MAX_SHOWN_SEEDS {
-                let shelves_guess = SHELVES.get().filter(|(p, _)| *p == table_pos).map(|(_, b)| b).unwrap_or_else(|| game.count_bookshelves(table_pos).min(15));
+                let shelves_guess = SHELVES
+                    .get()
+                    .filter(|(p, _)| *p == table_pos)
+                    .map(|(_, b)| b)
+                    .unwrap_or_else(|| game.count_bookshelves(table_pos).min(15));
                 let probes: Vec<Vec<_>> = pending_slots
                     .iter()
                     .filter_map(|&sl| game.stack_in(sl))

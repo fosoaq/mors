@@ -1,7 +1,10 @@
 //! Auto Log: leaves the server when in danger (health, players in render distance, after a totem
 //! pop, turn Auto Reconnect off, only trusted friends near).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_log";
 

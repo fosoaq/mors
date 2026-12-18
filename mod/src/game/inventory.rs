@@ -2,7 +2,10 @@
 // `game::remote::mors_inventory`, inside the server client's module (the open menu's name). Every
 // move is the game's own slot clicks (`tweak_click`), so the server sees a player's clicks.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{inventory_tweaks as it, auto_armor as aa, auto_mend as am, chest_swap, auto_replenish as ar, auto_totem, chest_stealer as cs, offhand as oh};
+use ::mors::core::modules::{
+    auto_armor as aa, auto_mend as am, auto_replenish as ar, auto_totem, chest_stealer as cs, chest_swap,
+    inventory_tweaks as it, offhand as oh,
+};
 use ::mors::core::runtime;
 use horizon_client::items::ItemStack;
 use horizon_client::menu::Input;
@@ -45,7 +48,11 @@ fn put(game: &mut Game<'_>, from: usize, to: usize) -> bool {
 }
 
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
-    if game.player.is_none() || game.title.is_some() || game.spectator() || matches!(game.screen, Screen::Dead | Screen::Win) {
+    if game.player.is_none()
+        || game.title.is_some()
+        || game.spectator()
+        || matches!(game.screen, Screen::Dead | Screen::Win)
+    {
         return;
     }
     runtime::with(|rt| {
@@ -94,7 +101,12 @@ fn sort(game: &mut Game<'_>) {
         let r = &rt.registry;
         let t = &mut rt.modules.inventory_tweaks;
         t.wait = t.wait.saturating_sub(1);
-        (if t.wait == 0 { t.sorting } else { 0 }, r.choice(it::ID, "sort_by"), r.bool(it::ID, "sort_hotbar"), r.int(it::ID, "sort_delay") as u32)
+        (
+            if t.wait == 0 { t.sorting } else { 0 },
+            r.choice(it::ID, "sort_by"),
+            r.bool(it::ID, "sort_hotbar"),
+            r.int(it::ID, "sort_delay") as u32,
+        )
     });
     if sorting == 0 {
         return;
@@ -129,7 +141,8 @@ fn auto_drop(game: &mut Game<'_>) {
     }
     let first = if hotbar { 0 } else { HOTBAR };
     let slot = (first..SLOTS).find(|&i| {
-        game.stack_in(i).is_some_and(|s| listed(&list, &item(s)) && (!full || s.count >= s.max_stack_size(game.items())))
+        game.stack_in(i)
+            .is_some_and(|s| listed(&list, &item(s)) && (!full || s.count >= s.max_stack_size(game.items())))
     });
     if let Some(slot) = slot {
         game.tweak_click(slot, 1, Input::Throw);
@@ -176,11 +189,12 @@ fn settled(game: &Game<'_>) -> bool {
 
 fn piece(game: &Game<'_>, s: &ItemStack) -> aa::Piece {
     let max = horizon_items::durability::stack_max_damage(game.items(), s);
-    let enchants = ["protection", "blast_protection", "fire_protection", "projectile_protection", "unbreaking", "mending"]
-        .iter()
-        .map(|e| ((*e).to_owned(), s.enchantment_level(&format!("minecraft:{e}"))))
-        .filter(|(_, l)| *l > 0)
-        .collect();
+    let enchants =
+        ["protection", "blast_protection", "fire_protection", "projectile_protection", "unbreaking", "mending"]
+            .iter()
+            .map(|e| ((*e).to_owned(), s.enchantment_level(&format!("minecraft:{e}"))))
+            .filter(|(_, l)| *l > 0)
+            .collect();
     aa::Piece {
         item: item(s),
         enchants,
@@ -300,7 +314,9 @@ fn auto_mend(game: &mut Game<'_>) {
     if held.is_some_and(|s| item(s) == "minecraft:totem_of_undying") && totem_on {
         return;
     }
-    let next = (0..SLOTS).filter(|&i| i != game.selected).find(|&i| game.stack_in(i).is_some_and(|s| mendable(s) && !listed(&skip, &item(s))));
+    let next = (0..SLOTS)
+        .filter(|&i| i != game.selected)
+        .find(|&i| game.stack_in(i).is_some_and(|s| mendable(s) && !listed(&skip, &item(s))));
     let Some(from) = next else {
         if auto_off {
             runtime::with(|rt| {
@@ -313,7 +329,8 @@ fn auto_mend(game: &mut Game<'_>) {
         return;
     };
     // The off hand's item (mended, or another) goes where the next one was.
-    if held.is_some() && !held.is_some_and(|s| s.enchantment_level("minecraft:mending") > 0) && !(force || !offhand_on) {
+    if held.is_some() && !held.is_some_and(|s| s.enchantment_level("minecraft:mending") > 0) && !(force || !offhand_on)
+    {
         return;
     }
     if game.tweak_click(from, 40, Input::Swap) {
@@ -384,7 +401,11 @@ fn auto_replenish(game: &mut Game<'_>) {
     }
     let slot_of = |game: &Game<'_>, i: usize| {
         let s = if i == OFFHAND { game.offhand.as_ref() } else { game.stack_in(i) };
-        ar::Slot { item: s.map(item), count: s.map_or(0, |s| s.count), max: s.map_or(0, |s| s.max_stack_size(game.items())) }
+        ar::Slot {
+            item: s.map(item),
+            count: s.map_or(0, |s| s.count),
+            max: s.map_or(0, |s| s.max_stack_size(game.items())),
+        }
     };
     let mut targets: Vec<(usize, Option<String>)> = (0..HOTBAR).map(|i| (i, was[i].clone())).collect();
     if offhand {
@@ -404,7 +425,10 @@ fn auto_replenish(game: &mut Game<'_>) {
             })
         });
         if let Some(from) = from {
-            if slot.item.is_none() && !unstackable && game.stack_in(from).is_some_and(|s| s.max_stack_size(game.items()) == 1) {
+            if slot.item.is_none()
+                && !unstackable
+                && game.stack_in(from).is_some_and(|s| s.max_stack_size(game.items()) == 1)
+            {
                 continue;
             }
             if put(game, from, to) {
@@ -458,7 +482,8 @@ fn anti_drop(game: &Game<'_>) -> Option<(bool, Vec<String>)> {
     use ::mors::core::modules::anti_drop as ad;
     let o = runtime::try_with(|rt| {
         let r = &rt.registry;
-        (r.is_on(ad::ID) && !r.panicked()).then(|| (r.bool(ad::ID, "all"), r.list(ad::ID, "items").to_vec(), r.bool(ad::ID, "sneak_bypass")))
+        (r.is_on(ad::ID) && !r.panicked())
+            .then(|| (r.bool(ad::ID, "all"), r.list(ad::ID, "items").to_vec(), r.bool(ad::ID, "sneak_bypass")))
     })??;
     let sneaking = game.has_shift_down() || game.keys.held(horizon_client::actions::Action::Sneak);
     (!(o.2 && sneaking)).then_some((o.0, o.1))
@@ -486,7 +511,8 @@ pub(in crate::game) fn keeps_in_menu(game: &Game<'_>, ops: &[(Option<usize>, i32
 /// a wanted one by swapping it there. Some(true): it is first; Some(false): a swap went out (or
 /// the inventory is still moving), wait; None: no wanted arrow, or the off hand holds an arrow.
 pub(in crate::game) fn quiver_arrange(game: &mut Game<'_>, wanted: &dyn Fn(&ItemStack) -> bool) -> Option<bool> {
-    let arrow = |s: &ItemStack| matches!(&*s.item, "minecraft:arrow" | "minecraft:tipped_arrow" | "minecraft:spectral_arrow");
+    let arrow =
+        |s: &ItemStack| matches!(&*s.item, "minecraft:arrow" | "minecraft:tipped_arrow" | "minecraft:spectral_arrow");
     if game.offhand.as_ref().is_some_and(arrow) {
         return None;
     }
@@ -507,7 +533,14 @@ fn auto_smelter(game: &mut Game<'_>) {
     use ::mors::core::modules::auto_smelter as sm;
     let o = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(sm::ID) && !r.panicked()).then(|| (r.list(sm::ID, "fuel").to_vec(), r.list(sm::ID, "smelt").to_vec(), r.bool(sm::ID, "off"), r.bool(sm::ID, "close")))
+        (r.is_on(sm::ID) && !r.panicked()).then(|| {
+            (
+                r.list(sm::ID, "fuel").to_vec(),
+                r.list(sm::ID, "smelt").to_vec(),
+                r.bool(sm::ID, "off"),
+                r.bool(sm::ID, "close"),
+            )
+        })
     });
     let Some((fuel, smelt, off, close)) = o else { return };
     let open = game.container.is_some()
@@ -517,7 +550,13 @@ fn auto_smelter(game: &mut Game<'_>) {
         return;
     }
     let find = |list: &[String]| (0..SLOTS).find(|&i| game.stack_in(i).is_some_and(|s| listed(list, &item(s))));
-    let step = sm::next(game.slot_view(CONTAINER).is_none(), game.slot_view(CONTAINER + 1).is_none(), game.slot_view(CONTAINER + 2).is_some(), find(&fuel), find(&smelt));
+    let step = sm::next(
+        game.slot_view(CONTAINER).is_none(),
+        game.slot_view(CONTAINER + 1).is_none(),
+        game.slot_view(CONTAINER + 2).is_some(),
+        find(&fuel),
+        find(&smelt),
+    );
     match step {
         sm::Move::TakeOutput => {
             game.tweak_click(CONTAINER + 2, 0, Input::QuickMove);
@@ -560,8 +599,14 @@ fn auto_brewer(game: &mut Game<'_>) {
     use ::mors::core::modules::auto_brewer::{self as ab, Step};
     let o = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(ab::ID) && !r.panicked())
-            .then(|| (ab::ingredients(r.choice(ab::ID, "potion"), r.choice(ab::ID, "modifier"), r.choice(ab::ID, "form")), r.bool(ab::ID, "off"), r.bool(ab::ID, "close"), rt.modules.auto_brewer))
+        (r.is_on(ab::ID) && !r.panicked()).then(|| {
+            (
+                ab::ingredients(r.choice(ab::ID, "potion"), r.choice(ab::ID, "modifier"), r.choice(ab::ID, "form")),
+                r.bool(ab::ID, "off"),
+                r.bool(ab::ID, "close"),
+                rt.modules.auto_brewer,
+            )
+        })
     });
     let set = |s: Step| runtime::with(|rt| rt.modules.auto_brewer = s);
     let Some((recipe, off, close)) = o.map(|(r, o, c, _)| (r, o, c)) else {
@@ -570,7 +615,9 @@ fn auto_brewer(game: &mut Game<'_>) {
     };
     let step = runtime::with(|rt| rt.modules.auto_brewer);
     let open = game.container.is_some()
-        && game.remote.as_ref().is_some_and(|r| r.menu.as_ref().is_some_and(|(_, n)| n.trim_start_matches("minecraft:") == "brewing_stand"));
+        && game.remote.as_ref().is_some_and(|r| {
+            r.menu.as_ref().is_some_and(|(_, n)| n.trim_start_matches("minecraft:") == "brewing_stand")
+        });
     if !open {
         set(Step::Take);
         return;
@@ -593,7 +640,8 @@ fn auto_brewer(game: &mut Game<'_>) {
         });
         set(Step::Take);
     };
-    let find = |game: &Game<'_>, want: &dyn Fn(&ItemStack) -> bool| (0..SLOTS).find(|&i| game.stack_in(i).is_some_and(want));
+    let find =
+        |game: &Game<'_>, want: &dyn Fn(&ItemStack) -> bool| (0..SLOTS).find(|&i| game.stack_in(i).is_some_and(want));
     let named = |name: &'static str| move |s: &ItemStack| s.item.trim_start_matches("minecraft:") == name;
     match step {
         Step::Take => match (0..3).find(|&i| game.slot_view(CONTAINER + i).is_some()) {
@@ -603,7 +651,10 @@ fn auto_brewer(game: &mut Game<'_>) {
             None => set(Step::Fill),
         },
         Step::Fill => {
-            let water = |s: &ItemStack| &*s.item == "minecraft:potion" && s.potion().is_some_and(|p| p.trim_start_matches("minecraft:") == "water");
+            let water = |s: &ItemStack| {
+                &*s.item == "minecraft:potion"
+                    && s.potion().is_some_and(|p| p.trim_start_matches("minecraft:") == "water")
+            };
             match (0..3).find(|&i| game.slot_view(CONTAINER + i).is_none()) {
                 Some(i) => match find(game, &water) {
                     Some(from) => {
@@ -651,11 +702,14 @@ fn auto_crafter(game: &mut Game<'_>) {
     use ::mors::core::modules::auto_crafter as ac;
     let Some((list, max, delay)) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(ac::ID) && !r.panicked()).then(|| (r.list(ac::ID, "items").to_vec(), r.bool(ac::ID, "max"), r.int(ac::ID, "delay") as u32))
+        (r.is_on(ac::ID) && !r.panicked())
+            .then(|| (r.list(ac::ID, "items").to_vec(), r.bool(ac::ID, "max"), r.int(ac::ID, "delay") as u32))
     }) else {
         return;
     };
-    let window = game.remote.as_ref().and_then(|r| r.menu.as_ref().filter(|(_, n)| n.trim_start_matches("minecraft:") == "crafting").map(|(id, _)| *id));
+    let window = game.remote.as_ref().and_then(|r| {
+        r.menu.as_ref().filter(|(_, n)| n.trim_start_matches("minecraft:") == "crafting").map(|(id, _)| *id)
+    });
     let Some(window) = window.filter(|_| game.carried.is_none()) else { return };
     let result = game.remote.as_ref().and_then(|r| r.craft_result.as_ref()).map(|s| s.item.to_string());
     let mut st = runtime::with(|rt| std::mem::take(&mut rt.modules.auto_crafter));
@@ -673,7 +727,9 @@ fn auto_crafter(game: &mut Game<'_>) {
         st.wait = delay;
     } else if !wanted.is_empty() && st.misses < wanted.len() {
         let (recipe, _) = wanted[st.next % wanted.len()].clone();
-        game.send(horizon_protocol::packets::play::Serverbound::PlaceRecipe(horizon_protocol::packets::recipes::PlaceRecipe { container: window, recipe, use_max: max }));
+        game.send(horizon_protocol::packets::play::Serverbound::PlaceRecipe(
+            horizon_protocol::packets::recipes::PlaceRecipe { container: window, recipe, use_max: max },
+        ));
         st.next = (st.next + 1) % wanted.len();
         st.misses += 1;
         st.wait = delay.max(1);
@@ -684,11 +740,13 @@ fn auto_crafter(game: &mut Game<'_>) {
 /// Item Scroller: the slots under the points dragged through since the last frame.
 pub(in crate::game) fn scroller_hover(game: &Game<'_>, batch: &horizon_client::hud::HudBatch, _mouse: [f32; 2]) {
     use ::mors::core::modules::item_scroller as is;
-    let points = runtime::with(|rt| if rt.registry.is_on(is::ID) { rt.modules.item_scroller.take_points() } else { Vec::new() });
+    let points =
+        runtime::with(|rt| if rt.registry.is_on(is::ID) { rt.modules.item_scroller.take_points() } else { Vec::new() });
     if points.is_empty() || !matches!(game.screen, Screen::Inventory) {
         return;
     }
-    let slots: Vec<(usize, bool)> = points.iter().filter_map(|&(at, shift)| game.slot_at(batch, at[0], at[1]).map(|s| (s, shift))).collect();
+    let slots: Vec<(usize, bool)> =
+        points.iter().filter_map(|&(at, shift)| game.slot_at(batch, at[0], at[1]).map(|s| (s, shift))).collect();
     runtime::with(|rt| slots.into_iter().for_each(|(s, shift)| rt.modules.item_scroller.hover(s, shift)));
 }
 

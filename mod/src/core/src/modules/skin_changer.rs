@@ -2,7 +2,11 @@
 //! everyone (a skin the server never sent; only this client sees it). A skin file of your own is
 //! not loaded here: the default skins are already in the atlas, so the swap costs nothing.
 
-use crate::{module::{Category, Info}, registry::Registry, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    registry::Registry,
+    setting::Setting,
+};
 
 pub const ID: &str = "skin_changer";
 
@@ -38,7 +42,10 @@ mod tests {
     fn default_skin_names_are_the_games() {
         // The nine names the game's `default_skin` picks from.
         for s in SKINS {
-            assert!(["alex", "ari", "efe", "kai", "makena", "noor", "steve", "sunny", "zuri"].contains(&s.to_lowercase().as_str()));
+            assert!(
+                ["alex", "ari", "efe", "kai", "makena", "noor", "steve", "sunny", "zuri"]
+                    .contains(&s.to_lowercase().as_str())
+            );
         }
     }
 }

@@ -1,6 +1,9 @@
 //! Base Guard: a player who is not a friend comes near; told, and optionally the game leaves.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 use std::collections::BTreeSet;
 
 pub const ID: &str = "base_guard";

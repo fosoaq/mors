@@ -1,7 +1,10 @@
 //! Mob Owners: the owner's name over tamed animals. Names come from the player list; an owner not
 //! listed shows as part of its id.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "mob_owners";
 

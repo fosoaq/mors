@@ -5,7 +5,7 @@ use crate::{
     module::{Category, Info},
     modules::esp,
     registry::Registry,
-    scene::{argb, Scene, Shape},
+    scene::{Scene, Shape, argb},
     setting::Setting,
     world::{Class, Entity, View},
 };

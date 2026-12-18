@@ -73,7 +73,11 @@ impl Entry {
 
     /// The newest version made for Horizon's game (of two from one day, the first: the registry's rule).
     pub fn latest(&self) -> Option<&Version> {
-        self.versions.iter().rev().filter(|v| v.game.is_empty() || v.game == crate::content::GAME).max_by(|a, b| a.published.cmp(&b.published))
+        self.versions
+            .iter()
+            .rev()
+            .filter(|v| v.game.is_empty() || v.game == crate::content::GAME)
+            .max_by(|a, b| a.published.cmp(&b.published))
     }
 
     pub fn native(&self) -> bool {
@@ -82,14 +86,21 @@ impl Entry {
 
     /// Whether the registry gives a file and its checksum for this game.
     pub fn installable(&self) -> bool {
-        self.latest().is_some_and(|v| v.sha256.len() == 64 && file_url(&self.id, &v.version, &v.file).is_some_and(|u| u == self.download))
+        self.latest().is_some_and(|v| {
+            v.sha256.len() == 64 && file_url(&self.id, &v.version, &v.file).is_some_and(|u| u == self.download)
+        })
     }
 }
 
 /// Where the registry keeps a version's file: the release `<id>-<version>` of its repository. Made from
 /// plain names, so no address the index gives is ever followed.
 fn file_url(id: &str, version: &str, file: &str) -> Option<String> {
-    let plain = |s: &str| !s.is_empty() && !s.starts_with('.') && !s.contains("..") && s.chars().all(|c| c.is_ascii_alphanumeric() || "_.+-".contains(c));
+    let plain = |s: &str| {
+        !s.is_empty()
+            && !s.starts_with('.')
+            && !s.contains("..")
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || "_.+-".contains(c))
+    };
     (plain(id) && plain(version) && plain(file)).then(|| format!("{FILES}{id}-{version}/{file}"))
 }
 
@@ -112,7 +123,10 @@ pub fn cached(home: &Path) -> Option<(Vec<Entry>, bool)> {
 pub fn refresh(home: &Path) -> Result<Vec<Entry>, String> {
     let entries = read()?;
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let _ = fs::write(home.join("horizon-registry.json"), serde_json::to_vec(&Cached { at: now, entries: entries.clone() }).unwrap_or_default());
+    let _ = fs::write(
+        home.join("horizon-registry.json"),
+        serde_json::to_vec(&Cached { at: now, entries: entries.clone() }).unwrap_or_default(),
+    );
     Ok(entries)
 }
 
@@ -163,8 +177,11 @@ fn parse(index: impl std::io::Read) -> Result<Vec<Entry>, String> {
         name: String,
         sha256: String,
     }
-    let index: Index = serde_json::from_reader(std::io::BufReader::new(index)).map_err(|e| format!("The registry's list did not read: {e}"))?;
-    let gone = |id: &str, sha: &str| index.revoked.iter().any(|r| r.id == id && (r.sha256.is_empty() || r.sha256.eq_ignore_ascii_case(sha)));
+    let index: Index = serde_json::from_reader(std::io::BufReader::new(index))
+        .map_err(|e| format!("The registry's list did not read: {e}"))?;
+    let gone = |id: &str, sha: &str| {
+        index.revoked.iter().any(|r| r.id == id && (r.sha256.is_empty() || r.sha256.eq_ignore_ascii_case(sha)))
+    };
     let mut out = Vec::new();
     // One project that does not read (a field of a later schema) leaves the others.
     for p in index.projects.into_iter().filter_map(|v| serde_json::from_value::<Project>(v).ok()) {
@@ -173,7 +190,14 @@ fn parse(index: impl std::io::Read) -> Result<Vec<Entry>, String> {
             if gone(&entry.id, &r.file.sha256) || file_url(&entry.id, &r.version, &r.file.name).is_none() {
                 continue;
             }
-            entry.versions.push(Version { version: r.version, published: r.published, game: r.game, changelog: r.changelog, file: r.file.name, sha256: r.file.sha256 });
+            entry.versions.push(Version {
+                version: r.version,
+                published: r.published,
+                game: r.game,
+                changelog: r.changelog,
+                file: r.file.name,
+                sha256: r.file.sha256,
+            });
         }
         entry.download = entry.latest().and_then(|v| file_url(&entry.id, &v.version, &v.file)).unwrap_or_default();
         if crate::mods::plain_id(&entry.id) && entry.installable() {
@@ -197,7 +221,8 @@ pub fn search<'a>(all: &'a [Entry], kinds: &[&str], text: &str) -> Vec<&'a Entry
     all.iter()
         .filter(|e| kinds.contains(&e.kind.as_str()))
         .filter(|e| {
-            let hay = format!("{} {} {} {} {}", e.name, e.summary, e.id, e.tags.join(" "), e.categories.join(" ")).to_lowercase();
+            let hay = format!("{} {} {} {} {}", e.name, e.summary, e.id, e.tags.join(" "), e.categories.join(" "))
+                .to_lowercase();
             words.iter().all(|w| hay.contains(w))
         })
         .collect()
@@ -208,7 +233,10 @@ fn agrees(index: &Entry, reviewed: &Entry) -> bool {
     if index.id != reviewed.id {
         return false;
     }
-    let (Some(a), Some(b)) = (index.latest(), reviewed.versions.iter().find(|v| v.version == index.latest().map(|m| m.version.clone()).unwrap_or_default())) else {
+    let (Some(a), Some(b)) = (
+        index.latest(),
+        reviewed.versions.iter().find(|v| v.version == index.latest().map(|m| m.version.clone()).unwrap_or_default()),
+    ) else {
         return false;
     };
     a.sha256.len() == 64 && a.file == b.file && a.sha256.eq_ignore_ascii_case(&b.sha256)
@@ -238,7 +266,12 @@ pub fn verify_native(entry: &Entry) -> Result<(), String> {
 /// Downloads an entry's file from the registry's release, checked against the entry's SHA-256: where it now is.
 pub fn download(entry: &Entry, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, String> {
     let v = entry.latest().ok_or("It has no version for this game.")?;
-    if v.file.is_empty() || v.file.contains('/') || v.file.contains('\\') || v.file.contains("..") || v.file.starts_with('.') {
+    if v.file.is_empty()
+        || v.file.contains('/')
+        || v.file.contains('\\')
+        || v.file.contains("..")
+        || v.file.starts_with('.')
+    {
         return Err("Its file's name is not one the launcher takes.".into());
     }
     // The checksum is what makes the file the one the registry reviewed.
@@ -252,17 +285,19 @@ pub fn download(entry: &Entry, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -
     if !read()?.iter().any(|now| agrees(entry, now)) {
         return Err("Horizon's registry no longer offers this version. Open Discover again for the current one.".into());
     }
-    let slow = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(20)).timeout_read(Duration::from_secs(60)).user_agent("mors-launcher");
-    let r = crate::net::agent(slow)?
-        .get(&entry.download)
-        .call()
-        .map_err(|_| "The file did not download.".to_owned())?;
+    let slow = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(20))
+        .timeout_read(Duration::from_secs(60))
+        .user_agent("mors-launcher");
+    let r =
+        crate::net::agent(slow)?.get(&entry.download).call().map_err(|_| "The file did not download.".to_owned())?;
     let total: u64 = r.header("Content-Length").and_then(|l| l.parse().ok()).unwrap_or(0);
     let mut reader = std::io::Read::take(r.into_reader(), 512 << 20);
     let mut bytes = Vec::new();
     let mut chunk = vec![0u8; 64 << 10];
     loop {
-        let n = std::io::Read::read(&mut reader, &mut chunk).map_err(|_| "The download broke off. Try again.".to_owned())?;
+        let n = std::io::Read::read(&mut reader, &mut chunk)
+            .map_err(|_| "The download broke off. Try again.".to_owned())?;
         if n == 0 {
             break;
         }
@@ -312,16 +347,29 @@ mod tests {
         assert_eq!(all[0].latest().unwrap().version, "0.2.0");
         assert!(all[0].download.ends_with("x-0.2.0/x.hmod"));
         assert!(parse("nothing".as_bytes()).is_err());
-        for (id, version, file) in [("a/b", "1", "f"), ("a", "1%2f", "f"), ("a", "1", "..\\f"), ("a", "", "f"), ("a", "1", ".f"), ("a@b", "1", "f")] {
+        for (id, version, file) in [
+            ("a/b", "1", "f"),
+            ("a", "1%2f", "f"),
+            ("a", "1", "..\\f"),
+            ("a", "", "f"),
+            ("a", "1", ".f"),
+            ("a@b", "1", "f"),
+        ] {
             assert_eq!(file_url(id, version, file), None);
         }
     }
 
     #[test]
     fn a_native_file_needs_the_registry_to_agree() {
-        let v = |file: &str, sha: &str| Version { version: "1".into(), file: file.into(), sha256: sha.into(), ..Version::default() };
+        let v = |file: &str, sha: &str| Version {
+            version: "1".into(),
+            file: file.into(),
+            sha256: sha.into(),
+            ..Version::default()
+        };
         let sha = "a".repeat(64);
-        let mirror = Entry { id: "x".into(), download: "u".into(), versions: vec![v("x-1.hmod", &sha)], ..Entry::default() };
+        let mirror =
+            Entry { id: "x".into(), download: "u".into(), versions: vec![v("x-1.hmod", &sha)], ..Entry::default() };
         let same = Entry { id: "x".into(), versions: vec![v("x-1.hmod", &sha.to_uppercase())], ..Entry::default() };
         let other = Entry { id: "x".into(), versions: vec![v("x-1.hmod", &"b".repeat(64))], ..Entry::default() };
         let renamed = Entry { id: "x".into(), versions: vec![v("y-1.hmod", &sha)], ..Entry::default() };

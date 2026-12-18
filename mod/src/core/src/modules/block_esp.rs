@@ -8,7 +8,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Scene, Shape},
+    scene::{Scene, Shape, argb},
     setting::Setting,
     world::View,
 };
@@ -28,7 +28,9 @@ pub fn info() -> Info {
         .setting(Setting::int("fill", "Fill", 40, 0, 255).help("How opaque the sides are (0 for none)."))
         .setting(Setting::float("width", "Width", 1.5, 0.5, 4.0, 0.5))
         .setting(Setting::bool("tracers", "Tracers", false))
-        .setting(Setting::bool("own", "Block colours", true).help("Each known block in its own colour; others in Colour."))
+        .setting(
+            Setting::bool("own", "Block colours", true).help("Each known block in its own colour; others in Colour."),
+        )
         .setting(Setting::color("color", "Colour", 0xff3b3bff))
 }
 
@@ -87,7 +89,8 @@ fn dist2(a: [i32; 3], me: [f64; 3]) -> f64 {
 
 /// The hits within `range` of `me`, the nearest `max` of them, joined into boxes when `join`.
 pub fn boxes(hits: &[Hit], me: [f64; 3], range: f64, max: usize, join: bool) -> Vec<Found> {
-    let mut near: Vec<(f64, Hit)> = hits.iter().map(|h| (dist2(h.pos, me), *h)).filter(|(d, _)| *d <= range * range).collect();
+    let mut near: Vec<(f64, Hit)> =
+        hits.iter().map(|h| (dist2(h.pos, me), *h)).filter(|(d, _)| *d <= range * range).collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     near.truncate(max);
     let unit = |h: &Hit| {

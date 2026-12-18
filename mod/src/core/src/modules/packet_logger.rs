@@ -1,7 +1,10 @@
 //! Packet Logger: every play packet in and out, written to `packets.log` in Mors' data folder
 //! (incoming, outgoing, a filter).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "packet_logger";
 
@@ -11,7 +14,11 @@ pub fn info() -> Info {
         .setting(Setting::bool("incoming", "Incoming", true))
         .setting(Setting::bool("outgoing", "Outgoing", true))
         .setting(Setting::list("only", "Only", &[]).help("Packet names to keep (MovePlayerPos…); empty: all."))
-        .setting(Setting::list("skip", "Leave out", &["KeepAlive", "MovePlayerPos", "MovePlayerPosRot", "MovePlayerRot", "ClientTickEnd"]))
+        .setting(Setting::list(
+            "skip",
+            "Leave out",
+            &["KeepAlive", "MovePlayerPos", "MovePlayerPosRot", "MovePlayerRot", "ClientTickEnd"],
+        ))
 }
 
 /// The packet's name from its debug text (`SetTime(SetTime { .. })` → `SetTime`).

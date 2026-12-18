@@ -1,6 +1,6 @@
 //! Enderman Look: never looks an enderman in the eyes.
 
-use crate::{module::{Category, Info}};
+use crate::module::{Category, Info};
 
 pub const ID: &str = "enderman_look";
 

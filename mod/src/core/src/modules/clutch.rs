@@ -1,7 +1,10 @@
 //! Clutch: a long fall ends in water poured from a hotbar bucket just before the ground, then
 //! taken back. Only the packet looks down.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "clutch";
 
@@ -32,9 +35,40 @@ pub fn hold_for_pour(ground_below: f64, velocity_y: f64) -> Option<f64> {
 /// instead of putting water above it.
 pub fn waterloggable(id: &str) -> bool {
     let id = id.strip_prefix("minecraft:").unwrap_or(id);
-    const ENDS: &[&str] = &["_stairs", "_slab", "_trapdoor", "_fence", "_wall", "_pane", "_sign", "_candle", "_campfire", "_coral_fan", "_coral"];
-    const IS: &[&str] = &["chain", "lantern", "soul_lantern", "iron_bars", "ladder", "scaffolding", "campfire", "soul_campfire", "sea_pickle", "conduit", "heavy_core", "lightning_rod", "copper_chain"];
-    ENDS.iter().any(|e| id.ends_with(e)) || IS.contains(&id) || id.ends_with("_chain") || id.ends_with("_lantern") || id.ends_with("_bars") || id.ends_with("_lightning_rod")
+    const ENDS: &[&str] = &[
+        "_stairs",
+        "_slab",
+        "_trapdoor",
+        "_fence",
+        "_wall",
+        "_pane",
+        "_sign",
+        "_candle",
+        "_campfire",
+        "_coral_fan",
+        "_coral",
+    ];
+    const IS: &[&str] = &[
+        "chain",
+        "lantern",
+        "soul_lantern",
+        "iron_bars",
+        "ladder",
+        "scaffolding",
+        "campfire",
+        "soul_campfire",
+        "sea_pickle",
+        "conduit",
+        "heavy_core",
+        "lightning_rod",
+        "copper_chain",
+    ];
+    ENDS.iter().any(|e| id.ends_with(e))
+        || IS.contains(&id)
+        || id.ends_with("_chain")
+        || id.ends_with("_lantern")
+        || id.ends_with("_bars")
+        || id.ends_with("_lightning_rod")
 }
 
 /// The block a fall will end on: the cell of its top, how high that top is, and whether water poured on
@@ -79,7 +113,8 @@ pub fn choose(landing: Column, around: &[Column], at: [f64; 2], shift: f64) -> C
         return landing;
     }
     // A lower column costs a little, so a level one wins when about as near.
-    let near = |c: &Column| (c.centre()[0] - at[0]).powi(2) + (c.centre()[1] - at[1]).powi(2) + 0.1 * (landing.top - c.top);
+    let near =
+        |c: &Column| (c.centre()[0] - at[0]).powi(2) + (c.centre()[1] - at[1]).powi(2) + 0.1 * (landing.top - c.top);
     let reachable = |c: &Column| {
         // Over the water's cell with any part of the 0.6 body: its centre within 0.8 of the cell's.
         let to = (c.centre()[0] - at[0]).abs().max((c.centre()[1] - at[1]).abs()) - 0.8;
@@ -178,7 +213,8 @@ impl Pickup {
                 None => None,
             };
             let waited = waited + 1;
-            let settled = answered.is_some_and(|t| t >= SETTLE_TICKS) || (answered.is_none() && waited >= UNANSWERED_TICKS);
+            let settled =
+                answered.is_some_and(|t| t >= SETTLE_TICKS) || (answered.is_none() && waited >= UNANSWERED_TICKS);
             if !settled {
                 self.sent = Some((seq, waited, answered));
                 return Next::Wait;
@@ -226,10 +262,28 @@ mod tests {
 
     #[test]
     fn what_holds_water_in_itself() {
-        for id in ["minecraft:oak_stairs", "minecraft:stone_slab", "minecraft:oak_trapdoor", "minecraft:cobblestone_wall", "minecraft:chain", "minecraft:iron_bars", "minecraft:glass_pane", "minecraft:oak_fence", "minecraft:lantern", "minecraft:iron_chain"] {
+        for id in [
+            "minecraft:oak_stairs",
+            "minecraft:stone_slab",
+            "minecraft:oak_trapdoor",
+            "minecraft:cobblestone_wall",
+            "minecraft:chain",
+            "minecraft:iron_bars",
+            "minecraft:glass_pane",
+            "minecraft:oak_fence",
+            "minecraft:lantern",
+            "minecraft:iron_chain",
+        ] {
             assert!(waterloggable(id), "{id}");
         }
-        for id in ["minecraft:stone", "minecraft:dirt", "minecraft:oak_fence_gate", "minecraft:water", "minecraft:grass_block", "minecraft:sand"] {
+        for id in [
+            "minecraft:stone",
+            "minecraft:dirt",
+            "minecraft:oak_fence_gate",
+            "minecraft:water",
+            "minecraft:grass_block",
+            "minecraft:sand",
+        ] {
             assert!(!waterloggable(id), "{id}");
         }
     }
@@ -249,7 +303,11 @@ mod tests {
         let far = col([-2, 64, 0], 65.0, false);
         let pit = col([0, 59, 1], 60.0, false);
         let high = col([0, 65, 1], 66.0, false);
-        assert_eq!(choose(stairs, &[far, stone, pit, high], [0.5, 0.5], 2.0), stone, "the nearest that saves, not above it");
+        assert_eq!(
+            choose(stairs, &[far, stone, pit, high], [0.5, 0.5], 2.0),
+            stone,
+            "the nearest that saves, not above it"
+        );
         assert_eq!(choose(stairs, &[pit, high], [0.5, 0.5], 2.0), stairs, "nothing in reach: the landing block");
         assert_eq!(choose(stone, &[far], [0.5, 0.5], 2.0), stone);
     }
@@ -283,12 +341,20 @@ mod tests {
         let (mut p, t) = (Pickup::default(), &mut 0);
         assert_eq!(run(&mut p, t, false, false, None, true), Next::Wait, "still falling");
         for _ in 0..3 {
-            assert_eq!(run(&mut p, t, true, true, None, true), Next::Wait, "the server must see the player in the water first");
+            assert_eq!(
+                run(&mut p, t, true, true, None, true),
+                Next::Wait,
+                "the server must see the player in the water first"
+            );
         }
         assert_eq!(run(&mut p, t, true, true, None, true), Next::Take);
         p.sent(7);
         for _ in 0..10 {
-            assert_eq!(run(&mut p, t, true, true, Some(6), true), Next::Wait, "no second use before the first is answered");
+            assert_eq!(
+                run(&mut p, t, true, true, Some(6), true),
+                Next::Wait,
+                "no second use before the first is answered"
+            );
         }
         assert_eq!(run(&mut p, t, true, true, Some(7), true), Next::Wait);
         assert_eq!(run(&mut p, t, false, true, Some(7), true), Next::Done, "the water is gone");

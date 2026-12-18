@@ -2,15 +2,22 @@
 //! while holding a sword; totem below a health, on an elytra, falling) — the totem half is Auto
 //! Totem's, which comes first.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "offhand";
-pub const ITEMS: &[&str] = &["golden_apple", "end_crystal", "shield", "firework_rocket", "totem_of_undying", "experience_bottle"];
+pub const ITEMS: &[&str] =
+    &["golden_apple", "end_crystal", "shield", "firework_rocket", "totem_of_undying", "experience_bottle"];
 
 pub fn info() -> Info {
     Info::new(ID, "Offhand", Category::Combat, "Keeps the item you choose in your off hand.")
         .setting(Setting::choice("item", "Item", ITEMS, "golden_apple"))
-        .setting(Setting::bool("sword_gap", "Apple with a sword", false).help("Golden apples whenever a sword is held, whatever the item."))
+        .setting(
+            Setting::bool("sword_gap", "Apple with a sword", false)
+                .help("Golden apples whenever a sword is held, whatever the item."),
+        )
         .setting(Setting::bool("hotbar", "From the hotbar", false).help("Also takes it from the hotbar."))
         .setting(Setting::int("delay", "Delay", 2, 0, 20).unit("ticks"))
 }

@@ -21,7 +21,19 @@ pub fn used() -> Option<u64> {
     unsafe extern "C" {
         fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut Usage) -> i32;
     }
-    let mut usage = Usage { uuid: [0; 16], user_time: 0, system_time: 0, pkg_idle_wakeups: 0, interrupt_wakeups: 0, pageins: 0, wired: 0, resident: 0, footprint: 0, started: 0, exited: 0 };
+    let mut usage = Usage {
+        uuid: [0; 16],
+        user_time: 0,
+        system_time: 0,
+        pkg_idle_wakeups: 0,
+        interrupt_wakeups: 0,
+        pageins: 0,
+        wired: 0,
+        resident: 0,
+        footprint: 0,
+        started: 0,
+        exited: 0,
+    };
     let done = unsafe { proc_pid_rusage(std::process::id() as i32, 0, &raw mut usage) };
     (done == 0).then_some(usage.footprint)
 }
@@ -52,7 +64,15 @@ pub fn used() -> Option<u64> {
         fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, size: u32) -> i32;
     }
     let size = std::mem::size_of::<Counters>() as u32;
-    let mut counters = Counters { cb: size, page_faults: 0, peak_working_set: 0, working_set: 0, quotas: [0; 4], pagefile: 0, peak_pagefile: 0 };
+    let mut counters = Counters {
+        cb: size,
+        page_faults: 0,
+        peak_working_set: 0,
+        working_set: 0,
+        quotas: [0; 4],
+        pagefile: 0,
+        peak_pagefile: 0,
+    };
     let done = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, size) };
     (done != 0).then_some(counters.working_set as u64)
 }

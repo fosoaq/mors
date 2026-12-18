@@ -1,7 +1,10 @@
 //! Extinguish: when you burn, a water bucket from the hotbar is poured at your feet and picked
 //! back up (cooldown, not during combat).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "extinguish";
 

@@ -2,7 +2,10 @@
 //! a stream gives nothing away (offset, custom, frozen; fake Y). The offset is drawn anew each
 //! time it is turned on, in whole regions, so chunk borders still line up.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "fake_coords";
 
@@ -47,7 +50,11 @@ impl State {
     /// The place shown for the real place `p`.
     pub fn apply(&self, p: [f64; 3], mode: &str, fake_y: bool, custom: [f64; 3]) -> [f64; 3] {
         match mode {
-            "custom" => [custom[0] + p[0] - self.anchor[0], custom[1] + p[1] - self.anchor[1], custom[2] + p[2] - self.anchor[2]],
+            "custom" => [
+                custom[0] + p[0] - self.anchor[0],
+                custom[1] + p[1] - self.anchor[1],
+                custom[2] + p[2] - self.anchor[2],
+            ],
             "frozen" => [self.frozen[0], if fake_y { self.frozen[1] } else { p[1] }, self.frozen[2]],
             _ => [p[0] + self.offset[0], if fake_y { p[1] + self.offset[1] } else { p[1] }, p[2] + self.offset[2]],
         }

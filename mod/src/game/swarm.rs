@@ -125,14 +125,20 @@ fn start(config: &Config) -> Net {
                                 match reader.get_mut().read(&mut buf) {
                                     Ok(0) => break,
                                     Ok(_) => {}
-                                    Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                                    Err(e)
+                                        if matches!(
+                                            e.kind(),
+                                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                                        ) => {}
                                     Err(_) => break,
                                 }
                             }
                             workers.lock().unwrap_or_else(|e| e.into_inner()).retain(|(n, _)| *n != name);
                         });
                     }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(100)),
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(100))
+                    }
                     Err(_) => std::thread::sleep(Duration::from_millis(500)),
                 }
             }
@@ -148,7 +154,8 @@ fn start(config: &Config) -> Net {
                     let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
                     let mut out = stream.try_clone().ok();
                     let mut reader = BufReader::new(stream);
-                    let hello = out.as_mut().is_some_and(|o| o.write_all(format!("HELLO {}\n", c.key).as_bytes()).is_ok());
+                    let hello =
+                        out.as_mut().is_some_and(|o| o.write_all(format!("HELLO {}\n", c.key).as_bytes()).is_ok());
                     if hello && read_line(&mut reader).as_deref() == Some("OK") {
                         up.store(true, Ordering::Relaxed);
                         let _ = reader.get_ref().set_read_timeout(Some(Duration::from_millis(500)));
@@ -167,7 +174,11 @@ fn start(config: &Config) -> Net {
                                         }
                                     }
                                 }
-                                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                                Err(e)
+                                    if matches!(
+                                        e.kind(),
+                                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                                    ) => {}
                                 Err(_) => break,
                             }
                         }
@@ -258,11 +269,22 @@ fn act(game: &mut Game<'_>, line: &str) {
         }
         A::Scatter(radius) => {
             let Some(p) = game.player.as_ref().map(|p| (p.position.x, p.position.z)) else { return };
-            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos()) as i64;
-            let mix = |n: i64| ((n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) >> 33) & 0xFFFF) as f64 / 65535.0;
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos())
+                as i64;
+            let mix = |n: i64| {
+                ((n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) >> 33) & 0xFFFF) as f64
+                    / 65535.0
+            };
             let angle = mix(t) * std::f64::consts::TAU;
             let dist = f64::from(radius) * (0.4 + 0.6 * mix(t ^ 0x5DEECE66D));
-            send(game, &format!("b goto {} {}", (p.0 + angle.cos() * dist).round() as i32, (p.1 + angle.sin() * dist).round() as i32));
+            send(
+                game,
+                &format!(
+                    "b goto {} {}",
+                    (p.0 + angle.cos() * dist).round() as i32,
+                    (p.1 + angle.sin() * dist).round() as i32
+                ),
+            );
         }
         A::InfinityMiner(ids) => runtime::with(|rt| {
             if !ids.is_empty()
@@ -322,7 +344,9 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &str) -> Vec<String> {
         return sw::HELP.iter().map(|s| (*s).to_owned()).collect();
     }
     let guard = net();
-    let Some(n) = guard.as_ref() else { return vec!["Swarm is off: turn the module on (host or worker, a shared key)".into()] };
+    let Some(n) = guard.as_ref() else {
+        return vec!["Swarm is off: turn the module on (host or worker, a shared key)".into()];
+    };
     if first == "connections" {
         return if n.config.host {
             let w = n.workers.lock().unwrap_or_else(|e| e.into_inner());
@@ -330,7 +354,11 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &str) -> Vec<String> {
             v.extend(w.iter().map(|(a, _)| format!("  {a}")));
             v
         } else {
-            vec![if n.up.load(Ordering::Relaxed) { format!("connected to {}:{}", n.config.ip, n.config.port) } else { "not connected".into() }]
+            vec![if n.up.load(Ordering::Relaxed) {
+                format!("connected to {}:{}", n.config.ip, n.config.port)
+            } else {
+                "not connected".into()
+            }]
         };
     }
     if !n.config.host {

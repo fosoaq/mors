@@ -39,7 +39,15 @@ impl Drop for Folder {
 }
 
 fn offline(name: &str) -> Account {
-    Account { id: format!("offline:{name}"), name: name.into(), uuid: None, kind: AccountKind::Offline, expires: None, ended: false, proxy: None }
+    Account {
+        id: format!("offline:{name}"),
+        name: name.into(),
+        uuid: None,
+        kind: AccountKind::Offline,
+        expires: None,
+        ended: false,
+        proxy: None,
+    }
 }
 
 fn text(s: &Shared, name: &str) -> String {
@@ -324,7 +332,9 @@ fn names_a_file_can_have() {
         assert_eq!(clean_name(good), good);
     }
     let long = "я".repeat(300);
-    for bad in ["", " ", ".hidden", "a/b", "a\\b", "a:b", "what?", "dot.", " x", "x ", "con", "COM1", "nul.txt", "a\nb", &long] {
+    for bad in
+        ["", " ", ".hidden", "a/b", "a\\b", "a:b", "what?", "dot.", " x", "x ", "con", "COM1", "nul.txt", "a\nb", &long]
+    {
         assert!(!valid_name(bad), "{bad:?}");
         assert!(valid_name(&clean_name(bad)), "{bad:?} gives {:?}", clean_name(bad));
     }
@@ -339,7 +349,8 @@ fn profiles_are_made_renamed_copied_and_deleted() {
     let none = s.profiles().unwrap();
     assert_eq!(none.len(), 1);
     assert!(none[0].current && none[0].name == DEFAULT_PROFILE);
-    s.write_profile("My PvP", &format!("{HEADER}\non sprint\nset auto_login password hunter2\nfriend Notch\n")).unwrap();
+    s.write_profile("My PvP", &format!("{HEADER}\non sprint\nset auto_login password hunter2\nfriend Notch\n"))
+        .unwrap();
     assert_eq!(text(&s, "My PvP"), format!("{HEADER}\non sprint\n"));
     assert!(s.write_profile("x", "garbage").is_err() && s.write_profile("a/b", HEADER).is_err());
     s.use_profile("My PvP").unwrap();
@@ -355,7 +366,10 @@ fn profiles_are_made_renamed_copied_and_deleted() {
     s.delete_profile("Duels").unwrap();
     assert!(s.profiles().unwrap().iter().any(|p| p.current && p.name == DEFAULT_PROFILE));
     let private = f.read("shared/private/settings.list");
-    assert!(!private.contains("secret Duels ") && !private.contains("pvp") && private.contains("hunter2"), "only the copy has one now");
+    assert!(
+        !private.contains("secret Duels ") && !private.contains("pvp") && private.contains("hunter2"),
+        "only the copy has one now"
+    );
     assert!(s.use_profile("Duels").is_err() && s.delete_profile("Duels").is_err());
 }
 
@@ -380,7 +394,13 @@ fn a_profile_has_its_servers_and_hud_in_its_file() {
     // An older reader sees a plain profile.
     let mut r = crate::Registry::new(crate::modules::all());
     assert!(crate::profile::load(&mut r, &a.text).is_empty());
-    for (address, name) in [("EU.Example.net.", "A"), ("10.0.0.1:25566", "A"), ("10.0.0.1", "Default"), ("badexample.net", "Default"), ("110.0.0.1:25566", "Default")] {
+    for (address, name) in [
+        ("EU.Example.net.", "A"),
+        ("10.0.0.1:25566", "A"),
+        ("10.0.0.1", "Default"),
+        ("badexample.net", "Default"),
+        ("110.0.0.1:25566", "Default"),
+    ] {
         assert_eq!(s.state(None, Some(address)).unwrap().name, name, "{address}");
     }
 }
@@ -389,12 +409,19 @@ fn a_profile_has_its_servers_and_hud_in_its_file() {
 fn what_is_sent_to_others_has_no_secrets_and_what_comes_brings_none() {
     let f = Folder::new("files");
     let s = f.shared();
-    s.write_profile("Mine", &format!("{HEADER}\non auto_login\nset auto_login password hunter2\nset swarm key k3y\n")).unwrap();
+    s.write_profile("Mine", &format!("{HEADER}\non auto_login\nset auto_login password hunter2\nset swarm key k3y\n"))
+        .unwrap();
     // Put there by hand, as an older Mors wrote it.
-    f.write("shared/profiles/Hand.mors", &format!("{HEADER}\nset swarm key k3y\nset auto_login password hunter2\nfriend Notch\non sprint\n"));
+    f.write(
+        "shared/profiles/Hand.mors",
+        &format!("{HEADER}\nset swarm key k3y\nset auto_login password hunter2\nfriend Notch\non sprint\n"),
+    );
     assert_eq!(s.export_profile("Hand").unwrap(), format!("{HEADER}\non sprint\n"));
     assert_eq!(s.export_profile("Mine").unwrap(), format!("{HEADER}\non auto_login\n"));
-    let file = f.write("mine.TXT", &format!("\u{feff}{HEADER}\r\non sprint\r\nset auto_login password theirs\r\nfriend Them\r\n"));
+    let file = f.write(
+        "mine.TXT",
+        &format!("\u{feff}{HEADER}\r\non sprint\r\nset auto_login password theirs\r\nfriend Them\r\n"),
+    );
     assert_eq!(s.import_profile(&file).unwrap(), "mine 2");
     assert_eq!(text(&s, "mine 2"), format!("{HEADER}\non sprint\n"));
     let private = f.read("shared/private/settings.list");
@@ -458,7 +485,9 @@ fn profiles_from_mors_update_until_the_player_changes_them() {
     s.set_profile_servers("PvP", &["example.net".into()]).unwrap();
     assert!(s.take_from_mors("pvp", &v(2)).unwrap());
     let pvp = s.profiles().unwrap().remove(1);
-    assert!(!pvp.changed && pvp.servers == ["example.net"] && pvp.text.contains("Version 2") && pvp.text.contains("n 2"));
+    assert!(
+        !pvp.changed && pvp.servers == ["example.net"] && pvp.text.contains("Version 2") && pvp.text.contains("n 2")
+    );
     // Changed and renamed: new texts wait until the player goes back to Mors' version.
     s.write_profile("PvP", &format!("{HEADER}\non zoom\n")).unwrap();
     s.rename_profile("PvP", "Mine").unwrap();
@@ -491,14 +520,21 @@ fn a_profile_from_mors_never_takes_the_players_name() {
 fn old(f: &Folder) -> PathBuf {
     let mors = format!("{HEADER}\n# about: From Mors.\non better_chat\n");
     let changed = format!("{HEADER}\non kill_aura\nfriend Alex\n");
-    f.write("old/profiles/default.txt", &format!("{HEADER}\non sprint\nset auto_login password hunter2\nfriend Notch 069a\nfriend Jeb\n"));
+    f.write(
+        "old/profiles/default.txt",
+        &format!("{HEADER}\non sprint\nset auto_login password hunter2\nfriend Notch 069a\nfriend Jeb\n"),
+    );
     f.write("old/profiles/duels_2.txt", &format!("{HEADER}\non zoom\nfriend notch\n"));
     f.write("old/profiles/mors-default.txt", &mors);
     f.write("old/profiles/mors-pvp.txt", &changed);
     f.write("old/profiles/.current.txt", "duels_2");
     f.write(
         "old/profiles/.official.json",
-        &format!("{{\"files\": {{\"mors-default.txt\": \"{}\", \"mors-pvp.txt\": \"{}\"}}}}", sha256::hex(mors.as_bytes()), "0".repeat(64)),
+        &format!(
+            "{{\"files\": {{\"mors-default.txt\": \"{}\", \"mors-pvp.txt\": \"{}\"}}}}",
+            sha256::hex(mors.as_bytes()),
+            "0".repeat(64)
+        ),
     );
     f.write("old/profiles/.proxies.txt", "1.1.1.1:1\n* socks5://bob:secret@2.2.2.2:2\n");
     f.write("old/accounts.txt", "Steve\nnot valid\nAlex_1");
@@ -510,7 +546,15 @@ fn old(f: &Folder) -> PathBuf {
 fn taken_over(f: &Folder, s: &Shared) {
     let all = s.profiles().unwrap();
     let said: Vec<_> = all.iter().map(|p| (p.name.as_str(), p.from_mors, p.changed, p.current)).collect();
-    assert_eq!(said, [("Mors Default", true, false, false), ("PvP", true, true, false), ("Default", false, false, false), ("duels_2", false, false, true)]);
+    assert_eq!(
+        said,
+        [
+            ("Mors Default", true, false, false),
+            ("PvP", true, true, false),
+            ("Default", false, false, false),
+            ("duels_2", false, false, true)
+        ]
+    );
     assert_eq!(text(s, "Default"), format!("{HEADER}\non sprint\n"));
     let friends: Vec<String> = s.friends().unwrap().into_iter().map(|f| f.name).collect();
     assert_eq!(friends.len(), 3, "{friends:?}");
@@ -540,7 +584,10 @@ fn older_files_are_taken_over_once() {
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = |p: &str| fs::metadata(f.0.join(p)).unwrap().permissions().mode() & 0o777;
-        assert_eq!((mode("shared/backup-before-0.18"), mode("shared/backup-before-0.18/profiles/.proxies.txt")), (0o700, 0o600));
+        assert_eq!(
+            (mode("shared/backup-before-0.18"), mode("shared/backup-before-0.18/profiles/.proxies.txt")),
+            (0o700, 0o600)
+        );
     }
 }
 

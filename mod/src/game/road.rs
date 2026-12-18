@@ -89,7 +89,14 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
             above_rails: r.bool(hb::ID, "above_rails"),
             liquids: r.bool(hb::ID, "liquids"),
         });
-        (road, r.list(hb::ID, "blocks").to_vec(), r.int(hb::ID, "per_tick") as usize, r.int(hb::ID, "spare") as u32, s.digging, s.stuck)
+        (
+            road,
+            r.list(hb::ID, "blocks").to_vec(),
+            r.int(hb::ID, "per_tick") as usize,
+            r.int(hb::ID, "spare") as u32,
+            s.digging,
+            s.stuck,
+        )
     });
     let [slice, lane, up] = road.place_of(feet);
     if lane.abs() > 1 || !(-1..=1).contains(&up) {

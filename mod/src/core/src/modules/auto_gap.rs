@@ -2,7 +2,10 @@
 //! fire without Fire Resistance, absorption gone, always) through Auto Eat's eating (slot, bite
 //! held, slot back).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_gap";
 
@@ -12,7 +15,9 @@ pub fn info() -> Info {
         .setting(Setting::bool("egap", "Enchanted apples", true))
         .setting(Setting::bool("prefer_egap", "Enchanted first", false))
         .setting(Setting::bool("fire", "On fire", true).help("Also when burning without Fire Resistance."))
-        .setting(Setting::bool("absorption", "Keep absorption", false).help("Also whenever the absorption hearts are gone."))
+        .setting(
+            Setting::bool("absorption", "Keep absorption", false).help("Also whenever the absorption hearts are gone."),
+        )
 }
 
 /// What Auto Gap reads of the player.
@@ -26,7 +31,9 @@ pub struct Need {
 
 /// Whether an apple is wanted now.
 pub fn wanted(n: Need, below: i64, fire: bool, absorption: bool) -> bool {
-    n.health + n.absorption < below as f32 || (fire && n.burning && !n.fire_resistant) || (absorption && n.absorption <= 0.0)
+    n.health + n.absorption < below as f32
+        || (fire && n.burning && !n.fire_resistant)
+        || (absorption && n.absorption <= 0.0)
 }
 
 /// Which apple: the slots of golden and enchanted golden apples (`(slot, enchanted)`).

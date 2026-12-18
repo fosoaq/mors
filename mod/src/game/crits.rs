@@ -114,7 +114,12 @@ pub(in crate::game) fn capture(game: &Game<'_>, packet: &S) -> bool {
         let r = &rt.registry;
         r.is_on(cr::ID).then(|| {
             let aura = r.is_on(kill_aura::ID) && rt.modules.kill_aura.striker.last == Some(a.id as u32);
-            (r.choice(cr::ID, "mode"), r.float(cr::ID, "height"), r.bool(cr::ID, "weapon"), r.bool(cr::ID, "aura") && !aura)
+            (
+                r.choice(cr::ID, "mode"),
+                r.float(cr::ID, "height"),
+                r.bool(cr::ID, "weapon"),
+                r.bool(cr::ID, "aura") && !aura,
+            )
         })
     });
     let Some((mode, height, only_weapon, not_aura)) = settings else { return false };
@@ -149,7 +154,11 @@ pub(in crate::game) fn capture(game: &Game<'_>, packet: &S) -> bool {
 /// enough for the fall wanted (or what room there is above).
 fn mace_kill(game: &Game<'_>, target: i32) -> bool {
     use ::mors::core::modules::mace_kill as mk;
-    let Some(fall) = runtime::with(|rt| (rt.registry.is_on(mk::ID) && !rt.registry.panicked()).then(|| rt.registry.int(mk::ID, "height"))) else { return false };
+    let Some(fall) = runtime::with(|rt| {
+        (rt.registry.is_on(mk::ID) && !rt.registry.panicked()).then(|| rt.registry.int(mk::ID, "height"))
+    }) else {
+        return false;
+    };
     if !game.held().is_some_and(|st| &*st.item == "minecraft:mace") || !cr::can(footing(game)) {
         return false;
     }
@@ -254,7 +263,8 @@ fn strike(game: &Game<'_>) {
 /// Super Knockback: the sprint stopped and started again just before the Attack goes.
 fn super_knockback(game: &Game<'_>) {
     use ::mors::core::modules::super_knockback as sk;
-    let (on, moving) = runtime::with(|rt| (rt.registry.is_on(sk::ID) && !rt.registry.panicked(), rt.registry.bool(sk::ID, "moving")));
+    let (on, moving) =
+        runtime::with(|rt| (rt.registry.is_on(sk::ID) && !rt.registry.panicked(), rt.registry.bool(sk::ID, "moving")));
     if !on {
         return;
     }
@@ -270,7 +280,11 @@ fn super_knockback(game: &Game<'_>) {
 /// Vehicle One Hit: a blow on a boat or a minecart sent `hits` - 1 more times ahead of it.
 fn vehicle_one_hit(game: &Game<'_>, target: i32) {
     use ::mors::core::modules::vehicle_one_hit as vo;
-    let Some(hits) = runtime::with(|rt| (rt.registry.is_on(vo::ID) && !rt.registry.panicked()).then(|| rt.registry.int(vo::ID, "hits"))) else { return };
+    let Some(hits) = runtime::with(|rt| {
+        (rt.registry.is_on(vo::ID) && !rt.registry.panicked()).then(|| rt.registry.int(vo::ID, "hits"))
+    }) else {
+        return;
+    };
     let id = target as u32;
     if !(game.boats.iter().any(|b| b.id == id) || game.carts.iter().any(|c| c.id == id)) {
         return;
@@ -293,7 +307,16 @@ fn attribute_swap(game: &Game<'_>, target: i32) {
     use ::mors::core::modules::attribute_swap as asw;
     let o = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(asw::ID) && !r.panicked()).then(|| (r.choice(asw::ID, "mode") == "slot", r.int(asw::ID, "slot") as usize, r.bool(asw::ID, "shield"), r.bool(asw::ID, "mace"), r.bool(asw::ID, "fire"), r.int(asw::ID, "back") as u32))
+        (r.is_on(asw::ID) && !r.panicked()).then(|| {
+            (
+                r.choice(asw::ID, "mode") == "slot",
+                r.int(asw::ID, "slot") as usize,
+                r.bool(asw::ID, "shield"),
+                r.bool(asw::ID, "mace"),
+                r.bool(asw::ID, "fire"),
+                r.int(asw::ID, "back") as u32,
+            )
+        })
     });
     let Some((fixed, slot, shield, mace, fire, back)) = o else { return };
     let held = game.selected;
@@ -301,11 +324,18 @@ fn attribute_swap(game: &Game<'_>, target: i32) {
         Some(slot.clamp(1, 9) - 1).filter(|&s| s != held)
     } else {
         let items: Vec<asw::Item> = (0..9)
-            .filter_map(|i| game.stack_in(i).map(|s| asw::Item { slot: i, id: s.item.to_string(), fire_aspect: s.enchantment_level("minecraft:fire_aspect") }))
+            .filter_map(|i| {
+                game.stack_in(i).map(|s| asw::Item {
+                    slot: i,
+                    id: s.item.to_string(),
+                    fire_aspect: s.enchantment_level("minecraft:fire_aspect"),
+                })
+            })
             .collect();
         let mob = game.mobs.iter().find(|m| m.id as i32 == target);
         let blow = asw::Blow {
-            target_blocking: mob.is_some_and(|m| m.extra.use_animation == horizon_core::use_animation::UseAnimation::Block),
+            target_blocking: mob
+                .is_some_and(|m| m.extra.use_animation == horizon_core::use_animation::UseAnimation::Block),
             target_burning: mob.is_some_and(|m| m.fire_ticks > 0),
             falling: game.player.as_ref().map_or(0.0, |p| p.fall_distance),
         };
@@ -343,7 +373,13 @@ pub(in crate::game) fn tick_post(game: &mut Game<'_>) {
     if derp_on && !panicked {
         let (yaw, pitch, speed, jitter, t) = runtime::with(|rt| {
             let r = &rt.registry;
-            (r.choice(derp::ID, "yaw"), r.choice(derp::ID, "pitch"), r.int(derp::ID, "speed") as f32, r.int(derp::ID, "jitter") as f32, rt.modules.server_ticks)
+            (
+                r.choice(derp::ID, "yaw"),
+                r.choice(derp::ID, "pitch"),
+                r.int(derp::ID, "speed") as f32,
+                r.int(derp::ID, "jitter") as f32,
+                rt.modules.server_ticks,
+            )
         });
         if let Some((y, p)) = derp::look(yaw, pitch, t, speed, jitter, game.yaw, game.pitch, SPUN.get()) {
             SPUN.set(y);
@@ -391,7 +427,8 @@ fn changed(game: &Game<'_>, mut packet: S) -> S {
         return packet;
     }
     if !RAW.get() {
-        let (hop, airborne) = CRIT.with_borrow_mut(|c| (if positioned { c.hop.on_move(now()) } else { None }, c.hop.airborne()));
+        let (hop, airborne) =
+            CRIT.with_borrow_mut(|c| (if positioned { c.hop.on_move(now()) } else { None }, c.hop.airborne()));
         let set = |y: &mut f64, flags: &mut u8| {
             if let Some((dy, ground)) = hop {
                 *y += dy;
@@ -401,7 +438,12 @@ fn changed(game: &Game<'_>, mut packet: S) -> S {
         match &mut packet {
             S::MovePlayerPos(m) => set(&mut m.y, &mut m.flags),
             S::MovePlayerPosRot(m) => set(&mut m.y, &mut m.flags),
-            S::MovePlayerRot(play::MovePlayerRot { flags, .. }) | S::MovePlayerStatus(play::MovePlayerStatus { flags }) if airborne => *flags &= !1,
+            S::MovePlayerRot(play::MovePlayerRot { flags, .. })
+            | S::MovePlayerStatus(play::MovePlayerStatus { flags })
+                if airborne =>
+            {
+                *flags &= !1
+            }
             _ => {}
         }
     }
@@ -443,8 +485,13 @@ fn tick_end(game: &Game<'_>) {
     }
     if (LOOK.get().is_some() || SPOOFED.get()) && !LOOKED.get() {
         // Mid-hop the server must keep seeing the player off the ground.
-        let ground = game.player.as_ref().is_some_and(|p| p.ground.on_ground) && !CRIT.with_borrow(|c| c.hop.airborne());
-        send(game, S::MovePlayerRot(play::MovePlayerRot { yaw: game.yaw, pitch: game.pitch, flags: u8::from(ground) }), true);
+        let ground =
+            game.player.as_ref().is_some_and(|p| p.ground.on_ground) && !CRIT.with_borrow(|c| c.hop.airborne());
+        send(
+            game,
+            S::MovePlayerRot(play::MovePlayerRot { yaw: game.yaw, pitch: game.pitch, flags: u8::from(ground) }),
+            true,
+        );
     }
     LOOK.set(None);
     LOOKED.set(false);
@@ -462,7 +509,9 @@ fn look(game: &Game<'_>, packet: S) -> S {
     LOOKED.set(true);
     SPOOFED.set(spoofed);
     match packet {
-        S::MovePlayerPos(m) => S::MovePlayerPosRot(play::MovePlayerPosRot { x: m.x, y: m.y, z: m.z, yaw, pitch, flags: m.flags }),
+        S::MovePlayerPos(m) => {
+            S::MovePlayerPosRot(play::MovePlayerPosRot { x: m.x, y: m.y, z: m.z, yaw, pitch, flags: m.flags })
+        }
         S::MovePlayerPosRot(m) => S::MovePlayerPosRot(play::MovePlayerPosRot { yaw, pitch, ..m }),
         S::MovePlayerRot(m) => S::MovePlayerRot(play::MovePlayerRot { yaw, pitch, ..m }),
         S::MovePlayerStatus(m) => S::MovePlayerRot(play::MovePlayerRot { yaw, pitch, flags: m.flags }),

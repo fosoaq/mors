@@ -26,14 +26,14 @@ use crate::{
     home::{CliInstalled, Home},
     net,
 };
-use mors_core::share::{session_key, Account, AccountKind, Shared};
+use mors_core::share::{Account, AccountKind, Shared, session_key};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use serde_json::{json, Value};
 use std::{
     io::{BufRead, Read, Write},
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering},
         Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -139,7 +139,15 @@ pub fn merge_microsoft(shared: &Shared, list: &[cli::Account]) -> Result<(), Str
         all.list.retain(|a| a.kind != AccountKind::Microsoft || list.iter().any(|m| microsoft_id(&m.uuid) == a.id));
         for m in list {
             let id = microsoft_id(&m.uuid);
-            let account = Account { id, name: m.name.clone(), uuid: Some(plain(&m.uuid)), kind: AccountKind::Microsoft, expires: None, ended: m.expired(), proxy: None };
+            let account = Account {
+                id,
+                name: m.name.clone(),
+                uuid: Some(plain(&m.uuid)),
+                kind: AccountKind::Microsoft,
+                expires: None,
+                ended: m.expired(),
+                proxy: None,
+            };
             match all.list.iter_mut().find(|a| a.id == account.id) {
                 Some(a) => {
                     let proxy = a.proxy.clone();
@@ -250,7 +258,13 @@ fn credential(text: &str) -> Result<Credential, Fail> {
 
     if text.starts_with('{') {
         if let Ok(value) = serde_json::from_str::<Value>(text) {
-            for key in ["refresh_token", "refreshToken", "ms_refresh_token", "microsoft_refresh_token", "microsoftRefreshToken"] {
+            for key in [
+                "refresh_token",
+                "refreshToken",
+                "ms_refresh_token",
+                "microsoft_refresh_token",
+                "microsoftRefreshToken",
+            ] {
                 if let Some(token) = field(&value, key) {
                     return Ok(Credential::Refresh(clean_token(&token).to_owned()));
                 }
@@ -269,7 +283,10 @@ fn credential(text: &str) -> Result<Credential, Fail> {
         return Ok(Credential::Cookie(text.to_owned()));
     }
 
-    if text.lines().any(|line| line.trim_start().starts_with("# Netscape HTTP Cookie File") || line.starts_with("#HttpOnly_")) {
+    if text
+        .lines()
+        .any(|line| line.trim_start().starts_with("# Netscape HTTP Cookie File") || line.starts_with("#HttpOnly_"))
+    {
         return Ok(Credential::Cookie(text.to_owned()));
     }
     if text.trim_start().get(..7).is_some_and(|s| s.eq_ignore_ascii_case("cookie:")) {
@@ -323,7 +340,9 @@ fn cookie_header(text: &str) -> Result<String, Fail> {
             for cookie in cookies {
                 let Some(domain) = field(cookie, "domain") else { continue };
                 let domain = domain.trim_start_matches('.').to_ascii_lowercase();
-                if domain != "login.live.com" && domain != "live.com" { continue; }
+                if domain != "login.live.com" && domain != "live.com" {
+                    continue;
+                }
                 let Some(name) = field(cookie, "name") else { continue };
                 let Some(value) = field(cookie, "value") else { continue };
                 let path = field(cookie, "path").unwrap_or_else(|| "/".into());
@@ -338,45 +357,52 @@ fn cookie_header(text: &str) -> Result<String, Fail> {
         }
     }
     if pairs.is_empty() {
-      if let Some((_, header)) = text.lines().find(|line| line.trim_start().get(..7).is_some_and(|s| s.eq_ignore_ascii_case("cookie:"))).and_then(|line| line.split_once(':')) {
-        for pair in header.split(';') {
-            let Some((name, value)) = pair.trim().split_once('=') else { continue };
-            if cookie_pair(name.trim(), value.trim()) {
-                pairs.push((name.trim().to_owned(), value.trim().to_owned()));
+        if let Some((_, header)) = text
+            .lines()
+            .find(|line| line.trim_start().get(..7).is_some_and(|s| s.eq_ignore_ascii_case("cookie:")))
+            .and_then(|line| line.split_once(':'))
+        {
+            for pair in header.split(';') {
+                let Some((name, value)) = pair.trim().split_once('=') else { continue };
+                if cookie_pair(name.trim(), value.trim()) {
+                    pairs.push((name.trim().to_owned(), value.trim().to_owned()));
+                }
+            }
+        } else {
+            for line in text.lines() {
+                let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+                if line.trim().is_empty() || line.trim_start().starts_with('#') {
+                    continue;
+                }
+                let columns: Vec<_> = line.split('\t').collect();
+                if columns.len() != 7 {
+                    continue;
+                }
+                let domain = columns[0].trim_start_matches('.').to_ascii_lowercase();
+                let include_subdomains = columns[1].eq_ignore_ascii_case("true");
+                let path = columns[2];
+                let expires = columns[4].parse::<u64>().unwrap_or(0);
+                let domain_matches = domain == "login.live.com" || domain == "live.com" && include_subdomains;
+                let path_matches = path == "/" || "/oauth20_authorize.srf".starts_with(path.trim_end_matches('/'));
+                if !domain_matches || !path_matches || expires != 0 && expires <= now() {
+                    continue;
+                }
+                let name = columns[5].trim();
+                let value = columns[6].trim();
+                if cookie_pair(name, value) {
+                    pairs.push((name.to_owned(), value.to_owned()));
+                }
             }
         }
-      } else {
-        for line in text.lines() {
-            let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
-            if line.trim().is_empty() || line.trim_start().starts_with('#') {
-                continue;
-            }
-            let columns: Vec<_> = line.split('\t').collect();
-            if columns.len() != 7 {
-                continue;
-            }
-            let domain = columns[0].trim_start_matches('.').to_ascii_lowercase();
-            let include_subdomains = columns[1].eq_ignore_ascii_case("true");
-            let path = columns[2];
-            let expires = columns[4].parse::<u64>().unwrap_or(0);
-            let domain_matches = domain == "login.live.com" || domain == "live.com" && include_subdomains;
-            let path_matches = path == "/" || "/oauth20_authorize.srf".starts_with(path.trim_end_matches('/'));
-            if !domain_matches || !path_matches || expires != 0 && expires <= now() {
-                continue;
-            }
-            let name = columns[5].trim();
-            let value = columns[6].trim();
-            if cookie_pair(name, value) {
-                pairs.push((name.to_owned(), value.to_owned()));
-            }
-        }
-      }
     }
 
     let mut seen = std::collections::HashSet::new();
     pairs.retain(|(name, _)| seen.insert(name.clone()));
     if pairs.is_empty() {
-        return Err("The file has no usable login.live.com cookies. Export a signed-in Microsoft cookie file and try again.".into());
+        return Err(
+            "The file has no usable login.live.com cookies. Export a signed-in Microsoft cookie file and try again."
+                .into(),
+        );
     }
     Ok(pairs.into_iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("; "))
 }
@@ -398,8 +424,12 @@ fn base64_url(bytes: &[u8]) -> String {
         let bits = a << 16 | b << 8 | c;
         out.push(TABLE[((bits >> 18) & 63) as usize] as char);
         out.push(TABLE[((bits >> 12) & 63) as usize] as char);
-        if chunk.len() > 1 { out.push(TABLE[((bits >> 6) & 63) as usize] as char); }
-        if chunk.len() > 2 { out.push(TABLE[(bits & 63) as usize] as char); }
+        if chunk.len() > 1 {
+            out.push(TABLE[((bits >> 6) & 63) as usize] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(bits & 63) as usize] as char);
+        }
     }
     out
 }
@@ -467,7 +497,10 @@ struct Minecraft {
 impl Broker<'_> {
     /// Directly: Microsoft is no game server, and game proxies commonly refuse it. No redirect is followed: there is a token in it.
     fn agent(&self) -> Result<ureq::Agent, Fail> {
-        let builder = ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(20)).user_agent(concat!("mors-launcher/", env!("CARGO_PKG_VERSION")));
+        let builder = ureq::AgentBuilder::new()
+            .redirects(0)
+            .timeout(Duration::from_secs(20))
+            .user_agent(concat!("mors-launcher/", env!("CARGO_PKG_VERSION")));
         Ok(net::through(builder, None)?)
     }
 
@@ -484,7 +517,13 @@ impl Broker<'_> {
     }
 
     fn account(&self, id: &str) -> Result<Account, Fail> {
-        Ok(self.shared.accounts()?.list.into_iter().find(|a| a.id == id).ok_or("That account is not in the list any more.")?)
+        Ok(self
+            .shared
+            .accounts()?
+            .list
+            .into_iter()
+            .find(|a| a.id == id)
+            .ok_or("That account is not in the list any more.")?)
     }
 
     /// Changes one account of the list, if it is still there.
@@ -580,7 +619,15 @@ impl Broker<'_> {
             return Err(Fail::Ended("That token has run out.".into()));
         }
         let (uuid, name) = self.profile(token)?;
-        let account = Account { id: format!("token:{uuid}"), name, uuid: Some(uuid), kind: AccountKind::Access, expires, ended: false, proxy: None };
+        let account = Account {
+            id: format!("token:{uuid}"),
+            name,
+            uuid: Some(uuid),
+            kind: AccountKind::Access,
+            expires,
+            ended: false,
+            proxy: None,
+        };
         self.shared.add_account(account.clone(), Some(token))?;
         Ok(account)
     }
@@ -612,7 +659,15 @@ impl Broker<'_> {
     fn add_renewed(&self, app: &str, new: Renewed) -> Result<Account, Fail> {
         let mc = self.minecraft(&new.access, app == MINECRAFT_APP)?;
         let (uuid, name) = self.profile(&mc.token)?;
-        let account = Account { id: format!("token:{uuid}"), name, uuid: Some(uuid), kind: AccountKind::Refresh { app: app.into() }, expires: None, ended: false, proxy: None };
+        let account = Account {
+            id: format!("token:{uuid}"),
+            name,
+            uuid: Some(uuid),
+            kind: AccountKind::Refresh { app: app.into() },
+            expires: None,
+            ended: false,
+            proxy: None,
+        };
         self.shared.add_account(account.clone(), Some(&new.refresh))?;
         self.shared.set_token(&session_key(&account.id), Some(&format!("{} {}", mc.expires, mc.token)))?;
         self.shared.edit_accounts(|all| all.last_app = Some(app.to_owned()))?;
@@ -658,7 +713,9 @@ impl Broker<'_> {
         );
         let response = match self.agent()?.get(&authorize).set("Cookie", &cookie).set("Accept", "text/html").call() {
             Ok(response) | Err(ureq::Error::Status(_, response)) => response,
-            Err(ureq::Error::Transport(error)) => return Err(format!("Microsoft's sign-in page could not be reached: {}.", error.kind()).into()),
+            Err(ureq::Error::Transport(error)) => {
+                return Err(format!("Microsoft's sign-in page could not be reached: {}.", error.kind()).into());
+            }
         };
         let status = response.status();
         let location = response.header("Location").map(str::to_owned);
@@ -691,7 +748,9 @@ impl Broker<'_> {
             ]),
         )?;
         if status != 200 {
-            return Err("Microsoft did not exchange the cookie sign-in. Use Microsoft sign-in or paste a fresh token.".into());
+            return Err(
+                "Microsoft did not exchange the cookie sign-in. Use Microsoft sign-in or paste a fresh token.".into()
+            );
         }
         let access = field(&response, "access_token").ok_or("Microsoft's sign-in answer did not read.")?;
         let refresh = field(&response, "refresh_token").unwrap_or_default();
@@ -701,7 +760,15 @@ impl Broker<'_> {
             let mc = self.minecraft(&access, true)?;
             let expires = Some(mc.expires);
             let (uuid, name) = self.profile(&mc.token)?;
-            let account = Account { id: format!("token:{uuid}"), name, uuid: Some(uuid), kind: AccountKind::Access, expires, ended: false, proxy: None };
+            let account = Account {
+                id: format!("token:{uuid}"),
+                name,
+                uuid: Some(uuid),
+                kind: AccountKind::Access,
+                expires,
+                ended: false,
+                proxy: None,
+            };
             self.shared.add_account(account.clone(), Some(&mc.token))?;
             Ok(account)
         }
@@ -764,7 +831,11 @@ impl Broker<'_> {
         let list = cli.accounts()?;
         merge_microsoft(self.shared, &list)?;
         // The program selects the one that just signed in.
-        let signed = list.iter().find(|a| a.name == name).or_else(|| list.iter().find(|a| a.selected)).ok_or("The sign-in left no account.")?;
+        let signed = list
+            .iter()
+            .find(|a| a.name == name)
+            .or_else(|| list.iter().find(|a| a.selected))
+            .ok_or("The sign-in left no account.")?;
         self.account(&microsoft_id(&signed.uuid))
     }
 
@@ -791,7 +862,9 @@ impl Broker<'_> {
         }
         match field(&v, "error").as_deref() {
             // Microsoft says the same of a token that is too old and of another app's.
-            Some("invalid_grant" | "invalid_client" | "unauthorized_client" | "invalid_request" | "invalid_scope") => Err(Fail::NeedsApp),
+            Some("invalid_grant" | "invalid_client" | "unauthorized_client" | "invalid_request" | "invalid_scope") => {
+                Err(Fail::NeedsApp)
+            }
             _ if status == 429 => Err("Too many sign-ins in a short time. Wait a minute and try again.".into()),
             _ => Err(format!("Microsoft did not renew the sign-in (it answered {status}).").into()),
         }
@@ -816,7 +889,9 @@ impl Broker<'_> {
         let (status, xsts) = Self::read("Xbox Live", agent.post(&self.to.xsts).send_json(ask))?;
         if let Some(code) = xsts.get("XErr").and_then(Value::as_u64) {
             return Err(match code {
-                2148916233 => "This Microsoft account has no Xbox profile yet. Make one at xbox.com, then try again.".into(),
+                2148916233 => {
+                    "This Microsoft account has no Xbox profile yet. Make one at xbox.com, then try again.".into()
+                }
                 2148916235 => "Xbox Live is not available in this account's country.".into(),
                 2148916236 | 2148916237 => "Xbox wants this account's age checked first, at xbox.com.".into(),
                 2148916238 => "This is a child's account: an adult has to add it to a family first.".into(),
@@ -824,13 +899,25 @@ impl Broker<'_> {
             });
         }
         let hash = xsts.pointer("/DisplayClaims/xui/0/uhs").and_then(Value::as_str);
-        let (Some(token), Some(hash)) = (field(&xsts, "Token").filter(|_| status == 200), hash) else { return Err(refused.into()) };
+        let (Some(token), Some(hash)) = (field(&xsts, "Token").filter(|_| status == 200), hash) else {
+            return Err(refused.into());
+        };
         let who = format!("XBL3.0 x={hash};{token}");
         // The newer way in first: the older one's token names no profile for a new account, and
         // servers refuse it. Not every app may use the newer one.
-        let mut answer = Self::read("Minecraft's service", agent.post(&format!("{}/launcher/login", self.to.minecraft)).send_json(json!({ "xtoken": who, "platform": "PC_LAUNCHER" })));
+        let mut answer = Self::read(
+            "Minecraft's service",
+            agent
+                .post(&format!("{}/launcher/login", self.to.minecraft))
+                .send_json(json!({ "xtoken": who, "platform": "PC_LAUNCHER" })),
+        );
         if !matches!(&answer, Ok((200, v)) if field(v, "access_token").is_some()) {
-            answer = Self::read("Minecraft's service", agent.post(&format!("{}/authentication/login_with_xbox", self.to.minecraft)).send_json(json!({ "identityToken": who })));
+            answer = Self::read(
+                "Minecraft's service",
+                agent
+                    .post(&format!("{}/authentication/login_with_xbox", self.to.minecraft))
+                    .send_json(json!({ "identityToken": who })),
+            );
         }
         let (status, v) = answer?;
         match (status, field(&v, "access_token")) {
@@ -846,7 +933,10 @@ impl Broker<'_> {
 
     /// Whose Minecraft token it is: UUID and name.
     fn profile(&self, token: &str) -> Result<(String, String), Fail> {
-        let ask = self.agent()?.get(&format!("{}/minecraft/profile", self.to.minecraft)).set("Authorization", &format!("Bearer {token}"));
+        let ask = self
+            .agent()?
+            .get(&format!("{}/minecraft/profile", self.to.minecraft))
+            .set("Authorization", &format!("Bearer {token}"));
         let (status, v) = Self::read("Minecraft's service", ask.call())?;
         match status {
             200 => {
@@ -886,7 +976,7 @@ pub fn command() -> Option<i32> {
         Err(fail) => {
             match &fail {
                 Fail::NeedsApp if legacy_refresh => put("needs-app"),
-                Fail::NeedsApp => {},
+                Fail::NeedsApp => {}
                 Fail::Ended(_) => put("ended"),
                 Fail::Other(_) => {}
             }
@@ -911,7 +1001,11 @@ fn one_line() -> Result<String, Fail> {
 
 fn input_text() -> Result<String, Fail> {
     let mut bytes = Vec::new();
-    std::io::stdin().lock().take((MAX_CREDENTIAL + 1) as u64).read_to_end(&mut bytes).map_err(|_| "No token or cookie file came in.")?;
+    std::io::stdin()
+        .lock()
+        .take((MAX_CREDENTIAL + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "No token or cookie file came in.")?;
     if bytes.len() > MAX_CREDENTIAL {
         return Err("That token or cookie file is too large.".into());
     }
@@ -970,7 +1064,12 @@ fn run(b: &Broker<'_>, args: &[&str]) -> Result<(), Fail> {
         }
         ["check", id] => put(&format!("done {}", b.check(id)?)),
         ["remove", id] => put(&format!("done {}", b.remove(id)?)),
-        _ => return Err("broker accounts | skin <uuid or name> | session <id> | add-token | sign-in | check <id> | remove <id>".into()),
+        _ => {
+            return Err(
+                "broker accounts | skin <uuid or name> | session <id> | add-token | sign-in | check <id> | remove <id>"
+                    .into(),
+            );
+        }
     }
     Ok(())
 }

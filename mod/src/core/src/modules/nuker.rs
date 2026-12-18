@@ -4,7 +4,10 @@
 //! over ticks like the player's own dig (the server times it); instantly breaking blocks go
 //! several a tick.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "nuker";
 pub const SHAPES: &[&str] = &["sphere", "cube"];
@@ -14,9 +17,16 @@ pub const LISTS: &[&str] = &["off", "whitelist", "blacklist"];
 
 pub fn info() -> Info {
     Info::new(ID, "Nuker", Category::World, "Breaks the blocks around you.")
-        .setting(Setting::choice("mode", "Mode", MODES, "all").help("Flatten: only at your feet and above. Smash: only blocks that break at once."))
+        .setting(
+            Setting::choice("mode", "Mode", MODES, "all")
+                .help("Flatten: only at your feet and above. Smash: only blocks that break at once."),
+        )
         .setting(Setting::choice("shape", "Shape", SHAPES, "sphere"))
-        .setting(Setting::float("range", "Range", 4.5, 1.0, 6.0, 0.5).unit("blocks").help("Servers allow about 4.5 (5 in creative)."))
+        .setting(
+            Setting::float("range", "Range", 4.5, 1.0, 6.0, 0.5)
+                .unit("blocks")
+                .help("Servers allow about 4.5 (5 in creative)."),
+        )
         .setting(Setting::int("up", "Up", 4, 0, 6).help("Blocks above the feet at most."))
         .setting(Setting::int("down", "Down", 3, 0, 6).help("Blocks below the feet at most."))
         .setting(Setting::bool("walls", "Through walls", true).help("Off: only blocks the eye sees."))
@@ -24,10 +34,18 @@ pub fn info() -> Info {
         .setting(Setting::int("per_tick", "Max per tick", 4, 1, 16).help("Blocks that break at once, a tick."))
         .setting(Setting::choice("sort", "Sort", SORTS, "closest"))
         .setting(Setting::choice("list", "List mode", LISTS, "off"))
-        .setting(Setting::list("blocks", "Blocks", &[]).help("Block ids for the white- or blacklist (minecraft:stone…)."))
+        .setting(
+            Setting::list("blocks", "Blocks", &[]).help("Block ids for the white- or blacklist (minecraft:stone…)."),
+        )
         .setting(Setting::bool("swing", "Swing", true))
-        .setting(Setting::bool("only_tool", "Only suitable tools", false).help("Skips blocks the held tool doesn't dig faster."))
-        .setting(Setting::bool("ignore_inventory", "Pause in screens", true).help("Breaks nothing while an inventory or menu is open."))
+        .setting(
+            Setting::bool("only_tool", "Only suitable tools", false)
+                .help("Skips blocks the held tool doesn't dig faster."),
+        )
+        .setting(
+            Setting::bool("ignore_inventory", "Pause in screens", true)
+                .help("Breaks nothing while an inventory or menu is open."),
+        )
 }
 
 /// The options `around` takes.
@@ -100,7 +118,13 @@ pub fn listed(mode: &str, blocks: &[String], block: &str) -> bool {
 pub fn skipped(block: &str) -> bool {
     matches!(
         block,
-        "minecraft:water" | "minecraft:lava" | "minecraft:bubble_column" | "minecraft:light" | "minecraft:barrier" | "minecraft:structure_void" | "minecraft:moving_piston"
+        "minecraft:water"
+            | "minecraft:lava"
+            | "minecraft:bubble_column"
+            | "minecraft:light"
+            | "minecraft:barrier"
+            | "minecraft:structure_void"
+            | "minecraft:moving_piston"
     )
 }
 

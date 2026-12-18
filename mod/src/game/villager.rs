@@ -3,11 +3,11 @@
 // (auto-detected or explicitly chosen) with the optimal breaking tool, and stops when a wanted
 // enchantment or trade item (buy or sell) appears.
 use crate::game::{Game, Screen};
+use ::mors::core::NoticeKind;
 use ::mors::core::modules::villager_roller::{self as vr, OfferView, State, TradeSide, Workstation};
 use ::mors::core::runtime;
-use ::mors::core::NoticeKind;
-use horizon_protocol::packets::play::{self, Serverbound as S};
 use horizon_protocol::packets::Empty;
+use horizon_protocol::packets::play::{self, Serverbound as S};
 
 const REACH: f64 = 4.5;
 /// Ticks a drop is given to reach the player (it can be picked up after 10).
@@ -227,7 +227,8 @@ fn resolve_workstation(
 /// The villager (looked at, else the nearest), their workstation type, and its block spot.
 fn start(game: &Game<'_>, o: &Options, st: &mut State) -> Result<(), String> {
     let Some(eye) = game.eye_position() else { return Ok(()) };
-    let villager = |i: usize| game.mobs.get(i).is_some_and(|m| &*m.kind.id == "minecraft:villager" && !m.removed && m.alive());
+    let villager =
+        |i: usize| game.mobs.get(i).is_some_and(|m| &*m.kind.id == "minecraft:villager" && !m.removed && m.alive());
     let aimed = match game.crosshair_entity(true).map(|p| p.kind) {
         Some(crate::game::remote_vehicles::PickKind::Mob(i)) if villager(i) => Some(i),
         _ => None,
@@ -277,10 +278,7 @@ fn start(game: &Game<'_>, o: &Options, st: &mut State) -> Result<(), String> {
                 } else {
                     // Between the two: the villager takes the job, the player picks the broken one up.
                     let far = |p| distance(feet, middle(p)) + distance(eye, middle(p));
-                    around
-                        .into_iter()
-                        .filter(|&p| fits(game, eye, feet, p))
-                        .min_by(|&a, &b| far(a).total_cmp(&far(b)))
+                    around.into_iter().filter(|&p| fits(game, eye, feet, p)).min_by(|&a, &b| far(a).total_cmp(&far(b)))
                 }
             })
         }
@@ -415,9 +413,16 @@ fn fits(game: &Game<'_>, eye: [f64; 3], villager: [f64; 3], p: [i32; 3]) -> bool
     // Whether a body standing at `at` is partly in the block.
     let inside = |at: [f64; 3]| {
         let over = |c: f64, lo: i32, half: f64| c + half > f64::from(lo) && c - half < f64::from(lo) + 1.0;
-        over(at[0], p[0], 0.3) && over(at[2], p[2], 0.3) && at[1] < f64::from(p[1]) + 1.0 && at[1] + 1.9 > f64::from(p[1])
+        over(at[0], p[0], 0.3)
+            && over(at[2], p[2], 0.3)
+            && at[1] < f64::from(p[1]) + 1.0
+            && at[1] + 1.9 > f64::from(p[1])
     };
-    open(game, p) && !open(game, [p[0], p[1] - 1, p[2]]) && distance(eye, middle(p)) <= REACH && !inside([me.x, me.y, me.z]) && !inside(villager)
+    open(game, p)
+        && !open(game, [p[0], p[1] - 1, p[2]])
+        && distance(eye, middle(p)) <= REACH
+        && !inside([me.x, me.y, me.z])
+        && !inside(villager)
 }
 
 /// The server is told the player looks at `to`; the camera stays.

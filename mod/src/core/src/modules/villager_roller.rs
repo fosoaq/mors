@@ -2,29 +2,97 @@
 //! or trade item (buy or sell). Supports all 13 vanilla job-site workstations with automatic
 //! detection and Block-ESP-style searchable pickers for enchantments and items.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "villager_roller";
 
 /// The enchantments a librarian can sell, with each one's highest level.
 pub const ENCHANTMENTS: &[(&str, u32)] = &[
-    ("mending", 1), ("unbreaking", 3), ("efficiency", 5), ("fortune", 3), ("silk_touch", 1),
-    ("sharpness", 5), ("smite", 5), ("bane_of_arthropods", 5), ("looting", 3), ("sweeping_edge", 3),
-    ("fire_aspect", 2), ("knockback", 2), ("protection", 4), ("fire_protection", 4), ("blast_protection", 4),
-    ("projectile_protection", 4), ("feather_falling", 4), ("respiration", 3), ("aqua_affinity", 1), ("depth_strider", 3),
-    ("frost_walker", 2), ("thorns", 3), ("power", 5), ("punch", 2), ("flame", 1),
-    ("infinity", 1), ("quick_charge", 3), ("multishot", 1), ("piercing", 4), ("loyalty", 3),
-    ("riptide", 3), ("channeling", 1), ("impaling", 5), ("luck_of_the_sea", 3), ("lure", 3),
-    ("density", 5), ("breach", 4), ("binding_curse", 1), ("vanishing_curse", 1),
+    ("mending", 1),
+    ("unbreaking", 3),
+    ("efficiency", 5),
+    ("fortune", 3),
+    ("silk_touch", 1),
+    ("sharpness", 5),
+    ("smite", 5),
+    ("bane_of_arthropods", 5),
+    ("looting", 3),
+    ("sweeping_edge", 3),
+    ("fire_aspect", 2),
+    ("knockback", 2),
+    ("protection", 4),
+    ("fire_protection", 4),
+    ("blast_protection", 4),
+    ("projectile_protection", 4),
+    ("feather_falling", 4),
+    ("respiration", 3),
+    ("aqua_affinity", 1),
+    ("depth_strider", 3),
+    ("frost_walker", 2),
+    ("thorns", 3),
+    ("power", 5),
+    ("punch", 2),
+    ("flame", 1),
+    ("infinity", 1),
+    ("quick_charge", 3),
+    ("multishot", 1),
+    ("piercing", 4),
+    ("loyalty", 3),
+    ("riptide", 3),
+    ("channeling", 1),
+    ("impaling", 5),
+    ("luck_of_the_sea", 3),
+    ("lure", 3),
+    ("density", 5),
+    ("breach", 4),
+    ("binding_curse", 1),
+    ("vanishing_curse", 1),
 ];
 
 /// The enchantment IDs in `ENCHANTMENTS` order, offered in the searchable enchantment picker.
 pub const NAMES: &[&str] = &[
-    "mending", "unbreaking", "efficiency", "fortune", "silk_touch", "sharpness", "smite", "bane_of_arthropods", "looting",
-    "sweeping_edge", "fire_aspect", "knockback", "protection", "fire_protection", "blast_protection", "projectile_protection",
-    "feather_falling", "respiration", "aqua_affinity", "depth_strider", "frost_walker", "thorns", "power", "punch", "flame",
-    "infinity", "quick_charge", "multishot", "piercing", "loyalty", "riptide", "channeling", "impaling", "luck_of_the_sea",
-    "lure", "density", "breach", "binding_curse", "vanishing_curse",
+    "mending",
+    "unbreaking",
+    "efficiency",
+    "fortune",
+    "silk_touch",
+    "sharpness",
+    "smite",
+    "bane_of_arthropods",
+    "looting",
+    "sweeping_edge",
+    "fire_aspect",
+    "knockback",
+    "protection",
+    "fire_protection",
+    "blast_protection",
+    "projectile_protection",
+    "feather_falling",
+    "respiration",
+    "aqua_affinity",
+    "depth_strider",
+    "frost_walker",
+    "thorns",
+    "power",
+    "punch",
+    "flame",
+    "infinity",
+    "quick_charge",
+    "multishot",
+    "piercing",
+    "loyalty",
+    "riptide",
+    "channeling",
+    "impaling",
+    "luck_of_the_sea",
+    "lure",
+    "density",
+    "breach",
+    "binding_curse",
+    "vanishing_curse",
 ];
 
 /// A vanilla villager workstation block paired with its profession and optimal breaking tool.
@@ -37,18 +105,73 @@ pub struct Workstation {
 }
 
 pub const WORKSTATIONS: &[Workstation] = &[
-    Workstation { label: "Lectern", block: "minecraft:lectern", profession: "minecraft:librarian", tool_suffix: "_axe" },
-    Workstation { label: "Composter", block: "minecraft:composter", profession: "minecraft:farmer", tool_suffix: "_axe" },
-    Workstation { label: "Fletching Table", block: "minecraft:fletching_table", profession: "minecraft:fletcher", tool_suffix: "_axe" },
-    Workstation { label: "Blast Furnace", block: "minecraft:blast_furnace", profession: "minecraft:armorer", tool_suffix: "_pickaxe" },
-    Workstation { label: "Grindstone", block: "minecraft:grindstone", profession: "minecraft:weaponsmith", tool_suffix: "_pickaxe" },
-    Workstation { label: "Smithing Table", block: "minecraft:smithing_table", profession: "minecraft:toolsmith", tool_suffix: "_axe" },
-    Workstation { label: "Brewing Stand", block: "minecraft:brewing_stand", profession: "minecraft:cleric", tool_suffix: "_pickaxe" },
-    Workstation { label: "Cartography Table", block: "minecraft:cartography_table", profession: "minecraft:cartographer", tool_suffix: "_axe" },
-    Workstation { label: "Smoker", block: "minecraft:smoker", profession: "minecraft:butcher", tool_suffix: "_pickaxe" },
+    Workstation {
+        label: "Lectern",
+        block: "minecraft:lectern",
+        profession: "minecraft:librarian",
+        tool_suffix: "_axe",
+    },
+    Workstation {
+        label: "Composter",
+        block: "minecraft:composter",
+        profession: "minecraft:farmer",
+        tool_suffix: "_axe",
+    },
+    Workstation {
+        label: "Fletching Table",
+        block: "minecraft:fletching_table",
+        profession: "minecraft:fletcher",
+        tool_suffix: "_axe",
+    },
+    Workstation {
+        label: "Blast Furnace",
+        block: "minecraft:blast_furnace",
+        profession: "minecraft:armorer",
+        tool_suffix: "_pickaxe",
+    },
+    Workstation {
+        label: "Grindstone",
+        block: "minecraft:grindstone",
+        profession: "minecraft:weaponsmith",
+        tool_suffix: "_pickaxe",
+    },
+    Workstation {
+        label: "Smithing Table",
+        block: "minecraft:smithing_table",
+        profession: "minecraft:toolsmith",
+        tool_suffix: "_axe",
+    },
+    Workstation {
+        label: "Brewing Stand",
+        block: "minecraft:brewing_stand",
+        profession: "minecraft:cleric",
+        tool_suffix: "_pickaxe",
+    },
+    Workstation {
+        label: "Cartography Table",
+        block: "minecraft:cartography_table",
+        profession: "minecraft:cartographer",
+        tool_suffix: "_axe",
+    },
+    Workstation {
+        label: "Smoker",
+        block: "minecraft:smoker",
+        profession: "minecraft:butcher",
+        tool_suffix: "_pickaxe",
+    },
     Workstation { label: "Barrel", block: "minecraft:barrel", profession: "minecraft:fisherman", tool_suffix: "_axe" },
-    Workstation { label: "Cauldron", block: "minecraft:cauldron", profession: "minecraft:leatherworker", tool_suffix: "_pickaxe" },
-    Workstation { label: "Stonecutter", block: "minecraft:stonecutter", profession: "minecraft:mason", tool_suffix: "_pickaxe" },
+    Workstation {
+        label: "Cauldron",
+        block: "minecraft:cauldron",
+        profession: "minecraft:leatherworker",
+        tool_suffix: "_pickaxe",
+    },
+    Workstation {
+        label: "Stonecutter",
+        block: "minecraft:stonecutter",
+        profession: "minecraft:mason",
+        tool_suffix: "_pickaxe",
+    },
     Workstation { label: "Loom", block: "minecraft:loom", profession: "minecraft:shepherd", tool_suffix: "_axe" },
 ];
 
@@ -132,10 +255,7 @@ pub fn info() -> Info {
         Setting::list("enchantments", "Enchantments", &["mending"])
             .help("Enchanted books or enchanted gear to stop on."),
     )
-    .setting(
-        Setting::list("items", "Trade items", &[])
-            .help("Any item the villager sells or buys to stop on."),
-    )
+    .setting(Setting::list("items", "Trade items", &[]).help("Any item the villager sells or buys to stop on."))
     .setting(
         Setting::choice("workstation", "Workstation", WORKSTATION_CHOICES, "Auto")
             .help("Job block to replace; Auto detects from the villager, crosshair, or hotbar."),
@@ -146,8 +266,7 @@ pub fn info() -> Info {
     )
     .setting(Setting::bool("max_level", "Highest level only", true).help("Efficiency V, not Efficiency III."))
     .setting(
-        Setting::int("price", "Max cost", 64, 1, 64)
-            .help("Max emeralds to pay, or max items the villager asks for."),
+        Setting::int("price", "Max cost", 64, 1, 64).help("Max emeralds to pay, or max items the villager asks for."),
     )
     .setting(Setting::int("delay", "Delay", 4, 1, 20).unit("ticks"))
 }
@@ -176,24 +295,9 @@ pub struct OfferView<'a> {
 /// What matched an offer, formatted for the stop notification.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Matched {
-    Enchantment {
-        name: String,
-        level: u32,
-        price: u32,
-        result_item: String,
-    },
-    Sells {
-        item: String,
-        count: u32,
-        price: u32,
-        price_item: String,
-    },
-    Buys {
-        item: String,
-        count: u32,
-        result_item: String,
-        result_count: u32,
-    },
+    Enchantment { name: String, level: u32, price: u32, result_item: String },
+    Sells { item: String, count: u32, price: u32, price_item: String },
+    Buys { item: String, count: u32, result_item: String, result_count: u32 },
 }
 
 impl Matched {
@@ -358,7 +462,10 @@ mod tests {
         assert_eq!(TradeSide::from_choice("Villager sells"), TradeSide::Sells);
         assert_eq!(TradeSide::from_choice("Villager buys"), TradeSide::Buys);
         assert_eq!(TradeSide::from_choice("Any"), TradeSide::Any);
-        assert_eq!(workstation_by_block("minecraft:water_cauldron").map(|w| w.profession), Some("minecraft:leatherworker"));
+        assert_eq!(
+            workstation_by_block("minecraft:water_cauldron").map(|w| w.profession),
+            Some("minecraft:leatherworker")
+        );
     }
 
     #[test]

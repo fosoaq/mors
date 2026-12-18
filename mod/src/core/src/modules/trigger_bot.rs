@@ -1,7 +1,10 @@
 //! Trigger Bot: attacks what the crosshair is on (charge, only weapons, targets); friends are
 //! never hit.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "trigger_bot";
 

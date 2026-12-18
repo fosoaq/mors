@@ -1,24 +1,48 @@
 //! Staff Alert: the server's staff, known by name or by a rank in the player list (`[Admin]`,
 //! `Mod`, `Хелпер`…): who is online, who joins or leaves, who comes near.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 use std::collections::BTreeMap;
 
 pub const ID: &str = "staff_alert";
 
 pub const RANKS: &[&str] = &[
-    "owner", "admin", "administrator", "mod", "moderator", "helper", "staff", "support", "builder", "dev",
-    "владелец", "админ", "администратор", "модер", "модератор", "хелпер", "стафф", "саппорт",
+    "owner",
+    "admin",
+    "administrator",
+    "mod",
+    "moderator",
+    "helper",
+    "staff",
+    "support",
+    "builder",
+    "dev",
+    "владелец",
+    "админ",
+    "администратор",
+    "модер",
+    "модератор",
+    "хелпер",
+    "стафф",
+    "саппорт",
 ];
 
 pub fn info() -> Info {
-    Info::new(ID, "Staff Alert", Category::Server, "Names the staff online and tells when they join, leave or come near.")
-        .on()
-        .setting(Setting::list("names", "Names", &[]).help("Staff by name, whatever the list shows."))
-        .setting(Setting::list("ranks", "Ranks", RANKS).help("Words of a staff rank in the player list's names."))
-        .setting(Setting::float("near", "Near", 48.0, 8.0, 256.0, 8.0).unit(" m").help("Tells when staff come this close."))
-        .setting(Setting::bool("list", "List on the HUD", true))
-        .setting(Setting::bool("sound", "Sound", true))
+    Info::new(
+        ID,
+        "Staff Alert",
+        Category::Server,
+        "Names the staff online and tells when they join, leave or come near.",
+    )
+    .on()
+    .setting(Setting::list("names", "Names", &[]).help("Staff by name, whatever the list shows."))
+    .setting(Setting::list("ranks", "Ranks", RANKS).help("Words of a staff rank in the player list's names."))
+    .setting(Setting::float("near", "Near", 48.0, 8.0, 256.0, 8.0).unit(" m").help("Tells when staff come this close."))
+    .setting(Setting::bool("list", "List on the HUD", true))
+    .setting(Setting::bool("sound", "Sound", true))
 }
 
 /// A player of the list: name and the name the list shows (with the rank).

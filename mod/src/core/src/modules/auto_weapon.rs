@@ -1,15 +1,23 @@
 //! Auto Weapon: the hotbar's best weapon whenever you hit something (sword or axe first, the most
 //! damage, threshold, anti break).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_weapon";
 pub const PREFER: &[&str] = &["damage", "sword", "axe"];
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Weapon", Category::Combat, "Takes your best weapon when you attack.")
-        .setting(Setting::choice("prefer", "Prefer", PREFER, "sword").help("Damage: the most damage. Sword or axe: that kind unless the other is far better."))
-        .setting(Setting::int("threshold", "Threshold", 4, 0, 10).help("How much more damage the other kind needs to win."))
+        .setting(
+            Setting::choice("prefer", "Prefer", PREFER, "sword")
+                .help("Damage: the most damage. Sword or axe: that kind unless the other is far better."),
+        )
+        .setting(
+            Setting::int("threshold", "Threshold", 4, 0, 10).help("How much more damage the other kind needs to win."),
+        )
         .setting(Setting::bool("anti_break", "Anti break", false).help("Leaves weapons nearly broken alone."))
 }
 
@@ -67,7 +75,13 @@ fn kind(item: &str) -> &'static str {
 /// The slot to switch to, if any better than the held one.
 pub fn choose(weapons: &[Weapon], held: usize, prefer: &str, threshold: i64, anti_break: bool) -> Option<usize> {
     let usable: Vec<&Weapon> = weapons.iter().filter(|w| damage(w) > 0.0 && !(anti_break && w.left < 0.05)).collect();
-    let best = |k: Option<&str>| usable.iter().filter(|w| k.is_none_or(|k| kind(&w.item) == k)).max_by(|a, b| damage(a).total_cmp(&damage(b))).copied();
+    let best = |k: Option<&str>| {
+        usable
+            .iter()
+            .filter(|w| k.is_none_or(|k| kind(&w.item) == k))
+            .max_by(|a, b| damage(a).total_cmp(&damage(b)))
+            .copied()
+    };
     let pick = match prefer {
         "sword" | "axe" => {
             let other = if prefer == "sword" { "axe" } else { "sword" };

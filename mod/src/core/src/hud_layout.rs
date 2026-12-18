@@ -89,11 +89,20 @@ pub struct Choice {
 const ON_OFF: &[(&str, &str)] = &[("on", "On"), ("off", "Off")];
 const OFF_ON: &[(&str, &str)] = &[("off", "Off"), ("on", "On")];
 
-pub const COLOR: Choice = Choice { key: "color", label: "Text colour", values: &[("white", "White"), ("accent", "Accent"), ("rainbow", "Rainbow")] };
+pub const COLOR: Choice = Choice {
+    key: "color",
+    label: "Text colour",
+    values: &[("white", "White"), ("accent", "Accent"), ("rainbow", "Rainbow")],
+};
 pub const LABELS: Choice = Choice { key: "labels", label: "Units", values: ON_OFF };
-pub const FILL: Choice = Choice { key: "fill", label: "Fill", values: &[("normal", "Normal"), ("solid", "Solid"), ("light", "Light")] };
+pub const FILL: Choice =
+    Choice { key: "fill", label: "Fill", values: &[("normal", "Normal"), ("solid", "Solid"), ("light", "Light")] };
 pub const BORDER: Choice = Choice { key: "border", label: "Border", values: ON_OFF };
-pub const PADDING: Choice = Choice { key: "padding", label: "Padding", values: &[("normal", "Normal"), ("compact", "Compact"), ("roomy", "Roomy")] };
+pub const PADDING: Choice = Choice {
+    key: "padding",
+    label: "Padding",
+    values: &[("normal", "Normal"), ("compact", "Compact"), ("roomy", "Roomy")],
+};
 pub const LAYOUT: Choice = Choice { key: "layout", label: "Layout", values: &[("row", "Row"), ("column", "Column")] };
 
 impl Kind {
@@ -251,7 +260,11 @@ impl Kind {
 
     /// Its own settings.
     pub fn choices(self) -> &'static [Choice] {
-        const fn choice(key: &'static str, label: &'static str, values: &'static [(&'static str, &'static str)]) -> Choice {
+        const fn choice(
+            key: &'static str,
+            label: &'static str,
+            values: &'static [(&'static str, &'static str)],
+        ) -> Choice {
             Choice { key, label, values }
         }
         match self {
@@ -263,39 +276,58 @@ impl Kind {
             Kind::Clock => const { &[choice("clock.hours", "Clock", &[("24", "24 h"), ("12", "12 h")])] },
             Kind::WorldTime => const { &[choice("worldtime.as", "World time", &[("clock", "Clock"), ("day", "Day")])] },
             Kind::Durability => const { &[choice("durability.name", "Item name", ON_OFF)] },
-            Kind::Counter => const {
-                &[choice(
-                    "counter.item",
-                    "Counts",
-                    &[
-                        ("held", "Held item"),
-                        ("golden_apple", "Golden apples"),
-                        ("ender_pearl", "Ender pearls"),
-                        ("end_crystal", "Crystals"),
-                        ("obsidian", "Obsidian"),
-                        ("arrow", "Arrows"),
-                        ("firework_rocket", "Rockets"),
-                        ("experience_bottle", "XP bottles"),
-                    ],
-                )]
-            },
+            Kind::Counter => {
+                const {
+                    &[choice(
+                        "counter.item",
+                        "Counts",
+                        &[
+                            ("held", "Held item"),
+                            ("golden_apple", "Golden apples"),
+                            ("ender_pearl", "Ender pearls"),
+                            ("end_crystal", "Crystals"),
+                            ("obsidian", "Obsidian"),
+                            ("arrow", "Arrows"),
+                            ("firework_rocket", "Rockets"),
+                            ("experience_bottle", "XP bottles"),
+                        ],
+                    )]
+                }
+            }
             Kind::LookingAt => const { &[choice("looking.distance", "Distance", ON_OFF)] },
-            Kind::ModuleList => const { &[choice("modules.sort", "Order", &[("length", "Length"), ("name", "Name")]), choice("modules.bar", "Accent bar", ON_OFF)] },
+            Kind::ModuleList => {
+                const {
+                    &[
+                        choice("modules.sort", "Order", &[("length", "Length"), ("name", "Name")]),
+                        choice("modules.bar", "Accent bar", ON_OFF),
+                    ]
+                }
+            }
             Kind::Radar => const { &[choice("radar.range", "Range", &[("32", "32"), ("64", "64"), ("16", "16")])] },
-            Kind::Armor => const { &[choice("armor.wear", "Wear as", &[("percent", "Percent"), ("left", "Uses left")])] },
-            Kind::Keystrokes => const {
-                &[choice("keys.space", "Space", ON_OFF), choice("keys.mouse", "Mouse buttons", ON_OFF), choice("keys.cps", "Clicks a second", OFF_ON)]
-            },
-            Kind::StealthTunnel => const {
-                &[
-                    choice("tunnel.target", "Target & distance", ON_OFF),
-                    choice("tunnel.overworld", "Overworld equiv", ON_OFF),
-                    choice("tunnel.y", "Locked Y", ON_OFF),
-                    choice("tunnel.progress", "Segment & sealed", ON_OFF),
-                    choice("tunnel.pick", "Pickaxe durability", ON_OFF),
-                    choice("tunnel.shulkers", "Shulker boxes", ON_OFF),
-                ]
-            },
+            Kind::Armor => {
+                const { &[choice("armor.wear", "Wear as", &[("percent", "Percent"), ("left", "Uses left")])] }
+            }
+            Kind::Keystrokes => {
+                const {
+                    &[
+                        choice("keys.space", "Space", ON_OFF),
+                        choice("keys.mouse", "Mouse buttons", ON_OFF),
+                        choice("keys.cps", "Clicks a second", OFF_ON),
+                    ]
+                }
+            }
+            Kind::StealthTunnel => {
+                const {
+                    &[
+                        choice("tunnel.target", "Target & distance", ON_OFF),
+                        choice("tunnel.overworld", "Overworld equiv", ON_OFF),
+                        choice("tunnel.y", "Locked Y", ON_OFF),
+                        choice("tunnel.progress", "Segment & sealed", ON_OFF),
+                        choice("tunnel.pick", "Pickaxe durability", ON_OFF),
+                        choice("tunnel.shulkers", "Shulker boxes", ON_OFF),
+                    ]
+                }
+            }
             _ => &[],
         }
     }
@@ -389,7 +421,15 @@ impl Element {
 
     /// Kept to the third of the screen its centre is in, wherever it was put.
     fn put(&mut self, at: [f32; 2], screen: [f32; 2], size: [f32; 2]) {
-        let third = |c: f32, s: f32| if c < s / 3.0 { 0.0 } else if c > s * 2.0 / 3.0 { 1.0 } else { 0.5 };
+        let third = |c: f32, s: f32| {
+            if c < s / 3.0 {
+                0.0
+            } else if c > s * 2.0 / 3.0 {
+                1.0
+            } else {
+                0.5
+            }
+        };
         self.ax = third(at[0] + size[0] / 2.0, screen[0]);
         self.ay = third(at[1] + size[1] / 2.0, screen[1]);
         self.dx = at[0] - self.ax * (screen[0] - size[0]);
@@ -642,7 +682,14 @@ impl Default for Layout {
 
 impl Layout {
     pub fn new(placed: Vec<Element>) -> Layout {
-        let mut layout = Layout { placed: Vec::new(), next: 1, widths: content::Widths::default(), stats: RefCell::default(), motion: RefCell::default(), held: None };
+        let mut layout = Layout {
+            placed: Vec::new(),
+            next: 1,
+            widths: content::Widths::default(),
+            stats: RefCell::default(),
+            motion: RefCell::default(),
+            held: None,
+        };
         for e in placed {
             layout.add(e);
         }
@@ -676,7 +723,16 @@ impl Layout {
         }
         for e in &self.placed {
             let items: Vec<&str> = e.items.iter().map(|k| k.id()).collect();
-            out.push_str(&format!("{} {} {} {} {} {} {}", items.join(","), e.ax, e.ay, e.dx.round(), e.dy.round(), e.size, if e.background { "on" } else { "off" }));
+            out.push_str(&format!(
+                "{} {} {} {} {} {} {}",
+                items.join(","),
+                e.ax,
+                e.ay,
+                e.dx.round(),
+                e.dy.round(),
+                e.size,
+                if e.background { "on" } else { "off" }
+            ));
             for (key, value) in &e.options {
                 out.push_str(&format!(" {key}={value}"));
             }
@@ -699,7 +755,10 @@ impl Layout {
             let mut items: Vec<Kind> = Vec::new();
             for kind in first.split(',').filter_map(Kind::of) {
                 // Once on the screen, and only fields share a panel.
-                if !layout.shows(kind) && !items.contains(&kind) && (items.is_empty() || kind.field() && items[0].field()) {
+                if !layout.shows(kind)
+                    && !items.contains(&kind)
+                    && (items.is_empty() || kind.field() && items[0].field())
+                {
                     items.push(kind);
                 }
             }
@@ -712,14 +771,20 @@ impl Layout {
             let mut e = Element::new(items, [anchor(ax), anchor(ay)], [dx * unit, dy * unit]);
             if version >= 2 {
                 if let Some(size) = words.next().and_then(|w| w.parse::<u8>().ok()) {
-                    e.size = if version < 3 && size == 14 { DEFAULT_SIZE } else { size.clamp(*SIZES.start(), *SIZES.end()) };
+                    e.size =
+                        if version < 3 && size == 14 { DEFAULT_SIZE } else { size.clamp(*SIZES.start(), *SIZES.end()) };
                 }
                 let background = words.next();
                 if version >= 3 {
                     e.background = background != Some("off") && (version >= 4 || e.items != [Kind::Watermark]);
                     for (key, value) in words.filter_map(|w| w.split_once('=')) {
-                        let known = [COLOR, LABELS, FILL, BORDER, PADDING, LAYOUT].iter().any(|c| c.key == key && c.values.iter().any(|(v, _)| *v == value))
-                            || e.items.iter().flat_map(|k| k.choices()).any(|c| c.key == key && c.values.iter().any(|(v, _)| *v == value));
+                        let known = [COLOR, LABELS, FILL, BORDER, PADDING, LAYOUT]
+                            .iter()
+                            .any(|c| c.key == key && c.values.iter().any(|(v, _)| *v == value))
+                            || e.items
+                                .iter()
+                                .flat_map(|k| k.choices())
+                                .any(|c| c.key == key && c.values.iter().any(|(v, _)| *v == value));
                         if known && !e.options.iter().any(|(k, _)| k == key) {
                             e.options.push((key.to_owned(), value.to_owned()));
                         }

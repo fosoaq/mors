@@ -6,7 +6,10 @@
 //! A note block is tuned by using it (each use raises it a step, 0 after 24) and played by
 //! starting to dig it, which in survival only sounds it.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 use std::collections::BTreeMap;
 
 pub const ID: &str = "notebot";
@@ -14,11 +17,20 @@ pub const ID: &str = "notebot";
 pub fn info() -> Info {
     Info::new(ID, "Notebot", Category::World, "Plays songs on the note blocks around you.")
         .setting(Setting::text("song", "Song", "").help("A file in the songs folder, .songs lists them."))
-        .setting(Setting::choice("instruments", "Instruments", &["exact", "any"], "exact").help("Any: only the pitch must match."))
-        .setting(Setting::bool("transpose", "Transpose", true).help("Notes out of range moved by octaves, else left out."))
+        .setting(
+            Setting::choice("instruments", "Instruments", &["exact", "any"], "exact")
+                .help("Any: only the pitch must match."),
+        )
+        .setting(
+            Setting::bool("transpose", "Transpose", true).help("Notes out of range moved by octaves, else left out."),
+        )
         .setting(Setting::bool("polyphonic", "Chords", true))
         .setting(Setting::int("tune_delay", "Tuning delay", 3, 1, 20).unit(" ticks"))
-        .setting(Setting::int("check_delay", "Check after tuning", 15, 5, 60).unit(" ticks").help("Raise it on a slow server."))
+        .setting(
+            Setting::int("check_delay", "Check after tuning", 15, 5, 60)
+                .unit(" ticks")
+                .help("Raise it on a slow server."),
+        )
         .setting(Setting::bool("loop", "Play again", false))
         .setting(Setting::bool("rotate", "Look at the block", false))
         .setting(Setting::bool("swing", "Swing", true))
@@ -26,7 +38,22 @@ pub fn info() -> Info {
 
 /// The instruments by an `.nbs` file's number, named as the note block's `instrument` state.
 pub const INSTRUMENTS: [&str; 16] = [
-    "harp", "bass", "basedrum", "snare", "hat", "guitar", "flute", "bell", "chime", "xylophone", "iron_xylophone", "cow_bell", "didgeridoo", "bit", "banjo", "pling",
+    "harp",
+    "bass",
+    "basedrum",
+    "snare",
+    "hat",
+    "guitar",
+    "flute",
+    "bell",
+    "chime",
+    "xylophone",
+    "iron_xylophone",
+    "cow_bell",
+    "didgeridoo",
+    "bit",
+    "banjo",
+    "pling",
 ];
 
 /// A note block's pitches: 0 (F#3) to 24 (F#5).
@@ -207,7 +234,11 @@ fn nbs(bytes: &[u8]) -> Option<Vec<Raw>> {
             // A custom instrument has no note block.
             if usize::from(instrument) < INSTRUMENTS.len() {
                 let game = (tick as f64 * 2000.0 / f64::from(tempo)).round();
-                out.push(Raw { tick: game.min(f64::from(u32::MAX)) as u32, instrument, pitch: i32::from(key) - NBS_LOW });
+                out.push(Raw {
+                    tick: game.min(f64::from(u32::MAX)) as u32,
+                    instrument,
+                    pitch: i32::from(key) - NBS_LOW,
+                });
                 if out.len() > MOST {
                     return None;
                 }

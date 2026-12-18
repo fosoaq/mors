@@ -1,7 +1,11 @@
 //! Hand View: where and how big your hands are drawn in first person (per hand position, rotation
 //! and scale, swing and swap animations).
 
-use crate::{module::{Category, Info}, registry::Registry, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    registry::Registry,
+    setting::Setting,
+};
 
 pub const ID: &str = "hand_view";
 

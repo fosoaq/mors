@@ -1,7 +1,10 @@
 //! Vehicle One Hit: a hit on a boat or a minecart sent many times over, so it breaks at once (19
 //! blows for a modern server).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "vehicle_one_hit";
 

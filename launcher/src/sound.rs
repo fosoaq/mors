@@ -24,12 +24,18 @@ pub fn update_ready(_home: &crate::home::Home) {
 pub fn update_ready(home: &crate::home::Home) {
     let file = home.root.join("update.wav");
     std::thread::spawn(move || {
-        if std::fs::metadata(&file).map(|m| m.len()).ok() != Some(UPDATE.len() as u64) && std::fs::write(&file, UPDATE).is_err() {
+        if std::fs::metadata(&file).map(|m| m.len()).ok() != Some(UPDATE.len() as u64)
+            && std::fs::write(&file, UPDATE).is_err()
+        {
             return;
         }
         let players: &[&str] = if cfg!(target_os = "macos") { &["afplay"] } else { &["pw-play", "paplay", "aplay"] };
         for player in players {
-            let played = std::process::Command::new(player).arg(&file).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+            let played = std::process::Command::new(player)
+                .arg(&file)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
             if played.is_ok_and(|s| s.success()) {
                 break;
             }

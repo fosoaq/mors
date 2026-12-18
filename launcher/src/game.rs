@@ -151,9 +151,8 @@ impl LogTail {
 
 /// A skin's head (face and hat layer), 8×8 scaled to 64×64 without smoothing, as PNG bytes.
 pub fn head_from_skin(skin_png: &[u8]) -> Result<Vec<u8>, String> {
-    let skin = image::load_from_memory_with_format(skin_png, image::ImageFormat::Png)
-        .map_err(|e| e.to_string())?
-        .to_rgba8();
+    let skin =
+        image::load_from_memory_with_format(skin_png, image::ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
     if skin.width() < 64 || skin.height() < 32 {
         return Err("Not a skin.".into());
     }
@@ -169,8 +168,7 @@ pub fn head_from_skin(skin_png: &[u8]) -> Result<Vec<u8>, String> {
     }
     let big = image::imageops::resize(&head, 64, 64, image::imageops::FilterType::Nearest);
     let mut out = Vec::new();
-    big.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-        .map_err(|e| e.to_string())?;
+    big.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| e.to_string())?;
     Ok(out)
 }
 

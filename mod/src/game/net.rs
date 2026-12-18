@@ -89,7 +89,9 @@ pub(in crate::game) fn packet(game: &Game<'_>, packet: &C) {
     }
     let own = game.remote.as_ref().map(|r| r.entity_id);
     let knock = match packet {
-        C::SetEntityMotion(p) if kb && Some(p.id) == own => Some(Knock { after: p.velocity, wanted: vel::scaled([0.0; 3], p.velocity, h, v) }),
+        C::SetEntityMotion(p) if kb && Some(p.id) == own => {
+            Some(Knock { after: p.velocity, wanted: vel::scaled([0.0; 3], p.velocity, h, v) })
+        }
         C::Explode(p) if ex => p.knockback.map(|k| Knock {
             after: [before[0] + k[0], before[1] + k[1], before[2] + k[2]],
             wanted: vel::scaled(before, k, eh, ev),
@@ -109,12 +111,14 @@ fn setback_off(packet: &C) {
     }
     runtime::with(|rt| {
         for id in [no_clip::ID, phase::ID] {
-            if rt.registry.is_on(id) && rt.registry.bool(id, "setback_off")
+            if rt.registry.is_on(id)
+                && rt.registry.bool(id, "setback_off")
                 && let Some(i) = rt.registry.index(id)
             {
                 rt.registry.set_on(i, false);
                 let name = rt.registry.info(i).name;
-                rt.registry.notify(::mors::core::registry::NoticeKind::Warn, format!("{name}: the server set you back"));
+                rt.registry
+                    .notify(::mors::core::registry::NoticeKind::Warn, format!("{name}: the server set you back"));
             }
         }
     });
@@ -137,7 +141,8 @@ fn hold_pong(packet: &S) -> bool {
 fn release_pongs(game: &mut Game<'_>) {
     let now = now_ms();
     let due: Vec<horizon_protocol::packets::configuration::Ping> = PONGS.with_borrow_mut(|q| {
-        let (due, rest): (Vec<_>, Vec<_>) = q.drain(..).partition(|(at, _)| *at <= now || ::mors::core::live::ping_delay() == 0);
+        let (due, rest): (Vec<_>, Vec<_>) =
+            q.drain(..).partition(|(at, _)| *at <= now || ::mors::core::live::ping_delay() == 0);
         *q = rest;
         due.into_iter().map(|(_, p)| p).collect()
     });
@@ -152,7 +157,11 @@ fn release_pongs(game: &mut Game<'_>) {
 fn blocked_channel(packet: &S) -> bool {
     use ::mors::core::modules::server_spoof as ss;
     let S::CustomPayload(p) = packet else { return false };
-    runtime::with(|rt| rt.registry.is_on(ss::ID) && rt.registry.bool(ss::ID, "block_channels") && ss::blocked(rt.registry.list(ss::ID, "channels"), &p.channel))
+    runtime::with(|rt| {
+        rt.registry.is_on(ss::ID)
+            && rt.registry.bool(ss::ID, "block_channels")
+            && ss::blocked(rt.registry.list(ss::ID, "channels"), &p.channel)
+    })
 }
 
 /// What the network thread reads without the lock: Ping Spoof's delay, Server Spoof's brand.
@@ -161,7 +170,8 @@ fn live() {
     let (delay, brand) = runtime::with(|rt| {
         let r = &rt.registry;
         let delay = if r.is_on(ps::ID) { r.int(ps::ID, "delay").max(0) as u64 } else { 0 };
-        let brand = (r.is_on(ss::ID) && !r.text(ss::ID, "brand").trim().is_empty()).then(|| r.text(ss::ID, "brand").trim().to_string());
+        let brand = (r.is_on(ss::ID) && !r.text(ss::ID, "brand").trim().is_empty())
+            .then(|| r.text(ss::ID, "brand").trim().to_string());
         (delay, brand)
     });
     ::mors::core::live::set_ping_delay(delay);
@@ -209,7 +219,11 @@ fn offhand_interact(game: &Game<'_>, packet: &S) -> bool {
     if u.hand != 0 || OFFHAND_USE.get() || game.offhand.is_none() {
         return false;
     }
-    let Some(cancel) = runtime::with(|rt| (rt.registry.is_on(oi::ID) && !rt.registry.panicked()).then(|| rt.registry.bool(oi::ID, "cancel_main"))) else { return false };
+    let Some(cancel) = runtime::with(|rt| {
+        (rt.registry.is_on(oi::ID) && !rt.registry.panicked()).then(|| rt.registry.bool(oi::ID, "cancel_main"))
+    }) else {
+        return false;
+    };
     OFFHAND_USE.set(true);
     game.send(S::UseItemOn(play::UseItemOn { hand: 1, sequence: u.sequence + 1, ..u.clone() }));
     OFFHAND_USE.set(false);
@@ -348,7 +362,12 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     backtrack_release(game);
     let (on, end, pulse, limit) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(blink::ID), r.choice(blink::ID, "end"), r.int(blink::ID, "pulse") as u32, r.int(blink::ID, "limit") as usize)
+        (
+            r.is_on(blink::ID),
+            r.choice(blink::ID, "end"),
+            r.int(blink::ID, "pulse") as u32,
+            r.int(blink::ID, "limit") as usize,
+        )
     });
     let (was, ticks, held) = HELD.with_borrow_mut(|h| {
         let was = h.on;
@@ -400,10 +419,18 @@ fn no_interact(game: &Game<'_>, packet: &S) -> bool {
     match packet {
         S::UseItemOn(u) => {
             let [x, y, z] = u.pos;
-            let name = game.pack.assets.registry.state(game.world.block(x, y, z)).map(|s| s.name.to_string()).unwrap_or_default();
+            let name = game
+                .pack
+                .assets
+                .registry
+                .state(game.world.block(x, y, z))
+                .map(|s| s.name.to_string())
+                .unwrap_or_default();
             runtime::with(|rt| ni::listed(rt.registry.list(ni::ID, "blocks"), &name))
         }
-        S::Interact(i) => mob(i.id).is_some_and(|m| runtime::with(|rt| ni::listed(rt.registry.list(ni::ID, "mobs"), &m.kind.id))),
+        S::Interact(i) => {
+            mob(i.id).is_some_and(|m| runtime::with(|rt| ni::listed(rt.registry.list(ni::ID, "mobs"), &m.kind.id)))
+        }
         S::Attack(a) => {
             let Some(m) = mob(a.id) else { return false };
             let (friends, babies, named) = runtime::with(|rt| {
@@ -444,7 +471,14 @@ fn backtrack_active(game: &Game<'_>) -> Option<u64> {
     use ::mors::core::modules::backtrack as bt;
     let (range, delay, window, target) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(bt::ID) && !r.panicked()).then(|| (r.float(bt::ID, "range"), r.int(bt::ID, "delay") as u64, r.int(bt::ID, "window") as u64, rt.modules.backtrack.target))
+        (r.is_on(bt::ID) && !r.panicked()).then(|| {
+            (
+                r.float(bt::ID, "range"),
+                r.int(bt::ID, "delay") as u64,
+                r.int(bt::ID, "window") as u64,
+                rt.modules.backtrack.target,
+            )
+        })
     })?;
     let (id, at) = target?;
     if now_ms() > at + window {
@@ -478,7 +512,8 @@ fn backtrack_hold(game: &mut Game<'_>, packet: &C) -> bool {
         return false;
     }
     let held = BACKTRACK.with_borrow(|b| !b.held.is_empty());
-    let flush_first = matches!(packet, C::PlayerPosition(_) | C::Respawn(_) | C::Login(_) | C::Disconnect(_)) || matches!(packet, C::SetHealth(h) if h.health <= 0.0);
+    let flush_first = matches!(packet, C::PlayerPosition(_) | C::Respawn(_) | C::Login(_) | C::Disconnect(_))
+        || matches!(packet, C::SetHealth(h) if h.health <= 0.0);
     if flush_first {
         if held {
             backtrack_flush(game, None);
@@ -527,7 +562,8 @@ fn probe(game: &mut Game<'_>) {
     if game.player.is_none()
         || runtime::with(|rt| {
             rt.registry.panicked()
-                || (!rt.registry.is_on(::mors::core::modules::hud::ID) && !rt.registry.is_on(::mors::core::modules::better_tab::ID))
+                || (!rt.registry.is_on(::mors::core::modules::hud::ID)
+                    && !rt.registry.is_on(::mors::core::modules::better_tab::ID))
         })
     {
         return;
@@ -601,7 +637,8 @@ pub(in crate::game) fn incoming(game: &mut Game<'_>, packet: &C) -> bool {
     if cancel_any {
         let debug = format!("{packet:?}");
         let name = pl::name(&debug);
-        if runtime::with(|rt| rt.registry.list(pc::ID, "incoming").iter().any(|n| n.trim().eq_ignore_ascii_case(name))) {
+        if runtime::with(|rt| rt.registry.list(pc::ID, "incoming").iter().any(|n| n.trim().eq_ignore_ascii_case(name)))
+        {
             return true;
         }
     }
@@ -639,7 +676,14 @@ fn exploit(game: &Game<'_>, packet: &C) -> Option<&'static str> {
     use ::mors::core::modules::anti_exploit as ae;
     let (on, explosions, particles, max, velocity, demo) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(ae::ID), r.bool(ae::ID, "explosions"), r.bool(ae::ID, "particles"), r.int(ae::ID, "max_particles"), r.bool(ae::ID, "velocity"), r.bool(ae::ID, "demo"))
+        (
+            r.is_on(ae::ID),
+            r.bool(ae::ID, "explosions"),
+            r.bool(ae::ID, "particles"),
+            r.int(ae::ID, "max_particles"),
+            r.bool(ae::ID, "velocity"),
+            r.bool(ae::ID, "demo"),
+        )
     });
     if !on {
         return None;
@@ -647,8 +691,12 @@ fn exploit(game: &Game<'_>, packet: &C) -> Option<&'static str> {
     let own = game.remote.as_ref().map(|r| r.entity_id);
     match packet {
         C::Explode(p) if explosions && ae::explosion_absurd(p.radius, p.knockback) => Some("an explosion"),
-        C::LevelParticles(p) if particles && ae::particles_absurd(p.count, max, p.max_speed) => Some("a particle flood"),
-        C::SetEntityMotion(p) if velocity && Some(p.id) == own && ae::velocity_absurd(p.velocity) => Some("a huge push"),
+        C::LevelParticles(p) if particles && ae::particles_absurd(p.count, max, p.max_speed) => {
+            Some("a particle flood")
+        }
+        C::SetEntityMotion(p) if velocity && Some(p.id) == own && ae::velocity_absurd(p.velocity) => {
+            Some("a huge push")
+        }
         // GameEvent 5: the demo screen.
         C::GameEvent(p) if demo && p.event == 5 => Some("the demo screen"),
         _ => None,

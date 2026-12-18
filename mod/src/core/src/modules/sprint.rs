@@ -1,7 +1,10 @@
 //! Sprint: always sprints when the player walks (forward, or any way with Omni). It stops in water
 //! unless asked.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "sprint";
 
@@ -26,11 +29,7 @@ pub fn sprint(keys: Keys, omni: bool) -> bool {
     if keys.sneak {
         return false;
     }
-    if omni {
-        keys.forward || keys.backward || keys.left || keys.right
-    } else {
-        keys.forward && !keys.backward
-    }
+    if omni { keys.forward || keys.backward || keys.left || keys.right } else { keys.forward && !keys.backward }
 }
 
 /// Tracks raw forward press/release events so fast double-taps (< 50 ms tap or gap, which fall

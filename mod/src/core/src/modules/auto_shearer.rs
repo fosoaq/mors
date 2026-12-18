@@ -1,7 +1,10 @@
 //! Auto Shearer: shears the woolly sheep (and bogged, snow golems, mooshrooms if asked) around you
 //! (distance, anti break, rotate).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_shearer";
 

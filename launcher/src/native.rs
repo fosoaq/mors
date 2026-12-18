@@ -74,19 +74,39 @@ pub fn read(file: &Path) -> Result<Package, String> {
     }
     let mut icon = Vec::new();
     let icon = match zip.by_name("icon.png") {
-        Ok(f) => f.take(256 << 10).read_to_end(&mut icon).ok().map(|_| icon).filter(|b| b.starts_with(&[0x89, b'P', b'N', b'G'])),
+        Ok(f) => f
+            .take(256 << 10)
+            .read_to_end(&mut icon)
+            .ok()
+            .map(|_| icon)
+            .filter(|b| b.starts_with(&[0x89, b'P', b'N', b'G'])),
         Err(_) => None,
     };
-    Ok(Package { name: get("name"), version: get("version"), native: v.contains_key("native"), id, description: get("description"), icon,
-        authors: v.get("authors").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default(),
-        license: get("license"), homepage: get("homepage"), issues: get("issues"), credits: get("credits") })
+    Ok(Package {
+        name: get("name"),
+        version: get("version"),
+        native: v.contains_key("native"),
+        id,
+        description: get("description"),
+        icon,
+        authors: v
+            .get("authors")
+            .and_then(|a| a.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default(),
+        license: get("license"),
+        homepage: get("homepage"),
+        issues: get("issues"),
+        credits: get("credits"),
+    })
 }
 
 /// For what Mors signs (the mods feed): the archive must read the same to any zip reader. Third-party `.hmod`s the
 /// player installs are not held to it.
 pub fn strict(file: &Path) -> Result<(), String> {
     let mut names = central_names(file)?;
-    let zip = zip::ZipArchive::new(fs::File::open(file).map_err(|e| e.to_string())?).map_err(|e| format!("not a .hmod: {e}"))?;
+    let zip = zip::ZipArchive::new(fs::File::open(file).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("not a .hmod: {e}"))?;
     let mut read: Vec<String> = Vec::with_capacity(zip.len());
     for name in zip.file_names() {
         read.push(name.map_err(|e| format!("not a .hmod: {e}"))?.into_owned());
@@ -180,7 +200,11 @@ fn unpack(file: &Path, out: &Path) -> Result<(), String> {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         // Never over a file already written from this archive.
-        let mut w = fs::OpenOptions::new().write(true).create_new(true).open(&to).map_err(|e| format!("{}: {e}", rel.display()))?;
+        let mut w = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&to)
+            .map_err(|e| format!("{}: {e}", rel.display()))?;
         std::io::copy(&mut (&mut entry).take(1 << 29), &mut w).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -222,7 +246,13 @@ fn repin(manifest: &str, revision: &str) -> String {
 
 /// Stage `out`: Mors' core built-in mods (`mors`, `baritone`) from `stock_mods`, then each enabled
 /// native `.hmod` of `hmods`. Returns what was left out and why.
-pub fn stage(hmods: &Path, stock_mods: &Path, out: &Path, revision: &str, off: &std::collections::HashSet<String>) -> Result<Vec<String>, String> {
+pub fn stage(
+    hmods: &Path,
+    stock_mods: &Path,
+    out: &Path,
+    revision: &str,
+    off: &std::collections::HashSet<String>,
+) -> Result<Vec<String>, String> {
     let _ = fs::remove_dir_all(out);
     if stock_mods.join("horizon-mod.toml").is_file() {
         copy_dir(stock_mods, &out.join("mors")).map_err(|e| format!("Mors' source did not copy: {e}"))?;
@@ -275,7 +305,10 @@ pub fn stage(hmods: &Path, stock_mods: &Path, out: &Path, revision: &str, off: &
                 left.push(format!("{name}: an older version of {}; {other} is built instead", p.id));
             }
             Err(why) => left.push(format!("{name}: {why}")),
-            Ok(p) if is_core(&p.id) => left.push(format!("{name}: {} comes with the game, not from this folder", if p.id == "baritone" { "Baritone" } else { "Mors" })),
+            Ok(p) if is_core(&p.id) => left.push(format!(
+                "{name}: {} comes with the game, not from this folder",
+                if p.id == "baritone" { "Baritone" } else { "Mors" }
+            )),
             Ok(p) if !p.native => left.push(format!("{name}: not a native mod; put it in horizon-mods/")),
             Ok(p) if off.contains(&p.id) => left.push(format!("{name}: turned off")),
             Ok(p) => {
@@ -310,20 +343,30 @@ pub fn playing(launcher: &Path, instance: &str) -> Option<String> {
 /// compares as text.
 pub fn newer(a: &str, b: &str) -> std::cmp::Ordering {
     let parts = |v: &str| -> Vec<(u64, String)> {
-        v.split(|c: char| !c.is_ascii_alphanumeric()).filter(|x| !x.is_empty()).map(|x| (x.parse().unwrap_or(u64::MAX), x.to_owned())).collect()
+        v.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|x| !x.is_empty())
+            .map(|x| (x.parse().unwrap_or(u64::MAX), x.to_owned()))
+            .collect()
     };
     parts(a).cmp(&parts(b))
 }
 
 /// The mods the build `version` holds (its `native-mods.json`), each with the version built.
 pub fn built_versions(versions: &Path, version: &str) -> std::collections::HashMap<String, String> {
-    let Ok(text) = fs::read_to_string(versions.join(version).join("native-mods.json")) else { return Default::default() };
+    let Ok(text) = fs::read_to_string(versions.join(version).join("native-mods.json")) else {
+        return Default::default();
+    };
     let Ok(v) = serde_json::from_str::<Value>(&text) else { return Default::default() };
     v.get("mods")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|m| Some((m.get("id")?.as_str()?.to_owned(), m.get("version").and_then(Value::as_str).unwrap_or_default().to_owned())))
+        .filter_map(|m| {
+            Some((
+                m.get("id")?.as_str()?.to_owned(),
+                m.get("version").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            ))
+        })
         .collect()
 }
 
@@ -361,7 +404,9 @@ pub fn sdk_root(home: &Home, revision: &str) -> PathBuf {
 /// Whether the mod tools for `revision` are on the computer, whole.
 pub fn sdk_present(home: &Home, revision: &str) -> bool {
     let root = sdk_root(home, revision);
-    root.join("sdk/horizon-prebuilt.json").is_file() && root.join("developer/developer.json").is_file() && root.join(".complete").is_file()
+    root.join("sdk/horizon-prebuilt.json").is_file()
+        && root.join("developer/developer.json").is_file()
+        && root.join(".complete").is_file()
 }
 
 /// The developer base's tag the mod tools of `revision` build on.
@@ -405,7 +450,8 @@ pub struct Report {
 /// turned off.
 pub fn wanted(cli: &crate::cli::Cli) -> Vec<String> {
     let off = crate::mods::disabled_ids(&cli.instance_home());
-    let mut ids: Vec<String> = folder_ids(&cli.native_home()).into_iter().filter(|i| !is_core(i) && !off.contains(i)).collect();
+    let mut ids: Vec<String> =
+        folder_ids(&cli.native_home()).into_iter().filter(|i| !is_core(i) && !off.contains(i)).collect();
     ids.sort();
     ids.dedup();
     ids
@@ -433,12 +479,18 @@ pub fn culprit(lines: &[String], ids: &[String]) -> Option<String> {
 
 /// The compiler's own first words of a failed build: its `error` lines, not the noise around.
 pub fn compile_words(lines: &[String]) -> String {
-    let said: Vec<&str> = lines.iter().map(|l| l.trim()).filter(|l| l.starts_with("error") && !l.contains("could not compile") && !l.contains("whole of it in") && !l.contains("libraries failed")).take(2).collect();
-    if said.is_empty() {
-        "It did not compile; the build log has the compiler's words.".into()
-    } else {
-        said.join(" ")
-    }
+    let said: Vec<&str> = lines
+        .iter()
+        .map(|l| l.trim())
+        .filter(|l| {
+            l.starts_with("error")
+                && !l.contains("could not compile")
+                && !l.contains("whole of it in")
+                && !l.contains("libraries failed")
+        })
+        .take(2)
+        .collect();
+    if said.is_empty() { "It did not compile; the build log has the compiler's words.".into() } else { said.join(" ") }
 }
 
 /// Builds the native mods of the instance beside Mors, fetching the mod tools first when they are
@@ -512,7 +564,8 @@ pub fn build(home: &Home, cli: &crate::cli::Cli, report: &mut dyn FnMut(Update))
         remember_build(home, &client.build, own);
     }
     let held = built_ids(&home.versions(), own.as_deref().unwrap_or(&client.build));
-    let (built, missing): (Vec<String>, Vec<String>) = ids.into_iter().filter(|i| !skip.contains(i)).partition(|i| held.contains(i));
+    let (built, missing): (Vec<String>, Vec<String>) =
+        ids.into_iter().filter(|i| !skip.contains(i)).partition(|i| held.contains(i));
     // What the build left out without a failure of its own (a mod it refused): the log's words.
     failed.extend(missing.into_iter().map(|id| (id, "The build left it out; the build log says why.".to_owned())));
     Ok(Report { built, failed })
@@ -553,7 +606,10 @@ pub fn own_build(home: &Home, stock: &str) -> Option<String> {
             let Ok(text) = fs::read_to_string(e.path().join("native-mods.json")) else { return false };
             let Ok(v) = serde_json::from_str::<Value>(&text) else { return false };
             let mods = v.get("mods").and_then(Value::as_array).cloned().unwrap_or_default();
-            let mors_here = mods.iter().any(|m| m.get("id").and_then(Value::as_str) == Some("mors") && m.get("version").and_then(Value::as_str) == Some(client.version.as_str()));
+            let mors_here = mods.iter().any(|m| {
+                m.get("id").and_then(Value::as_str) == Some("mors")
+                    && m.get("version").and_then(Value::as_str) == Some(client.version.as_str())
+            });
             let has_extra = mods.iter().any(|m| m.get("id").and_then(Value::as_str).is_some_and(|id| !is_core(id)));
             mors_here && has_extra
         })
@@ -609,7 +665,9 @@ fn link_tree(from: &Path, to: &Path) -> Result<(), String> {
         if kind.is_dir() {
             link_tree(&src, &dst)?;
         } else if kind.is_file() {
-            fs::hard_link(&src, &dst).or_else(|_| fs::copy(&src, &dst).map(drop)).map_err(|e| format!("{}: {e}", src.display()))?;
+            fs::hard_link(&src, &dst)
+                .or_else(|_| fs::copy(&src, &dst).map(drop))
+                .map_err(|e| format!("{}: {e}", src.display()))?;
         }
     }
     Ok(())
@@ -657,7 +715,9 @@ pub fn install_source(home: &Home, revision: &str, snapshot: &Path) -> Result<()
     let partial = native.join(format!(".{revision}.partial"));
     let _ = fs::remove_dir_all(&partial);
     fs::create_dir_all(&partial).map_err(|e| e.to_string())?;
-    let mut archive = tar::Archive::new(std::io::BufReader::new(fs::File::open(snapshot).map_err(|e| format!("{}: {e}", snapshot.display()))?));
+    let mut archive = tar::Archive::new(std::io::BufReader::new(
+        fs::File::open(snapshot).map_err(|e| format!("{}: {e}", snapshot.display()))?,
+    ));
     for entry in archive.entries().map_err(|e| e.to_string())? {
         let mut entry = entry.map_err(|e| e.to_string())?;
         if entry.header().entry_type().is_file() || entry.header().entry_type().is_dir() {
@@ -713,8 +773,12 @@ mod tests {
         let versions = home.versions();
         let made = |name: &str, mors: &str, mods: &[&str]| {
             fs::create_dir_all(versions.join(name)).unwrap();
-            let list: Vec<String> = std::iter::once("mors").chain(mods.iter().copied()).map(|m| format!("{{\"id\":\"{m}\",\"version\":\"{}\"}}", if m == "mors" { mors } else { "1" })).collect();
-            fs::write(versions.join(name).join("native-mods.json"), format!("{{\"mods\":[{}]}}", list.join(","))).unwrap();
+            let list: Vec<String> = std::iter::once("mors")
+                .chain(mods.iter().copied())
+                .map(|m| format!("{{\"id\":\"{m}\",\"version\":\"{}\"}}", if m == "mors" { mors } else { "1" }))
+                .collect();
+            fs::write(versions.join(name).join("native-mods.json"), format!("{{\"mods\":[{}]}}", list.join(",")))
+                .unwrap();
         };
         made("native-963cb7f-aaaaaaaaaaaa", "0.15.0", &["baritone"]);
         made("native-963cb7f-bbbbbbbbbbbb", "0.14.0", &["baritone", "x"]);
@@ -727,16 +791,26 @@ mod tests {
         // The stock build is never its own; an older Mors' build is not used.
         assert_eq!(own_build(&home, "native-963cb7f-aaaaaaaaaaaa").as_deref(), Some("native-963cb7f-cccccccccccc"));
         // And it is remembered for the next time.
-        assert_eq!(fs::read_to_string(own_build_file(&home)).unwrap(), "native-963cb7f-aaaaaaaaaaaa\nnative-963cb7f-cccccccccccc\n");
+        assert_eq!(
+            fs::read_to_string(own_build_file(&home)).unwrap(),
+            "native-963cb7f-aaaaaaaaaaaa\nnative-963cb7f-cccccccccccc\n"
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_failed_build_names_the_mod_that_did_not_compile() {
         let ids = vec!["brokenmod".to_owned(), "skins_3d".to_owned()];
-        let lines: Vec<String> = ["error: Compiling registry mod libraries failed (exit status: 101).", "error: this file contains an unclosed delimiter", "error: could not compile `mod-skins-3d` (lib) due to 1 previous error"].map(String::from).to_vec();
+        let lines: Vec<String> = [
+            "error: Compiling registry mod libraries failed (exit status: 101).",
+            "error: this file contains an unclosed delimiter",
+            "error: could not compile `mod-skins-3d` (lib) due to 1 previous error",
+        ]
+        .map(String::from)
+        .to_vec();
         assert_eq!(culprit(&lines, &ids).as_deref(), Some("skins_3d"));
-        let dup = vec!["error: Native mod brokenmod uses reserved or duplicate library file libmod_x.dylib.".to_owned()];
+        let dup =
+            vec!["error: Native mod brokenmod uses reserved or duplicate library file libmod_x.dylib.".to_owned()];
         assert_eq!(culprit(&dup, &ids).as_deref(), Some("brokenmod"));
         assert_eq!(culprit(&["error: disk full".to_owned()], &ids), None);
         assert_eq!(compile_words(&lines), "error: this file contains an unclosed delimiter");
@@ -771,7 +845,10 @@ mod tests {
         fs::create_dir_all(&mods).unwrap();
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("horizon-mod.toml"), "id = \"mors\"").unwrap();
-        hmod(&mods.join("a.hmod"), "id = \"skins_3d\"\nname = \"3D\"\nversion = \"2\"\n[native]\ngame = \"26.3\"\nhorizon = \"0a875da\"\n[[native.mixin]]\nhorizon = \"keep\"\n");
+        hmod(
+            &mods.join("a.hmod"),
+            "id = \"skins_3d\"\nname = \"3D\"\nversion = \"2\"\n[native]\ngame = \"26.3\"\nhorizon = \"0a875da\"\n[[native.mixin]]\nhorizon = \"keep\"\n",
+        );
         hmod(&mods.join("b.hmod"), "id = \"pack\"\n");
         hmod(&mods.join("c.hmod"), "id = \"mors\"\n[native]\n");
         fs::write(mods.join("d.hmod"), "not a zip").unwrap();
@@ -846,7 +923,10 @@ mod tests {
         let root = sdk_root(&home, &client.horizon);
         prepare_developer(&home.versions(), &client.base, &tag, &root.join("developer")).unwrap();
         install_source(&home, &client.horizon, &root.join("developer/developer-source.tar")).unwrap();
-        cli.build_native(&client.build, &tag, &client.horizon, &root.join("sdk"), &Default::default(), &mut |l| println!("{l}")).unwrap();
+        cli.build_native(&client.build, &tag, &client.horizon, &root.join("sdk"), &Default::default(), &mut |l| {
+            println!("{l}")
+        })
+        .unwrap();
     }
 
     /// Needs the network and a release holding the mod tools: `MORS_TEST_HOME=dir` whose state.json

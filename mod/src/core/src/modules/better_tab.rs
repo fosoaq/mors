@@ -1,7 +1,10 @@
 //! Better Tab: the ping as a coloured number of milliseconds, and player heads, which the game itself
 //! draws only for servers that check accounts. More rows and friends highlighted wait for a hook.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 use std::collections::HashMap;
 
 pub const ID: &str = "better_tab";

@@ -1,7 +1,10 @@
 //! Auto Wasp: while you glide, you fly straight at the nearest target (horizontal and vertical
 //! speed, avoid landing, predict movement, only friends, the offset, off when the target is lost).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_wasp";
 
@@ -11,7 +14,10 @@ pub fn info() -> Info {
         .setting(Setting::float("horizontal", "Horizontal speed", 2.0, 0.1, 5.0, 0.1).unit(" b/t"))
         .setting(Setting::float("vertical", "Vertical speed", 1.0, 0.1, 5.0, 0.1).unit(" b/t"))
         .setting(Setting::float("offset", "Height over the target", 0.0, -5.0, 10.0, 0.5).unit(" m"))
-        .setting(Setting::bool("avoid_landing", "Avoid landing", true).help("Stays a little over a target that stands on the ground."))
+        .setting(
+            Setting::bool("avoid_landing", "Avoid landing", true)
+                .help("Stays a little over a target that stands on the ground."),
+        )
         .setting(Setting::bool("predict", "Predict movement", true))
         .setting(Setting::bool("friends", "Only friends", false))
         .setting(Setting::bool("mobs", "Hostile mobs too", false))

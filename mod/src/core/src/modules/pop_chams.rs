@@ -5,7 +5,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, box_faces, Scene, Shape},
+    scene::{Scene, Shape, argb, box_faces},
     setting::Setting,
 };
 
@@ -18,7 +18,11 @@ pub fn info() -> Info {
     Info::new(ID, "Pop Chams", Category::Render, "Leaves a fading ghost of a player who popped a totem.")
         .setting(Setting::color("color", "Colour", 0xa56bffff))
         .setting(Setting::float("duration", "Duration", 2.0, 0.5, 6.0, 0.1).unit(" s"))
-        .setting(Setting::float("rise", "Rise", 0.8, 0.0, 3.0, 0.05).unit(" blocks").help("How far the ghost drifts up as it fades."))
+        .setting(
+            Setting::float("rise", "Rise", 0.8, 0.0, 3.0, 0.05)
+                .unit(" blocks")
+                .help("How far the ghost drifts up as it fades."),
+        )
         .setting(Setting::bool("outline", "Outline", true))
         .setting(Setting::bool("through_walls", "Through walls", true))
         .setting(Setting::bool("own", "Your own pops", true))
@@ -99,7 +103,8 @@ pub fn draw(r: &Registry, state: &State, now_ms: u64, scene: &mut Scene) {
             for (lo, hi) in BODY {
                 // The edges of a turned box: its four bottom and top corners joined.
                 let box_pts = |y: f64| {
-                    [[lo[0], y, lo[2]], [hi[0], y, lo[2]], [hi[0], y, hi[2]], [lo[0], y, hi[2]]].map(|p| place(feet, g.yaw, [p[0] / 16.0, p[1] / 16.0, p[2] / 16.0]))
+                    [[lo[0], y, lo[2]], [hi[0], y, lo[2]], [hi[0], y, hi[2]], [lo[0], y, hi[2]]]
+                        .map(|p| place(feet, g.yaw, [p[0] / 16.0, p[1] / 16.0, p[2] / 16.0]))
                 };
                 let (bottom, top) = (box_pts(lo[1]), box_pts(hi[1]));
                 for i in 0..4 {

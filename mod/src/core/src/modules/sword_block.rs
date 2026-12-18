@@ -2,15 +2,27 @@
 //! and first person, the old 1.8 sword block. It is only the look: the server is told nothing,
 //! and nothing is blocked.
 
-use crate::{module::{Category, Info}, registry::Registry, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    registry::Registry,
+    setting::Setting,
+};
 
 pub const ID: &str = "sword_block";
 
 pub fn info() -> Info {
-    Info::new(ID, "Sword Block", Category::Render, "Carries a sword you use (right click) with the blocking arm, as in 1.8.")
-        .setting(Setting::bool("third", "Third person", true).help("Your body seen from outside (F5)."))
-        .setting(Setting::bool("first", "First person", true).help("The hand tilts the sword across the body."))
-        .setting(Setting::bool("always", "Without the use key", false).help("The block pose is held whenever a sword is in your hand."))
+    Info::new(
+        ID,
+        "Sword Block",
+        Category::Render,
+        "Carries a sword you use (right click) with the blocking arm, as in 1.8.",
+    )
+    .setting(Setting::bool("third", "Third person", true).help("Your body seen from outside (F5)."))
+    .setting(Setting::bool("first", "First person", true).help("The hand tilts the sword across the body."))
+    .setting(
+        Setting::bool("always", "Without the use key", false)
+            .help("The block pose is held whenever a sword is in your hand."),
+    )
 }
 
 /// Whether the item (a full id) is carried this way.

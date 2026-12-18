@@ -2,22 +2,37 @@
 //! XCarry (the crafting grid kept as four more slots): sort key, sorting delay, disable in
 //! creative, auto drop items with exclude hotbar / only full stacks, xcarry.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "inventory_tweaks";
 pub const SORT_BY: &[&str] = &["name", "count"];
 
 pub fn info() -> Info {
-    Info::new(ID, "Inventory Tweaks", Category::Player, "Sorts the inventory, drops junk and keeps the crafting grid as storage.")
-        .setting(Setting::bool("sort", "Sorting", true).help("A middle click in the inventory sorts it.").group("Sorting"))
-        .setting(Setting::choice("sort_by", "Sort by", SORT_BY, "name").group("Sorting"))
-        .setting(Setting::bool("sort_hotbar", "Sort the hotbar", false).group("Sorting"))
-        .setting(Setting::int("sort_delay", "Sort delay", 1, 0, 10).unit("ticks").group("Sorting"))
-        .setting(Setting::bool("no_creative", "Not in creative", true).group("Sorting"))
-        .setting(Setting::list("drop", "Auto drop items", &[]).help("Item ids thrown out as soon as they are picked up.").group("Auto drop"))
-        .setting(Setting::bool("drop_hotbar", "Drop from the hotbar", false).group("Auto drop"))
-        .setting(Setting::bool("drop_full", "Only full stacks", false).group("Auto drop"))
-        .setting(Setting::bool("xcarry", "XCarry", false).help("The server is never told the inventory closed: what is in the crafting grid stays there."))
+    Info::new(
+        ID,
+        "Inventory Tweaks",
+        Category::Player,
+        "Sorts the inventory, drops junk and keeps the crafting grid as storage.",
+    )
+    .setting(Setting::bool("sort", "Sorting", true).help("A middle click in the inventory sorts it.").group("Sorting"))
+    .setting(Setting::choice("sort_by", "Sort by", SORT_BY, "name").group("Sorting"))
+    .setting(Setting::bool("sort_hotbar", "Sort the hotbar", false).group("Sorting"))
+    .setting(Setting::int("sort_delay", "Sort delay", 1, 0, 10).unit("ticks").group("Sorting"))
+    .setting(Setting::bool("no_creative", "Not in creative", true).group("Sorting"))
+    .setting(
+        Setting::list("drop", "Auto drop items", &[])
+            .help("Item ids thrown out as soon as they are picked up.")
+            .group("Auto drop"),
+    )
+    .setting(Setting::bool("drop_hotbar", "Drop from the hotbar", false).group("Auto drop"))
+    .setting(Setting::bool("drop_full", "Only full stacks", false).group("Auto drop"))
+    .setting(
+        Setting::bool("xcarry", "XCarry", false)
+            .help("The server is never told the inventory closed: what is in the crafting grid stays there."),
+    )
 }
 
 /// A slot as sorting sees it: the item and the count, or empty.
@@ -46,7 +61,9 @@ fn target(slots: &[Slot], by: &str) -> Vec<Slot> {
 pub fn next_swap(slots: &[Slot], by: &str) -> Option<(usize, usize)> {
     let t = target(slots, by);
     let i = (0..slots.len()).find(|&i| slots[i] != t[i])?;
-    let j = (i + 1..slots.len()).find(|&j| slots[j] == t[i] && slots[j] != t[j]).or_else(|| (i + 1..slots.len()).find(|&j| slots[j] == t[i]))?;
+    let j = (i + 1..slots.len())
+        .find(|&j| slots[j] == t[i] && slots[j] != t[j])
+        .or_else(|| (i + 1..slots.len()).find(|&j| slots[j] == t[i]))?;
     Some((j, i))
 }
 

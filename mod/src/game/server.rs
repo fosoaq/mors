@@ -1,14 +1,14 @@
 // Server modules, the game side: Plugin Scan, Staff Alert, Base Guard. Added as `game::remote::mors_server`, inside the
 // server client's own module, for its private fields. Reads only what the server sent.
 use crate::game::Game;
-use ::mors::core::modules::{base_guard, plugin_scan, staff};
 use ::mors::core::NoticeKind;
+use ::mors::core::modules::{base_guard, plugin_scan, staff};
+use ::mors::core::runtime;
+use horizon_client::chat::ChatSource;
 use horizon_client::extras::Corner;
 use horizon_client::extras_hud::Corners;
 use horizon_client::hud::HudBatch;
 use horizon_client::scoreboard::comp_text;
-use ::mors::core::runtime;
-use horizon_client::chat::ChatSource;
 use horizon_client::text::Text;
 use horizon_protocol::packets::play::Clientbound as Packet;
 
@@ -101,7 +101,14 @@ const STAFF: u32 = 0xFF8A65;
 
 fn ping(game: &mut Game<'_>, pitch: f32) {
     let seed = game.audio.next_sound_seed();
-    game.audio.play_on_seeded(horizon_client::sound_engine::MASTER, "minecraft:block.note_block.pling", None, 1.0, pitch, seed);
+    game.audio.play_on_seeded(
+        horizon_client::sound_engine::MASTER,
+        "minecraft:block.note_block.pling",
+        None,
+        1.0,
+        pitch,
+        seed,
+    );
 }
 
 /// Staff Alert and Base Guard: the list and who is in sight, every half second.
@@ -136,7 +143,11 @@ fn watch(game: &mut Game<'_>) {
         .tab_players
         .values()
         .filter(|p| p.uuid != r.profile)
-        .map(|p| staff::Player { uuid: p.uuid, name: p.name.clone(), shown: p.display_name.as_ref().map(|c| comp_text(c).plain()) })
+        .map(|p| staff::Player {
+            uuid: p.uuid,
+            name: p.name.clone(),
+            shown: p.display_name.as_ref().map(|c| comp_text(c).plain()),
+        })
         .collect();
 
     let mut lines: Vec<(String, u32)> = Vec::new();
@@ -148,20 +159,26 @@ fn watch(game: &mut Game<'_>) {
             let names = reg.list(staff::ID, "names").to_vec();
             let ranks = reg.list(staff::ID, "ranks").to_vec();
             let near = reg.float(staff::ID, "near");
-            let crew: Vec<staff::Player> = players.iter().filter(|p| staff::is_staff(p, &names, &ranks)).cloned().collect();
+            let crew: Vec<staff::Player> =
+                players.iter().filter(|p| staff::is_staff(p, &names, &ranks)).cloned().collect();
             let seen: Vec<(u128, f64)> = sight.iter().map(|(u, _, d)| (*u, *d)).collect();
             for e in rt.modules.staff.look(&crew, &seen, near) {
                 lines.push(match e {
                     staff::Event::Joined(n) => (format!("Staff online: {n}"), STAFF),
                     staff::Event::Left(n) => (format!("Staff left: {n}"), GRAY),
-                    staff::Event::Near { name, dist } => (format!("Staff near: {name}, {} blocks", dist.round() as i64), RED),
+                    staff::Event::Near { name, dist } => {
+                        (format!("Staff near: {name}, {} blocks", dist.round() as i64), RED)
+                    }
                 });
                 sound |= reg.bool(staff::ID, "sound");
             }
         }
         if guard_on {
-            let strangers: Vec<(String, f64)> =
-                sight.iter().filter(|(u, n, _)| !reg.is_friend(n, Some(&format!("{u:032x}")))).map(|(_, n, d)| (n.clone(), *d)).collect();
+            let strangers: Vec<(String, f64)> = sight
+                .iter()
+                .filter(|(u, n, _)| !reg.is_friend(n, Some(&format!("{u:032x}"))))
+                .map(|(_, n, d)| (n.clone(), *d))
+                .collect();
             let range = reg.float(base_guard::ID, "range");
             for (name, d) in rt.modules.base_guard.look(&strangers, range) {
                 lines.push((format!("Base Guard: {name} is {} blocks away", d.round() as i64), RED));
@@ -236,7 +253,10 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
             let mut w = horizon_protocol::buf::Writer::new();
             w.varint(*id);
             w.string(text);
-            game.send(horizon_protocol::packets::play::Serverbound::Unknown(horizon_protocol::ids::play::serverbound::COMMAND_SUGGESTION, w.data));
+            game.send(horizon_protocol::packets::play::Serverbound::Unknown(
+                horizon_protocol::ids::play::serverbound::COMMAND_SUGGESTION,
+                w.data,
+            ));
         }
         if !ask.1 {
             return;

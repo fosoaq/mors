@@ -358,9 +358,7 @@ impl Registry {
     }
 
     pub fn is_friend(&self, name: &str, uuid: Option<&str>) -> bool {
-        self.friends.iter().any(|f| {
-            f.name.eq_ignore_ascii_case(name) || (uuid.is_some() && f.uuid.as_deref() == uuid)
-        })
+        self.friends.iter().any(|f| f.name.eq_ignore_ascii_case(name) || (uuid.is_some() && f.uuid.as_deref() == uuid))
     }
 
     pub fn add_friend(&mut self, name: &str, uuid: Option<&str>) -> bool {
@@ -437,9 +435,9 @@ pub(crate) mod tests {
                 .setting(Setting::float("range", "Range", 3.4, 2.5, 6.0, 0.1))
                 .setting(Setting::int("switch_delay", "Switch delay", 5, 0, 20).shown_when("mode", &["Switch"]))
                 .setting(Setting::multi("targets", "Targets", &["Players", "Mobs"], &["Players"])),
-            Info::new("zoom", "Zoom", Category::Render, "Zooms in.").bind("c").setting(Setting::float(
-                "factor", "Factor", 4.0, 2.0, 12.0, 1.0,
-            )),
+            Info::new("zoom", "Zoom", Category::Render, "Zooms in.")
+                .bind("c")
+                .setting(Setting::float("factor", "Factor", 4.0, 2.0, 12.0, 1.0)),
             Info::new("hud", "HUD", Category::Client, "The HUD.").on().safe(),
         ])
     }

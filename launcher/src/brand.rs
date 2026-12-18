@@ -23,7 +23,9 @@ fn string_of(text: &str, key: &str, value: &str) -> String {
     let marker = format!("<key>{key}</key>");
     let Some(at) = text.find(&marker) else { return text.to_owned() };
     let after = at + marker.len();
-    let Some(open) = text[after..].find("<string>").map(|i| after + i + "<string>".len()) else { return text.to_owned() };
+    let Some(open) = text[after..].find("<string>").map(|i| after + i + "<string>".len()) else {
+        return text.to_owned();
+    };
     let Some(close) = text[open..].find("</string>").map(|i| open + i) else { return text.to_owned() };
     format!("{}{}{}", &text[..open], value, &text[close..])
 }

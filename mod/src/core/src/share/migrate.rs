@@ -7,9 +7,10 @@
 //! one. What it did already it finds done. All under the lock: two programs take turns.
 
 use super::{
+    Account, AccountKind, DEFAULT_PROFILE, Shared,
     files::{self, How, WAIT},
-    profiles::{lines, taken_apart, NOT_KEPT},
-    sha256, Account, AccountKind, Shared, DEFAULT_PROFILE,
+    profiles::{NOT_KEPT, lines, taken_apart},
+    sha256,
 };
 use crate::{profile, proxy};
 use std::{
@@ -95,7 +96,8 @@ impl Shared {
     }
 
     pub(super) fn migrate_again(&self) -> Result<(), String> {
-        let open: Vec<PathBuf> = unfinished().iter().filter(|(dir, _)| *dir == self.dir).map(|(_, from)| from.clone()).collect();
+        let open: Vec<PathBuf> =
+            unfinished().iter().filter(|(dir, _)| *dir == self.dir).map(|(_, from)| from.clone()).collect();
         open.iter().try_for_each(|from| self.migrate(from))
     }
 
@@ -116,11 +118,20 @@ impl Shared {
         if let Some(path) = there("accounts.txt") {
             let text = String::from_utf8_lossy(&bytes(&path)?).into_owned();
             self.change_accounts(|accounts| {
-                let valid = |n: &&str| (3..=16).contains(&n.len()) && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                let valid =
+                    |n: &&str| (3..=16).contains(&n.len()) && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
                 for name in text.lines().map(str::trim).filter(valid) {
                     let id = format!("offline:{name}");
                     if !accounts.list.iter().any(|a| a.id == id) {
-                        accounts.list.push(Account { id, name: name.into(), uuid: None, kind: AccountKind::Offline, expires: None, ended: false, proxy: None });
+                        accounts.list.push(Account {
+                            id,
+                            name: name.into(),
+                            uuid: None,
+                            kind: AccountKind::Offline,
+                            expires: None,
+                            ended: false,
+                            proxy: None,
+                        });
                     }
                 }
             })?;
@@ -172,11 +183,19 @@ impl Shared {
     }
 
     fn old_profiles(&self, from: &Path, all: &[String]) -> Result<(), String> {
-        let read = |name: &str| all.iter().any(|f| f == name).then(|| bytes(&from.join(name)).map(|b| String::from_utf8_lossy(&b).into_owned())).transpose();
+        let read = |name: &str| {
+            all.iter()
+                .any(|f| f == name)
+                .then(|| bytes(&from.join(name)).map(|b| String::from_utf8_lossy(&b).into_owned()))
+                .transpose()
+        };
         let official = read("profiles/.official.json")?.map_or_else(Vec::new, |t| checksums(&t));
         let current = read("profiles/.current.txt")?.map_or_else(|| "default".to_owned(), |t| t.trim().to_owned());
-        let mut names: Vec<&str> =
-            all.iter().filter_map(|f| f.strip_prefix("profiles/")?.strip_suffix(".txt")).filter(|n| !n.starts_with('.')).collect();
+        let mut names: Vec<&str> = all
+            .iter()
+            .filter_map(|f| f.strip_prefix("profiles/")?.strip_suffix(".txt"))
+            .filter(|n| !n.starts_with('.'))
+            .collect();
         // The player's own names come first, then Mors'; the friends of the current one, then the others'.
         let is_mors = |name: &str| official.iter().any(|(f, _)| f.strip_suffix(".txt") == Some(name));
         names.sort_by_key(|n| (is_mors(n), *n != current));
@@ -234,7 +253,8 @@ mod tests {
     #[test]
     fn the_launchers_marks_read() {
         let sum = "0123456789abcdef".repeat(4);
-        let json = format!("{{\n  \"files\": {{\n    \"mors-pvp.txt\": \"{sum}\",\n    \"mors-x.txt\": \"short\"\n  }}\n}}");
+        let json =
+            format!("{{\n  \"files\": {{\n    \"mors-pvp.txt\": \"{sum}\",\n    \"mors-x.txt\": \"short\"\n  }}\n}}");
         assert_eq!(checksums(&json), [("mors-pvp.txt".to_owned(), sum)]);
         assert!(checksums("{").is_empty());
     }

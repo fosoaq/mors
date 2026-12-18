@@ -1,7 +1,10 @@
 //! Name Collector: every player name seen on a server's player list, written to a file per
 //! server (`names/<server>.txt` in Mors' folder).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "name_collector";
 
@@ -13,7 +16,8 @@ pub fn info() -> Info {
 
 /// A server's address as a file name.
 pub fn file_name(address: &str) -> String {
-    let clean: String = address.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect();
+    let clean: String =
+        address.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect();
     format!("{}.txt", if clean.is_empty() { "unknown" } else { &clean })
 }
 

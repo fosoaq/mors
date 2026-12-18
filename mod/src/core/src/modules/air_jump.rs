@@ -1,13 +1,18 @@
 //! Air Jump: jumps again in the air, optionally keeping the level.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "air_jump";
 
 pub fn info() -> Info {
     Info::new(ID, "Air Jump", Category::Movement, "Jumps in mid air.")
         .setting(Setting::bool("hold", "Hold to rise", false).help("Holding jump keeps jumping, not only each press."))
-        .setting(Setting::bool("maintain", "Maintain level", false).help("Holding jump keeps your height (a floor of air)."))
+        .setting(
+            Setting::bool("maintain", "Maintain level", false).help("Holding jump keeps your height (a floor of air)."),
+        )
 }
 
 /// What Air Jump does with the upward speed this tick, if anything.

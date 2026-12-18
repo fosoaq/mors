@@ -2,7 +2,10 @@
 //! crystal can reach them (target range, break range, turn off). It digs through Packet Mine's
 //! queue.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_city";
 
@@ -16,7 +19,10 @@ pub fn info() -> Info {
 
 /// The four blocks around the feet, nearest to `from` first.
 pub fn sides(feet: [i32; 3], from: [f64; 3]) -> Vec<[i32; 3]> {
-    let mut s: Vec<[i32; 3]> = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].iter().map(|d| [feet[0] + d[0], feet[1], feet[2] + d[2]]).collect();
+    let mut s: Vec<[i32; 3]> = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
+        .iter()
+        .map(|d| [feet[0] + d[0], feet[1], feet[2] + d[2]])
+        .collect();
     let dist = |p: &[i32; 3]| (0..3).map(|a| (f64::from(p[a]) + 0.5 - from[a]).powi(2)).sum::<f64>();
     s.sort_by(|a, b| dist(a).total_cmp(&dist(b)));
     s

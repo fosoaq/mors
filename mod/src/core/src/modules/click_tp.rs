@@ -1,7 +1,10 @@
 //! Click TP: the use key with an empty hand takes you onto the block you look at (max distance).
 //! Servers refuse moves over about 10 blocks at once.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "click_tp";
 

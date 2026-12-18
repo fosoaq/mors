@@ -1,10 +1,25 @@
 //! Auto Mount: gets on the nearest ride when you are on foot (horses, donkeys, mules, llamas, pigs,
 //! striders, camels, boats, minecarts; check saddle; range).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_mount";
-pub const RIDES: &[&str] = &["horse", "donkey", "mule", "llama", "pig", "strider", "camel", "boat", "minecart", "skeleton_horse", "zombie_horse"];
+pub const RIDES: &[&str] = &[
+    "horse",
+    "donkey",
+    "mule",
+    "llama",
+    "pig",
+    "strider",
+    "camel",
+    "boat",
+    "minecart",
+    "skeleton_horse",
+    "zombie_horse",
+];
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Mount", Category::Movement, "Gets on the nearest ride.")

@@ -2,7 +2,9 @@
 // replaceable `survive_refused_payload`).
 fn mors_survive_payload(survive: bool, reason: &str) -> bool {
     use ::mors::core::modules::anti_exploit as ae;
-    let yes = ::mors::core::runtime::try_with(|rt| rt.registry.is_on(ae::ID) && rt.registry.bool(ae::ID, "payloads") && !rt.registry.panicked()) == Some(true);
+    let yes = ::mors::core::runtime::try_with(|rt| {
+        rt.registry.is_on(ae::ID) && rt.registry.bool(ae::ID, "payloads") && !rt.registry.panicked()
+    }) == Some(true);
     if yes && !survive {
         log::warn!("Mors: skipped a plugin message the client could not read: {reason}");
     }

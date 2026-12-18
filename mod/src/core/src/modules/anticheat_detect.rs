@@ -9,7 +9,12 @@ use crate::module::{Category, Info};
 pub const ID: &str = "anticheat_detect";
 
 pub fn info() -> Info {
-    Info::new(ID, "Anticheat Detect", Category::Server, "Names the server's anticheat from its first pings after joining.")
+    Info::new(
+        ID,
+        "Anticheat Detect",
+        Category::Server,
+        "Names the server's anticheat from its first pings after joining.",
+    )
 }
 
 /// Pings recorded after joining before a guess.
@@ -102,53 +107,77 @@ enum Evidence {
 fn table() -> Vec<(&'static str, Vec<Evidence>)> {
     use Evidence::*;
     vec![
-        ("Grim", vec![
-            Transactions(75, |t| t[0] == 0 && counts_by(t, -1)),
-            Transactions(40, |t| (-5..=-1).contains(&t[0]) && counts_by(t, -1)),
-        ]),
-        ("Intave", vec![
-            Channel("intave", 95),
-            Transactions(85, |t| t.iter().all(|i| *i < SHORT_MIN) && {
-                let mut d = differences(t);
-                d.sort_unstable();
-                d.dedup();
-                d.len() > 1
-            }),
-            Transactions(85, |t| (-23767..=-23762).contains(&t[0]) && counts_by(t, 1)),
-            Transactions(50, |t| t[0] <= -3001 && counts_by(t, -1)),
-            Transactions(50, |t| t[0] < -3000 && t.contains(&0)),
-        ]),
-        ("Vulcan", vec![Transactions(90, |t| {
-            i64::from(t[1]) - i64::from(t[0]) != 1 && (SHORT_MIN..=-32700).contains(&t[1]) && counts_by(&t[1..], 1)
-        })]),
-        ("Matrix", vec![
-            Channel("matrix", 95),
-            Transactions(60, |t| (95..=105).contains(&t[0]) && counts_by(t, 1)),
-            Transactions(60, |t| (-20005..=-19995).contains(&t[0]) && counts_by(t, 1)),
-            Transactions(50, |t| t.iter().all(|i| (SHORT_MIN..=-1).contains(i)) && {
-                let d = differences(t);
-                let mut u = d.clone();
-                u.sort_unstable();
-                u.dedup();
-                u.len() == d.len()
-            }),
-        ]),
-        ("Karhu", vec![
-            Transactions(90, |t| t[0] == SHORT_MIN + 1 && (-3000..=-2995).contains(&t[1]) && counts_by(&t[1..], -1)),
-            Transactions(60, |t| (-3000..=-2995).contains(&t[0]) && counts_by(t, -1)),
-        ]),
-        ("Verus", vec![
-            Transactions(60, |t| t[0] == t[1] && counts_by(&t[2..], 1)),
-            Transactions(60, |t| counts_by(t, 1)),
-        ]),
-        ("Polar", vec![
-            Transactions(60, |t| {
-                let d = differences(t);
-                d[0] >= 100 && d[1..].iter().all(|x| *x == -1)
-            }),
-            Transactions(30, |t| counts_by(t, -1)),
-            KeepAlives(90, |k| k.iter().filter(|i| (i64::from(i16::MIN)..=-1).contains(*i)).count() >= 2),
-        ]),
+        (
+            "Grim",
+            vec![
+                Transactions(75, |t| t[0] == 0 && counts_by(t, -1)),
+                Transactions(40, |t| (-5..=-1).contains(&t[0]) && counts_by(t, -1)),
+            ],
+        ),
+        (
+            "Intave",
+            vec![
+                Channel("intave", 95),
+                Transactions(85, |t| {
+                    t.iter().all(|i| *i < SHORT_MIN) && {
+                        let mut d = differences(t);
+                        d.sort_unstable();
+                        d.dedup();
+                        d.len() > 1
+                    }
+                }),
+                Transactions(85, |t| (-23767..=-23762).contains(&t[0]) && counts_by(t, 1)),
+                Transactions(50, |t| t[0] <= -3001 && counts_by(t, -1)),
+                Transactions(50, |t| t[0] < -3000 && t.contains(&0)),
+            ],
+        ),
+        (
+            "Vulcan",
+            vec![Transactions(90, |t| {
+                i64::from(t[1]) - i64::from(t[0]) != 1 && (SHORT_MIN..=-32700).contains(&t[1]) && counts_by(&t[1..], 1)
+            })],
+        ),
+        (
+            "Matrix",
+            vec![
+                Channel("matrix", 95),
+                Transactions(60, |t| (95..=105).contains(&t[0]) && counts_by(t, 1)),
+                Transactions(60, |t| (-20005..=-19995).contains(&t[0]) && counts_by(t, 1)),
+                Transactions(50, |t| {
+                    t.iter().all(|i| (SHORT_MIN..=-1).contains(i)) && {
+                        let d = differences(t);
+                        let mut u = d.clone();
+                        u.sort_unstable();
+                        u.dedup();
+                        u.len() == d.len()
+                    }
+                }),
+            ],
+        ),
+        (
+            "Karhu",
+            vec![
+                Transactions(90, |t| {
+                    t[0] == SHORT_MIN + 1 && (-3000..=-2995).contains(&t[1]) && counts_by(&t[1..], -1)
+                }),
+                Transactions(60, |t| (-3000..=-2995).contains(&t[0]) && counts_by(t, -1)),
+            ],
+        ),
+        (
+            "Verus",
+            vec![Transactions(60, |t| t[0] == t[1] && counts_by(&t[2..], 1)), Transactions(60, |t| counts_by(t, 1))],
+        ),
+        (
+            "Polar",
+            vec![
+                Transactions(60, |t| {
+                    let d = differences(t);
+                    d[0] >= 100 && d[1..].iter().all(|x| *x == -1)
+                }),
+                Transactions(30, |t| counts_by(t, -1)),
+                KeepAlives(90, |k| k.iter().filter(|i| (i64::from(i16::MIN)..=-1).contains(*i)).count() >= 2),
+            ],
+        ),
     ]
 }
 
@@ -157,7 +186,10 @@ fn table() -> Vec<(&'static str, Vec<Evidence>)> {
 /// all).
 pub fn guess(channels: &[String], transactions: Option<&[i32]>, keep_alives: &[i64]) -> Option<(&'static str, u32)> {
     let t = table();
-    let claiming = t.iter().filter(|(_, ev)| ev.iter().any(|e| matches!(e, Evidence::Channel(ns, _) if channels.iter().any(|c| c == ns)))).count();
+    let claiming = t
+        .iter()
+        .filter(|(_, ev)| ev.iter().any(|e| matches!(e, Evidence::Channel(ns, _) if channels.iter().any(|c| c == ns))))
+        .count();
     let trusted = claiming <= 1;
     let mut best: Option<(&'static str, u32)> = None;
     for (name, ev) in &t {

@@ -303,9 +303,8 @@ pub fn installed_versions(folder: &Path) -> HashMap<String, String> {
         }
         if let Ok(p) = native::read(&e.path()) {
             if p.native && !native::is_core(&p.id) {
-                let replace = map
-                    .get(&p.id)
-                    .is_none_or(|have| native::newer(&p.version, have) == std::cmp::Ordering::Greater);
+                let replace =
+                    map.get(&p.id).is_none_or(|have| native::newer(&p.version, have) == std::cmp::Ordering::Greater);
                 if replace {
                     map.insert(p.id, p.version);
                 }

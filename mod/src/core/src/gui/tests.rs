@@ -46,18 +46,26 @@ fn reveal(g: &mut ClickGui, r: &Registry, i: usize, want: &Hit) -> [f32; 2] {
 }
 
 fn find_setting(r: &Registry, want: impl Fn(&Setting) -> bool) -> (usize, usize) {
-    r.infos().find_map(|(i, info)| info.settings.iter().position(|s| s.group.is_empty() && want(s)).map(|j| (i, j))).expect("such a setting")
+    r.infos()
+        .find_map(|(i, info)| info.settings.iter().position(|s| s.group.is_empty() && want(s)).map(|j| (i, j)))
+        .expect("such a setting")
 }
 
 fn texts(d: &[Draw]) -> Vec<(&str, kit::Argb)> {
-    d.iter().filter_map(|d| if let Draw::Type { text, color, .. } = d { Some((text.as_str(), *color)) } else { None }).collect()
+    d.iter()
+        .filter_map(|d| if let Draw::Type { text, color, .. } = d { Some((text.as_str(), *color)) } else { None })
+        .collect()
 }
 
 #[test]
 fn left_click_toggles_right_click_unfolds_and_a_bind_is_taken_from_a_key() {
     let (mut g, mut r) = gui_and_registry();
     frame(&mut g, &r);
-    let i = r.infos().map(|(i, _)| i).find(|i| g.hits.iter().any(|(_, h)| *h == Hit::Module(*i)) && r.info(*i).settings.len() > 1).unwrap();
+    let i = r
+        .infos()
+        .map(|(i, _)| i)
+        .find(|i| g.hits.iter().any(|(_, h)| *h == Hit::Module(*i)) && r.info(*i).settings.len() > 1)
+        .unwrap();
     let was = r.state(i).on;
     let at = spot(&g, &Hit::Module(i));
     g.press(&mut r, at, 0);
@@ -80,7 +88,11 @@ fn left_click_toggles_right_click_unfolds_and_a_bind_is_taken_from_a_key() {
 fn an_enabled_module_has_accent_text_and_the_pointed_one_a_plate() {
     let (mut g, mut r) = gui_and_registry();
     frame(&mut g, &r);
-    let i = r.infos().map(|(i, _)| i).find(|i| !r.state(*i).on && g.hits.iter().any(|(_, h)| *h == Hit::Module(*i))).unwrap();
+    let i = r
+        .infos()
+        .map(|(i, _)| i)
+        .find(|i| !r.state(*i).on && g.hits.iter().any(|(_, h)| *h == Hit::Module(*i)))
+        .unwrap();
     let name = r.info(i).name;
     let row = g.hits.iter().find(|(_, h)| *h == Hit::Module(i)).unwrap().0;
     assert!(texts(&frame(&mut g, &r)).contains(&(name, kit::SOFT)), "off: soft ink");
@@ -89,7 +101,11 @@ fn an_enabled_module_has_accent_text_and_the_pointed_one_a_plate() {
     assert!(texts(&d).contains(&(name, ACCENT)), "on: accent text");
     // Its plate is inside the row, rounded.
     let plate = [row[0] + 4.0, row[1] + 1.0, row[2] - 8.0, row[3] - 2.0];
-    let plates = |d: &[Draw]| d.iter().filter_map(|d| if let Draw::Rect { r, color, .. } = d { (*r == plate).then_some(*color) } else { None }).collect::<Vec<_>>();
+    let plates = |d: &[Draw]| {
+        d.iter()
+            .filter_map(|d| if let Draw::Rect { r, color, .. } = d { (*r == plate).then_some(*color) } else { None })
+            .collect::<Vec<_>>()
+    };
     assert_eq!(plates(&d), [0x08FF_FFFF], "an enabled one has a faint plate of its own");
     // Pointed at, a brighter one rises over it.
     frame_at(&mut g, &r, [1920.0, 1080.0], centre(row), 5000);
@@ -168,7 +184,10 @@ fn tools_keep_their_corner_when_the_window_changes() {
     let a = g.rect_of(Part::Logo).unwrap();
     frame_at(&mut g, &r, [1280.0, 720.0], [-5.0; 2], 200);
     let b = g.rect_of(Part::Logo).unwrap();
-    assert!((1920.0 - (a[0] + a[2]) - (1280.0 - (b[0] + b[2]))).abs() < 1.0, "the same distance from the right: {a:?} {b:?}");
+    assert!(
+        (1920.0 - (a[0] + a[2]) - (1280.0 - (b[0] + b[2]))).abs() < 1.0,
+        "the same distance from the right: {a:?} {b:?}"
+    );
     assert!((1080.0 - (a[1] + a[3]) - (720.0 - (b[1] + b[3]))).abs() < 1.0, "and from the bottom");
 }
 
@@ -269,7 +288,8 @@ fn a_choice_opens_a_dropdown_and_picks() {
 #[test]
 fn a_list_opens_a_window_with_search_tabs_and_a_typed_id() {
     let (mut g, mut r) = gui_and_registry();
-    let (i, j) = find_setting(&r, |s| matches!(s.kind, Kind::List) && matches!(&s.default, Value::List(v) if v.len() > 1));
+    let (i, j) =
+        find_setting(&r, |s| matches!(s.kind, Kind::List) && matches!(&s.default, Value::List(v) if v.len() > 1));
     let Value::List(default) = r.info(i).settings[j].default.clone() else { unreachable!() };
     let at = reveal(&mut g, &r, i, &Hit::Setting(i, j));
     g.press(&mut r, at, 0);
@@ -405,7 +425,11 @@ fn search_matches_settings_and_hides_empty_panels() {
 fn a_description_shows_after_a_short_wait_beside_the_panel() {
     let (mut g, r) = gui_and_registry();
     frame(&mut g, &r);
-    let i = r.infos().map(|(i, _)| i).find(|i| g.hits.iter().any(|(_, h)| *h == Hit::Module(*i)) && !r.info(*i).help.is_empty()).unwrap();
+    let i = r
+        .infos()
+        .map(|(i, _)| i)
+        .find(|i| g.hits.iter().any(|(_, h)| *h == Hit::Module(*i)) && !r.info(*i).help.is_empty())
+        .unwrap();
     let at = spot(&g, &Hit::Module(i));
     let first_word = r.info(i).help.split_whitespace().next().unwrap().to_owned();
     let has = |d: &[Draw]| texts(d).iter().any(|(t, _)| t.contains(first_word.as_str()) && *t != r.info(i).name);

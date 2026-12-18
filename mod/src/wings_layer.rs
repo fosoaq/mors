@@ -29,9 +29,15 @@ fn wing(draw: &mut dyn BlockEntityDrawContext, look: &Look, side: f32, beat: f32
 }
 
 impl EntityRenderLayer for WingsLayer {
-    fn submit(&self, entity: &EntityRenderState, parts: Option<&PosedParts>, draw: &mut dyn BlockEntityDrawContext) -> Result<(), String> {
+    fn submit(
+        &self,
+        entity: &EntityRenderState,
+        parts: Option<&PosedParts>,
+        draw: &mut dyn BlockEntityDrawContext,
+    ) -> Result<(), String> {
         let id = i64::from(entity.id);
-        let Some(Some(look)) = mors_core::runtime::try_with(|rt| wings::look(&rt.registry, id, mors_core::live::me())) else {
+        let Some(Some(look)) = mors_core::runtime::try_with(|rt| wings::look(&rt.registry, id, mors_core::live::me()))
+        else {
             return Ok(());
         };
         let beat = wings::beat(entity.age, look.speed);

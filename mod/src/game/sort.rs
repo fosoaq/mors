@@ -4,7 +4,7 @@ use super::{Creative, Game, Screen};
 use ::mors::core::modules::{inventory_sort as isort, inventory_sweep as isweep};
 use ::mors::core::runtime;
 use horizon_client::containers::BlockEntity;
-use horizon_client::hud::{rgba, HudBatch};
+use horizon_client::hud::{HudBatch, rgba};
 use horizon_client::items::ItemStack;
 use horizon_client::menu::Input;
 use horizon_client::stations::hover_name;
@@ -77,9 +77,7 @@ pub(in crate::game) fn press(game: &mut Game<'_>) -> core::ops::ControlFlow<bool
     };
     let batch = HudBatch::new([r.config.width, r.config.height], game.settings.gui_scale_inputs());
     let (ox, oy) = game.inventory_origin(&batch);
-    let hit = parts(game, include_hotbar)
-        .into_iter()
-        .find(|((x, y), _)| inside((ox + *x, oy + *y), game.cursor));
+    let hit = parts(game, include_hotbar).into_iter().find(|((x, y), _)| inside((ox + *x, oy + *y), game.cursor));
     let Some((_, slots)) = hit else {
         return core::ops::ControlFlow::Break(false);
     };
@@ -88,7 +86,8 @@ pub(in crate::game) fn press(game: &mut Game<'_>) -> core::ops::ControlFlow<bool
 }
 
 pub(in crate::game) fn key(game: &mut Game<'_>, name: Option<&str>) -> core::ops::ControlFlow<bool> {
-    let (on, include_hotbar) = runtime::with(|rt| (rt.registry.is_on(isort::ID), rt.registry.bool(isort::ID, "include_hotbar")));
+    let (on, include_hotbar) =
+        runtime::with(|rt| (rt.registry.is_on(isort::ID), rt.registry.bool(isort::ID, "include_hotbar")));
     if !on {
         return core::ops::ControlFlow::Continue(());
     }
@@ -98,11 +97,8 @@ pub(in crate::game) fn key(game: &mut Game<'_>, name: Option<&str>) -> core::ops
     }
     let ps = parts(game, include_hotbar);
     let hovered = game.inventory_target().0;
-    let slots = ps
-        .iter()
-        .find(|(_, sl)| hovered.is_some_and(|h| sl.contains(&h)))
-        .or(ps.first())
-        .map(|(_, sl)| sl.clone());
+    let slots =
+        ps.iter().find(|(_, sl)| hovered.is_some_and(|h| sl.contains(&h))).or(ps.first()).map(|(_, sl)| sl.clone());
     if let Some(slots) = slots {
         sort_slots(game, &slots);
         return core::ops::ControlFlow::Break(true);
@@ -157,11 +153,7 @@ fn sort_slots(game: &mut Game<'_>, slots: &[usize]) {
 pub(in crate::game) fn sweep_frame(game: &mut Game<'_>) {
     let (on, shift_drag, step_px) = runtime::with(|rt| {
         let r = &rt.registry;
-        (
-            r.is_on(isweep::ID),
-            r.bool(isweep::ID, "shift_drag"),
-            r.int(isweep::ID, "step_px").clamp(2, 16) as f32,
-        )
+        (r.is_on(isweep::ID), r.bool(isweep::ID, "shift_drag"), r.int(isweep::ID, "step_px").clamp(2, 16) as f32)
     });
     let active = on
         && game.screen == Screen::Inventory

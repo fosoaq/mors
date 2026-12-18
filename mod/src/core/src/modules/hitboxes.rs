@@ -1,7 +1,10 @@
 //! Hitboxes: other entities' boxes are bigger for your crosshair, so clicks land from further
 //! off (entities, expand, ignore friends, only on a weapon and its weapon kinds).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "hitboxes";
 
@@ -9,7 +12,9 @@ pub const WEAPONS: &[&str] = &["sword", "axe", "pickaxe", "shovel", "hoe", "mace
 
 pub fn info() -> Info {
     Info::new(ID, "Hitboxes", Category::Combat, "Makes others' hitboxes bigger for your crosshair.")
-        .setting(Setting::float("expand", "Expand", 0.5, 0.0, 2.0, 0.05).unit(" m").help("Added on every side of the box."))
+        .setting(
+            Setting::float("expand", "Expand", 0.5, 0.0, 2.0, 0.05).unit(" m").help("Added on every side of the box."),
+        )
         .setting(Setting::bool("players", "Players", true).group("Targets"))
         .setting(Setting::bool("hostile", "Hostile", true).group("Targets"))
         .setting(Setting::bool("passive", "Passive", false).group("Targets"))

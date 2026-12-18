@@ -1,6 +1,9 @@
 //! Timer: the game runs faster or slower (speed); servers see the speed, so keep it near 1.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "timer";
 

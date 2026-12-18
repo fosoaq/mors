@@ -24,7 +24,11 @@ pub fn info() -> Info {
         .setting(Setting::float("reach", "Strike reach", 2.8, 1.5, 6.0, 0.1).unit(" m"))
         .setting(Setting::choice("after", "After the blow", &["return", "stay"], "return"))
         .setting(Setting::int("hold", "Hold", 10, 1, 40).unit(" ticks").help("Longest wait there for the blow."))
-        .setting(Setting::float("step", "Hop length", 7.0, 2.0, 9.5, 0.5).unit(" m").help("Over 7 a busy server may send you back."))
+        .setting(
+            Setting::float("step", "Hop length", 7.0, 2.0, 9.5, 0.5)
+                .unit(" m")
+                .help("Over 7 a busy server may send you back."),
+        )
         .setting(Setting::int("delay", "Delay", 10, 0, 100).unit(" ticks").help("Between trips."))
         .setting(Setting::bool("route", "Show the route", true))
         .setting(Setting::bool("players", "Players", true).group("Targets"))
@@ -52,7 +56,8 @@ fn leg_free(free: &mut impl FnMut(Cell) -> bool, a: [f64; 3], b: [f64; 3]) -> bo
     const EPS: f64 = 1e-4;
     let lo = |k: usize, pad: f64| (a[k].min(b[k]) - pad + EPS).floor() as i32;
     let hi = |k: usize, pad: f64| (a[k].max(b[k]) + pad - EPS).floor() as i32;
-    let (x0, x1, y0, y1, z0, z1) = (lo(0, 0.3), hi(0, 0.3), lo(1, 0.0), (a[1].max(b[1]) + 1.8 - EPS).floor() as i32, lo(2, 0.3), hi(2, 0.3));
+    let (x0, x1, y0, y1, z0, z1) =
+        (lo(0, 0.3), hi(0, 0.3), lo(1, 0.0), (a[1].max(b[1]) + 1.8 - EPS).floor() as i32, lo(2, 0.3), hi(2, 0.3));
     (x0..=x1).all(|x| (y0..=y1).all(|y| (z0..=z1).all(|z| free([x, y, z]))))
 }
 
@@ -90,7 +95,13 @@ impl PartialOrd for Open {
 /// A* from the cell at `from` through cells a player fits in (feet and head free), steps to the
 /// six neighbours, to the first one `goal` accepts; `toward` guides it. The cells walked, the
 /// start's first. None past `limit` cells.
-pub fn search(free: &mut impl FnMut(Cell) -> bool, from: Cell, toward: [f64; 3], mut goal: impl FnMut(Cell) -> bool, limit: usize) -> Option<Vec<Cell>> {
+pub fn search(
+    free: &mut impl FnMut(Cell) -> bool,
+    from: Cell,
+    toward: [f64; 3],
+    mut goal: impl FnMut(Cell) -> bool,
+    limit: usize,
+) -> Option<Vec<Cell>> {
     let mut fits = |c: Cell| free(c) && free([c[0], c[1] + 1, c[2]]);
     let estimate = |c: Cell| distance(stand(c), toward);
     // Cell → (steps from the start, the cell before it).
@@ -143,7 +154,10 @@ pub fn hops(free: &mut impl FnMut(Cell) -> bool, start: [f64; 3], cells: &[Cell]
     }
     while next < points.len() {
         let far = (next..points.len()).rev().find(|&i| {
-            distance(here, points[i]) <= step && (points[i][1] - here[1]).abs() <= FALL && clear_hop(free, here, points[i]) && clear_hop(free, points[i], here)
+            distance(here, points[i]) <= step
+                && (points[i][1] - here[1]).abs() <= FALL
+                && clear_hop(free, here, points[i])
+                && clear_hop(free, points[i], here)
         })?;
         here = points[far];
         out.push(here);

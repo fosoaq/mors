@@ -2,7 +2,10 @@
 //! camera stays (yaw Static/Offset/Random/Jitter/Spinny, pitch Static/Offset/Random, headless);
 //! the look goes out in the move packets only (`mors_net::rewrite`).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "derp";
 pub const YAWS: &[&str] = &["off", "spin", "random", "jitter", "backwards"];
@@ -18,7 +21,16 @@ pub fn info() -> Info {
 
 /// The yaw and pitch to send on tick `t`, the player's own being `yaw`, `pitch`. `None` for both
 /// off. `spun`: Spin's yaw last tick.
-pub fn look(yaw_mode: &str, pitch_mode: &str, t: u64, speed: f32, jitter: f32, yaw: f32, pitch: f32, spun: f32) -> Option<(f32, f32)> {
+pub fn look(
+    yaw_mode: &str,
+    pitch_mode: &str,
+    t: u64,
+    speed: f32,
+    jitter: f32,
+    yaw: f32,
+    pitch: f32,
+    spun: f32,
+) -> Option<(f32, f32)> {
     if yaw_mode == "off" && pitch_mode == "off" {
         return None;
     }

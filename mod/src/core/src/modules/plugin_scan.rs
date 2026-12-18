@@ -13,9 +13,17 @@ use std::collections::BTreeSet;
 pub const ID: &str = "plugin_scan";
 
 pub fn info() -> Info {
-    Info::new(ID, "Plugin Scan", Category::Server, "Names the server's plugins from the commands it shows; turns itself off.")
-        .setting(Setting::bool("on_join", "On joining", false).help("Scans each server once its commands arrive."))
-        .setting(Setting::bool("active", "Active", true).help("Asks the server to complete /version, /plugins, /help and each letter (as typing does)."))
+    Info::new(
+        ID,
+        "Plugin Scan",
+        Category::Server,
+        "Names the server's plugins from the commands it shows; turns itself off.",
+    )
+    .setting(Setting::bool("on_join", "On joining", false).help("Scans each server once its commands arrive."))
+    .setting(
+        Setting::bool("active", "Active", true)
+            .help("Asks the server to complete /version, /plugins, /help and each letter (as typing does)."),
+    )
 }
 
 /// What a plugin is to the player.
@@ -121,8 +129,16 @@ pub enum Asks {
 /// The probes: plugin lists and versions, help, and each first letter.
 pub fn probes() -> Vec<(String, Asks)> {
     let mut out: Vec<(String, Asks)> = [
-        "/version ", "/ver ", "/about ", "/icanhasbukkit ", "/bukkit:version ", "/bukkit:ver ", "/plugins ", "/pl ",
-        "/bukkit:plugins ", "/bukkit:pl ",
+        "/version ",
+        "/ver ",
+        "/about ",
+        "/icanhasbukkit ",
+        "/bukkit:version ",
+        "/bukkit:ver ",
+        "/plugins ",
+        "/pl ",
+        "/bukkit:plugins ",
+        "/bukkit:pl ",
     ]
     .iter()
     .map(|q| (q.to_string(), Asks::Plugins))
@@ -281,8 +297,19 @@ mod tests {
     #[test]
     fn namespaces_and_known_commands() {
         let roots: Vec<String> = [
-            "essentials:home", "home", "minecraft:give", "eco", "ah", "coinflip", "lottery", "playtime",
-            "grimac:grim", "coreprotect:co", "vanish", "luckperms:lp", "help",
+            "essentials:home",
+            "home",
+            "minecraft:give",
+            "eco",
+            "ah",
+            "coinflip",
+            "lottery",
+            "playtime",
+            "grimac:grim",
+            "coreprotect:co",
+            "vanish",
+            "luckperms:lp",
+            "help",
         ]
         .iter()
         .map(|s| s.to_string())

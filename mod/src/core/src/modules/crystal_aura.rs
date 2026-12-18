@@ -2,7 +2,10 @@
 //! ranges and delays, minimum damage, maximum self damage, anti suicide, auto switch, rotate,
 //! target range, players or mobs).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "crystal_aura";
 
@@ -11,7 +14,10 @@ pub fn info() -> Info {
         .setting(Setting::float("target_range", "Target range", 10.0, 3.0, 16.0, 0.5).unit(" m"))
         .setting(Setting::float("place_range", "Place range", 4.5, 1.0, 6.0, 0.1).unit(" m"))
         .setting(Setting::float("break_range", "Break range", 4.5, 1.0, 6.0, 0.1).unit(" m"))
-        .setting(Setting::float("min_damage", "Minimum damage", 6.0, 0.0, 36.0, 0.5).help("Done to the target, in half hearts."))
+        .setting(
+            Setting::float("min_damage", "Minimum damage", 6.0, 0.0, 36.0, 0.5)
+                .help("Done to the target, in half hearts."),
+        )
         .setting(Setting::float("max_self", "Maximum self damage", 8.0, 0.0, 36.0, 0.5))
         .setting(Setting::bool("anti_suicide", "Anti suicide", true).help("Never a crystal that would kill you."))
         .setting(Setting::int("place_delay", "Place delay", 2, 0, 20).unit(" ticks"))

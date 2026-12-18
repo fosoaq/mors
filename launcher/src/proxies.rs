@@ -11,12 +11,7 @@ use mors_core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::{
-    fs,
-    io::Write,
-    path::Path,
-    sync::Mutex,
-};
+use std::{fs, io::Write, path::Path, sync::Mutex};
 
 /// What the program's setting was before the proxy in use took its place. There only meanwhile.
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -50,7 +45,10 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     open.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-    let written = open.open(&partial).and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all())).and_then(|()| fs::rename(&partial, path));
+    let written = open
+        .open(&partial)
+        .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
+        .and_then(|()| fs::rename(&partial, path));
     written.map_err(|e| {
         let _ = fs::remove_file(&partial);
         format!("{}: {e}", path.display())
@@ -83,7 +81,8 @@ pub fn hand_over(launcher: &Path, want: Option<&Proxy>) -> Result<(), String> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(launcher, fs::Permissions::from_mode(0o700)).map_err(|e| format!("{}: {e}", launcher.display()))?;
+            fs::set_permissions(launcher, fs::Permissions::from_mode(0o700))
+                .map_err(|e| format!("{}: {e}", launcher.display()))?;
         }
         if before.is_none() {
             let was = Before { proxy: have.clone().filter(|h| Some(h) != wanted.as_ref()) };
@@ -95,7 +94,10 @@ pub fn hand_over(launcher: &Path, want: Option<&Proxy>) -> Result<(), String> {
             Some(p) => settings.insert("proxy".into(), Value::String(p.clone())),
             None => settings.remove("proxy"),
         };
-        write_private(&launcher.join("settings.json"), &serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?)?;
+        write_private(
+            &launcher.join("settings.json"),
+            &serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?,
+        )?;
     }
     if want.is_none() {
         fs::remove_file(&mark).map_err(|e| format!("{}: {e}", mark.display()))?;
@@ -159,7 +161,8 @@ mod tests {
     #[test]
     fn the_program_gets_the_proxy_and_its_own_setting_back() {
         let dir = folder("back");
-        fs::write(dir.join("settings.json"), r#"{"proxy": "http://school:3128", "game_args": "--x", "new": [1]}"#).unwrap();
+        fs::write(dir.join("settings.json"), r#"{"proxy": "http://school:3128", "game_args": "--x", "new": [1]}"#)
+            .unwrap();
         hand_over(&dir, None).unwrap();
         assert_eq!(now(&dir).as_deref(), Some("http://school:3128"), "nothing was on: untouched");
         let one = Proxy::parse("socks5://me:secret@203.0.113.7:1080").unwrap();

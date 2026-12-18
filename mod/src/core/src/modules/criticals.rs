@@ -11,7 +11,10 @@
 //! (a server counts a fall after the tick it came in) while the moves keep going down (Horizon's
 //! server forgets a fall on a move that doesn't), and lands a server tick after the blow.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "criticals";
 pub const MODES: &[&str] = &["packet", "jump", "mini_jump"];
@@ -79,7 +82,13 @@ pub struct Hop {
 impl Hop {
     /// A blow is held: `packet` mode hops `height`, the jumps wait for the fall.
     pub fn start(&mut self, packet: bool, height: f64) {
-        *self = Hop { stage: if packet { Stage::Rise } else { Stage::Wait }, height, moved: self.moved, last: self.last, ..Hop::default() };
+        *self = Hop {
+            stage: if packet { Stage::Rise } else { Stage::Wait },
+            height,
+            moved: self.moved,
+            last: self.last,
+            ..Hop::default()
+        };
     }
 
     /// A packet hop of `height` whose move down ends `fall_to` over the ground: the blow goes from

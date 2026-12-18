@@ -4,7 +4,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Label, Scene},
+    scene::{Label, Scene, argb},
     setting::Setting,
 };
 
@@ -60,7 +60,13 @@ pub fn draw(r: &Registry, plates: &[Plate], scene: &mut Scene) {
         } else {
             let shown: Vec<&(String, u32)> = p.blocks.iter().take(kinds).collect();
             let last = shown.len() - 1;
-            shown.into_iter().enumerate().map(|(i, (n, c))| (format!("{} ×{c}{}", pretty(n), if i < last { "   " } else { "" }), argb(0xFFFFFFFF, Some(0xff)))).collect()
+            shown
+                .into_iter()
+                .enumerate()
+                .map(|(i, (n, c))| {
+                    (format!("{} ×{c}{}", pretty(n), if i < last { "   " } else { "" }), argb(0xFFFFFFFF, Some(0xff)))
+                })
+                .collect()
         };
         scene.labels.push(Label { at: p.at, lines, background: true, scale: 1.0 });
     }

@@ -20,8 +20,14 @@ pub fn info() -> Info {
     .safe()
     .setting(Setting::choice("order", "Order", ORDERS, "category"))
     .setting(Setting::bool("buttons", "Show buttons", true).help("Draw sort buttons on inventory and storage screens."))
-    .setting(Setting::bool("merge_stacks", "Merge stacks", true).help("Combine partial stacks of identical items before ordering."))
-    .setting(Setting::bool("include_hotbar", "Include hotbar", false).help("Include hotbar slots when sorting your inventory."))
+    .setting(
+        Setting::bool("merge_stacks", "Merge stacks", true)
+            .help("Combine partial stacks of identical items before ordering."),
+    )
+    .setting(
+        Setting::bool("include_hotbar", "Include hotbar", false)
+            .help("Include hotbar slots when sorting your inventory."),
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,13 +63,32 @@ pub fn item_category(id: &str) -> u8 {
     let s = id.strip_prefix("minecraft:").unwrap_or(id);
     if s.ends_with("_sword") || s == "bow" || s == "crossbow" || s == "trident" || s == "mace" {
         0
-    } else if s.ends_with("_pickaxe") || s.ends_with("_axe") || s.ends_with("_shovel") || s.ends_with("_hoe") || s == "shears" {
+    } else if s.ends_with("_pickaxe")
+        || s.ends_with("_axe")
+        || s.ends_with("_shovel")
+        || s.ends_with("_hoe")
+        || s == "shears"
+    {
         1
-    } else if s.ends_with("_helmet") || s.ends_with("_chestplate") || s.ends_with("_leggings") || s.ends_with("_boots") || s == "shield" || s == "totem_of_undying" || s == "elytra" {
+    } else if s.ends_with("_helmet")
+        || s.ends_with("_chestplate")
+        || s.ends_with("_leggings")
+        || s.ends_with("_boots")
+        || s == "shield"
+        || s == "totem_of_undying"
+        || s == "elytra"
+    {
         2
-    } else if matches!(s, "golden_apple" | "enchanted_golden_apple" | "cooked_beef" | "cooked_porkchop" | "bread" | "golden_carrot") || s.ends_with("potion") {
+    } else if matches!(
+        s,
+        "golden_apple" | "enchanted_golden_apple" | "cooked_beef" | "cooked_porkchop" | "bread" | "golden_carrot"
+    ) || s.ends_with("potion")
+    {
         3
-    } else if s.ends_with("_ore") || s.ends_with("_ingot") || matches!(s, "diamond" | "emerald" | "netherite_scrap" | "coal" | "lapis_lazuli" | "redstone") {
+    } else if s.ends_with("_ore")
+        || s.ends_with("_ingot")
+        || matches!(s, "diamond" | "emerald" | "netherite_scrap" | "coal" | "lapis_lazuli" | "redstone")
+    {
         4
     } else {
         5
@@ -136,11 +161,8 @@ pub fn plan_sort(slots: &[Option<SlotItem>], order: Order, merge_stacks: bool) -
     if merge_stacks {
         loop {
             let mut merged = false;
-            let mut classes: Vec<u64> = sim
-                .slots
-                .iter()
-                .filter_map(|o| o.filter(|s| !Sim::full(*s)).map(|s| s.class))
-                .collect();
+            let mut classes: Vec<u64> =
+                sim.slots.iter().filter_map(|o| o.filter(|s| !Sim::full(*s)).map(|s| s.class)).collect();
             classes.sort_unstable();
             classes.dedup();
             for class in classes {
@@ -172,23 +194,24 @@ pub fn plan_sort(slots: &[Option<SlotItem>], order: Order, merge_stacks: bool) -
     }
 
     // Build sorted target from post-merge simulation state using original SlotItem metadata by class.
-    let meta = |class: u64| -> Option<&SlotItem> {
-        slots.iter().flatten().find(|s| s.class == class)
-    };
+    let meta = |class: u64| -> Option<&SlotItem> { slots.iter().flatten().find(|s| s.class == class) };
     let mut indexed: Vec<SimStack> = sim.slots.iter().flatten().copied().collect();
     indexed.sort_by(|a, b| {
         let ma = meta(a.class);
         let mb = meta(b.class);
         match order {
-            Order::Category => ma.map(|m| m.category).cmp(&mb.map(|m| m.category))
+            Order::Category => ma
+                .map(|m| m.category)
+                .cmp(&mb.map(|m| m.category))
                 .then_with(|| ma.map(|m| m.name.as_str()).cmp(&mb.map(|m| m.name.as_str())))
                 .then_with(|| b.count.cmp(&a.count)),
-            Order::Name => ma.map(|m| m.name.as_str()).cmp(&mb.map(|m| m.name.as_str()))
-                .then_with(|| b.count.cmp(&a.count)),
-            Order::Count => b.count.cmp(&a.count)
-                .then_with(|| ma.map(|m| m.name.as_str()).cmp(&mb.map(|m| m.name.as_str()))),
-            Order::Id => ma.map(|m| m.id.as_str()).cmp(&mb.map(|m| m.id.as_str()))
-                .then_with(|| b.count.cmp(&a.count)),
+            Order::Name => {
+                ma.map(|m| m.name.as_str()).cmp(&mb.map(|m| m.name.as_str())).then_with(|| b.count.cmp(&a.count))
+            }
+            Order::Count => {
+                b.count.cmp(&a.count).then_with(|| ma.map(|m| m.name.as_str()).cmp(&mb.map(|m| m.name.as_str())))
+            }
+            Order::Id => ma.map(|m| m.id.as_str()).cmp(&mb.map(|m| m.id.as_str())).then_with(|| b.count.cmp(&a.count)),
         }
     });
 
@@ -245,7 +268,10 @@ mod tests {
         assert!(!ops.is_empty());
         // Replay ops on Sim to verify sword ends in slot 0 and 50 stones end in slot 1.
         let mut s = Sim {
-            slots: slots.iter().map(|o| o.as_ref().map(|x| SimStack { class: x.class, count: x.count, max: x.max_stack })).collect(),
+            slots: slots
+                .iter()
+                .map(|o| o.as_ref().map(|x| SimStack { class: x.class, count: x.count, max: x.max_stack }))
+                .collect(),
             hand: None,
             ops: Vec::new(),
         };

@@ -54,9 +54,8 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
             st::Phase::Returning | st::Phase::Sealing | st::Phase::Shulker => 1,
             _ => 0,
         };
-        let shulkers = (0..36)
-            .filter(|&i| game.stack_in(i).is_some_and(|st_i| st_i.item.ends_with("shulker_box")))
-            .count();
+        let shulkers =
+            (0..36).filter(|&i| game.stack_in(i).is_some_and(|st_i| st_i.item.ends_with("shulker_box"))).count();
         (
             Some(TunnelHud {
                 phase: s.phase.label(),
@@ -93,7 +92,9 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
             Some(r) => crate::game::remote::mors_watch::tab(game, r.profile)
                 .and_then(|t| u32::try_from(t.0).ok())
                 .filter(|ms| *ms > 0)
-                .or_else(|| runtime::with(|rt| rt.modules.own_ping.filter(|(of, _)| *of == r.profile).map(|(_, ms)| ms))),
+                .or_else(|| {
+                    runtime::with(|rt| rt.modules.own_ping.filter(|(of, _)| *of == r.profile).map(|(_, ms)| ms))
+                }),
             None => game.player.is_some().then_some(0),
         },
         name: own_name(game),
@@ -103,11 +104,21 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
             let (rain, thunder) = game.view_weather(1.0);
             if thunder > 0.5 { 2 } else { u8::from(rain > 0.2) }
         }),
-        game_mode: player.map_or("", |_| ["Survival", "Creative", "Adventure", "Spectator"].get(game.mode_id().max(0) as usize).copied().unwrap_or("")),
+        game_mode: player.map_or("", |_| {
+            ["Survival", "Creative", "Adventure", "Spectator"]
+                .get(game.mode_id().max(0) as usize)
+                .copied()
+                .unwrap_or("")
+        }),
         day_time: player.map(|_| game.view_day_time()),
         session: session(game),
         players: game.remote.as_ref().map(|r| r.listed_player_count()),
-        brand: game.remote.as_ref().filter(|_| game.server_address().is_some()).map(|r| r.brand.clone()).filter(|b| !b.is_empty()),
+        brand: game
+            .remote
+            .as_ref()
+            .filter(|_| game.server_address().is_some())
+            .map(|r| r.brand.clone())
+            .filter(|b| !b.is_empty()),
         dim,
         speed: player.map_or(0.0, |p| (p.velocity.x * p.velocity.x + p.velocity.z * p.velocity.z).sqrt() * 20.0),
         yaw: game.yaw,
@@ -120,9 +131,16 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
             .list
             .iter()
             .filter(|e| e.show_icon)
-            .map(|e| (e.id.to_owned(), (e.duration >= 0).then(|| e.duration as u32 / 20), e.amplifier.max(0) as u32 + 1))
+            .map(|e| {
+                (e.id.to_owned(), (e.duration >= 0).then(|| e.duration as u32 / 20), e.amplifier.max(0) as u32 + 1)
+            })
             .collect(),
-        armor: game.armor.iter().flatten().map(|s| (s.item.to_string(), wear(game, s).map(|(l, m)| (l as f32 / m as f32, l)))).collect(),
+        armor: game
+            .armor
+            .iter()
+            .flatten()
+            .map(|s| (s.item.to_string(), wear(game, s).map(|(l, m)| (l as f32 / m as f32, l))))
+            .collect(),
         held,
         totems,
         stacks,
@@ -152,7 +170,10 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
 fn own_name(game: &Game<'_>) -> String {
     let name = match &game.remote {
         Some(r) => r.session.name.clone(),
-        None => horizon_client::auth::current().map(|s| s.name.clone()).or_else(horizon_client::auth::offline_name).unwrap_or_else(|| "Player".into()),
+        None => horizon_client::auth::current()
+            .map(|s| s.name.clone())
+            .or_else(horizon_client::auth::offline_name)
+            .unwrap_or_else(|| "Player".into()),
     };
     ::mors::protected().and_then(|p| ::mors::core::modules::name_protect::replace(&name, &p)).unwrap_or(name)
 }
@@ -192,8 +213,18 @@ fn keys(game: &Game<'_>) -> [bool; 7] {
     use horizon_client::actions::Action;
     let held = |a| game.keys.held(a);
     // A real mouse button is in its key mapping, not in `keys`; a pad's and an agent's are apart.
-    let mouse = |n: usize, name: &str| game.agent_mouse_holds[n] || game.input_holds(name) || game.mapping(name).ok().flatten().is_some_and(|m| m.down);
-    [held(Action::Forward), held(Action::Left), held(Action::Back), held(Action::Right), held(Action::Jump), mouse(0, "key.attack"), mouse(1, "key.use")]
+    let mouse = |n: usize, name: &str| {
+        game.agent_mouse_holds[n] || game.input_holds(name) || game.mapping(name).ok().flatten().is_some_and(|m| m.down)
+    };
+    [
+        held(Action::Forward),
+        held(Action::Left),
+        held(Action::Back),
+        held(Action::Right),
+        held(Action::Jump),
+        mouse(0, "key.attack"),
+        mouse(1, "key.use"),
+    ]
 }
 
 /// Whom Kill Aura or TP Aura fights, else whom the crosshair is on.
@@ -215,7 +246,9 @@ fn target(game: &Game<'_>) -> Option<Target> {
     let hidden = ::mors::protected().is_some();
     let face = (!hidden).then(|| game.remote_player_uuid(id).map(|u| format!("{u:032x}"))).flatten();
     let name = match game.remote_player_name(id) {
-        Some(n) => ::mors::protected().and_then(|p| ::mors::core::modules::name_protect::replace(n, &p)).unwrap_or_else(|| n.to_owned()),
+        Some(n) => ::mors::protected()
+            .and_then(|p| ::mors::core::modules::name_protect::replace(n, &p))
+            .unwrap_or_else(|| n.to_owned()),
         None => m.kind.id.trim_start_matches("minecraft:").replace('_', " "),
     };
     Some(Target { name, health: m.health, face })
@@ -243,7 +276,13 @@ fn radar(game: &Game<'_>) -> Vec<([f32; 2], u8)> {
             // Ahead is (-sin, cos) in the world; right is (-cos, -sin).
             let ahead = -dx * sin + dz * cos;
             let right = -dx * cos - dz * sin;
-            let kind = if &*m.kind.id == "minecraft:player" { 0 } else if m.is_enemy() { 1 } else { 2 };
+            let kind = if &*m.kind.id == "minecraft:player" {
+                0
+            } else if m.is_enemy() {
+                1
+            } else {
+                2
+            };
             Some(([right as f32, ahead as f32], kind))
         })
         .collect()
@@ -310,7 +349,9 @@ fn draw(game: &Game<'_>, batch: &mut HudBatch, editing: bool) {
     ensure_layout();
     let mut facts = facts(game, editing);
     let menu = crate::game::mors_gui::ours(game);
-    crate::game::mors_gui::with_kit(game, batch, [-1.0, -1.0], |cx, _| components(&mut facts, cx, menu).into_iter().flat_map(|d| d.draws).collect());
+    crate::game::mors_gui::with_kit(game, batch, [-1.0, -1.0], |cx, _| {
+        components(&mut facts, cx, menu).into_iter().flat_map(|d| d.draws).collect()
+    });
 }
 
 /// What is held follows the pointer every frame, not only when the pointer's own event comes.
@@ -351,7 +392,10 @@ pub(in crate::game) fn edit(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 
 
 /// The chat is open over a world with the HUD on: its components can be moved right there.
 pub(in crate::game) fn in_chat(game: &Game<'_>) -> bool {
-    let now = game.screen == crate::game::Screen::Chat && game.player.is_some() && game.title.is_none() && runtime::with(shown);
+    let now = game.screen == crate::game::Screen::Chat
+        && game.player.is_some()
+        && game.title.is_none()
+        && runtime::with(shown);
     thread_local!(static WAS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     if WAS.replace(now) != now {
         runtime::with(|rt| rt.modules.hud_editor.reset());
@@ -364,7 +408,9 @@ pub(in crate::game) fn in_chat(game: &Game<'_>) -> bool {
 pub(in crate::game) fn ensure_layout() {
     thread_local!(static OF: std::cell::RefCell<Option<(String, u64)>> = const { std::cell::RefCell::new(None) });
     let profile = runtime::with(|rt| rt.profile().unwrap_or_default().to_owned());
-    let here = runtime::with(|rt| rt.modules.hud_layout.is_some() && (rt.modules.hud_editor.dragging() || rt.modules.hud_editor.dirty));
+    let here = runtime::with(|rt| {
+        rt.modules.hud_layout.is_some() && (rt.modules.hud_editor.dragging() || rt.modules.hud_editor.dirty)
+    });
     if here {
         return;
     }
@@ -405,7 +451,9 @@ pub(in crate::game) fn save() {
 /// crosshair isn't the middle of what they see).
 fn arrows(game: &Game<'_>, centre: [f32; 2]) -> Vec<Draw> {
     use ::mors::core::modules::arrows::{self, Other};
-    if !runtime::with(|rt| rt.registry.is_on(arrows::ID)) || game.camera_type != horizon_client::camera::CameraType::FirstPerson {
+    if !runtime::with(|rt| rt.registry.is_on(arrows::ID))
+        || game.camera_type != horizon_client::camera::CameraType::FirstPerson
+    {
         return Vec::new();
     }
     let Some(p) = game.player.as_ref() else { return Vec::new() };
@@ -430,4 +478,3 @@ fn friend(game: &Game<'_>, id: u32) -> bool {
     let uuid = game.remote_player_uuid(id).map(|u| format!("{u:032x}"));
     name.is_some_and(|n| runtime::with(|rt| rt.registry.is_friend(&n, uuid.as_deref())))
 }
-

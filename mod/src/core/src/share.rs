@@ -28,12 +28,15 @@ mod sha256;
 #[cfg(test)]
 mod tests;
 
-pub use files::Lock;
 pub(crate) use files::BUSY;
-pub use profiles::{clean_name, mors_name, valid_name, Content, Saved, State, DEFAULT_PROFILE};
+pub use files::Lock;
+pub use profiles::{Content, DEFAULT_PROFILE, Saved, State, clean_name, mors_name, valid_name};
 
-use crate::{proxy::{Kind, Proxy}, registry::Friend};
-use files::{option, unoption, unword, word, How, BRIEF, WAIT};
+use crate::{
+    proxy::{Kind, Proxy},
+    registry::Friend,
+};
+use files::{BRIEF, How, WAIT, option, unoption, unword, word};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -334,12 +337,20 @@ impl Shared {
         let lost: Vec<&str> = now
             .list
             .iter()
-            .filter(|p| p.proxy.password.is_empty() && kept.lost.contains(&p.id) && before.list.iter().any(|b| b.id == p.id && b.proxy == p.proxy))
+            .filter(|p| {
+                p.proxy.password.is_empty()
+                    && kept.lost.contains(&p.id)
+                    && before.list.iter().any(|b| b.id == p.id && b.proxy == p.proxy)
+            })
             .map(|p| p.id.as_str())
             .collect();
         // The passwords first: the list never names one that is not there.
-        let secrets: files::Secrets =
-            now.list.iter().filter(|p| !p.proxy.password.is_empty()).map(|p| (vec![p.id.clone()], p.proxy.password.clone())).collect();
+        let secrets: files::Secrets = now
+            .list
+            .iter()
+            .filter(|p| !p.proxy.password.is_empty())
+            .map(|p| (vec![p.id.clone()], p.proxy.password.clone()))
+            .collect();
         files::put_secrets(&private, &secrets)?;
         files::put(&path, &proxies_text(&now, &lost, &kept.unknown), How::Safe)?;
         Ok(out)
@@ -407,11 +418,9 @@ impl Shared {
             let Some(proxy_id) = acc.proxy.as_deref() else {
                 return Ok(None);
             };
-            let entry = proxies
-                .list
-                .into_iter()
-                .find(|p| p.id == proxy_id)
-                .ok_or("The proxy assigned to this account is gone from the list. Choose another or switch it to direct.")?;
+            let entry = proxies.list.into_iter().find(|p| p.id == proxy_id).ok_or(
+                "The proxy assigned to this account is gone from the list. Choose another or switch it to direct.",
+            )?;
             if kept.lost.contains(&entry.id) {
                 return Err(format!("The password of proxy {} is missing. Type it again.", entry.proxy.address()));
             }
@@ -532,7 +541,11 @@ fn resolve_global_proxy_entry(proxies: Proxies, kept: &Kept) -> Result<Option<Pr
         return Ok(None);
     }
     let current = proxies.current.ok_or("The proxy is on, but none is chosen. Choose one or turn it off.")?;
-    let entry = proxies.list.into_iter().find(|p| p.id == current).ok_or("The chosen proxy is gone from the list. Choose another or turn it off.")?;
+    let entry = proxies
+        .list
+        .into_iter()
+        .find(|p| p.id == current)
+        .ok_or("The chosen proxy is gone from the list. Choose another or turn it off.")?;
     if kept.lost.contains(&entry.id) {
         return Err(format!("The password of proxy {} is missing. Type it again.", entry.proxy.address()));
     }
@@ -560,7 +573,15 @@ fn account(words: &[&str]) -> Option<Account> {
         "-" => None,
         n => Some(n.parse().ok()?),
     };
-    Some(Account { id: unword(id)?, name: unword(name)?, uuid: unoption(uuid)?, kind, expires, ended: state == "ended", proxy })
+    Some(Account {
+        id: unword(id)?,
+        name: unword(name)?,
+        uuid: unoption(uuid)?,
+        kind,
+        expires,
+        ended: state == "ended",
+        proxy,
+    })
 }
 
 fn accounts_text(all: &Accounts, unknown: &[String]) -> String {
@@ -612,7 +633,13 @@ fn proxy_entry(words: &[&str]) -> Option<(ProxyEntry, bool)> {
         "none" => Some(Checked::NoAnswer),
         ms => Some(Checked::Answers { ms: ms.parse().ok()? }),
     };
-    let proxy = Proxy { kind, host: unword(host)?, port: port.parse().ok()?, user: unoption(user)?.unwrap_or_default(), password: String::new() };
+    let proxy = Proxy {
+        kind,
+        host: unword(host)?,
+        port: port.parse().ok()?,
+        user: unoption(user)?.unwrap_or_default(),
+        password: String::new(),
+    };
     Some((ProxyEntry { id: unword(id)?, proxy, country: unoption(country)?, checked }, signs))
 }
 
@@ -631,7 +658,13 @@ fn proxies_text(all: &Proxies, lost: &[&str], unknown: &[String]) -> String {
             Some(Checked::NoAnswer) => "none".to_owned(),
             Some(Checked::Answers { ms }) => ms.to_string(),
         };
-        text.push_str(&format!("proxy {} {kind} {} {} {user} {signs} {} {checked}\n", word(id), word(&p.host), p.port, option(country.as_deref())));
+        text.push_str(&format!(
+            "proxy {} {kind} {} {} {user} {signs} {} {checked}\n",
+            word(id),
+            word(&p.host),
+            p.port,
+            option(country.as_deref())
+        ));
     }
     keep(&mut text, unknown);
     text

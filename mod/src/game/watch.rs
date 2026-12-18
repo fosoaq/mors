@@ -3,9 +3,9 @@
 // Added as `game::remote::mors_watch`, inside the server client's own module, for the list's
 // private fields. Nothing goes to the server.
 use crate::game::Game;
+use ::mors::core::NoticeKind;
 use ::mors::core::modules::anti_vanish as av;
 use ::mors::core::runtime;
-use ::mors::core::NoticeKind;
 use horizon_client::chat::ChatSource;
 use horizon_client::extras::Corner;
 use horizon_client::extras_hud::Corners;
@@ -77,10 +77,13 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     // Name Protect's Everyone: the player list's names, now and then.
     if let Some(r) = game.remote.as_ref()
-        && runtime::with(|rt| rt.modules.server_ticks % 20 == 0 && rt.registry.is_on(::mors::core::modules::name_protect::ID))
+        && runtime::with(|rt| {
+            rt.modules.server_ticks % 20 == 0 && rt.registry.is_on(::mors::core::modules::name_protect::ID)
+        })
     {
         let own = r.profile_name.clone();
-        let listed: Vec<String> = r.tab_players.values().map(|p| p.name.clone()).filter(|n| !n.is_empty() && *n != own).collect();
+        let listed: Vec<String> =
+            r.tab_players.values().map(|p| p.name.clone()).filter(|n| !n.is_empty() && *n != own).collect();
         runtime::with(|rt| rt.modules.name_protect.listed = listed);
     }
     if !on() {
@@ -134,7 +137,9 @@ const PROBE_EVERY: f64 = 10.0;
 
 /// Every few seconds: the server asked to complete the probe command's player name.
 fn probe(game: &mut Game<'_>, now: f64) {
-    let (on, command) = runtime::with(|rt| (rt.registry.bool(av::ID, "probe"), rt.registry.text(av::ID, "probe_command").trim().to_owned()));
+    let (on, command) = runtime::with(|rt| {
+        (rt.registry.bool(av::ID, "probe"), rt.registry.text(av::ID, "probe_command").trim().to_owned())
+    });
     if !on || command.is_empty() || runtime::with(|rt| now - rt.modules.anti_vanish.sensors.probed < PROBE_EVERY) {
         return;
     }
@@ -142,7 +147,10 @@ fn probe(game: &mut Game<'_>, now: f64) {
     let mut w = horizon_protocol::buf::Writer::new();
     w.varint(PROBE_ID);
     w.string(&format!("/{} ", command.trim_start_matches('/')));
-    game.send(horizon_protocol::packets::play::Serverbound::Unknown(horizon_protocol::ids::play::serverbound::COMMAND_SUGGESTION, w.data));
+    game.send(horizon_protocol::packets::play::Serverbound::Unknown(
+        horizon_protocol::ids::play::serverbound::COMMAND_SUGGESTION,
+        w.data,
+    ));
 }
 
 /// The server's completions: a name it knows that the player list does not hold is hidden.
@@ -166,8 +174,12 @@ fn heard(game: &mut Game<'_>, sound: &str, at: [f64; 3]) {
     }
     let Some(p) = game.player.as_ref() else { return };
     let me = [p.position.x, p.position.y, p.position.z];
-    let others: Vec<[f64; 3]> =
-        game.mobs.iter().filter(|m| !m.removed && m.alive()).map(|m| [m.position.x, m.position.y, m.position.z]).collect();
+    let others: Vec<[f64; 3]> = game
+        .mobs
+        .iter()
+        .filter(|m| !m.removed && m.alive())
+        .map(|m| [m.position.x, m.position.y, m.position.z])
+        .collect();
     let range = runtime::with(|rt| rt.registry.int(av::ID, "range")) as f64;
     if !av::unexplained(at, me, &others, range) {
         return;
@@ -183,14 +195,16 @@ fn heard(game: &mut Game<'_>, sound: &str, at: [f64; 3]) {
 
 /// Invisible players within range (the server still sends their bodies).
 fn invisible(game: &Game<'_>, me: [f64; 3], now: f64) -> Vec<av::Event> {
-    let (on, range) = runtime::with(|rt| (rt.registry.bool(av::ID, "invisible"), rt.registry.int(av::ID, "range") as f64));
+    let (on, range) =
+        runtime::with(|rt| (rt.registry.bool(av::ID, "invisible"), rt.registry.int(av::ID, "range") as f64));
     let Some(r) = game.remote.as_ref().filter(|_| on) else { return Vec::new() };
     let mut out = Vec::new();
     for m in game.mobs.iter().filter(|m| !m.removed && m.alive() && m.kind.id == "minecraft:player") {
         if !crate::game::mors_world::really_invisible(m) {
             continue;
         }
-        let dist = ((m.position.x - me[0]).powi(2) + (m.position.y - me[1]).powi(2) + (m.position.z - me[2]).powi(2)).sqrt();
+        let dist =
+            ((m.position.x - me[0]).powi(2) + (m.position.y - me[1]).powi(2) + (m.position.z - me[2]).powi(2)).sqrt();
         let Some(uuid) = r.level_players.get(&(m.id as i32)) else { continue };
         if dist > range || *uuid == r.profile {
             continue;
@@ -221,7 +235,9 @@ fn tell(game: &mut Game<'_>, event: av::Event) {
     let (text, color) = match &event {
         E::Entered { name, dist } => (near(format!("{name} went into spectator mode"), *dist), SPECTATOR),
         E::Arrived { name, silent: false } => (format!("{name} joined in spectator mode"), SPECTATOR),
-        E::Arrived { name, silent: true } => (format!("{name} joined in spectator mode without a join message"), VANISHED),
+        E::Arrived { name, silent: true } => {
+            (format!("{name} joined in spectator mode without a join message"), VANISHED)
+        }
         E::Left { name } => (format!("{name} left spectator mode"), SPECTATOR),
         E::Quit { name } => (format!("{name}, a spectator, left the game"), SPECTATOR),
         E::Vanished { name, dist, told, of, .. } => {
@@ -288,7 +304,9 @@ fn alarm(game: &mut Game<'_>) {
 
 /// The screen's edges light up red (a spectator came) or green (one is gone) and fade.
 fn flash(game: &Game<'_>, batch: &mut HudBatch) {
-    let Some(f) = runtime::with(|rt| rt.modules.anti_vanish.flash.as_ref().map(|f| av::Flash { come: f.come, text: f.text.clone(), at: f.at })) else {
+    let Some(f) = runtime::with(|rt| {
+        rt.modules.anti_vanish.flash.as_ref().map(|f| av::Flash { come: f.come, text: f.text.clone(), at: f.at })
+    }) else {
         return;
     };
     let Some(strength) = f.strength(now()) else {

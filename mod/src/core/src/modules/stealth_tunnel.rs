@@ -7,8 +7,8 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use crate::kit::{
-    self, bold, medium, Align, Ctx, Draw, Field, Look, Rect, Scroll, Ui, BG, DIM, ENTER, ESCAPE,
-    GOOD, INK, S2, S3, SOFT,
+    self, Align, BG, Ctx, DIM, Draw, ENTER, ESCAPE, Field, GOOD, INK, Look, Rect, S2, S3, SOFT, Scroll, Ui, bold,
+    medium,
 };
 use crate::module::{Category, Info};
 use crate::modules::waypoints;
@@ -28,14 +28,7 @@ pub const HAZARD_MARKS: &[&str] = &["lava", "bedrock", "caves", "gravel", "no_si
 /// Cardinal horizontal directions: +X (east), -X (west), +Z (south), -Z (north).
 pub const CARDINALS: [[i32; 3]; 4] = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
 /// Protocol face directions: 0=down, 1=up, 2=north(-Z), 3=south(+Z), 4=west(-X), 5=east(+X).
-pub const DIRS6: [[i32; 3]; 6] = [
-    [0, -1, 0],
-    [0, 1, 0],
-    [0, 0, -1],
-    [0, 0, 1],
-    [-1, 0, 0],
-    [1, 0, 0],
-];
+pub const DIRS6: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
 
 pub fn info() -> Info {
     Info::new(
@@ -295,11 +288,7 @@ pub enum RotationMode {
 
 impl RotationMode {
     pub fn from_choice(choice: &str) -> Self {
-        if choice == "snap" {
-            Self::Snap
-        } else {
-            Self::Smooth
-        }
+        if choice == "snap" { Self::Snap } else { Self::Smooth }
     }
 }
 
@@ -348,11 +337,7 @@ impl Settings {
         Self {
             target_mode: TargetMode::from_choice(r.choice(ID, "target_mode")),
             waypoint: r.text(ID, "waypoint").trim().to_owned(),
-            target_coords: [
-                r.int(ID, "target_x") as i32,
-                r.int(ID, "target_y") as i32,
-                r.int(ID, "target_z") as i32,
-            ],
+            target_coords: [r.int(ID, "target_x") as i32, r.int(ID, "target_y") as i32, r.int(ID, "target_z") as i32],
             altitude: AltitudeMode::from_choice(r.choice(ID, "altitude")),
             custom_y: r.int(ID, "custom_y").clamp(-64, 320) as i32,
             vertical_detour: r.bool(ID, "vertical_detour"),
@@ -1000,13 +985,8 @@ pub fn plan_corridor(
     let mut hazards = Vec::new();
     let mut seen_haz = HashSet::new();
 
-    let is_goal = |p: [i32; 3]| -> bool {
-        if cfg.match_target_y {
-            p == goal
-        } else {
-            p[0] == goal[0] && p[2] == goal[2]
-        }
-    };
+    let is_goal =
+        |p: [i32; 3]| -> bool { if cfg.match_target_y { p == goal } else { p[0] == goal[0] && p[2] == goal[2] } };
 
     if is_goal(start) {
         return PlanResult { steps: Vec::new(), reaches_goal: true, hazards };
@@ -1033,12 +1013,7 @@ pub fn plan_corridor(
 
     let start_key = (start, start_dir.min(3));
     g_best.insert(start_key, 0);
-    open.push(HeapNode {
-        f: heuristic(start, goal, cfg),
-        g: 0,
-        pos: start,
-        dir: start_dir.min(3),
-    });
+    open.push(HeapNode { f: heuristic(start, goal, cfg), g: 0, pos: start, dir: start_dir.min(3) });
 
     let mut best_fallback: Option<(([i32; 3], u8), i64, u32)> = None;
     let start_prog = progress_score(start, goal, cfg);
@@ -1080,11 +1055,7 @@ pub fn plan_corridor(
             }
 
             // Try flat (dy=0) first, and optionally +1 / -1 if allowed.
-            let dys: &[i32] = if cfg.match_target_y || cfg.vertical_detour {
-                &[0, 1, -1]
-            } else {
-                &[0]
-            };
+            let dys: &[i32] = if cfg.match_target_y || cfg.vertical_detour { &[0, 1, -1] } else { &[0] };
 
             for &dy in dys {
                 let ny = cur.pos[1] + dy;
@@ -1106,7 +1077,14 @@ pub fn plan_corridor(
                     if cfg.avoid_falling && matches!(world(ceil_above), CellKind::Solid { falling: true, .. }) {
                         continue;
                     }
-                    let Some(hc) = cell_dig_cost(headroom, own_cells.contains(&headroom), cfg, &world, &mut hazards, &mut seen_haz) else {
+                    let Some(hc) = cell_dig_cost(
+                        headroom,
+                        own_cells.contains(&headroom),
+                        cfg,
+                        &world,
+                        &mut hazards,
+                        &mut seen_haz,
+                    ) else {
                         continue;
                     };
                     extra_cost += hc;
@@ -1116,7 +1094,14 @@ pub fn plan_corridor(
                     if cfg.avoid_falling && matches!(world(ceil_above), CellKind::Solid { falling: true, .. }) {
                         continue;
                     }
-                    let Some(hc) = cell_dig_cost(headroom, own_cells.contains(&headroom), cfg, &world, &mut hazards, &mut seen_haz) else {
+                    let Some(hc) = cell_dig_cost(
+                        headroom,
+                        own_cells.contains(&headroom),
+                        cfg,
+                        &world,
+                        &mut hazards,
+                        &mut seen_haz,
+                    ) else {
                         continue;
                     };
                     extra_cost += hc;
@@ -1184,11 +1169,7 @@ pub fn plan_corridor(
     }
     rev.reverse();
 
-    PlanResult {
-        reaches_goal: reached_key.is_some(),
-        steps: rev,
-        hazards,
-    }
+    PlanResult { reaches_goal: reached_key.is_some(), steps: rev, hazards }
 }
 
 /// Ordered cells to dig when moving 2x1 from `from` to adjacent `to` (top-to-bottom so head clears first).
@@ -1196,16 +1177,8 @@ pub fn dig_cells_for_step(from: [i32; 3], to: [i32; 3]) -> Vec<[i32; 3]> {
     let dy = to[1] - from[1];
     match dy {
         0 => vec![[to[0], to[1] + 1, to[2]], [to[0], to[1], to[2]]],
-        1 => vec![
-            [from[0], from[1] + 2, from[2]],
-            [to[0], to[1] + 1, to[2]],
-            [to[0], to[1], to[2]],
-        ],
-        -1 => vec![
-            [to[0], from[1] + 1, to[2]],
-            [to[0], from[1], to[2]],
-            [to[0], to[1], to[2]],
-        ],
+        1 => vec![[from[0], from[1] + 2, from[2]], [to[0], to[1] + 1, to[2]], [to[0], to[1], to[2]]],
+        -1 => vec![[to[0], from[1] + 1, to[2]], [to[0], from[1], to[2]], [to[0], to[1], to[2]]],
         _ => vec![[to[0], to[1] + 1, to[2]], [to[0], to[1], to[2]]],
     }
 }
@@ -1238,13 +1211,7 @@ pub fn aim_angles(eye: [f64; 3], target: [f64; 3]) -> (f32, f32) {
 
 /// Steps `(cur_yaw, cur_pitch)` toward `(tgt_yaw, tgt_pitch)` by at most `max_deg` degrees.
 /// Returns `(new_yaw, new_pitch, reached)`.
-pub fn step_angles(
-    cur_yaw: f32,
-    cur_pitch: f32,
-    tgt_yaw: f32,
-    tgt_pitch: f32,
-    max_deg: f32,
-) -> (f32, f32, bool) {
+pub fn step_angles(cur_yaw: f32, cur_pitch: f32, tgt_yaw: f32, tgt_pitch: f32, max_deg: f32) -> (f32, f32, bool) {
     let dy = wrap_deg(tgt_yaw - cur_yaw);
     let dp = tgt_pitch.clamp(-90.0, 90.0) - cur_pitch;
     let dist = (dy * dy + dp * dp).sqrt();
@@ -1259,11 +1226,7 @@ pub fn cardinal_from_yaw(yaw: f32) -> [i32; 3] {
     let rad = f64::from(yaw).to_radians();
     let x = -rad.sin();
     let z = rad.cos();
-    if x.abs() >= z.abs() {
-        [if x >= 0.0 { 1 } else { -1 }, 0, 0]
-    } else {
-        [0, 0, if z >= 0.0 { 1 } else { -1 }]
-    }
+    if x.abs() >= z.abs() { [if x >= 0.0 { 1 } else { -1 }, 0, 0] } else { [0, 0, if z >= 0.0 { 1 } else { -1 }] }
 }
 
 pub fn dir_index_from_vec(d: [i32; 3]) -> u8 {
@@ -1300,14 +1263,10 @@ pub fn resolve_waypoint(book: &waypoints::Book, name: &str, dim: &str) -> Option
     if q.is_empty() {
         return None;
     }
-    let found = book
-        .points
-        .iter()
-        .find(|w| w.name.eq_ignore_ascii_case(q))
-        .or_else(|| {
-            let ql = q.to_ascii_lowercase();
-            book.points.iter().find(|w| w.name.to_ascii_lowercase().starts_with(&ql))
-        })?;
+    let found = book.points.iter().find(|w| w.name.eq_ignore_ascii_case(q)).or_else(|| {
+        let ql = q.to_ascii_lowercase();
+        book.points.iter().find(|w| w.name.to_ascii_lowercase().starts_with(&ql))
+    })?;
     let p = waypoints::placed(found, dim, true)?;
     Some([p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32])
 }
@@ -1636,14 +1595,7 @@ pub fn evaluate_tools(
         tools
             .iter()
             .filter(|t| !only_safe || t.durability > min_durability)
-            .max_by_key(|t| {
-                (
-                    t.silk_touch == prefer_silk,
-                    t.efficiency,
-                    t.durability > min_durability,
-                    t.durability,
-                )
-            })
+            .max_by_key(|t| (t.silk_touch == prefer_silk, t.efficiency, t.durability > min_durability, t.durability))
     };
 
     if auto_repair {
@@ -1661,11 +1613,7 @@ pub fn evaluate_tools(
         }
     }
 
-    if let Some(p) = best_dig(true) {
-        ToolAction::UseTool { slot: p.slot }
-    } else {
-        ToolAction::StopLowDurability
-    }
+    if let Some(p) = best_dig(true) { ToolAction::UseTool { slot: p.slot } } else { ToolAction::StopLowDurability }
 }
 
 // -----------------------------------------------------------------------------
@@ -1768,13 +1716,7 @@ impl WaypointPicker {
         let row_h = 40.0;
         let y_off = self.scroll.lay(self.shown.len() as f32 * (row_h + 4.0), area[3] - 12.0);
         if self.shown.is_empty() {
-            ui.line(
-                area,
-                "No waypoints found. Add one with .wp add <name>",
-                medium(13),
-                DIM,
-                Align::Middle,
-            );
+            ui.line(area, "No waypoints found. Add one with .wp add <name>", medium(13), DIM, Align::Middle);
         } else {
             let mut cy = area[1] + 6.0 + y_off;
             for &idx in &self.shown {
@@ -1794,12 +1736,7 @@ impl WaypointPicker {
                     0xdc1c1e26
                 };
                 ui.rect(r, 7.0, bg);
-                ui.text(
-                    [r[0] + 10.0, r[1] + 5.0],
-                    &entry.name,
-                    bold(13),
-                    if selected { BG } else { INK },
-                );
+                ui.text([r[0] + 10.0, r[1] + 5.0], &entry.name, bold(13), if selected { BG } else { INK });
                 let coords = if self.keep_y {
                     format!(
                         "{} -> X {} Z {}  ({:.0} blocks)",
@@ -1808,19 +1745,10 @@ impl WaypointPicker {
                 } else {
                     format!(
                         "{} -> {} {} {}  ({:.0} blocks)",
-                        entry.dim_label,
-                        entry.scaled_pos[0],
-                        entry.scaled_pos[1],
-                        entry.scaled_pos[2],
-                        entry.dist_m
+                        entry.dim_label, entry.scaled_pos[0], entry.scaled_pos[1], entry.scaled_pos[2], entry.dist_m
                     )
                 };
-                ui.text(
-                    [r[0] + 10.0, r[1] + 22.0],
-                    &coords,
-                    medium(11),
-                    if selected { BG } else { SOFT },
-                );
+                ui.text([r[0] + 10.0, r[1] + 22.0], &coords, medium(11), if selected { BG } else { SOFT });
                 if selected {
                     ui.line([r[0] + r[2] - 74.0, r[1], 64.0, r[3]], "SELECTED", bold(11), GOOD, Align::Right);
                 }
@@ -1947,9 +1875,17 @@ mod tests {
         let own = HashSet::new();
         let cfg = PlanConfig { locked_y: 120, ..PlanConfig::default() };
         let lava = [5, 120, 0];
-        let res = plan_corridor([0, 120, 0], 0, [10, 120, 0], &own, &cfg, |p| {
-            if p == lava { CellKind::Liquid } else { solid() }
-        });
+        let res =
+            plan_corridor(
+                [0, 120, 0],
+                0,
+                [10, 120, 0],
+                &own,
+                &cfg,
+                |p| {
+                    if p == lava { CellKind::Liquid } else { solid() }
+                },
+            );
         assert!(res.reaches_goal);
         assert!(res.steps.iter().all(|p| p[1] == 120), "should route horizontally around lava");
         // No stepped feet or head cell may equal lava OR be orthogonally adjacent to lava!
@@ -2012,7 +1948,9 @@ mod tests {
         let mut prev_d: Option<[i32; 3]> = None;
         for &s in &res.steps {
             let d = [s[0] - prev[0], 0, s[2] - prev[2]];
-            if let Some(pd) = prev_d && pd != d {
+            if let Some(pd) = prev_d
+                && pd != d
+            {
                 turns += 1;
             }
             prev_d = Some(d);
@@ -2107,7 +2045,9 @@ mod tests {
 
     #[test]
     fn xp_ore_priorities_and_drops() {
-        assert!(xp_ore_priority("minecraft:nether_quartz_ore").unwrap() > xp_ore_priority("minecraft:coal_ore").unwrap());
+        assert!(
+            xp_ore_priority("minecraft:nether_quartz_ore").unwrap() > xp_ore_priority("minecraft:coal_ore").unwrap()
+        );
         assert_eq!(xp_ore_drop_item("minecraft:nether_quartz_ore"), Some("minecraft:quartz"));
         assert_eq!(xp_ore_drop_item("minecraft:sculk"), None);
         assert!(!is_xp_ore("minecraft:iron_ore"));
@@ -2117,28 +2057,64 @@ mod tests {
     #[test]
     fn tool_evaluation_enforces_durability_guard_and_repair_hysteresis() {
         let tools = vec![
-            PickCandidate { slot: 0, durability: 30, max_durability: 1561, silk_touch: true, mending: true, efficiency: 5 },
-            PickCandidate { slot: 1, durability: 800, max_durability: 1561, silk_touch: false, mending: true, efficiency: 5 },
+            PickCandidate {
+                slot: 0,
+                durability: 30,
+                max_durability: 1561,
+                silk_touch: true,
+                mending: true,
+                efficiency: 5,
+            },
+            PickCandidate {
+                slot: 1,
+                durability: 800,
+                max_durability: 1561,
+                silk_touch: false,
+                mending: true,
+                efficiency: 5,
+            },
         ];
-        assert_eq!(
-            evaluate_tools(&tools, true, 15, true, 40, 250, false),
-            ToolAction::StartRepair { damaged_slot: 0 }
-        );
+        assert_eq!(evaluate_tools(&tools, true, 15, true, 40, 250, false), ToolAction::StartRepair { damaged_slot: 0 });
         let healing = vec![
-            PickCandidate { slot: 0, durability: 150, max_durability: 1561, silk_touch: true, mending: true, efficiency: 5 },
-            PickCandidate { slot: 1, durability: 800, max_durability: 1561, silk_touch: false, mending: true, efficiency: 5 },
+            PickCandidate {
+                slot: 0,
+                durability: 150,
+                max_durability: 1561,
+                silk_touch: true,
+                mending: true,
+                efficiency: 5,
+            },
+            PickCandidate {
+                slot: 1,
+                durability: 800,
+                max_durability: 1561,
+                silk_touch: false,
+                mending: true,
+                efficiency: 5,
+            },
         ];
         assert_eq!(
             evaluate_tools(&healing, true, 15, true, 40, 250, true),
             ToolAction::ContinueRepair { damaged_slot: 0 }
         );
         let healed = vec![
-            PickCandidate { slot: 0, durability: 250, max_durability: 1561, silk_touch: true, mending: true, efficiency: 5 },
-            PickCandidate { slot: 1, durability: 800, max_durability: 1561, silk_touch: false, mending: true, efficiency: 5 },
+            PickCandidate {
+                slot: 0,
+                durability: 250,
+                max_durability: 1561,
+                silk_touch: true,
+                mending: true,
+                efficiency: 5,
+            },
+            PickCandidate {
+                slot: 1,
+                durability: 800,
+                max_durability: 1561,
+                silk_touch: false,
+                mending: true,
+                efficiency: 5,
+            },
         ];
-        assert_eq!(
-            evaluate_tools(&healed, true, 15, true, 40, 250, true),
-            ToolAction::UseTool { slot: 0 }
-        );
+        assert_eq!(evaluate_tools(&healed, true, 15, true, 40, 250, true), ToolAction::UseTool { slot: 0 });
     }
 }

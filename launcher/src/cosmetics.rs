@@ -7,7 +7,7 @@
 //! that one request to Mojang and is never kept; the service gives back a session of its own.
 
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
@@ -136,7 +136,11 @@ impl Session {
 }
 
 fn agent() -> Result<ureq::Agent, String> {
-    crate::net::agent(ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent(&format!("mors-launcher/{}", env!("CARGO_PKG_VERSION"))))
+    crate::net::agent(
+        ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(15))
+            .user_agent(&format!("mors-launcher/{}", env!("CARGO_PKG_VERSION"))),
+    )
 }
 
 /// Why a request failed, in plain words.
@@ -202,11 +206,17 @@ pub fn sign_in(name: &str, uuid: &str, access_token: &str) -> Result<Session, St
         .send_json(json!({ "accessToken": access_token, "selectedProfile": profile, "serverId": start.server_id }));
     match joined {
         Ok(_) => {}
-        Err(ureq::Error::Status(403, _)) => return Err("Mojang could not confirm your account. Sign in again and retry.".into()),
+        Err(ureq::Error::Status(403, _)) => {
+            return Err("Mojang could not confirm your account. Sign in again and retry.".into());
+        }
         Err(_) => return Err("Mojang's session server is not answering. Try again later.".into()),
     }
-    let finish: Finish = parse(call("POST", "/v1/auth/finish", None, Some(json!({ "server_id": start.server_id, "name": name })))?)?;
-    Ok(Session { token: finish.session, until: Instant::now() + Duration::from_secs(finish.expires_in.saturating_sub(60)) })
+    let finish: Finish =
+        parse(call("POST", "/v1/auth/finish", None, Some(json!({ "server_id": start.server_id, "name": name })))?)?;
+    Ok(Session {
+        token: finish.session,
+        until: Instant::now() + Duration::from_secs(finish.expires_in.saturating_sub(60)),
+    })
 }
 
 pub fn me(s: &Session) -> Result<Me, String> {
@@ -245,7 +255,8 @@ pub fn item(cache: &std::path::Path, e: &Entry) -> Result<horizon_cosmetics::Ite
         .call()
         .map_err(|_| "Could not reach Horizon's cosmetics service. Check your internet connection.".to_owned())?;
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), 1 << 20), &mut bytes).map_err(|e| e.to_string())?;
+    std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), 1 << 20), &mut bytes)
+        .map_err(|e| e.to_string())?;
     let item = horizon_cosmetics::Item::parse(&bytes).map_err(|_| "The item's model did not read.".to_owned())?;
     let _ = std::fs::create_dir_all(cache);
     let _ = std::fs::write(&file, &bytes);
@@ -298,21 +309,24 @@ pub fn render(
 /// The front of a skin as a flat figure (head, body, arms, legs with their outer layers), 16×32
 /// pixels scaled ×8 without smoothing, as PNG bytes.
 pub fn figure(skin_png: &[u8]) -> Result<Vec<u8>, String> {
-    let skin = image::load_from_memory_with_format(skin_png, image::ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
+    let skin =
+        image::load_from_memory_with_format(skin_png, image::ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
     let tall = skin.height() >= 64;
     let mut out = image::RgbaImage::new(16, 32);
     // (source x, y, width, height, target x, y); the second layer drawn over the first.
-    let mut parts: Vec<(u32, u32, u32, u32, u32, u32)> = vec![
-        (8, 8, 8, 8, 4, 0),
-        (20, 20, 8, 12, 4, 8),
-        (44, 20, 4, 12, 0, 8),
-        (4, 20, 4, 12, 4, 20),
-    ];
+    let mut parts: Vec<(u32, u32, u32, u32, u32, u32)> =
+        vec![(8, 8, 8, 8, 4, 0), (20, 20, 8, 12, 4, 8), (44, 20, 4, 12, 0, 8), (4, 20, 4, 12, 4, 20)];
     parts.push(if tall { (36, 52, 4, 12, 12, 8) } else { (44, 20, 4, 12, 12, 8) });
     parts.push(if tall { (20, 52, 4, 12, 8, 20) } else { (4, 20, 4, 12, 8, 20) });
     parts.push((40, 8, 8, 8, 4, 0));
     if tall {
-        parts.extend([(20, 36, 8, 12, 4, 8), (44, 36, 4, 12, 0, 8), (52, 52, 4, 12, 12, 8), (4, 36, 4, 12, 4, 20), (4, 52, 4, 12, 8, 20)]);
+        parts.extend([
+            (20, 36, 8, 12, 4, 8),
+            (44, 36, 4, 12, 0, 8),
+            (52, 52, 4, 12, 12, 8),
+            (4, 36, 4, 12, 4, 20),
+            (4, 52, 4, 12, 8, 20),
+        ]);
     }
     for (sx, sy, w, h, tx, ty) in parts {
         for y in 0..h {

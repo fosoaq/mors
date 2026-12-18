@@ -2,7 +2,9 @@
 // Thrower, Auto Disable, Enderman Look, Click TP. Added as `game::remote::mors_aim`, inside the
 // server client's module.
 use crate::game::Game;
-use ::mors::core::modules::{aim_assist as aa, anti_blind, auto_disable as ad, bow_aimbot as ba, click_tp, enderman_look, exp_thrower as xt};
+use ::mors::core::modules::{
+    aim_assist as aa, anti_blind, auto_disable as ad, bow_aimbot as ba, click_tp, enderman_look, exp_thrower as xt,
+};
 use ::mors::core::runtime;
 use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
 
@@ -37,7 +39,14 @@ fn ghost_hand(game: &mut Game<'_>) {
     if !on || !pressed || game.station.is_some() || game.container.is_some() {
         return;
     }
-    let name = |game: &Game<'_>, p: [i32; 3]| game.pack.assets.registry.state(game.world.block(p[0], p[1], p[2])).map(|s| s.name.to_string()).unwrap_or_default();
+    let name = |game: &Game<'_>, p: [i32; 3]| {
+        game.pack
+            .assets
+            .registry
+            .state(game.world.block(p[0], p[1], p[2]))
+            .map(|s| s.name.to_string())
+            .unwrap_or_default()
+    };
     if game.pick().is_some_and(|h| gh::container(&name(game, h.pos))) {
         return;
     }
@@ -48,7 +57,11 @@ fn ghost_hand(game: &mut Game<'_>) {
     let mut found = None;
     let mut t = 0.0;
     while t <= reach {
-        let p = [(eye[0] + look[0] * t).floor() as i32, (eye[1] + look[1] * t).floor() as i32, (eye[2] + look[2] * t).floor() as i32];
+        let p = [
+            (eye[0] + look[0] * t).floor() as i32,
+            (eye[1] + look[1] * t).floor() as i32,
+            (eye[2] + look[2] * t).floor() as i32,
+        ];
         if p != last {
             last = p;
             if gh::container(&name(game, p)) {
@@ -60,7 +73,8 @@ fn ghost_hand(game: &mut Game<'_>) {
     }
     let Some(pos) = found else { return };
     // The face toward the eye, on the larger axis of the way back.
-    let back = [eye[0] - (f64::from(pos[0]) + 0.5), eye[1] - (f64::from(pos[1]) + 0.5), eye[2] - (f64::from(pos[2]) + 0.5)];
+    let back =
+        [eye[0] - (f64::from(pos[0]) + 0.5), eye[1] - (f64::from(pos[1]) + 0.5), eye[2] - (f64::from(pos[2]) + 0.5)];
     let axis = (0..3).max_by(|&a, &b| back[a].abs().total_cmp(&back[b].abs())).unwrap_or(1);
     let face = match (axis, back[axis] >= 0.0) {
         (0, false) => 4,
@@ -71,13 +85,23 @@ fn ghost_hand(game: &mut Game<'_>) {
         _ => 3,
     };
     let seq = game.next_sequence();
-    game.send(S::UseItemOn(play::UseItemOn { hand: 0, pos, face, cursor: [0.5, 0.5, 0.5], inside: false, world_border: false, sequence: seq }));
+    game.send(S::UseItemOn(play::UseItemOn {
+        hand: 0,
+        pos,
+        face,
+        cursor: [0.5, 0.5, 0.5],
+        inside: false,
+        world_border: false,
+        sequence: seq,
+    }));
     game.swing_arm();
 }
 
 /// The server moved the player (a setback, or a teleport).
 pub(in crate::game) fn packet(_game: &mut Game<'_>, packet: &play::Clientbound) {
-    if matches!(packet, C::PlayerPosition(_)) && runtime::with(|rt| rt.registry.is_on(ad::ID) && rt.registry.bool(ad::ID, "setback")) {
+    if matches!(packet, C::PlayerPosition(_))
+        && runtime::with(|rt| rt.registry.is_on(ad::ID) && rt.registry.bool(ad::ID, "setback"))
+    {
         disable_listed("Set back");
     }
 }
@@ -165,7 +189,10 @@ fn potion_spoof(game: &mut Game<'_>) {
         if !r.is_on(ps::ID) || r.panicked() {
             return (Vec::new(), 0);
         }
-        (ps::EFFECTS.iter().copied().filter(|e| r.has(ps::ID, "effects", e)).collect(), r.int(ps::ID, "level") as i32 - 1)
+        (
+            ps::EFFECTS.iter().copied().filter(|e| r.has(ps::ID, "effects", e)).collect(),
+            r.int(ps::ID, "level") as i32 - 1,
+        )
     });
     let list = &mut game.potions.effects.list;
     SPOOFED.with_borrow_mut(|given| {
@@ -258,7 +285,16 @@ fn aim(game: &mut Game<'_>) {
     let (on, kinds, range, fov, speed, part, walls, only_attack) = runtime::with(|rt| {
         let r = &rt.registry;
         let kinds: Vec<&'static str> = aa::TARGETS.iter().copied().filter(|k| r.has(aa::ID, "targets", k)).collect();
-        (r.is_on(aa::ID), kinds, r.float(aa::ID, "range"), r.int(aa::ID, "fov") as f32, r.float(aa::ID, "speed") as f32, r.choice(aa::ID, "part"), r.bool(aa::ID, "walls"), r.bool(aa::ID, "only_attack"))
+        (
+            r.is_on(aa::ID),
+            kinds,
+            r.float(aa::ID, "range"),
+            r.int(aa::ID, "fov") as f32,
+            r.float(aa::ID, "speed") as f32,
+            r.choice(aa::ID, "part"),
+            r.bool(aa::ID, "walls"),
+            r.bool(aa::ID, "only_attack"),
+        )
     });
     if !on || (only_attack && !(game.agent_mouse_holds[0] || game.input_holds("key.attack"))) {
         return;
@@ -305,8 +341,13 @@ fn shoot(game: &mut Game<'_>) {
         let r = &rt.registry;
         rt.modules.shoot_wait = rt.modules.shoot_wait.saturating_sub(1);
         let fighting = r.is_on(::mors::core::modules::kill_aura::ID) && rt.modules.kill_aura.striker.last.is_some();
-        (r.is_on(sh::ID) && !r.panicked() && rt.modules.shoot_wait == 0 && !(fighting && r.bool(sh::ID, "not_fighting"))).then(|| {
-            let kinds: Vec<&'static str> = aa::TARGETS.iter().copied().filter(|k| r.has(sh::ID, "targets", k)).collect();
+        (r.is_on(sh::ID)
+            && !r.panicked()
+            && rt.modules.shoot_wait == 0
+            && !(fighting && r.bool(sh::ID, "not_fighting")))
+        .then(|| {
+            let kinds: Vec<&'static str> =
+                aa::TARGETS.iter().copied().filter(|k| r.has(sh::ID, "targets", k)).collect();
             let items: Vec<&'static str> = sh::ITEMS.iter().copied().filter(|k| r.has(sh::ID, "items", k)).collect();
             (kinds, items, r.float(sh::ID, "range"), r.int(sh::ID, "fov") as f32, r.int(sh::ID, "delay") as u32)
         })
@@ -320,7 +361,9 @@ fn shoot(game: &mut Game<'_>) {
             let short = s.item.trim_start_matches("minecraft:");
             items.contains(&short).then(|| (i, s.item.to_string()))
         })
-    }) else { return };
+    }) else {
+        return;
+    };
     let Some(eye) = game.eye_position() else { return };
     let Some(t) = targets(game, &kinds, range, fov, false).into_iter().next() else { return };
     let (v, g) = sh::ballistics(&item);
@@ -382,7 +425,14 @@ fn exp(game: &mut Game<'_>) {
         let r = &rt.registry;
         let w = &mut rt.modules.exp_wait;
         *w = w.saturating_sub(1);
-        (r.is_on(xt::ID), r.bool(xt::ID, "only_repair"), r.int(xt::ID, "threshold") as f32 / 100.0, r.int(xt::ID, "delay") as u32, r.bool(xt::ID, "turn_off"), *w)
+        (
+            r.is_on(xt::ID),
+            r.bool(xt::ID, "only_repair"),
+            r.int(xt::ID, "threshold") as f32 / 100.0,
+            r.int(xt::ID, "delay") as u32,
+            r.bool(xt::ID, "turn_off"),
+            *w,
+        )
     });
     if !on || wait > 0 || game.using.is_some() {
         return;
@@ -390,9 +440,13 @@ fn exp(game: &mut Game<'_>) {
     let items = game.items();
     let worn = |s: &horizon_client::items::ItemStack| {
         let max = horizon_items::durability::stack_max_damage(items, s);
-        s.enchantment_level("minecraft:mending") > 0 && max > 0 && (max.saturating_sub(s.damage) as f32) < max as f32 * threshold
+        s.enchantment_level("minecraft:mending") > 0
+            && max > 0
+            && (max.saturating_sub(s.damage) as f32) < max as f32 * threshold
     };
-    let needs = game.armor.iter().flatten().any(worn) || game.offhand.as_ref().is_some_and(worn) || game.held().is_some_and(worn);
+    let needs = game.armor.iter().flatten().any(worn)
+        || game.offhand.as_ref().is_some_and(worn)
+        || game.held().is_some_and(worn);
     if only_repair && !needs {
         if turn_off {
             runtime::with(|rt| {
@@ -403,7 +457,10 @@ fn exp(game: &mut Game<'_>) {
         }
         return;
     }
-    let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:experience_bottle")) else { return };
+    let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:experience_bottle"))
+    else {
+        return;
+    };
     let before = game.selected;
     game.selected = slot;
     game.remote_send_carried();
@@ -416,7 +473,8 @@ fn exp(game: &mut Game<'_>) {
 }
 
 fn click(game: &mut Game<'_>) {
-    let (on, distance) = runtime::with(|rt| (rt.registry.is_on(click_tp::ID), rt.registry.float(click_tp::ID, "distance")));
+    let (on, distance) =
+        runtime::with(|rt| (rt.registry.is_on(click_tp::ID), rt.registry.float(click_tp::ID, "distance")));
     let down = game.right;
     let pressed = runtime::with(|rt| !std::mem::replace(&mut rt.modules.click_tp_down, down)) && down;
     if !on || !pressed || game.held().is_some() {
@@ -460,12 +518,22 @@ fn recast(game: &mut Game<'_>) {
     if wait > 0 {
         RECAST_WAIT.set(wait - 1);
     }
-    if !on || wait > 0 || game.remote.is_none() || (jump && !(game.playing() && game.keys.held(horizon_client::actions::Action::Jump))) {
+    if !on
+        || wait > 0
+        || game.remote.is_none()
+        || (jump && !(game.playing() && game.keys.held(horizon_client::actions::Action::Jump)))
+    {
         return;
     }
     let levitating = game.potions.effects.get("levitation").is_some();
     let Some(p) = game.player.as_mut() else { return };
-    let can = p.glider && !p.ground.on_ground && !p.flying && !p.fall_flying && !p.fluids.was_touching_water && !levitating && p.velocity.y < -0.1;
+    let can = p.glider
+        && !p.ground.on_ground
+        && !p.flying
+        && !p.fall_flying
+        && !p.fluids.was_touching_water
+        && !levitating
+        && p.velocity.y < -0.1;
     if !can {
         return;
     }
@@ -480,7 +548,14 @@ fn extinguish(game: &mut Game<'_>) {
     use ::mors::core::modules::extinguish::{self as ex, Step};
     let (on, cooldown, calm, pick_up, fighting, step) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(ex::ID) && !r.panicked(), (r.float(ex::ID, "cooldown") * 20.0) as u32, r.bool(ex::ID, "not_in_combat"), r.bool(ex::ID, "pick_up"), rt.modules.kill_aura.fight.on(), rt.modules.extinguish)
+        (
+            r.is_on(ex::ID) && !r.panicked(),
+            (r.float(ex::ID, "cooldown") * 20.0) as u32,
+            r.bool(ex::ID, "not_in_combat"),
+            r.bool(ex::ID, "pick_up"),
+            rt.modules.kill_aura.fight.on(),
+            rt.modules.extinguish,
+        )
     });
     let set = |s: Step| runtime::with(|rt| rt.modules.extinguish = s);
     if !on {
@@ -513,7 +588,8 @@ fn extinguish(game: &mut Game<'_>) {
         Step::Idle => {
             let Some(p) = game.player.as_ref() else { return };
             let burning = p.fire_ticks > 0 && !p.fluids.was_touching_water && p.ground.on_ground;
-            if !burning || game.creative || (calm && fighting) || game.potions.effects.get("fire_resistance").is_some() {
+            if !burning || game.creative || (calm && fighting) || game.potions.effects.get("fire_resistance").is_some()
+            {
                 return;
             }
             if use_down(game, "minecraft:water_bucket") {
@@ -536,7 +612,10 @@ fn clutch_columns(game: &Game<'_>, x: f64, z: f64, feet: f64) -> Vec<(::mors::co
         for dx in -2..=2 {
             let (bx, bz) = (cx + dx, cz + dz);
             // Whether the player's body (0.6 wide) is over this cell.
-            let over = (x - 0.3) < f64::from(bx + 1) && (x + 0.3) > f64::from(bx) && (z - 0.3) < f64::from(bz + 1) && (z + 0.3) > f64::from(bz);
+            let over = (x - 0.3) < f64::from(bx + 1)
+                && (x + 0.3) > f64::from(bx)
+                && (z - 0.3) < f64::from(bz + 1)
+                && (z + 0.3) > f64::from(bz);
             let top_cell = (feet + 0.5).floor() as i32;
             for by in (top_cell - 24..=top_cell).rev() {
                 let boxes = world.block_collision_boxes(bx, by, bz);
@@ -544,9 +623,23 @@ fn clutch_columns(game: &Game<'_>, x: f64, z: f64, feet: f64) -> Vec<(::mors::co
                 if top > feet + 0.6 {
                     continue;
                 }
-                let id = game.pack.assets.registry.state(game.world.block(bx, by, bz)).map(|s| s.name.to_string()).unwrap_or_default();
+                let id = game
+                    .pack
+                    .assets
+                    .registry
+                    .state(game.world.block(bx, by, bz))
+                    .map(|s| s.name.to_string())
+                    .unwrap_or_default();
                 let free = |y: i32| world.block_collision_boxes(bx, y, bz).is_empty();
-                out.push((cl::Column { cell: [bx, by, bz], top, waterlogs: cl::waterloggable(&id), clear: free(by + 1) && free(by + 2) }, over));
+                out.push((
+                    cl::Column {
+                        cell: [bx, by, bz],
+                        top,
+                        waterlogs: cl::waterloggable(&id),
+                        clear: free(by + 1) && free(by + 2),
+                    },
+                    over,
+                ));
                 break;
             }
         }
@@ -579,7 +672,13 @@ fn clutch(game: &mut Game<'_>) {
     use ::mors::core::modules::{clutch as cl, extinguish::Step};
     let (on, min_fall, pick_up, step, poured) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(cl::ID) && !r.panicked(), r.float(cl::ID, "min_fall"), r.bool(cl::ID, "pick_up"), rt.modules.clutch, rt.modules.clutch_at)
+        (
+            r.is_on(cl::ID) && !r.panicked(),
+            r.float(cl::ID, "min_fall"),
+            r.bool(cl::ID, "pick_up"),
+            rt.modules.clutch,
+            rt.modules.clutch_at,
+        )
     });
     let set = |s: Step| runtime::with(|rt| rt.modules.clutch = s);
     runtime::with(|rt| rt.modules.clutch_move = None);
@@ -603,7 +702,11 @@ fn clutch(game: &mut Game<'_>) {
         Step::Poured(_) => {
             let Some(p) = game.player.as_ref() else { return };
             // In the water counts as down too: a one-deep pool floats the player on its top.
-            let (pos, vy, landed) = ([p.position.x, p.position.y, p.position.z], p.velocity.y, p.ground.on_ground || p.fluids.was_touching_water);
+            let (pos, vy, landed) = (
+                [p.position.x, p.position.y, p.position.z],
+                p.velocity.y,
+                p.ground.on_ground || p.fluids.was_touching_water,
+            );
             let Some(cell) = poured else {
                 set(Step::Cooling(10));
                 return;
@@ -611,7 +714,12 @@ fn clutch(game: &mut Game<'_>) {
             let centre = [f64::from(cell[0]) + 0.5, f64::from(cell[1]) + 0.5, f64::from(cell[2]) + 0.5];
             if !landed {
                 // Still falling: stay over the water's cell, whatever the drift.
-                let v = cl::steer([pos[0], pos[2]], [centre[0], centre[2]], ((pos[1] - f64::from(cell[1])) / (-vy).max(0.1)).max(1.0), 0.6);
+                let v = cl::steer(
+                    [pos[0], pos[2]],
+                    [centre[0], centre[2]],
+                    ((pos[1] - f64::from(cell[1])) / (-vy).max(0.1)).max(1.0),
+                    0.6,
+                );
                 if let Some(p) = game.player.as_ref() {
                     push(p.velocity.x, p.velocity.z, v);
                 }
@@ -630,9 +738,13 @@ fn clutch(game: &mut Game<'_>) {
             });
             // Aimed near the water's top, so a ray from the side comes down onto it.
             let aim = [centre[0], f64::from(cell[1]) + 0.8, centre[2]];
-            let reach = game.eye_position().is_some_and(|e| ((e[0] - aim[0]).powi(2) + (e[1] - aim[1]).powi(2) + (e[2] - aim[2]).powi(2)).sqrt() <= 4.2);
-            let (mut pickup, from, acked) = runtime::with(|rt| (rt.modules.clutch_pickup, rt.modules.clutch_slot, rt.modules.block_ack));
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            let reach = game.eye_position().is_some_and(|e| {
+                ((e[0] - aim[0]).powi(2) + (e[1] - aim[1]).powi(2) + (e[2] - aim[2]).powi(2)).sqrt() <= 4.2
+            });
+            let (mut pickup, from, acked) =
+                runtime::with(|rt| (rt.modules.clutch_pickup, rt.modules.clutch_slot, rt.modules.block_ack));
+            let now =
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
             match pickup.tick(water, landed, acked, reach, now) {
                 cl::Next::Done => {
                     runtime::with(|rt| rt.modules.clutch_at = None);
@@ -662,7 +774,12 @@ fn clutch(game: &mut Game<'_>) {
         Step::Cooling(n) => set(if n == 0 { Step::Idle } else { Step::Cooling(n - 1) }),
         Step::Idle => {
             let Some(p) = game.player.as_ref() else { return };
-            if p.ground.on_ground || p.velocity.y >= 0.0 || p.fall_distance < min_fall || p.fluids.was_touching_water || p.fall_flying {
+            if p.ground.on_ground
+                || p.velocity.y >= 0.0
+                || p.fall_distance < min_fall
+                || p.fluids.was_touching_water
+                || p.fall_flying
+            {
                 return;
             }
             if !has(game, "minecraft:water_bucket") {
@@ -671,7 +788,14 @@ fn clutch(game: &mut Game<'_>) {
             let (x, z, feet, vy) = (p.position.x, p.position.z, p.position.y, p.velocity.y);
             let columns = clutch_columns(game, x, z, feet);
             // Where the body lands: the highest top under it.
-            let Some(landing) = columns.iter().filter(|(_, over)| *over).map(|(c, _)| *c).reduce(|a, b| if b.top > a.top { b } else { a }) else { return };
+            let Some(landing) = columns
+                .iter()
+                .filter(|(_, over)| *over)
+                .map(|(c, _)| *c)
+                .reduce(|a, b| if b.top > a.top { b } else { a })
+            else {
+                return;
+            };
             let all: Vec<cl::Column> = columns.iter().map(|(c, _)| *c).collect();
             let to_landing = ((feet - landing.top) / (-vy).max(0.1) - 1.0).max(1.0);
             let target = cl::choose(landing, &all, [x, z], cl::shift_in(to_landing));
@@ -684,7 +808,11 @@ fn clutch(game: &mut Game<'_>) {
             if pour {
                 if let Some(slot) = clutch_use(game, "minecraft:water_bucket", aim) {
                     runtime::with(|rt| {
-                        rt.modules.clutch_at = Some(if target.waterlogs { target.cell } else { [target.cell[0], target.cell[1] + 1, target.cell[2]] });
+                        rt.modules.clutch_at = Some(if target.waterlogs {
+                            target.cell
+                        } else {
+                            [target.cell[0], target.cell[1] + 1, target.cell[2]]
+                        });
                         rt.modules.clutch_slot = slot;
                         rt.modules.clutch_pickup = cl::Pickup::default();
                     });
@@ -719,7 +847,9 @@ fn wind_charge(game: &mut Game<'_>) {
     if !on || !jumped || !game.playing() || (not_sneaking && game.keys.held(horizon_client::actions::Action::Sneak)) {
         return;
     }
-    let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:wind_charge")) else { return };
+    let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:wind_charge")) else {
+        return;
+    };
     // An item still cooling down would throw nothing.
     let cooling = game.stack_in(slot).cloned().is_some_and(|st| {
         let info = game.items().get(&st.item).cloned();

@@ -10,17 +10,22 @@ use std::{
 /// Makes the shortcut on the desktop: where it is.
 pub fn make() -> Result<PathBuf, String> {
     let program = std::env::current_exe().map_err(|e| e.to_string())?;
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).ok_or("The desktop folder was not found.")?;
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(PathBuf::from)
+        .ok_or("The desktop folder was not found.")?;
     make_at(&desktop(&home), &program)
 }
 
 /// The desktop folder; on Linux as `user-dirs.dirs` names it.
 fn desktop(home: &Path) -> PathBuf {
-    let named = fs::read_to_string(home.join(".config/user-dirs.dirs")).ok().filter(|_| cfg!(target_os = "linux")).and_then(|text| {
-        let line = text.lines().find_map(|l| l.trim().strip_prefix("XDG_DESKTOP_DIR="))?;
-        let path = line.trim_matches('"');
-        Some(path.strip_prefix("$HOME/").map_or_else(|| PathBuf::from(path), |rest| home.join(rest)))
-    });
+    let named = fs::read_to_string(home.join(".config/user-dirs.dirs"))
+        .ok()
+        .filter(|_| cfg!(target_os = "linux"))
+        .and_then(|text| {
+            let line = text.lines().find_map(|l| l.trim().strip_prefix("XDG_DESKTOP_DIR="))?;
+            let path = line.trim_matches('"');
+            Some(path.strip_prefix("$HOME/").map_or_else(|| PathBuf::from(path), |rest| home.join(rest)))
+        });
     named.unwrap_or_else(|| home.join("Desktop"))
 }
 
@@ -109,7 +114,11 @@ mod tests {
     fn the_shortcut_runs_the_launcher_with_play() {
         let dir = std::env::temp_dir().join(format!("mors-shortcut-{}", std::process::id()));
         let made = make_at(&dir, Path::new("/some/where it's/mors-launcher")).unwrap();
-        let text = if made.is_dir() { fs::read_to_string(made.join("Contents/MacOS/play")).unwrap() } else { fs::read_to_string(&made).unwrap() };
+        let text = if made.is_dir() {
+            fs::read_to_string(made.join("Contents/MacOS/play")).unwrap()
+        } else {
+            fs::read_to_string(&made).unwrap()
+        };
         assert!(text.contains("mors-launcher") && text.contains(" play\n"), "{text}");
         fs::remove_dir_all(dir).unwrap();
     }

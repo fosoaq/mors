@@ -38,9 +38,7 @@ impl State {
     pub fn tick(&mut self, seen: &[(u32, f32, [f64; 3])], on: bool, heals: bool, now_ms: u64, duration_ms: u64) {
         let mut next = HashMap::with_capacity(seen.len());
         for &(id, health, top) in seen {
-            if on
-                && let Some(&was) = self.health.get(&id)
-            {
+            if on && let Some(&was) = self.health.get(&id) {
                 let change = health - was;
                 if change < -0.05 || (heals && change > 0.05) {
                     self.floaters.push(Floater { at: top, amount: change, born_ms: now_ms });
@@ -73,7 +71,12 @@ pub fn draw(r: &Registry, state: &State, eye: [f64; 3], now_ms: u64, scene: &mut
         }
         let (t, c) = text(f.amount);
         let alpha = ((1.0 - age).clamp(0.0, 1.0) * 255.0) as u32;
-        scene.labels.push(Label { at, lines: vec![(t, (alpha.max(16) << 24) | (c & 0x00FF_FFFF))], background: false, scale: 1.2 });
+        scene.labels.push(Label {
+            at,
+            lines: vec![(t, (alpha.max(16) << 24) | (c & 0x00FF_FFFF))],
+            background: false,
+            scale: 1.2,
+        });
     }
 }
 

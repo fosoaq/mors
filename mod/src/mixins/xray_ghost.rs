@@ -5,7 +5,9 @@ fn mors_xray_ghost(mesher: &Mesher<'_>, unhidden: &[u32], blocks: &[u32], origin
     let _ = origin;
     let Some(ghost) = ::mors::core::live::ghost() else { return };
     let (glass, rgb) = match ghost {
-        ::mors::core::live::Ghost::Glass { rgb } => (mesher.render.sprite_layers.get("minecraft:block/glass").copied(), rgb),
+        ::mors::core::live::Ghost::Glass { rgb } => {
+            (mesher.render.sprite_layers.get("minecraft:block/glass").copied(), rgb)
+        }
         ::mors::core::live::Ghost::Blocks { .. } => (None, 0xFF_FFFF),
     };
     let layers = ::mors::core::live::ghost_layers();
@@ -13,7 +15,9 @@ fn mors_xray_ghost(mesher: &Mesher<'_>, unhidden: &[u32], blocks: &[u32], origin
         return;
     }
     let solid = &mesher.tables.solid;
-    let faces = ::mors::core::live::ghost_faces(unhidden, blocks, P, B as usize, |id| solid.get(id as usize).copied().unwrap_or(false));
+    let faces = ::mors::core::live::ghost_faces(unhidden, blocks, P, B as usize, |id| {
+        solid.get(id as usize).copied().unwrap_or(false)
+    });
     // Corners of each face, counter-clockwise seen from outside, by direction (down, up, north,
     // south, west, east), and vanilla's face shade for each.
     const CORNERS: [[[f32; 3]; 4]; 6] = [

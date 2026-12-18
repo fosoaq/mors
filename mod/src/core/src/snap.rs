@@ -44,7 +44,14 @@ impl Snap {
     /// Where `want` goes, and the lines it is held by (across, down). `margin` is kept from the
     /// screen's edges and `gap` between neighbours, but what is pushed into an edge goes to the
     /// very edge.
-    pub fn apply(&mut self, want: Rect, screen: [f32; 2], margin: f32, gap: f32, others: &[Rect]) -> ([f32; 2], [Option<f32>; 2]) {
+    pub fn apply(
+        &mut self,
+        want: Rect,
+        screen: [f32; 2],
+        margin: f32,
+        gap: f32,
+        others: &[Rect],
+    ) -> ([f32; 2], [Option<f32>; 2]) {
         let pulls = [0, 1].map(|a| {
             let (len, size) = (screen[a], want[a + 2]);
             let mut out = vec![
@@ -76,9 +83,17 @@ impl Snap {
     /// across, the screen's margins and the other columns (in line with one, or a gap beside it);
     /// down, the top margin, another's top or the room under another. Nothing pulls it to the
     /// middle or the bottom, which would be in reach all at once with the rest.
-    pub fn apply_column(&mut self, want: Rect, screen: [f32; 2], margin: f32, gap: f32, others: &[Rect]) -> ([f32; 2], [Option<f32>; 2]) {
+    pub fn apply_column(
+        &mut self,
+        want: Rect,
+        screen: [f32; 2],
+        margin: f32,
+        gap: f32,
+        others: &[Rect],
+    ) -> ([f32; 2], [Option<f32>; 2]) {
         let w = want[2];
-        let mut across = vec![at_screen(margin, margin, -1.0), at_screen(screen[0] - margin - w, screen[0] - margin, 1.0)];
+        let mut across =
+            vec![at_screen(margin, margin, -1.0), at_screen(screen[0] - margin - w, screen[0] - margin, 1.0)];
         let mut down = vec![at_screen(margin, margin, -1.0)];
         for &[ox, oy, ow, oh] in others {
             across.extend([beside(ox, ox), beside(ox + ow + gap, ox + ow), beside(ox - gap - w, ox)]);
@@ -106,7 +121,13 @@ impl Snap {
             let pushed = pulls.iter().find(|p| beyond(p)).copied();
             let held = self.stuck[a].and_then(|to| pulls.iter().find(|p| (p.to - to).abs() < 0.5 && far(p) <= RELEASE));
             let took = pushed.or_else(|| {
-                held.copied().or_else(|| pulls.iter().filter(|p| far(p) <= CAPTURE).min_by(|x, y| far(x).total_cmp(&far(y)).then(y.screen.cmp(&x.screen))).copied())
+                held.copied().or_else(|| {
+                    pulls
+                        .iter()
+                        .filter(|p| far(p) <= CAPTURE)
+                        .min_by(|x, y| far(x).total_cmp(&far(y)).then(y.screen.cmp(&x.screen)))
+                        .copied()
+                })
             });
             self.stuck[a] = took.map(|p| p.to);
             if let Some(p) = took {
@@ -155,7 +176,11 @@ mod tests {
         assert_eq!(put(900.0, 87.0, &mut s), [900.0, 84.0], "tops in a row");
         assert_eq!(put(530.0, 87.0, &mut s), [532.0, 84.0], "a gap beside it");
         s.clear();
-        assert_eq!(s.apply_column([303.0, 690.0, 222.0, 108.0], SCREEN, 10.0, 10.0, &[other]).0, [300.0, 694.0], "in line under it");
+        assert_eq!(
+            s.apply_column([303.0, 690.0, 222.0, 108.0], SCREEN, 10.0, 10.0, &[other]).0,
+            [300.0, 694.0],
+            "in line under it"
+        );
         s.clear();
         assert_eq!(put(905.0, 1500.0, &mut s), [905.0, 1500.0]);
     }

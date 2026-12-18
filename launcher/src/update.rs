@@ -4,9 +4,9 @@
 
 use crate::{
     archive, disk,
-    flow::{self, say, Event, Tx},
+    flow::{self, Event, Tx, say},
     github,
-    home::{remove_inside, ClientInstalled, CliInstalled, Home, State},
+    home::{CliInstalled, ClientInstalled, Home, State, remove_inside},
     i18n::tr,
     manifest::Manifest,
 };
@@ -96,11 +96,14 @@ pub fn stage(home: &Home, tx: &Tx, tag: Option<&str>, area: &Area) -> Result<Sta
 
 /// Half a download is kept to go on with; one of a release that is no longer wanted goes.
 fn forget_older(downloads: &std::path::Path, manifest: &Manifest) {
-    let wanted = [&manifest.package, &manifest.cli.archive].map(|f| downloads.join(&f.file)).map(|f| (github::partial_of(&f), f));
+    let wanted = [&manifest.package, &manifest.cli.archive]
+        .map(|f| downloads.join(&f.file))
+        .map(|f| (github::partial_of(&f), f));
     for e in fs::read_dir(downloads).into_iter().flatten().flatten() {
         let path = e.path();
         let name = e.file_name().to_string_lossy().into_owned();
-        let ours = (name.starts_with("mors-") && !name.starts_with("mors-sdk-")) || name.starts_with("horizon-launcher-");
+        let ours =
+            (name.starts_with("mors-") && !name.starts_with("mors-sdk-")) || name.starts_with("horizon-launcher-");
         if ours && path.is_file() && !wanted.iter().any(|(p, f)| *p == path || *f == path) {
             let _ = fs::remove_file(path);
         }

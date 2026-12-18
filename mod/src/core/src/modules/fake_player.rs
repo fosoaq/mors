@@ -2,7 +2,10 @@
 //! your inventory; still, or moving as you moved a moment ago). The server never hears of it:
 //! blows on it stay here.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 use std::collections::VecDeque;
 
 pub const ID: &str = "fake_player";
@@ -16,7 +19,10 @@ pub fn info() -> Info {
         .setting(Setting::text("name", "Name", "MorsDummy"))
         .setting(Setting::float("health", "Health", 20.0, 1.0, 100.0, 1.0))
         .setting(Setting::bool("copy", "Wear your gear", true))
-        .setting(Setting::choice("mode", "Mode", &["stand", "follow"], "stand").help("Follow: your own steps, a moment later."))
+        .setting(
+            Setting::choice("mode", "Mode", &["stand", "follow"], "stand")
+                .help("Follow: your own steps, a moment later."),
+        )
         .setting(Setting::int("delay", "Delay", 20, 2, 100).unit(" ticks").shown_when("mode", &["follow"]))
 }
 

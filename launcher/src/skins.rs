@@ -69,7 +69,12 @@ pub fn figure(name: &str) -> (Vec<u8>, bool) {
     fill(&mut p, 8, 0, 8, 8, hair);
     fill(&mut p, 24, 8, 8, 8, hair);
     fill(&mut p, 8, 8, 8, 2, hair);
-    for (x, y, c) in [(10, 12, [0x22, 0x2a, 0x4a]), (13, 12, [0x22, 0x2a, 0x4a]), (11, 14, [0x9a, 0x5a, 0x4a]), (12, 14, [0x9a, 0x5a, 0x4a])] {
+    for (x, y, c) in [
+        (10, 12, [0x22, 0x2a, 0x4a]),
+        (13, 12, [0x22, 0x2a, 0x4a]),
+        (11, 14, [0x9a, 0x5a, 0x4a]),
+        (12, 14, [0x9a, 0x5a, 0x4a]),
+    ] {
         fill(&mut p, x, y, 1, 1, c);
     }
     // Body and arms (sleeves down to the hands), legs.
@@ -133,7 +138,9 @@ fn default_skin(home: &Home, who: &str) -> Option<(Vec<u8>, bool)> {
 fn real(home: &Home, uuid: &str) -> Option<(Vec<u8>, bool)> {
     let cache = home.root.join("heads");
     let tried = cache.join(format!("{uuid}-tried"));
-    let recent = fs::metadata(&tried).and_then(|m| m.modified()).is_ok_and(|t| SystemTime::now().duration_since(t).is_ok_and(|age| age < ASK_EVERY));
+    let recent = fs::metadata(&tried)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| SystemTime::now().duration_since(t).is_ok_and(|age| age < ASK_EVERY));
     let png = if recent {
         game::skin_kept(&cache, uuid)
     } else {

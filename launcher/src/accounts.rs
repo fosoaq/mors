@@ -57,9 +57,7 @@ pub fn playable_name(list: &[cli::Account], all: &Accounts) -> Option<String> {
     if let Some(a) = current.filter(|a| is_token(a) && !a.ended) {
         return Some(a.name.clone());
     }
-    for_start(list, all)
-        .map(|a| a.name.clone())
-        .or_else(|| token_for_start(all).map(|a| a.name.clone()))
+    for_start(list, all).map(|a| a.name.clone()).or_else(|| token_for_start(all).map(|a| a.name.clone()))
 }
 
 /// Before the game starts: its Microsoft account selected in Horizon's program.
@@ -78,15 +76,32 @@ mod tests {
 
     fn ms(name: &str, uuid: &str, selected: bool, live: bool) -> cli::Account {
         let state = if live { "ready" } else { "expired" };
-        cli::Account { name: name.into(), uuid: uuid.into(), selected, authentication: cli::Authentication { state: state.into(), message: String::new() } }
+        cli::Account {
+            name: name.into(),
+            uuid: uuid.into(),
+            selected,
+            authentication: cli::Authentication { state: state.into(), message: String::new() },
+        }
     }
 
     fn all(current: Option<Account>) -> Accounts {
-        Accounts { current: current.as_ref().map(|a| a.id.clone()), list: current.into_iter().collect(), last_app: None }
+        Accounts {
+            current: current.as_ref().map(|a| a.id.clone()),
+            list: current.into_iter().collect(),
+            last_app: None,
+        }
     }
 
     fn shared(kind: AccountKind, id: &str, uuid: Option<&str>) -> Account {
-        Account { id: id.into(), name: "x".into(), uuid: uuid.map(str::to_owned), kind, expires: None, ended: false, proxy: None }
+        Account {
+            id: id.into(),
+            name: "x".into(),
+            uuid: uuid.map(str::to_owned),
+            kind,
+            expires: None,
+            ended: false,
+            proxy: None,
+        }
     }
 
     const A: &str = "0000000000000000000000000000000a";
@@ -102,7 +117,9 @@ mod tests {
     #[test]
     fn behind_a_token_or_a_name_the_last_used_one_does() {
         let list = [ms("A", A, false, true), ms("B", B, true, true)];
-        for current in [shared(AccountKind::Access, "token:c", Some("c")), shared(AccountKind::Offline, "offline:x", None)] {
+        for current in
+            [shared(AccountKind::Access, "token:c", Some("c")), shared(AccountKind::Offline, "offline:x", None)]
+        {
             assert_eq!(for_start(&list, &all(Some(current))).unwrap().name, "B");
         }
         let list = [ms("A", A, false, true), ms("B", B, true, false)];
@@ -121,7 +138,11 @@ mod tests {
         assert_eq!(playable_name(&[], &all(Some(token.clone()))).as_deref(), Some("x"));
         assert_eq!(playable_name(&[], &all(Some(ended.clone()))), None);
 
-        let mixed = Accounts { current: Some("offline:o".into()), list: vec![shared(AccountKind::Offline, "offline:o", None), ended, token], last_app: None };
+        let mixed = Accounts {
+            current: Some("offline:o".into()),
+            list: vec![shared(AccountKind::Offline, "offline:o", None), ended, token],
+            last_app: None,
+        };
         assert_eq!(token_for_start(&mixed).map(|a| a.id.as_str()), Some("token:a"));
         assert_eq!(playable_name(&[], &mixed).as_deref(), Some("x"));
     }

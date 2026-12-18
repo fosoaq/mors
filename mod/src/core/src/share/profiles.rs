@@ -15,12 +15,13 @@
 //! somebody else never gets yours.
 
 use super::{
-    files::{self, How, BRIEF, WAIT},
-    keep, unword, word, Profile, Shared,
+    Profile, Shared,
+    files::{self, BRIEF, How, WAIT},
+    keep, unword, word,
 };
 use crate::{
     hud_layout::Layout,
-    profile::{self, Secret, HEADER},
+    profile::{self, HEADER, Secret},
     registry::Friend,
 };
 use std::{
@@ -92,7 +93,8 @@ enum Keep {
 pub fn valid_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
     let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.strip_prefix("COM").or(stem.strip_prefix("LPT"))).is_some_and(|n| n.chars().count() == 1 && n.chars().all(|c| c.is_ascii_digit() || "¹²³".contains(c)));
+        || (stem.strip_prefix("COM").or(stem.strip_prefix("LPT")))
+            .is_some_and(|n| n.chars().count() == 1 && n.chars().all(|c| c.is_ascii_digit() || "¹²³".contains(c)));
     !name.is_empty()
         && name.chars().count() <= 64
         && name.len() <= 200
@@ -146,7 +148,11 @@ fn server(text: &str) -> Option<String> {
 /// Whether `address` (as joined) is the server `listed`, or one below its name: `eu.example.net`
 /// is `example.net` too.
 fn is_server(listed: &str, address: &str) -> bool {
-    server(address).is_some_and(|a| a == listed || a.strip_suffix(listed).is_some_and(|rest| rest.ends_with('.') && !listed.starts_with(|c: char| c.is_ascii_digit())))
+    server(address).is_some_and(|a| {
+        a == listed
+            || a.strip_suffix(listed)
+                .is_some_and(|rest| rest.ends_with('.') && !listed.starts_with(|c: char| c.is_ascii_digit()))
+    })
 }
 
 fn comments(text: &str) -> impl Iterator<Item = &str> {
@@ -314,7 +320,11 @@ impl Shared {
     }
 
     fn current_of(&self, marks: &Marks) -> String {
-        marks.current.clone().filter(|c| valid_name(c) && self.profile_path(c).is_file()).unwrap_or_else(|| DEFAULT_PROFILE.into())
+        marks
+            .current
+            .clone()
+            .filter(|c| valid_name(c) && self.profile_path(c).is_file())
+            .unwrap_or_else(|| DEFAULT_PROFILE.into())
     }
 
     // ---- reading
@@ -357,15 +367,28 @@ impl Shared {
         let marks = self.marks()?;
         let current = self.current_of(&marks);
         let for_server = address.and_then(|a| {
-            let serves = |name: &str| files::read(&self.profile_path(name)).ok().flatten().is_some_and(|t| servers(&t).iter().any(|s| is_server(s, a)));
+            let serves = |name: &str| {
+                files::read(&self.profile_path(name))
+                    .ok()
+                    .flatten()
+                    .is_some_and(|t| servers(&t).iter().any(|s| is_server(s, a)))
+            };
             if serves(&current) {
                 return Some(current.clone());
             }
             self.profile_files().into_iter().map(|(name, _)| name).find(|name| serves(name))
         });
-        let kept = on.filter(|(name, n)| *n == marks.chosen && self.profile_path(name).is_file()).map(|(name, _)| name.to_owned());
+        let kept = on
+            .filter(|(name, n)| *n == marks.chosen && self.profile_path(name).is_file())
+            .map(|(name, _)| name.to_owned());
         let name = for_server.or(kept).unwrap_or_else(|| current.clone());
-        Ok(State { by_server: name != current, chosen: marks.chosen, content: self.content(&name)?, name, friends: self.read_friends()?.0 })
+        Ok(State {
+            by_server: name != current,
+            chosen: marks.chosen,
+            content: self.content(&name)?,
+            name,
+            friends: self.read_friends()?.0,
+        })
     }
 
     fn content(&self, name: &str) -> Result<Option<Content>, String> {
@@ -415,7 +438,8 @@ impl Shared {
         let all = self.version_files(name);
         if keep == Keep::Burst {
             // When one was last kept, which is not when its text was written.
-            let last = all.iter().filter_map(|(_, p)| fs::metadata(p).and_then(|m| m.modified()).ok()).map(seconds).max();
+            let last =
+                all.iter().filter_map(|(_, p)| fs::metadata(p).and_then(|m| m.modified()).ok()).map(seconds).max();
             if last.is_some_and(|l| l.abs_diff(seconds(SystemTime::now())) < BURST) {
                 return Ok(());
             }
@@ -434,8 +458,12 @@ impl Shared {
     /// The passwords of `name`: `change` gets them as they are.
     fn change_secrets(&self, name: &str, change: impl FnOnce(&mut Vec<Secret>)) -> Result<(), String> {
         let path = self.private("settings");
-        let (mine, mut all): (files::Secrets, files::Secrets) = files::secrets_to_change(&path, 3)?.into_iter().partition(|(of, _)| of[0] == name);
-        let mut mine: Vec<Secret> = mine.into_iter().map(|(of, value)| Secret { module: of[1].clone(), setting: of[2].clone(), value }).collect();
+        let (mine, mut all): (files::Secrets, files::Secrets) =
+            files::secrets_to_change(&path, 3)?.into_iter().partition(|(of, _)| of[0] == name);
+        let mut mine: Vec<Secret> = mine
+            .into_iter()
+            .map(|(of, value)| Secret { module: of[1].clone(), setting: of[2].clone(), value })
+            .collect();
         mine.sort();
         let before = mine.clone();
         change(&mut mine);
@@ -523,12 +551,16 @@ impl Shared {
 
     fn taken(&self, name: &str) -> bool {
         // The disk may know two spellings as one name, however it compares them.
-        self.profile_path(name).exists() || self.profile_files().iter().any(|(n, _)| n.to_lowercase() == name.to_lowercase())
+        self.profile_path(name).exists()
+            || self.profile_files().iter().any(|(n, _)| n.to_lowercase() == name.to_lowercase())
     }
 
     fn free_name(&self, near: &str) -> String {
         let base = clean_name(near);
-        (1..).map(|n| if n == 1 { base.clone() } else { format!("{base} {n}") }).find(|n| !self.taken(n)).unwrap_or(base)
+        (1..)
+            .map(|n| if n == 1 { base.clone() } else { format!("{base} {n}") })
+            .find(|n| !self.taken(n))
+            .unwrap_or(base)
     }
 
     /// A new profile copied from another, under a free name near `name`: its name.
@@ -638,7 +670,9 @@ impl Shared {
     pub fn save_hud(&self, profile: &str, layout: &str) -> Result<(), String> {
         let _lock = self.lock(WAIT)?;
         match self.profile_text(profile)? {
-            Some(text) if hud(&text).is_some() => self.put_profile(profile, &with_hud(&text, layout), How::Plain, Keep::Burst),
+            Some(text) if hud(&text).is_some() => {
+                self.put_profile(profile, &with_hud(&text, layout), How::Plain, Keep::Burst)
+            }
             _ => files::put(&self.common_hud(), layout, How::Plain),
         }
     }
@@ -648,7 +682,12 @@ impl Shared {
         let _lock = self.lock(WAIT)?;
         let text = self.text_of(name)?;
         let now = match (own, hud(&text).is_some()) {
-            (true, false) => with_hud(&text, &files::read(&self.common_hud())?.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| Layout::default().save())),
+            (true, false) => with_hud(
+                &text,
+                &files::read(&self.common_hud())?
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| Layout::default().save()),
+            ),
             (false, true) => marked(&text, HUD, std::iter::empty()),
             _ => return Ok(()),
         };
@@ -748,8 +787,12 @@ impl Shared {
         let _lock = self.lock(WAIT)?;
         let now = self.profile_text(name)?.ok_or_else(|| no_profile(name))?;
         let marks = self.marks()?;
-        let (from, _) = marks.mors.iter().find(|(_, n)| n.as_deref() == Some(name)).ok_or("That profile is not from Mors.")?;
-        let had = self.from_mors(from).filter(|t| t != NOT_KEPT).ok_or("Mors' version is not here yet: go online and try again.")?;
+        let (from, _) =
+            marks.mors.iter().find(|(_, n)| n.as_deref() == Some(name)).ok_or("That profile is not from Mors.")?;
+        let had = self
+            .from_mors(from)
+            .filter(|t| t != NOT_KEPT)
+            .ok_or("Mors' version is not here yet: go online and try again.")?;
         self.put_profile(name, &with_own(&taken_apart(readable(&had)?).0, &now), How::Safe, Keep::Always)
     }
 

@@ -2,9 +2,9 @@
 // module, so the rod is used exactly as the right mouse button uses it (`remote_use_item`: the
 // UseItem packet, the swing, the hand's dip). Every window is a server's client, single player too.
 use crate::game::{Game, Screen};
+use ::mors::core::NoticeKind;
 use ::mors::core::modules::auto_fish as af;
 use ::mors::core::runtime;
-use ::mors::core::NoticeKind;
 use horizon_client::first_person::Hand;
 use horizon_client::items::ItemStack;
 
@@ -51,8 +51,9 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     if game.remote.is_none() {
         return;
     }
-    let (on, o, switch) =
-        runtime::with(|rt| (rt.registry.is_on(af::ID), af::Options::from(&rt.registry), rt.registry.bool(af::ID, "auto_switch")));
+    let (on, o, switch) = runtime::with(|rt| {
+        (rt.registry.is_on(af::ID), af::Options::from(&rt.registry), rt.registry.bool(af::ID, "auto_switch"))
+    });
     let active = on && game.player.is_some() && game.screen != Screen::Dead && game.screen == Screen::Playing;
     // Auto switch: a rod from the hotbar when the hands hold none.
     if active && o.auto_cast && switch && rod_hand(game).is_none() {
@@ -85,7 +86,9 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     match (act, hand) {
         (af::Act::Reel | af::Act::Cast, Some(hand)) => use_rod(game, hand),
-        (af::Act::RodWorn, _) => runtime::with(|rt| rt.registry.notify(NoticeKind::Warn, "Auto Fish: the rod is nearly broken")),
+        (af::Act::RodWorn, _) => {
+            runtime::with(|rt| rt.registry.notify(NoticeKind::Warn, "Auto Fish: the rod is nearly broken"))
+        }
         _ => {}
     }
 }
