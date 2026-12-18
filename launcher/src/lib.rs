@@ -23,6 +23,7 @@ pub mod game;
 pub mod github;
 pub mod home;
 pub mod i18n;
+pub mod leases;
 pub mod manifest;
 mod minecraft;
 pub mod mods;

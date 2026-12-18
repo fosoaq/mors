@@ -3476,6 +3476,7 @@ dependencies = [
  "tar",
  "toml 0.8.23",
  "ureq",
+ "winapi-util",
  "winresource",
  "zip",
 ]

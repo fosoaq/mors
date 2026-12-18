@@ -458,7 +458,11 @@ impl Cli {
             "access_token": session.token.as_str(),
             "user_type": "msa",
         })).map_err(|_| "The signed-in session did not encode.")?;
-        let mut command = Command::new(program);
+        // Horizon's launcher program registers these for the games it starts; this one is Mors'.
+        let program_dir = program.parent().ok_or("The installed game program has no folder.")?;
+        crate::leases::register(&self.launcher, &[program_dir, &resources])
+            .map_err(|e| format!("The game's folders could not be registered: {e}"))?;
+        let mut command = Command::new(&program);
         command
             .current_dir(&game_home)
             .env("HORIZON_HOME", &game_home)
