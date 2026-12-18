@@ -1,3 +1,7 @@
+## 0.9.9
+
+- Play works again for token and cookie accounts. It could stop with "isn't registered by the launcher", usually after an update, and nothing short of playing with a Microsoft account got it going.
+
 ## 0.9.8
 
 - One update instead of two: when a release brings a new game and a new launcher, both download by themselves, the small launcher first, and a single chip in the window's bar shows how far the whole update is. Its panel names each part and links what is new in it. The sidebar card is gone.
