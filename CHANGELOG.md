@@ -5,6 +5,11 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.19.10
+
+### Fixed
+- **Window title**: shows Mors from the first frame and updates in singleplayer with the active player name instead of starting as Horizon.
+
 ## 0.19.9
 
 A fix in the launcher (0.9.9); the game itself is the same as in 0.19.8.
