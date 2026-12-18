@@ -67,7 +67,9 @@ pub(in crate::game) fn startup(batch: &mut HudBatch, atlas: &HudAtlas, spin: f32
     let size = [batch.width, batch.height];
     let accent = accent();
     let fit = ::mors::core::kit::fit(size, batch.scale, 100.0);
-    let Some(draws) = runtime::try_with(|rt| rt.modules.title.splash(fit.size, accent, now_ms(), spin)) else { return false };
+    let Some(draws) = runtime::try_with(|rt| rt.modules.title.splash(fit.size, accent, now_ms(), spin)) else {
+        return false;
+    };
     if boot {
         batch.fill(atlas, 0.0, 0.0, size[0], size[1], horizon_client::hud::rgba(0, 0, 0, 255));
     }
@@ -78,7 +80,9 @@ pub(in crate::game) fn startup(batch: &mut HudBatch, atlas: &HudAtlas, spin: f32
                 batch.fill(atlas, r[0], r[1], r[2], r[3], horizon_client::hud::rgba(red, green, blue, a));
             }
             // The boot screen's atlas has no pictures: they draw nothing there.
-            Draw::Picture { name, quad, uv, tint } if !boot => crate::game::mors_gui::picture(atlas, batch, name, quad, uv, tint),
+            Draw::Picture { name, quad, uv, tint } if !boot => {
+                crate::game::mors_gui::picture(atlas, batch, name, quad, uv, tint)
+            }
             _ => {}
         }
     }
@@ -119,7 +123,8 @@ fn output(program: &str, args: &[&str]) -> Option<String> {
 /// it). The first ask makes macOS ask the player to let the game control that app.
 #[cfg(target_os = "macos")]
 fn playing() -> Option<String> {
-    let running = |name: &str| std::process::Command::new("pgrep").args(["-xq", name]).status().is_ok_and(|s| s.success());
+    let running =
+        |name: &str| std::process::Command::new("pgrep").args(["-xq", name]).status().is_ok_and(|s| s.success());
     let app = ["Spotify", "Music"].into_iter().find(|a| running(a))?;
     let script = format!(
         "tell application \"{app}\" to if player state is playing then return (artist of current track) & \" — \" & (name of current track)"
@@ -131,7 +136,8 @@ fn playing() -> Option<String> {
 #[cfg(target_os = "linux")]
 fn playing() -> Option<String> {
     (output("playerctl", &["status"])? == "Playing").then_some(())?;
-    output("playerctl", &["metadata", "--format", "{{artist}} — {{title}}"]).map(|t| t.trim_start_matches(" — ").to_owned())
+    output("playerctl", &["metadata", "--format", "{{artist}} — {{title}}"])
+        .map(|t| t.trim_start_matches(" — ").to_owned())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -147,7 +153,9 @@ pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mo
     // Under the menu the page doesn't follow the pointer.
     let mouse = if overlay { [-1.0, -1.0] } else { screen.mouse };
     if !ours() {
-        crate::game::mors_gui::with_kit_sized(game, batch, mouse, true, |cx, gui| runtime::with(|rt| rt.modules.title.original(cx, gui)));
+        crate::game::mors_gui::with_kit_sized(game, batch, mouse, true, |cx, gui| {
+            runtime::with(|rt| rt.modules.title.original(cx, gui))
+        });
         over(game, batch, screen, overlay);
         return;
     }

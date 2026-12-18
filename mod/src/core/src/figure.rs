@@ -86,7 +86,10 @@ pub fn figure(r: Rect, yaw: f32, pitch: f32, slim: bool) -> Vec<Piece> {
             for (corners, [su, sv, sw, sh], light) in sides {
                 let seen = corners.map(|[cx, cy, cz]| turn([cx + p.at[0], cy + p.at[1], cz]));
                 let quad = seen.map(|[x, y, _]| [middle[0] + x * scale, middle[1] + y * scale]);
-                let (a, b) = ([quad[1][0] - quad[0][0], quad[1][1] - quad[0][1]], [quad[3][0] - quad[0][0], quad[3][1] - quad[0][1]]);
+                let (a, b) = (
+                    [quad[1][0] - quad[0][0], quad[1][1] - quad[0][1]],
+                    [quad[3][0] - quad[0][0], quad[3][1] - quad[0][1]],
+                );
                 // The base's far sides are hidden by its near ones; the layer over it may have
                 // holes, so its inside shows.
                 let facing = a[0] * b[1] - a[1] * b[0] > 1e-3;
@@ -97,8 +100,19 @@ pub fn figure(r: Rect, yaw: f32, pitch: f32, slim: bool) -> Vec<Piece> {
                 // Nearer boxes whole over farther ones; within a box the far inside, the body,
                 // then the near side of the layer.
                 let box_depth = turn([p.at[0], p.at[1], 0.0])[2] + if n == 0 { 0.5 * pitch.signum() } else { 0.0 };
-                let order = box_depth * 100.0 + if !facing { -40.0 } else if layer == 0 { 0.0 } else { 40.0 } + depth;
-                out.push((order, Piece { quad, uv: uv(su, sv, sw, sh), light: if facing { light } else { light * 0.7 } }));
+                let order = box_depth * 100.0
+                    + if !facing {
+                        -40.0
+                    } else if layer == 0 {
+                        0.0
+                    } else {
+                        40.0
+                    }
+                    + depth;
+                out.push((
+                    order,
+                    Piece { quad, uv: uv(su, sv, sw, sh), light: if facing { light } else { light * 0.7 } },
+                ));
             }
         }
     }
@@ -124,7 +138,10 @@ mod tests {
         let back = figure(R, 180.0, 0.0, false);
         assert!(has(&back, 24.0, 8.0) && !has(&back, 8.0, 8.0));
         let right = figure(R, 90.0, 0.0, false);
-        assert!(has(&right, 0.0, 8.0) && !has(&right, 16.0, 8.0), "turned to the picture's right its own right side shows");
+        assert!(
+            has(&right, 0.0, 8.0) && !has(&right, 16.0, 8.0),
+            "turned to the picture's right its own right side shows"
+        );
     }
 
     #[test]
@@ -133,7 +150,10 @@ mod tests {
             for pitch in [-40.0, 0.0, 40.0] {
                 for p in figure(R, yaw as f32, pitch, yaw % 30 == 0) {
                     for [x, y] in p.quad {
-                        assert!(x >= R[0] && x <= R[0] + R[2] && y >= R[1] - 12.0 && y <= R[1] + R[3] + 12.0, "{x} {y} at {yaw}/{pitch}");
+                        assert!(
+                            x >= R[0] && x <= R[0] + R[2] && y >= R[1] - 12.0 && y <= R[1] + R[3] + 12.0,
+                            "{x} {y} at {yaw}/{pitch}"
+                        );
                     }
                     assert!(p.uv.iter().flatten().all(|c| (0.0..=1.0).contains(c)));
                 }
@@ -143,7 +163,13 @@ mod tests {
 
     #[test]
     fn slim_arms_are_three_wide() {
-        let arm = |slim| figure(R, 0.0, 0.0, slim).into_iter().find(|p| p.uv[0] == [44.0 / SKIN, 20.0 / SKIN]).map(|p| p.quad[1][0] - p.quad[0][0]).unwrap();
+        let arm = |slim| {
+            figure(R, 0.0, 0.0, slim)
+                .into_iter()
+                .find(|p| p.uv[0] == [44.0 / SKIN, 20.0 / SKIN])
+                .map(|p| p.quad[1][0] - p.quad[0][0])
+                .unwrap()
+        };
         assert!((arm(true) / arm(false) - 0.75).abs() < 1e-3);
     }
 }

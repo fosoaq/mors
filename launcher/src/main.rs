@@ -5,7 +5,10 @@
 
 mod ui;
 
-use gpui::{actions, point, px, size, App, AppContext, Bounds, KeyBinding, SharedString, TitlebarOptions, WindowBounds, WindowOptions};
+use gpui::{
+    App, AppContext, Bounds, KeyBinding, SharedString, TitlebarOptions, WindowBounds, WindowOptions, actions, point,
+    px, size,
+};
 use std::borrow::Cow;
 
 actions!(mors, [Quit]);
@@ -127,9 +130,7 @@ fn main() {
     // What is out is asked now, while the window is being made: the first check takes the answer.
     mors_launcher::flow::check_early(&mors_launcher::home::Home::locate());
     gpui_platform::application().with_assets(Assets).run(|cx: &mut App| {
-        cx.text_system()
-            .add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect())
-            .expect("the fonts load");
+        cx.text_system().add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect()).expect("the fonts load");
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("ctrl-q", Quit, None)]);
         cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
         cx.on_window_closed(|cx: &mut App, _| cx.quit()).detach();
@@ -180,23 +181,47 @@ fn main() {
                 // MORS_LAUNCHER_CLICKS="x,y;x,y;…" (points): pressed one after another, as a player would,
                 // to see what a click does; "key:escape" presses a key, "wheel:x,y,lines" turns the wheel
                 // there (up is positive).
-                let steps: Vec<String> = std::env::var("MORS_LAUNCHER_CLICKS").unwrap_or_default().split(';').filter(|s| !s.is_empty()).map(str::to_owned).collect();
+                let steps: Vec<String> = std::env::var("MORS_LAUNCHER_CLICKS")
+                    .unwrap_or_default()
+                    .split(';')
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect();
                 for step in steps {
                     let _ = any.update(cx, |_, window, cx| {
                         let step = step.as_str();
                         if let Some(key) = step.strip_prefix("key:") {
                             if let Ok(ks) = gpui::Keystroke::parse(Box::leak(key.to_owned().into_boxed_str())) {
-                                window.dispatch_event(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent { keystroke: ks, is_held: false, prefer_character_input: false }), cx);
+                                window.dispatch_event(
+                                    gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                                        keystroke: ks,
+                                        is_held: false,
+                                        prefer_character_input: false,
+                                    }),
+                                    cx,
+                                );
                             }
                         } else if let Some(turn) = step.strip_prefix("wheel:") {
                             let n: Vec<f32> = turn.split(',').map(|v| v.trim().parse().unwrap_or(0.)).collect();
                             if let [x, y, lines] = n[..] {
                                 let position = gpui::point(px(x), px(y));
                                 let modifiers = gpui::Modifiers::default();
-                                window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
+                                window.dispatch_event(
+                                    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                                        position,
+                                        pressed_button: None,
+                                        modifiers,
+                                    }),
+                                    cx,
+                                );
                                 let _ = window.draw(cx);
                                 window.dispatch_event(
-                                    gpui::PlatformInput::Scroll(gpui::ScrollEvent { position, delta: gpui::ScrollDelta::Lines(gpui::point(0., lines)), modifiers, ..Default::default() }),
+                                    gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                                        position,
+                                        delta: gpui::ScrollDelta::Lines(gpui::point(0., lines)),
+                                        modifiers,
+                                        ..Default::default()
+                                    }),
                                     cx,
                                 );
                             }
@@ -208,26 +233,77 @@ fn main() {
                                 let clicks = rest.first().map_or(1, |c| *c as usize);
                                 let modifiers = gpui::Modifiers::default();
                                 let (from, to) = (gpui::point(px(x), px(y)), gpui::point(px(x2), px(y2)));
-                                window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: from, pressed_button: None, modifiers }), cx);
+                                window.dispatch_event(
+                                    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                                        position: from,
+                                        pressed_button: None,
+                                        modifiers,
+                                    }),
+                                    cx,
+                                );
                                 let _ = window.draw(cx);
-                                window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button: gpui::MouseButton::Left, position: from, modifiers, click_count: clicks, first_mouse: false }), cx);
+                                window.dispatch_event(
+                                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                                        button: gpui::MouseButton::Left,
+                                        position: from,
+                                        modifiers,
+                                        click_count: clicks,
+                                        first_mouse: false,
+                                    }),
+                                    cx,
+                                );
                                 for k in 1..=8 {
-                                    let at = gpui::point(px(x + (x2 - x) * k as f32 / 8.), px(y + (y2 - y) * k as f32 / 8.));
-                                    window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: Some(gpui::MouseButton::Left), modifiers }), cx);
+                                    let at =
+                                        gpui::point(px(x + (x2 - x) * k as f32 / 8.), px(y + (y2 - y) * k as f32 / 8.));
+                                    window.dispatch_event(
+                                        gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                                            position: at,
+                                            pressed_button: Some(gpui::MouseButton::Left),
+                                            modifiers,
+                                        }),
+                                        cx,
+                                    );
                                 }
-                                window.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button: gpui::MouseButton::Left, position: to, modifiers, click_count: clicks }), cx);
+                                window.dispatch_event(
+                                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                                        button: gpui::MouseButton::Left,
+                                        position: to,
+                                        modifiers,
+                                        click_count: clicks,
+                                    }),
+                                    cx,
+                                );
                             }
                         } else if let Some((x, y)) = step.split_once(',') {
-                            let position = gpui::point(px(x.trim().parse().unwrap_or(0.)), px(y.trim().parse().unwrap_or(0.)));
+                            let position =
+                                gpui::point(px(x.trim().parse().unwrap_or(0.)), px(y.trim().parse().unwrap_or(0.)));
                             let modifiers = gpui::Modifiers::default();
-                            window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
+                            window.dispatch_event(
+                                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                                    position,
+                                    pressed_button: None,
+                                    modifiers,
+                                }),
+                                cx,
+                            );
                             let _ = window.draw(cx);
                             window.dispatch_event(
-                                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button: gpui::MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false }),
+                                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                                    button: gpui::MouseButton::Left,
+                                    position,
+                                    modifiers,
+                                    click_count: 1,
+                                    first_mouse: false,
+                                }),
                                 cx,
                             );
                             window.dispatch_event(
-                                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button: gpui::MouseButton::Left, position, modifiers, click_count: 1 }),
+                                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                                    button: gpui::MouseButton::Left,
+                                    position,
+                                    modifiers,
+                                    click_count: 1,
+                                }),
                                 cx,
                             );
                         }
@@ -236,7 +312,8 @@ fn main() {
                     });
                     cx.background_executor().timer(std::time::Duration::from_millis(900)).await;
                 }
-                let settle = std::env::var("MORS_LAUNCHER_SHOT_SETTLE").ok().and_then(|d| d.parse().ok()).unwrap_or(1500);
+                let settle =
+                    std::env::var("MORS_LAUNCHER_SHOT_SETTLE").ok().and_then(|d| d.parse().ok()).unwrap_or(1500);
                 cx.background_executor().timer(std::time::Duration::from_millis(settle)).await;
                 // Pictures that arrived meanwhile start decoding on this frame.
                 let _ = any.update(cx, |_, window, cx| {

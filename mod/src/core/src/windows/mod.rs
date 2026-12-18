@@ -12,8 +12,8 @@ pub use profiles::ProfilesWindow;
 pub use proxies::ProxiesWindow;
 
 use crate::kit::{
-    self, Align, Argb, BAD, BG, Ctx, DIM, Draw, ENTER, ESCAPE, Field, GOOD, INK, Look, POP, Rect, S1, Scroll, Ui, bold, ease, fade,
-    medium, wrap,
+    self, Align, Argb, BAD, BG, Ctx, DIM, Draw, ENTER, ESCAPE, Field, GOOD, INK, Look, POP, Rect, S1, Scroll, Ui, bold,
+    ease, fade, medium, wrap,
 };
 use crate::proxy::Proxy;
 use std::fmt;
@@ -35,11 +35,20 @@ pub enum Act {
     /// The sign-in is not wanted any more: nothing of it is to be answered.
     CancelSignIn,
     /// Account actions are answered by `sign_in_done` or the launcher's broker.
-    AddToken { text: String },
-    AddAccess { token: String },
+    AddToken {
+        text: String,
+    },
+    AddAccess {
+        token: String,
+    },
     /// `app` is the ID of the app that issued the token, where the player gave one.
-    AddRefresh { token: String, app: Option<String> },
-    AddOffline { name: String },
+    AddRefresh {
+        token: String,
+        app: Option<String>,
+    },
+    AddOffline {
+        name: String,
+    },
 
     /// Makes it the current one and turns proxies on.
     UseProxy(String),
@@ -48,7 +57,10 @@ pub enum Act {
     /// Every proxy in the text (`proxies::found`).
     AddProxies(String),
     AddProxiesFromClipboard,
-    EditProxy { id: String, proxy: Proxy },
+    EditProxy {
+        id: String,
+        proxy: Proxy,
+    },
     RemoveProxy(String),
     CheckProxy(String),
     CheckAllProxies,
@@ -56,7 +68,10 @@ pub enum Act {
     UseProfile(String),
     /// A copy of the current one under this name.
     NewProfile(String),
-    RenameProfile { from: String, to: String },
+    RenameProfile {
+        from: String,
+        to: String,
+    },
     /// A copy of this one, under a free name near its own.
     CopyProfile(String),
     DeleteProfile(String),
@@ -65,9 +80,18 @@ pub enum Act {
     ImportProfile,
     ExportProfile(String),
     OpenProfilesFolder,
-    SetProfileServers { name: String, servers: Vec<String> },
-    SetProfileHud { name: String, own: bool },
-    RestoreProfile { name: String, version: u64 },
+    SetProfileServers {
+        name: String,
+        servers: Vec<String>,
+    },
+    SetProfileHud {
+        name: String,
+        own: bool,
+    },
+    RestoreProfile {
+        name: String,
+        version: u64,
+    },
     /// The earlier versions of this profile are wanted: answer with `ProfilesWindow::set_versions`.
     ListVersions(String),
 }
@@ -95,23 +119,33 @@ impl fmt::Debug for Act {
             Act::AddProxy(p) => id(f, "AddProxy", &p.address()),
             Act::AddProxies(_) => f.write_str("AddProxies(..)"),
             Act::AddProxiesFromClipboard => f.write_str("AddProxiesFromClipboard"),
-            Act::EditProxy { id, proxy } => f.debug_struct("EditProxy").field("id", id).field("address", &proxy.address()).finish_non_exhaustive(),
+            Act::EditProxy { id, proxy } => {
+                f.debug_struct("EditProxy").field("id", id).field("address", &proxy.address()).finish_non_exhaustive()
+            }
             Act::RemoveProxy(p) => id(f, "RemoveProxy", p),
             Act::CheckProxy(p) => id(f, "CheckProxy", p),
             Act::CheckAllProxies => f.write_str("CheckAllProxies"),
             Act::UseProfile(p) => id(f, "UseProfile", p),
             Act::NewProfile(p) => id(f, "NewProfile", p),
-            Act::RenameProfile { from, to } => f.debug_struct("RenameProfile").field("from", from).field("to", to).finish(),
+            Act::RenameProfile { from, to } => {
+                f.debug_struct("RenameProfile").field("from", from).field("to", to).finish()
+            }
             Act::CopyProfile(p) => id(f, "CopyProfile", p),
             Act::DeleteProfile(p) => id(f, "DeleteProfile", p),
             Act::ResetProfile(p) => id(f, "ResetProfile", p),
             Act::ImportProfile => f.write_str("ImportProfile"),
             Act::ExportProfile(p) => id(f, "ExportProfile", p),
             Act::OpenProfilesFolder => f.write_str("OpenProfilesFolder"),
-            Act::SetProfileServers { name, servers } => f.debug_struct("SetProfileServers").field("name", name).field("servers", servers).finish(),
-            Act::SetProfileHud { name, own } => f.debug_struct("SetProfileHud").field("name", name).field("own", own).finish(),
+            Act::SetProfileServers { name, servers } => {
+                f.debug_struct("SetProfileServers").field("name", name).field("servers", servers).finish()
+            }
+            Act::SetProfileHud { name, own } => {
+                f.debug_struct("SetProfileHud").field("name", name).field("own", own).finish()
+            }
             Act::ListVersions(p) => id(f, "ListVersions", p),
-            Act::RestoreProfile { name, version } => f.debug_struct("RestoreProfile").field("name", name).field("version", version).finish(),
+            Act::RestoreProfile { name, version } => {
+                f.debug_struct("RestoreProfile").field("name", name).field("version", version).finish()
+            }
         }
     }
 }
@@ -323,7 +357,12 @@ impl Window {
         if shell.menu {
             return;
         }
-        let pane = shell.panes.iter().rev().find(|(r, pane)| kit::inside(*r, p) && (*pane == Pane::Dialog) == dialog).map(|(_, pane)| *pane);
+        let pane = shell
+            .panes
+            .iter()
+            .rev()
+            .find(|(r, pane)| kit::inside(*r, p) && (*pane == Pane::Dialog) == dialog)
+            .map(|(_, pane)| *pane);
         match pane {
             Some(Pane::List) => shell.list.wheel(notches),
             Some(Pane::Side) => shell.side.wheel(notches),
@@ -392,7 +431,12 @@ impl Window {
         if let Some(f) = part.field(slot) {
             if lines {
                 replace_selected(f);
-                f.text.extend(text.replace("\r\n", "\n").chars().map(|c| if c == '\r' { '\n' } else { c }).filter(|c| *c == '\n' || !c.is_control()));
+                f.text.extend(
+                    text.replace("\r\n", "\n")
+                        .chars()
+                        .map(|c| if c == '\r' { '\n' } else { c })
+                        .filter(|c| *c == '\n' || !c.is_control()),
+                );
             } else {
                 f.paste(text);
             }
@@ -500,14 +544,26 @@ impl Shell {
     fn draw_field(&self, ui: &mut Ui<Hit>, r: Rect, icon: Option<&'static str>, f: &Field, hint: &str, slot: Slot) {
         let mut f = Field { focused: self.focus == Some(slot), ..f.clone() };
         // A token is thousands of characters: as dots, the first of them are as good as all.
-        if f.secret && let Some((cut, _)) = f.text.char_indices().nth(80) {
+        if f.secret
+            && let Some((cut, _)) = f.text.char_indices().nth(80)
+        {
             f.text.truncate(cut);
         }
         ui.field(r, icon, &f, hint, Hit::Field(slot));
     }
 
     /// A field with its words above; how high both are.
-    fn labelled(&self, ui: &mut Ui<Hit>, at: [f32; 2], w: f32, label: &str, f: &Field, hint: &str, slot: Slot, view: Option<Rect>) -> f32 {
+    fn labelled(
+        &self,
+        ui: &mut Ui<Hit>,
+        at: [f32; 2],
+        w: f32,
+        label: &str,
+        f: &Field,
+        hint: &str,
+        slot: Slot,
+        view: Option<Rect>,
+    ) -> f32 {
         ui.line([at[0], at[1], w, 18.0], label, medium(14), DIM, Align::Left);
         let r = [at[0], at[1] + 23.0, w, H];
         match view {
@@ -541,7 +597,10 @@ impl Shell {
         self.panes.push((view, Pane::List));
         ui.clip(view);
         let w = if self.list.content > view[3] { view[2] - 10.0 } else { view[2] };
-        (0..n).map(|i| (i, [view[0], top + i as f32 * ROW, w, ROW])).filter(|(_, r)| r[1] + ROW > view[1] && r[1] < view[1] + view[3]).collect()
+        (0..n)
+            .map(|i| (i, [view[0], top + i as f32 * ROW, w, ROW]))
+            .filter(|(_, r)| r[1] + ROW > view[1] && r[1] < view[1] + view[3])
+            .collect()
     }
 
     fn end_rows(&self, ui: &mut Ui<Hit>, view: Rect) {
@@ -606,7 +665,15 @@ fn heading(ui: &mut Ui<Hit>, inner: Rect, text: &str) -> f32 {
 }
 
 /// A button whose right end is `right`; its rect.
-fn button_left_of(ui: &mut Ui<Hit>, right: f32, y: f32, label: &str, icon: Option<&'static str>, look: Look, hit: Hit) -> Rect {
+fn button_left_of(
+    ui: &mut Ui<Hit>,
+    right: f32,
+    y: f32,
+    label: &str,
+    icon: Option<&'static str>,
+    look: Look,
+    hit: Hit,
+) -> Rect {
     let w = if label.is_empty() { H } else { ui.button_width(label, icon) };
     let r = [right - w, y, w, H];
     ui.button(r, label, icon, look, hit);
@@ -684,7 +751,10 @@ fn keep_selected(selected: &mut Option<String>, before: &[&str], now: &[&str], c
     if selected.as_deref().is_some_and(|s| now.contains(&s)) {
         return;
     }
-    let place = selected.as_deref().and_then(|s| before.iter().position(|b| *b == s)).and_then(|i| now.get(i.min(now.len().saturating_sub(1))));
+    let place = selected
+        .as_deref()
+        .and_then(|s| before.iter().position(|b| *b == s))
+        .and_then(|i| now.get(i.min(now.len().saturating_sub(1))));
     let pick = place.copied().or(current.filter(|c| now.contains(c))).or(now.first().copied());
     *selected = pick.map(str::to_owned);
 }

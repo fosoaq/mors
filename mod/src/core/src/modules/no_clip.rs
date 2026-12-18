@@ -2,7 +2,10 @@
 //! up, sneak down (speed, disable on setback; no "only in vehicle": a ridden vehicle's moves are
 //! not the player's). Servers check moves: expect to be set back outside singleplayer.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "no_clip";
 

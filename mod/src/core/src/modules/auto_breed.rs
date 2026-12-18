@@ -1,13 +1,19 @@
 //! Auto Breed: feeds the grown animals around you their breeding food from the hotbar (entities,
 //! range, hand, mob age filter).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_breed";
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Breed", Category::World, "Feeds nearby animals so they breed.")
-        .setting(Setting::list("entities", "Animals", &[]).help("Entity ids (minecraft:cow…); empty: every animal that breeds."))
+        .setting(
+            Setting::list("entities", "Animals", &[])
+                .help("Entity ids (minecraft:cow…); empty: every animal that breeds."),
+        )
         .setting(Setting::float("range", "Range", 4.0, 1.0, 6.0, 0.5).unit("blocks"))
         .setting(Setting::int("delay", "Delay", 4, 0, 20).unit("ticks"))
 }
@@ -17,12 +23,28 @@ pub fn foods(kind: &str) -> &'static [&'static str] {
     match kind.strip_prefix("minecraft:").unwrap_or(kind) {
         "cow" | "mooshroom" | "sheep" | "goat" => &["minecraft:wheat"],
         "pig" => &["minecraft:carrot", "minecraft:potato", "minecraft:beetroot"],
-        "chicken" => &["minecraft:wheat_seeds", "minecraft:melon_seeds", "minecraft:pumpkin_seeds", "minecraft:beetroot_seeds", "minecraft:torchflower_seeds", "minecraft:pitcher_pod"],
-        "horse" | "donkey" => &["minecraft:golden_carrot", "minecraft:golden_apple", "minecraft:enchanted_golden_apple"],
+        "chicken" => &[
+            "minecraft:wheat_seeds",
+            "minecraft:melon_seeds",
+            "minecraft:pumpkin_seeds",
+            "minecraft:beetroot_seeds",
+            "minecraft:torchflower_seeds",
+            "minecraft:pitcher_pod",
+        ],
+        "horse" | "donkey" => {
+            &["minecraft:golden_carrot", "minecraft:golden_apple", "minecraft:enchanted_golden_apple"]
+        }
         "rabbit" => &["minecraft:carrot", "minecraft:golden_carrot", "minecraft:dandelion"],
         "llama" | "trader_llama" => &["minecraft:hay_block"],
         "cat" | "ocelot" => &["minecraft:cod", "minecraft:salmon"],
-        "wolf" => &["minecraft:cooked_beef", "minecraft:beef", "minecraft:cooked_porkchop", "minecraft:porkchop", "minecraft:cooked_chicken", "minecraft:chicken"],
+        "wolf" => &[
+            "minecraft:cooked_beef",
+            "minecraft:beef",
+            "minecraft:cooked_porkchop",
+            "minecraft:porkchop",
+            "minecraft:cooked_chicken",
+            "minecraft:chicken",
+        ],
         "fox" => &["minecraft:sweet_berries", "minecraft:glow_berries"],
         "panda" => &["minecraft:bamboo"],
         "turtle" => &["minecraft:seagrass"],

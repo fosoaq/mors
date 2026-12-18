@@ -19,10 +19,24 @@ pub fn info() -> Info {
         .setting(Setting::int("catch_max", "Catch delay max", 6, 0, 30).unit(" ticks").group("Delays"))
         .setting(Setting::int("recast_min", "Recast delay min", 10, 0, 40).unit(" ticks").group("Delays"))
         .setting(Setting::int("recast_max", "Recast delay max", 18, 0, 60).unit(" ticks").group("Delays"))
-        .setting(Setting::bool("auto_cast", "Auto cast", true).help("Casts by itself, not only after the player's first cast."))
-        .setting(Setting::bool("auto_switch", "Auto switch", true).help("Takes a rod from the hotbar.").shown_when("auto_cast", &["on"]))
-        .setting(Setting::int("retry", "No bite retry", 60, 0, 300).unit(" s").help("A cast with no bite this long is cast again (0: never)."))
-        .setting(Setting::int("min_durability", "Anti break", 2, 0, 64).help("A rod with this much durability left is not cast again."))
+        .setting(
+            Setting::bool("auto_cast", "Auto cast", true)
+                .help("Casts by itself, not only after the player's first cast."),
+        )
+        .setting(
+            Setting::bool("auto_switch", "Auto switch", true)
+                .help("Takes a rod from the hotbar.")
+                .shown_when("auto_cast", &["on"]),
+        )
+        .setting(
+            Setting::int("retry", "No bite retry", 60, 0, 300)
+                .unit(" s")
+                .help("A cast with no bite this long is cast again (0: never)."),
+        )
+        .setting(
+            Setting::int("min_durability", "Anti break", 2, 0, 64)
+                .help("A rod with this much durability left is not cast again."),
+        )
 }
 
 /// The player's own fishing hook, as this tick sees it.
@@ -101,11 +115,22 @@ enum Phase {
     /// Waits for a cast (the player's, or its own with Auto cast).
     #[default]
     Idle,
-    Watching { ticks: u32 },
-    Reeling { left: u32 },
-    Reeled { ticks: u32, caught: bool },
-    Recasting { left: u32 },
-    Casting { ticks: u32 },
+    Watching {
+        ticks: u32,
+    },
+    Reeling {
+        left: u32,
+    },
+    Reeled {
+        ticks: u32,
+        caught: bool,
+    },
+    Recasting {
+        left: u32,
+    },
+    Casting {
+        ticks: u32,
+    },
 }
 
 /// The fisher: one step a tick.
@@ -142,7 +167,9 @@ impl Fisher {
             Phase::Watching { ticks } => match seen.line {
                 Line::None | Line::Hooked => (Phase::Idle, Act::Nothing),
                 Line::Biting => (self.watch(o, Line::Biting), Act::Nothing),
-                Line::Out if o.stale > 0 && ticks + 1 >= o.stale => (Phase::Reeled { ticks: 0, caught: false }, Act::Reel),
+                Line::Out if o.stale > 0 && ticks + 1 >= o.stale => {
+                    (Phase::Reeled { ticks: 0, caught: false }, Act::Reel)
+                }
                 Line::Out => (Phase::Watching { ticks: ticks + 1 }, Act::Nothing),
             },
             Phase::Reeling { left } => match seen.line {

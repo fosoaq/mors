@@ -147,8 +147,8 @@ impl mod_api::Hooks for Mod {
     fn render_frame_post(&self, host: &mut dyn mod_api::ClientHost, _event: &mut mod_api::RenderFramePostEvent) {
         window_icon(host);
         make_textures(host);
-        use mors_core::title::Choice as C;
         use mod_api::TitleRequest as R;
+        use mors_core::title::Choice as C;
         let Some(Some(choice)) = mors_core::runtime::try_with(|rt| rt.modules.title_asked.take()) else { return };
         let request = match choice {
             C::Singleplayer => R::WorldList,
@@ -168,13 +168,19 @@ impl mod_api::Hooks for Mod {
             return;
         }
         // The first discovery comes before the game's first tick: the settings must be there.
-        mors_core::runtime::with(|rt| if rt.profile().is_none() { rt.tick(shared(), 0) });
+        mors_core::runtime::with(|rt| {
+            if rt.profile().is_none() {
+                rt.tick(shared(), 0)
+            }
+        });
         let (font, wanted) = look();
         if !wanted {
             return;
         }
         for name in ["look".to_owned(), format!("font_{font}")] {
-            let Ok(location) = mod_api::Identifier::parse(&format!("mors:assets/mors/resourcepacks/{name}")) else { continue };
+            let Ok(location) = mod_api::Identifier::parse(&format!("mors:assets/mors/resourcepacks/{name}")) else {
+                continue;
+            };
             let mut pack = PackRegistration::new(location, PackType::ClientResources, mod_api::Text::literal("Mors"));
             pack.always_active = true;
             pack.position = PackPosition::Bottom;
@@ -185,30 +191,64 @@ impl mod_api::Hooks for Mod {
         }
     }
     // The main menu: the game's own title drawing is skipped, Mors' is drawn after it.
-    fn screen_render_pre(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenRenderPreEvent<'_>) -> mod_api::Flow {
+    fn screen_render_pre(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::ScreenRenderPreEvent<'_>,
+    ) -> mod_api::Flow {
         let ours = event.screen.id == "title"
-            && mors_core::runtime::try_with(|rt| rt.registry.is_on(mors_core::modules::title_screen::ID) && !rt.registry.panicked()) == Some(true);
+            && mors_core::runtime::try_with(|rt| {
+                rt.registry.is_on(mors_core::modules::title_screen::ID) && !rt.registry.panicked()
+            }) == Some(true);
         if ours { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
     }
-    fn screen_mouse_button_pressed_pre(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> mod_api::Flow {
+    fn screen_mouse_button_pressed_pre(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        _event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>,
+    ) -> mod_api::Flow {
         mod_api::Flow::Continue
     }
-    fn screen_mouse_button_released_pre(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::ScreenMouseButtonReleasedPreEvent<'_>) -> mod_api::Flow {
+    fn screen_mouse_button_released_pre(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        _event: &mut mod_api::ScreenMouseButtonReleasedPreEvent<'_>,
+    ) -> mod_api::Flow {
         mod_api::Flow::Continue
     }
-    fn screen_mouse_dragged_pre(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::ScreenMouseDraggedPreEvent<'_>) -> mod_api::Flow {
+    fn screen_mouse_dragged_pre(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        _event: &mut mod_api::ScreenMouseDraggedPreEvent<'_>,
+    ) -> mod_api::Flow {
         mod_api::Flow::Continue
     }
-    fn screen_mouse_scrolled_pre(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> mod_api::Flow {
+    fn screen_mouse_scrolled_pre(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        _event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>,
+    ) -> mod_api::Flow {
         mod_api::Flow::Continue
     }
-    fn screen_key_pressed_pre(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> mod_api::Flow {
+    fn screen_key_pressed_pre(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        _event: &mut mod_api::ScreenKeyPressedPreEvent<'_>,
+    ) -> mod_api::Flow {
         mod_api::Flow::Continue
     }
-    fn screen_char_typed_pre(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> mod_api::Flow {
+    fn screen_char_typed_pre(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        _event: &mut mod_api::ScreenCharTypedPreEvent<'_>,
+    ) -> mod_api::Flow {
         mod_api::Flow::Continue
     }
-    fn key_mapping_pre(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::KeyMappingPreEvent) -> mod_api::Flow {
+    fn key_mapping_pre(
+        &self,
+        host: &mut dyn mod_api::ClientHost,
+        event: &mut mod_api::KeyMappingPreEvent,
+    ) -> mod_api::Flow {
         use std::sync::atomic::Ordering;
         if event.mapping == "key.sprint" {
             if !event.pressed {
@@ -227,7 +267,11 @@ impl mod_api::Hooks for Mod {
     fn hurt_camera(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::HurtCameraEvent) -> mod_api::Flow {
         if hides("hurt_cam") { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
     }
-    fn extract_block_screen_effect(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::ExtractBlockScreenEffectEvent) -> mod_api::Flow {
+    fn extract_block_screen_effect(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::ExtractBlockScreenEffectEvent,
+    ) -> mod_api::Flow {
         let what = match event.effect {
             mod_api::BlockScreenEffect::Fire => "fire",
             mod_api::BlockScreenEffect::Block => "in_wall",
@@ -237,7 +281,11 @@ impl mod_api::Hooks for Mod {
         };
         if hides(what) { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
     }
-    fn customize_boss_event_progress(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::CustomizeBossEventProgressEvent<'_>) -> mod_api::Flow {
+    fn customize_boss_event_progress(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::CustomizeBossEventProgressEvent<'_>,
+    ) -> mod_api::Flow {
         if hides("boss_bar") {
             return mod_api::Flow::Cancel;
         }
@@ -308,7 +356,8 @@ impl mod_api::Hooks for Mod {
     // Timer: the client's tick length.
     fn tick_target_millis(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::TickTargetMillisEvent) {
         use mors_core::modules::timer;
-        let speed = mors_core::runtime::with(|rt| rt.registry.is_on(timer::ID).then(|| rt.registry.float(timer::ID, "speed")));
+        let speed =
+            mors_core::runtime::with(|rt| rt.registry.is_on(timer::ID).then(|| rt.registry.float(timer::ID, "speed")));
         if let Some(s) = speed.filter(|s| *s > 0.0) {
             event.millis /= s as f32;
         }
@@ -327,7 +376,11 @@ impl mod_api::Hooks for Mod {
         }
     }
     // Better Tab: the ping as a number.
-    fn tab_list_latency_draw(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::TabListLatencyDrawEvent<'_>) -> mod_api::Flow {
+    fn tab_list_latency_draw(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::TabListLatencyDrawEvent<'_>,
+    ) -> mod_api::Flow {
         use mors_core::modules::better_tab as bt;
         let on = mors_core::runtime::with(|rt| rt.registry.is_on(bt::ID) && rt.registry.bool(bt::ID, "ping"));
         if !on {
@@ -345,8 +398,8 @@ impl mod_api::Hooks for Mod {
     }
     // Sound Blocker: the named sounds never play.
     fn play_sound(&self, _context: &dyn mod_api::LoopContext, event: &mut mod_api::PlaySoundEvent<'_>) {
-        use mors_core::modules::sound_blocker as sb;
         use mors_core::modules::hit_sound as hs;
+        use mors_core::modules::sound_blocker as sb;
         let muted = mors_core::runtime::try_with(|rt| {
             let r = &rt.registry;
             !r.panicked()
@@ -359,16 +412,27 @@ impl mod_api::Hooks for Mod {
     }
     // Mors' own shaders (assets/mors/shaders/pipeline/): Jump Circles' ring, Target ESP's light.
     // Optional: a GPU that refuses one only loses that look, never the game.
-    fn register_render_pipelines(&self, _context: &mod_api::RegistrationContext, event: &mut mod_api::RegisterRenderPipelinesEvent<'_>) {
+    fn register_render_pipelines(
+        &self,
+        _context: &mod_api::RegistrationContext,
+        event: &mut mod_api::RegisterRenderPipelinesEvent<'_>,
+    ) {
         use mors_core::scene::Look;
         for look in Look::ALL {
             let Ok(id) = mod_api::Identifier::parse(look.id()) else { continue };
-            let blend = if look.additive() { mod_api::PipelineBlend::Additive } else { mod_api::PipelineBlend::Translucent };
-            event.pipelines.push(mod_api::RenderPipeline::new(id.clone(), id, blend, mod_api::WorldDepth::Tested).optional());
+            let blend =
+                if look.additive() { mod_api::PipelineBlend::Additive } else { mod_api::PipelineBlend::Translucent };
+            event
+                .pipelines
+                .push(mod_api::RenderPipeline::new(id.clone(), id, blend, mod_api::WorldDepth::Tested).optional());
         }
     }
     // Wings: an entity layer on every player (it draws only for those Wings is on for).
-    fn register_entity_layers(&self, _context: &mod_api::RegistrationContext, event: &mut mod_api::RegisterEntityLayersEvent<'_>) {
+    fn register_entity_layers(
+        &self,
+        _context: &mod_api::RegistrationContext,
+        event: &mut mod_api::RegisterEntityLayersEvent<'_>,
+    ) {
         let layer = std::sync::Arc::new(wings_layer::WingsLayer);
         for model in [mod_api::PlayerModel::Wide, mod_api::PlayerModel::Slim] {
             if let Err(e) = event.layers.add(mod_api::LayerTarget::Player(model), layer.clone()) {
@@ -379,16 +443,31 @@ impl mod_api::Hooks for Mod {
     // No FOV: the speed and item widening held at one value.
     fn compute_fov_modifier(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::ComputeFovModifierEvent<'_>) {
         use mors_core::modules::no_fov;
-        if let Some(Some(m)) = mors_core::runtime::try_with(|rt| (rt.registry.is_on(no_fov::ID) && !rt.registry.panicked()).then(|| rt.registry.float(no_fov::ID, "modifier") as f32)) {
+        if let Some(Some(m)) = mors_core::runtime::try_with(|rt| {
+            (rt.registry.is_on(no_fov::ID) && !rt.registry.panicked())
+                .then(|| rt.registry.float(no_fov::ID, "modifier") as f32)
+        }) {
             event.modifier = m;
         }
     }
     // Speed Mine: the dig speed.
-    fn player_break_speed(&self, _host: mod_api::HostSide, event: &mut mod_api::PlayerBreakSpeedEvent) -> mod_api::Flow {
+    fn player_break_speed(
+        &self,
+        _host: mod_api::HostSide,
+        event: &mut mod_api::PlayerBreakSpeedEvent,
+    ) -> mod_api::Flow {
         use mors_core::modules::speed_mine as sm;
         let speed = mors_core::runtime::try_with(|rt| {
             let r = &rt.registry;
-            (r.is_on(sm::ID) && !r.panicked()).then(|| sm::speed(event.new_speed, r.float(sm::ID, "modifier") as f32, rt.modules.dig_body, r.bool(sm::ID, "water"), r.bool(sm::ID, "air")))
+            (r.is_on(sm::ID) && !r.panicked()).then(|| {
+                sm::speed(
+                    event.new_speed,
+                    r.float(sm::ID, "modifier") as f32,
+                    rt.modules.dig_body,
+                    r.bool(sm::ID, "water"),
+                    r.bool(sm::ID, "air"),
+                )
+            })
         });
         if let Some(Some(s)) = speed {
             event.new_speed = s;
@@ -396,23 +475,40 @@ impl mod_api::Hooks for Mod {
         mod_api::Flow::Continue
     }
     // Middle Click: the raw middle button over the world (the game's pick key does nothing at air).
-    fn mouse_button_pre(&self, _host: &mut dyn mod_api::ClientHost, event: &mut mod_api::MouseButtonPreEvent) -> mod_api::Flow {
+    fn mouse_button_pre(
+        &self,
+        _host: &mut dyn mod_api::ClientHost,
+        event: &mut mod_api::MouseButtonPreEvent,
+    ) -> mod_api::Flow {
         if event.button == 2 && event.pressed {
             mors_core::runtime::try_with(|rt| rt.modules.middle_pressed = true);
         }
         mod_api::Flow::Continue
     }
     // Crosshair, and No Render's HUD layers.
-    fn gui_layer_pre(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::GuiLayerPreEvent<'_>) -> mod_api::Flow {
+    fn gui_layer_pre(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::GuiLayerPreEvent<'_>,
+    ) -> mod_api::Flow {
         use mors_core::modules::{crosshair as ch, no_render};
         if event.layer == "minecraft:crosshair" {
             let style = mors_core::runtime::try_with(|rt| {
                 let r = &rt.registry;
                 (r.is_on(ch::ID) && !r.panicked() && !r.is_on(mors_core::modules::hide::ID)).then(|| {
-                    (r.choice(ch::ID, "style"), r.float(ch::ID, "length") as f32, r.float(ch::ID, "gap") as f32, r.float(ch::ID, "thickness") as f32, r.color(ch::ID, "color"), r.bool(ch::ID, "outline").then(|| r.color(ch::ID, "outline_color")))
+                    (
+                        r.choice(ch::ID, "style"),
+                        r.float(ch::ID, "length") as f32,
+                        r.float(ch::ID, "gap") as f32,
+                        r.float(ch::ID, "thickness") as f32,
+                        r.color(ch::ID, "color"),
+                        r.bool(ch::ID, "outline").then(|| r.color(ch::ID, "outline_color")),
+                    )
                 })
             });
-            let Some(Some((style, length, gap, thickness, color, outline))) = style else { return mod_api::Flow::Continue };
+            let Some(Some((style, length, gap, thickness, color, outline))) = style else {
+                return mod_api::Flow::Continue;
+            };
             let [w, h] = event.draw.size();
             let centre = [(w / 2.0).floor() + 0.5, (h / 2.0).floor() + 0.5];
             let rects = ch::rects(style, centre, length, gap, thickness);
@@ -432,7 +528,11 @@ impl mod_api::Hooks for Mod {
         }
     }
     // Item Chams: what players hold or wear, in a colour.
-    fn render_worn_equipment(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderWornEquipmentEvent<'_>) {
+    fn render_worn_equipment(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::RenderWornEquipmentEvent<'_>,
+    ) {
         use mod_api::EquipmentRenderSlot as S;
         use mors_core::modules::item_chams as ic;
         let id = i64::from(event.entity.id);
@@ -457,25 +557,41 @@ impl mod_api::Hooks for Mod {
         }
     }
     // Sword Block: the local player's sword is carried as a block (third person).
-    fn get_arm_pose(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::GetArmPoseEvent<'_>) -> Option<mod_api::ArmPose> {
+    fn get_arm_pose(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::GetArmPoseEvent<'_>,
+    ) -> Option<mod_api::ArmPose> {
         use mors_core::modules::sword_block as sb;
         let me = mors_core::live::blocking()?;
         if event.entity_id as i64 != me || event.hand != mod_api::Hand::Main {
             return None;
         }
-        mors_core::runtime::try_with(|rt| sb::wants(&rt.registry, false)).unwrap_or(false).then_some(mod_api::ArmPose::Block)
+        mors_core::runtime::try_with(|rt| sb::wants(&rt.registry, false))
+            .unwrap_or(false)
+            .then_some(mod_api::ArmPose::Block)
     }
-    fn render_hand(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderHandEvent<'_, '_>) -> mod_api::Flow {
+    fn render_hand(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::RenderHandEvent<'_, '_>,
+    ) -> mod_api::Flow {
         use mors_core::modules::{hand_view, no_render};
         let main = matches!(event.render.hand, mod_api::Hand::Main);
-        let Some((hidden, pose)) = mors_core::runtime::try_with(|rt| (no_render::hides(&rt.registry, "hand"), hand_view::pose(&rt.registry, main))) else {
+        let Some((hidden, pose)) = mors_core::runtime::try_with(|rt| {
+            (no_render::hides(&rt.registry, "hand"), hand_view::pose(&rt.registry, main))
+        }) else {
             return mod_api::Flow::Continue;
         };
         if hidden {
             return mod_api::Flow::Cancel;
         }
         // Sword Block, first person: the sword tilted across the body.
-        if main && mors_core::live::blocking().is_some() && mors_core::runtime::try_with(|rt| mors_core::modules::sword_block::wants(&rt.registry, true)) == Some(true) {
+        if main
+            && mors_core::live::blocking().is_some()
+            && mors_core::runtime::try_with(|rt| mors_core::modules::sword_block::wants(&rt.registry, true))
+                == Some(true)
+        {
             use mors_core::modules::sword_block as sb;
             let r = &mut *event.render;
             for i in 0..3 {
@@ -501,7 +617,11 @@ impl mod_api::Hooks for Mod {
         mod_api::Flow::Continue
     }
     // Better Chat: the chat's history length, and each line received.
-    fn chat_history_capacity(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::ChatHistoryCapacityEvent) -> Option<u32> {
+    fn chat_history_capacity(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        _event: &mut mod_api::ChatHistoryCapacityEvent,
+    ) -> Option<u32> {
         use mors_core::modules::better_chat as bc;
         mors_core::runtime::try_with(|rt| {
             let r = &rt.registry;
@@ -509,7 +629,11 @@ impl mod_api::Hooks for Mod {
         })
         .flatten()
     }
-    fn client_chat_received(&self, _host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ClientChatReceivedEvent<'_>) -> mod_api::Flow {
+    fn client_chat_received(
+        &self,
+        _host: &mut dyn mod_api::ClientHost,
+        event: &mut mod_api::ClientChatReceivedEvent<'_>,
+    ) -> mod_api::Flow {
         use mors_core::modules::better_chat as bc;
         if event.overlay {
             return mod_api::Flow::Continue;
@@ -517,7 +641,11 @@ impl mod_api::Hooks for Mod {
         let opts = mors_core::runtime::try_with(|rt| {
             let r = &rt.registry;
             (r.is_on(bc::ID) && !r.panicked()).then(|| {
-                (r.bool(bc::ID, "timestamps").then(|| rt.modules.clock.clone()), r.bool(bc::ID, "anti_spam").then(|| r.int(bc::ID, "depth") as usize), r.list(bc::ID, "filter").to_vec())
+                (
+                    r.bool(bc::ID, "timestamps").then(|| rt.modules.clock.clone()),
+                    r.bool(bc::ID, "anti_spam").then(|| r.int(bc::ID, "depth") as usize),
+                    r.list(bc::ID, "filter").to_vec(),
+                )
             })
         });
         let Some(Some((stamp, depth, filter))) = opts else { return mod_api::Flow::Continue };
@@ -551,13 +679,12 @@ impl mod_api::Hooks for Mod {
         use mors_core::modules::better_tooltips as bt;
         let opts = mors_core::runtime::try_with(|rt| {
             let r = &rt.registry;
-            (r.is_on(bt::ID) && !r.panicked()).then(|| (r.bool(bt::ID, "durability"), r.bool(bt::ID, "count"), r.bool(bt::ID, "id")))
+            (r.is_on(bt::ID) && !r.panicked())
+                .then(|| (r.bool(bt::ID, "durability"), r.bool(bt::ID, "count"), r.bool(bt::ID, "id")))
         });
         let Some(Some((durability, count, id))) = opts else { return };
         let stack = event.stack;
-        if durability
-            && let Some(max) = host.max_damage(stack.item()).filter(|m| *m > 0)
-        {
+        if durability && let Some(max) = host.max_damage(stack.item()).filter(|m| *m > 0) {
             let (line, color) = bt::durability(stack.damage(), max);
             event.lines.push((mod_api::Text::literal(line), color));
         }
@@ -569,7 +696,11 @@ impl mod_api::Hooks for Mod {
         }
     }
     // Name Protect: the player list and name tags (the chat: mixins/name_protect.rs).
-    fn player_tab_list_name_format(&self, _context: &dyn mod_api::LoopContext, event: &mut mod_api::PlayerTabListNameFormatEvent<'_>) {
+    fn player_tab_list_name_format(
+        &self,
+        _context: &dyn mod_api::LoopContext,
+        event: &mut mod_api::PlayerTabListNameFormatEvent<'_>,
+    ) {
         let Some(p) = protected() else { return };
         // A display name the server set stays (its parts can't be read through the API).
         if event.display_name.is_none()
@@ -603,7 +734,12 @@ pub fn fake_place(p: [f64; 3]) -> [f64; 3] {
         if !r.is_on(fc::ID) || r.panicked() || !st.drawn {
             return p;
         }
-        st.apply(p, r.choice(fc::ID, "mode"), r.bool(fc::ID, "fake_y"), [r.float(fc::ID, "x"), r.float(fc::ID, "y"), r.float(fc::ID, "z")])
+        st.apply(
+            p,
+            r.choice(fc::ID, "mode"),
+            r.bool(fc::ID, "fake_y"),
+            [r.float(fc::ID, "x"), r.float(fc::ID, "y"), r.float(fc::ID, "z")],
+        )
     })
     .unwrap_or(p)
 }
@@ -615,8 +751,10 @@ pub fn protected() -> Option<Vec<(String, String)>> {
         if !r.is_on(np::ID) || r.panicked() {
             return None;
         }
-        let friends: Vec<String> = if r.bool(np::ID, "friends") { r.friends().iter().map(|f| f.name.clone()).collect() } else { Vec::new() };
-        let mut p = np::pairs(&rt.modules.name_protect.own, r.text(np::ID, "name"), &friends, r.text(np::ID, "friend_name"));
+        let friends: Vec<String> =
+            if r.bool(np::ID, "friends") { r.friends().iter().map(|f| f.name.clone()).collect() } else { Vec::new() };
+        let mut p =
+            np::pairs(&rt.modules.name_protect.own, r.text(np::ID, "name"), &friends, r.text(np::ID, "friend_name"));
         let everyone: &[String] = if r.bool(np::ID, "everyone") { &rt.modules.name_protect.listed } else { &[] };
         np::more(&mut p, r.list(np::ID, "others"), "Hidden", everyone, r.text(np::ID, "everyone_name"));
         (!p.is_empty()).then_some(p)
@@ -628,7 +766,6 @@ pub fn protected() -> Option<Vec<(String, String)>> {
 fn hides(what: &str) -> bool {
     mors_core::runtime::with(|rt| mors_core::modules::no_render::hides(&rt.registry, what))
 }
-
 
 /// No Web: whether the local player's slowdown `by` (a cobweb's when `cobweb`) is skipped.
 pub fn no_web(by: mors_core::modules::no_web::Stuck, cobweb: bool) -> bool {
@@ -670,7 +807,8 @@ pub fn no_swim() -> bool {
 /// No Status Effects: whether the Darkness visual fog and lightmap dimming are suppressed.
 pub fn no_darkness() -> bool {
     use mors_core::modules::no_status_effects as nse;
-    mors_core::runtime::try_with(|rt| rt.registry.is_on(nse::ID) && rt.registry.has(nse::ID, "effects", "darkness")).unwrap_or(false)
+    mors_core::runtime::try_with(|rt| rt.registry.is_on(nse::ID) && rt.registry.has(nse::ID, "effects", "darkness"))
+        .unwrap_or(false)
 }
 
 /// Silent Sneak: whether the local player model/camera should visually appear crouched.
@@ -694,7 +832,10 @@ pub fn sneak_size(scale: f32) -> Option<[f32; 3]> {
 
 /// NoClip: whether the player `entity` (the local one) moves through everything.
 pub fn no_clip(entity: i32) -> bool {
-    mors_core::runtime::try_with(|rt| rt.registry.is_on(mors_core::modules::no_clip::ID) && rt.modules.shapes.me == Some(entity)).unwrap_or(false)
+    mors_core::runtime::try_with(|rt| {
+        rt.registry.is_on(mors_core::modules::no_clip::ID) && rt.modules.shapes.me == Some(entity)
+    })
+    .unwrap_or(false)
 }
 
 /// Whether the player `entity`'s own moves meet shapes a module changed.
@@ -703,6 +844,13 @@ pub fn shapes_active(entity: i32) -> bool {
 }
 
 /// The shape a module gives block `state` at `cell` as the player `entity` (feet at `feet`) meets it.
-pub fn shape(entity: i32, state: u32, cell: [i32; 3], feet: f64, on_ground: bool, sneaking: bool) -> Option<mors_core::modules::shapes::Shape> {
+pub fn shape(
+    entity: i32,
+    state: u32,
+    cell: [i32; 3],
+    feet: f64,
+    on_ground: bool,
+    sneaking: bool,
+) -> Option<mors_core::modules::shapes::Shape> {
     mors_core::runtime::try_with(|rt| rt.modules.shapes.shape(entity, state, cell, feet, on_ground, sneaking)).flatten()
 }

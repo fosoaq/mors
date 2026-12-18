@@ -19,11 +19,13 @@ pub fn info() -> Info {
     .alias("enchant")
     .alias("enchant_cracker")
     .safe()
-    .setting(Setting::bool("guard", "Lock unsure clicks", true).help("Prevent enchanting until the XP seed is uniquely cracked."))
     .setting(
-        Setting::bool("auto_probe", "Auto probe inventory", true)
-            .help("When the XP seed is unknown, quickly cycles enchantable inventory items in slot 0 and restores your item."),
+        Setting::bool("guard", "Lock unsure clicks", true)
+            .help("Prevent enchanting until the XP seed is uniquely cracked."),
     )
+    .setting(Setting::bool("auto_probe", "Auto probe inventory", true).help(
+        "When the XP seed is unknown, quickly cycles enchantable inventory items in slot 0 and restores your item.",
+    ))
     .setting(
         Setting::int("probe_delay", "Probe delay", 2, 1, 10)
             .unit(" ticks")

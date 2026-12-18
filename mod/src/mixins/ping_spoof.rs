@@ -1,5 +1,8 @@
 // Ping Spoof: the play keep-alive answered after the delay, from a thread of its own.
-fn mors_ping_spoof(keep_alive: &cfg::KeepAlive, writer: &Arc<Mutex<Option<QueuedWriter>>>) -> ::core::ops::ControlFlow<()> {
+fn mors_ping_spoof(
+    keep_alive: &cfg::KeepAlive,
+    writer: &Arc<Mutex<Option<QueuedWriter>>>,
+) -> ::core::ops::ControlFlow<()> {
     let delay = ::mors::core::live::ping_delay();
     if delay == 0 {
         return ::core::ops::ControlFlow::Continue(());

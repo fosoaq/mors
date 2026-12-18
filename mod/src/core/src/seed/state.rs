@@ -103,13 +103,8 @@ pub enum Temple {
 }
 
 impl Temple {
-    pub const ALL: [Temple; 5] = [
-        Temple::DesertPyramid,
-        Temple::JungleTemple,
-        Temple::SwampHut,
-        Temple::Igloo,
-        Temple::Monument,
-    ];
+    pub const ALL: [Temple; 5] =
+        [Temple::DesertPyramid, Temple::JungleTemple, Temple::SwampHut, Temple::Igloo, Temple::Monument];
 
     pub fn spread(self) -> crack::Spread {
         match self {
@@ -171,11 +166,7 @@ pub fn temple_in(c: [i32; 2], block: impl Fn(i32, i32, i32) -> Kind) -> Option<O
                 Kind::Furnace => {}
                 _ => continue,
             }
-            for (tx, tz, want) in [
-                (1, 5, Kind::CraftingTable),
-                (3, 4, Kind::WhiteCarpet),
-                (2, 3, Kind::WhiteCarpet),
-            ] {
+            for (tx, tz, want) in [(1, 5, Kind::CraftingTable), (3, 4, Kind::WhiteCarpet), (2, 3, Kind::WhiteCarpet)] {
                 let [x, z] = at(tx, tz);
                 match block(x, y, z) {
                     k if k == want => {}
@@ -366,21 +357,96 @@ pub fn gateway_mask(block: impl Fn(i32, i32, i32) -> Kind) -> Option<u32> {
 }
 
 pub const PORTAL_FRAMES: [[i8; 4]; 91] = [
-    [-10, -5, 1, 12], [-10, -3, 1, 11], [-9, -5, 2, 6], [-8, -3, 1, 11], [-8, -3, 3, 6], [-8, -2, 1, 4],
-    [-7, -4, 2, 6], [-7, -4, 3, 6], [-6, -4, 2, 5], [-5, -3, 2, 6], [-4, -2, 0, 4], [-3, -3, 1, 4],
-    [-2, 8, 5, 10], [-2, 8, 16, 21], [-2, 9, 3, 8], [-2, 9, 18, 23], [-1, 3, 1, 3], [-1, 3, 7, 9],
-    [0, 2, 2, 6], [0, 5, 4, 15], [1, 4, 2, 6], [1, 4, 3, 3], [1, 4, 9, 9], [1, 5, -3, -1],
-    [1, 5, 3, 5], [1, 11, 6, 13], [1, 11, 19, 26], [1, 12, -7, -2], [1, 12, 8, 13], [2, 4, 0, 4],
-    [2, 4, 3, 6], [2, 5, -3, -3], [2, 5, 2, 4], [2, 5, 3, 3], [2, 5, 12, 14], [2, 6, -7, -4],
-    [2, 6, -5, -3], [2, 6, 1, 4], [2, 6, 3, 5], [2, 6, 4, 7], [2, 6, 11, 13], [2, 6, 12, 15],
-    [2, 7, 5, 15], [2, 8, 1, 4], [2, 8, 2, 5], [2, 12, -5, 0], [2, 12, 6, 11], [3, 3, 1, 4],
-    [3, 3, 2, 5], [3, 5, 2, 6], [3, 6, -8, -5], [3, 6, -6, -4], [3, 6, 0, 6], [3, 6, 2, 5],
-    [3, 6, 3, 6], [3, 6, 4, 6], [3, 6, 10, 16], [3, 8, 1, 11], [3, 8, 3, 6], [3, 10, 1, 11],
-    [4, 6, 2, 5], [4, 7, -10, -4], [4, 7, 0, 6], [4, 7, 2, 5], [4, 7, 2, 6], [4, 7, 3, 6],
-    [4, 7, 3, 8], [4, 7, 13, 16], [4, 7, 14, 19], [4, 9, 4, 7], [5, 8, -9, -4], [5, 8, 2, 7],
-    [5, 9, -12, -8], [5, 9, 2, 6], [5, 9, 16, 20], [5, 10, 1, 12], [5, 15, -10, -3], [5, 15, 3, 10],
-    [6, 8, 2, 6], [6, 13, 5, 15], [9, 9, 2, 5], [11, 13, 2, 6], [12, 14, 3, 6], [12, 15, 2, 6],
-    [12, 18, 2, 5], [13, 18, 5, 15], [14, 17, 2, 5], [15, 20, 4, 7], [15, 20, 4, 15], [19, 23, 2, 6],
+    [-10, -5, 1, 12],
+    [-10, -3, 1, 11],
+    [-9, -5, 2, 6],
+    [-8, -3, 1, 11],
+    [-8, -3, 3, 6],
+    [-8, -2, 1, 4],
+    [-7, -4, 2, 6],
+    [-7, -4, 3, 6],
+    [-6, -4, 2, 5],
+    [-5, -3, 2, 6],
+    [-4, -2, 0, 4],
+    [-3, -3, 1, 4],
+    [-2, 8, 5, 10],
+    [-2, 8, 16, 21],
+    [-2, 9, 3, 8],
+    [-2, 9, 18, 23],
+    [-1, 3, 1, 3],
+    [-1, 3, 7, 9],
+    [0, 2, 2, 6],
+    [0, 5, 4, 15],
+    [1, 4, 2, 6],
+    [1, 4, 3, 3],
+    [1, 4, 9, 9],
+    [1, 5, -3, -1],
+    [1, 5, 3, 5],
+    [1, 11, 6, 13],
+    [1, 11, 19, 26],
+    [1, 12, -7, -2],
+    [1, 12, 8, 13],
+    [2, 4, 0, 4],
+    [2, 4, 3, 6],
+    [2, 5, -3, -3],
+    [2, 5, 2, 4],
+    [2, 5, 3, 3],
+    [2, 5, 12, 14],
+    [2, 6, -7, -4],
+    [2, 6, -5, -3],
+    [2, 6, 1, 4],
+    [2, 6, 3, 5],
+    [2, 6, 4, 7],
+    [2, 6, 11, 13],
+    [2, 6, 12, 15],
+    [2, 7, 5, 15],
+    [2, 8, 1, 4],
+    [2, 8, 2, 5],
+    [2, 12, -5, 0],
+    [2, 12, 6, 11],
+    [3, 3, 1, 4],
+    [3, 3, 2, 5],
+    [3, 5, 2, 6],
+    [3, 6, -8, -5],
+    [3, 6, -6, -4],
+    [3, 6, 0, 6],
+    [3, 6, 2, 5],
+    [3, 6, 3, 6],
+    [3, 6, 4, 6],
+    [3, 6, 10, 16],
+    [3, 8, 1, 11],
+    [3, 8, 3, 6],
+    [3, 10, 1, 11],
+    [4, 6, 2, 5],
+    [4, 7, -10, -4],
+    [4, 7, 0, 6],
+    [4, 7, 2, 5],
+    [4, 7, 2, 6],
+    [4, 7, 3, 6],
+    [4, 7, 3, 8],
+    [4, 7, 13, 16],
+    [4, 7, 14, 19],
+    [4, 9, 4, 7],
+    [5, 8, -9, -4],
+    [5, 8, 2, 7],
+    [5, 9, -12, -8],
+    [5, 9, 2, 6],
+    [5, 9, 16, 20],
+    [5, 10, 1, 12],
+    [5, 15, -10, -3],
+    [5, 15, 3, 10],
+    [6, 8, 2, 6],
+    [6, 13, 5, 15],
+    [9, 9, 2, 5],
+    [11, 13, 2, 6],
+    [12, 14, 3, 6],
+    [12, 15, 2, 6],
+    [12, 18, 2, 5],
+    [13, 18, 5, 15],
+    [14, 17, 2, 5],
+    [15, 20, 4, 7],
+    [15, 20, 4, 15],
+    [19, 23, 2, 6],
     [19, 26, 5, 15],
 ];
 
@@ -620,8 +686,7 @@ impl World {
         if self.strongholds.contains(&(reach, chunk)) {
             return false;
         }
-        self.strongholds
-            .retain(|&(r, c)| r != reach || (c[0] - chunk[0]).abs() > 24 || (c[1] - chunk[1]).abs() > 24);
+        self.strongholds.retain(|&(r, c)| r != reach || (c[0] - chunk[0]).abs() > 24 || (c[1] - chunk[1]).abs() > 24);
         self.strongholds.insert((reach, chunk))
     }
 
@@ -841,11 +906,7 @@ impl SeedState {
             };
         };
         let Some(hashed) = self.current else {
-            return ApplyReply {
-                good: false,
-                cleared_input: false,
-                message: "Not in a world yet.".to_owned(),
-            };
+            return ApplyReply { good: false, cleared_input: false, message: "Not in a world yet.".to_owned() };
         };
         let hash_matches = super::sha256::obfuscate_seed(seed) == hashed;
         let source = if hash_matches {
@@ -857,7 +918,9 @@ impl SeedState {
             return ApplyReply {
                 good: false,
                 cleared_input: false,
-                message: format!("Hash mismatch for {seed}: click Apply again (or .seed set {seed} force) to use anyway."),
+                message: format!(
+                    "Hash mismatch for {seed}: click Apply again (or .seed set {seed} force) to use anyway."
+                ),
             };
         };
         self.unchecked = None;
@@ -914,7 +977,8 @@ impl SeedState {
         };
         let clues = w.clues();
         let plan = crack::plan(&w.pillars, &clues);
-        let pillars = usize::from(crack::complete_pillars(&w.pillars).iter().flatten().count() >= crack::PILLARS_NEEDED);
+        let pillars =
+            usize::from(crack::complete_pillars(&w.pillars).iter().flatten().count() >= crack::PILLARS_NEEDED);
         (format!("{:.0}%", plan.progress * 100.0), clues.len() + pillars, plan.bits, plan.ready)
     }
 
@@ -1059,8 +1123,8 @@ mod tests {
             } else if y == 71 && ((lx == 9 && (0..=18).contains(&lz)) || (lz == 9 && (0..=18).contains(&lx))) {
                 Kind::Air
             } else if y == 71
-                && ((((lx == 7 || lx == 11) && ((0..=7).contains(&lz) || (11..=18).contains(&lz))))
-                    || (((lz == 7 || lz == 11) && ((0..=7).contains(&lx) || (11..=18).contains(&lx)))))
+                && (((lx == 7 || lx == 11) && ((0..=7).contains(&lz) || (11..=18).contains(&lz)))
+                    || ((lz == 7 || lz == 11) && ((0..=7).contains(&lx) || (11..=18).contains(&lx))))
             {
                 Kind::NetherBricks
             } else if y > 71 {

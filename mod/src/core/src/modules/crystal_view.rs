@@ -2,14 +2,22 @@
 //! Four mixins in the game's `end_crystal_geometry` read these: the scale, the age the spin and
 //! bob run on, the base's visibility and the colour.
 
-use crate::{module::{Category, Info}, registry::Registry, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    registry::Registry,
+    setting::Setting,
+};
 
 pub const ID: &str = "crystal_view";
 
 pub fn info() -> Info {
     Info::new(ID, "Crystal View", Category::Render, "Changes how end crystals are drawn.")
         .setting(Setting::float("size", "Size", 1.0, 0.2, 3.0, 0.05).unit("×"))
-        .setting(Setting::float("speed", "Spin and bounce", 1.0, 0.0, 5.0, 0.05).unit("×").help("0 holds the crystal still."))
+        .setting(
+            Setting::float("speed", "Spin and bounce", 1.0, 0.0, 5.0, 0.05)
+                .unit("×")
+                .help("0 holds the crystal still."),
+        )
         .setting(Setting::bool("base", "Show the base", true))
         .setting(Setting::bool("tinted", "Tint", false))
         .setting(Setting::color("color", "Colour", 0xff4d6dff))

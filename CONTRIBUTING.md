@@ -25,11 +25,13 @@ server, a game mode). A link to how another client does it is fine in the issue;
 2. Keep a pull request to one change. Match the code around it: the `mors-core` crate (`mod/src/core/`) holds
    everything that can run without the game and is tested on its own; the game side (`mod/src/game/`, `mod/src/mixins/`)
    stays thin.
-3. Run the tests:
+3. Format and test. CI refuses code that `rustfmt` would change (`rustfmt.toml` holds the settings):
 
    ```sh
-   cargo test --manifest-path mod/src/core/Cargo.toml   # the client's core
-   cargo test --manifest-path launcher/Cargo.toml       # the launcher
+   cargo fmt --manifest-path launcher/Cargo.toml                      # the launcher
+   git ls-files 'mod/*.rs' | xargs rustfmt --edition 2024             # the client (its crate needs the game to build)
+   cargo test --manifest-path mod/src/core/Cargo.toml                 # the client's core
+   cargo test --manifest-path launcher/Cargo.toml                     # the launcher
    ```
 
    A change to how a module plays should also be tried in the game: building the client needs the Horizon fork's

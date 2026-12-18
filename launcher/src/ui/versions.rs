@@ -2,12 +2,13 @@
 //! is new), the chosen one on the right: when it came out, its size, what it does next (install,
 //! play this one, remove) with the progress where the button was, and its notes.
 
-use super::{t, theme::*, Ask, Found, Launcher};
-use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, SharedString};
+use super::{Ask, Found, Launcher, t, theme::*};
+use gpui::{ClickEvent, Context, FontWeight, SharedString, div, prelude::*, px, rgb};
 use mors_launcher::{
     content::{self, Block},
-    flow, github, manifest,
+    flow, github,
     i18n::{self, tr, trf},
+    manifest,
     selfupdate::{self, VERSION},
 };
 
@@ -41,14 +42,18 @@ impl Launcher {
             .flex()
             .gap(px(2.))
             .px(px(4.))
-            .child(tab("ver-mors", t("Mors|versions"), !self.launcher_notes).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.launcher_notes = false;
-                cx.notify();
-            })))
-            .child(tab("ver-launcher", t("Launcher"), self.launcher_notes).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.launcher_notes = true;
-                cx.notify();
-            })));
+            .child(tab("ver-mors", t("Mors|versions"), !self.launcher_notes).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.launcher_notes = false;
+                    cx.notify();
+                },
+            )))
+            .child(tab("ver-launcher", t("Launcher"), self.launcher_notes).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.launcher_notes = true;
+                    cx.notify();
+                },
+            )));
         let side = div()
             .w(px(280.))
             .flex_none()
@@ -82,11 +87,30 @@ impl Launcher {
             )
             .child(which)
             .child(list);
-        div().size_full().flex().child(side).child(div().id("rel-main").flex_1().min_w(px(0.)).h_full().overflow_y_scroll().pl(px(14.)).pr(px(36.)).pt(px(24.)).pb(px(30.)).child(main))
+        div().size_full().flex().child(side).child(
+            div()
+                .id("rel-main")
+                .flex_1()
+                .min_w(px(0.))
+                .h_full()
+                .overflow_y_scroll()
+                .pl(px(14.))
+                .pr(px(36.))
+                .pt(px(24.))
+                .pb(px(30.))
+                .child(main),
+        )
     }
 
     /// The list of a row each, the page's way to choose.
-    fn version_row(&self, id: String, name: String, when: String, on: bool, chip: Option<(SharedString, u32)>) -> gpui::Stateful<gpui::Div> {
+    fn version_row(
+        &self,
+        id: String,
+        name: String,
+        when: String,
+        on: bool,
+        chip: Option<(SharedString, u32)>,
+    ) -> gpui::Stateful<gpui::Div> {
         div()
             .id(gpui::ElementId::Name(id.into()))
             .px(px(12.))
@@ -107,7 +131,16 @@ impl Launcher {
                     .child(text(14., if on { INK } else { DIM }).font_weight(FontWeight::SEMIBOLD).child(name))
                     .when(!when.is_empty(), |d| d.child(text(11.5, FAINT).child(when))),
             )
-            .children(chip.map(|(w, c)| div().px(px(8.)).py(px(2.)).rounded(px(6.)).bg(dim_rgba(c, 0x22)).text_size(px(11.)).text_color(rgb(c)).child(w)))
+            .children(chip.map(|(w, c)| {
+                div()
+                    .px(px(8.))
+                    .py(px(2.))
+                    .rounded(px(6.))
+                    .bg(dim_rgba(c, 0x22))
+                    .text_size(px(11.))
+                    .text_color(rgb(c))
+                    .child(w)
+            }))
     }
 
     /// The launcher's versions: a newer one out first, then every one this launcher knows the
@@ -115,7 +148,15 @@ impl Launcher {
     fn launcher_versions(&mut self, cx: &mut Context<Self>) -> (gpui::AnyElement, gpui::AnyElement) {
         let newer = self.newer_launcher();
         let selected = self.launcher_selected.clone().unwrap_or_else(|| VERSION.to_owned());
-        let mut list = div().id("launcher-list").flex().flex_col().gap(px(4.)).overflow_y_scroll().flex_1().min_h(px(0.)).pb(px(20.));
+        let mut list = div()
+            .id("launcher-list")
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .overflow_y_scroll()
+            .flex_1()
+            .min_h(px(0.))
+            .pb(px(20.));
         // This one and older from its own changes (a newer one's are in its release's notes).
         let known = selfupdate::versions().into_iter().filter(|v| !selfupdate::newer(v));
         for v in newer.iter().map(String::as_str).chain(known) {
@@ -127,22 +168,38 @@ impl Launcher {
                 None
             };
             let pick = (v != VERSION).then(|| v.to_owned());
-            list = list.child(self.version_row(format!("lv-{v}"), trf("Launcher {v}", &[("v", v)]), String::new(), v == selected, chip).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
+            list = list.child(
+                self.version_row(
+                    format!("lv-{v}"),
+                    trf("Launcher {v}", &[("v", v)]),
+                    String::new(),
+                    v == selected,
+                    chip,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.launcher_selected = pick.clone();
                     cx.notify();
-                },
-            )));
+                })),
+            );
         }
         let is_new = newer.as_deref() == Some(selected.as_str());
         let notes = if is_new {
             // A newer one's notes are in the notes of the release that brings it.
             let tag = self.own_offer_tag();
-            self.releases.iter().find(|r| Some(&r.tag_name) == tag.as_ref()).and_then(|r| selfupdate::notes_in(r.body.as_deref()?, &selected))
+            self.releases
+                .iter()
+                .find(|r| Some(&r.tag_name) == tag.as_ref())
+                .and_then(|r| selfupdate::notes_in(r.body.as_deref()?, &selected))
         } else {
             selfupdate::changes_in(&selected)
         };
-        let (pill, color) = if is_new { (t("New"), GOOD) } else if selected == VERSION { (t("Current|launcher"), ACCENT) } else { (t("Earlier|launcher"), FAINT) };
+        let (pill, color) = if is_new {
+            (t("New"), GOOD)
+        } else if selected == VERSION {
+            (t("Current|launcher"), ACCENT)
+        } else {
+            (t("Earlier|launcher"), FAINT)
+        };
         let words = is_new.then(|| self.launcher_words()).flatten();
         let header = div()
             .p(px(22.))
@@ -156,8 +213,24 @@ impl Launcher {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(22.)).text_color(rgb(INK)).child(trf("Launcher {v}", &[("v", &selected)])))
-                    .child(div().px(px(9.)).py(px(3.)).rounded(px(7.)).bg(dim_rgba(color, 0x22)).text_size(px(12.)).text_color(rgb(color)).child(pill)),
+                    .child(
+                        div()
+                            .font_family(LOGO)
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(22.))
+                            .text_color(rgb(INK))
+                            .child(trf("Launcher {v}", &[("v", &selected)])),
+                    )
+                    .child(
+                        div()
+                            .px(px(9.))
+                            .py(px(3.))
+                            .rounded(px(7.))
+                            .bg(dim_rgba(color, 0x22))
+                            .text_size(px(12.))
+                            .text_color(rgb(color))
+                            .child(pill),
+                    ),
             )
             .child(text(12.5, DIM).line_height(px(18.)).child(match (&words, selected == VERSION) {
                 (Some(w), _) => w.line.clone(),
@@ -169,20 +242,25 @@ impl Launcher {
             Some(blocks) if !blocks.is_empty() => notes_column(blocks),
             _ => div().child(text(13., DIM).child(t("No notes for this version."))),
         };
-        let main = div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .max_w(px(760.))
-            .child(header)
-            .child(div().p(px(22.)).rounded(px(16.)).bg(rgb(S1())).flex().flex_col().gap(px(12.)).child(text(13., FAINT).font_weight(FontWeight::MEDIUM).child(t("What's new"))).child(notes));
+        let main = div().flex().flex_col().gap(px(14.)).max_w(px(760.)).child(header).child(
+            div()
+                .p(px(22.))
+                .rounded(px(16.))
+                .bg(rgb(S1()))
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(text(13., FAINT).font_weight(FontWeight::MEDIUM).child(t("What's new")))
+                .child(notes),
+        );
         (list.into_any_element(), main.into_any_element())
     }
 
     fn mors_versions(&mut self, cx: &mut Context<Self>) -> (gpui::AnyElement, gpui::AnyElement) {
         let releases = self.listed_releases();
         let selected = self.release_selected.clone().or_else(|| releases.first().map(|r| r.tag_name.clone()));
-        let mut list = div().id("rel-list").flex().flex_col().gap(px(4.)).overflow_y_scroll().flex_1().min_h(px(0.)).pb(px(20.));
+        let mut list =
+            div().id("rel-list").flex().flex_col().gap(px(4.)).overflow_y_scroll().flex_1().min_h(px(0.)).pb(px(20.));
         for (n, r) in releases.iter().enumerate() {
             let tag = r.tag_name.clone();
             let version = r.version().unwrap_or(&r.tag_name).to_owned();
@@ -195,11 +273,14 @@ impl Launcher {
                 Is::Older => None,
             };
             let when = short_date(r.published_at.as_deref());
-            list = list.child(self.version_row(format!("rel-{tag}"), format!("Mors {version}"), when, on, chip).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.release_selected = Some(tag.clone());
-                this.read_notes(&tag);
-                cx.notify();
-            })));
+            list =
+                list.child(self.version_row(format!("rel-{tag}"), format!("Mors {version}"), when, on, chip).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.release_selected = Some(tag.clone());
+                        this.read_notes(&tag);
+                        cx.notify();
+                    }),
+                ));
         }
         let main = match selected.as_deref().and_then(|s| releases.iter().position(|r| r.tag_name == s)) {
             None => div()
@@ -210,7 +291,9 @@ impl Launcher {
                     t("Every Mors release, its notes, and the ones on this computer."),
                 ))
                 .into_any_element(),
-            Some(i) => self.release_view(releases[i].clone(), i == 0 && !self.releases.is_empty(), cx).into_any_element(),
+            Some(i) => {
+                self.release_view(releases[i].clone(), i == 0 && !self.releases.is_empty(), cx).into_any_element()
+            }
         };
         (list.into_any_element(), main)
     }
@@ -223,7 +306,11 @@ impl Launcher {
             line().child(icon(name, 13., color)).child(text(11.5, color).child(words)).into_any_element()
         };
         if self.checking {
-            return line().gap(px(10.)).child(super::play::morse_dots()).child(text(11.5, DIM).child(t("Checking…"))).into_any_element();
+            return line()
+                .gap(px(10.))
+                .child(super::play::morse_dots())
+                .child(text(11.5, DIM).child(t("Checking…")))
+                .into_any_element();
         }
         match &self.found {
             Some((Found::Latest, _)) => said("check", GOOD, t("Nothing newer is out")),
@@ -233,9 +320,13 @@ impl Launcher {
                 // As it is now: the launcher's may have come or gone since.
                 let launcher = launcher.as_ref().and(self.newer_launcher());
                 match (mors, launcher) {
-                    (Some(m), Some(_)) => said("download", ACCENT, trf("Mors {new} and a launcher update are out.", &[("new", m)]).into()),
+                    (Some(m), Some(_)) => {
+                        said("download", ACCENT, trf("Mors {new} and a launcher update are out.", &[("new", m)]).into())
+                    }
                     (Some(m), None) => said("download", ACCENT, trf("Mors {new} is out.", &[("new", m)]).into()),
-                    (None, Some(v)) => said("download", ACCENT, trf("A launcher update is out: {v}.", &[("v", &v)]).into()),
+                    (None, Some(v)) => {
+                        said("download", ACCENT, trf("A launcher update is out: {v}.", &[("v", &v)]).into())
+                    }
                     (None, None) => line().child(text(11.5, FAINT).child(t("Checked just now"))).into_any_element(),
                 }
             }
@@ -248,8 +339,16 @@ impl Launcher {
                 .into_any_element(),
             _ => {
                 let checked: SharedString = match self.checked {
-                    Some(at) if self.offline => trf("No connection · checked {when}", &[("when", &super::play::ago(std::time::SystemTime::now() - at.elapsed()))]).into(),
-                    Some(at) => trf("Checked {when}", &[("when", &super::play::ago(std::time::SystemTime::now() - at.elapsed()))]).into(),
+                    Some(at) if self.offline => trf(
+                        "No connection · checked {when}",
+                        &[("when", &super::play::ago(std::time::SystemTime::now() - at.elapsed()))],
+                    )
+                    .into(),
+                    Some(at) => trf(
+                        "Checked {when}",
+                        &[("when", &super::play::ago(std::time::SystemTime::now() - at.elapsed()))],
+                    )
+                    .into(),
                     None if self.offline => t("No connection to GitHub"),
                     None => t("Checking every minute"),
                 };
@@ -322,20 +421,27 @@ impl Launcher {
                 (updating_words(u), share)
             })
         };
-        let waits = pending && coming.is_none() && !self.offers_update() && self.waiting.as_deref() == Some(version.as_str()) && self.update_failed.is_none();
+        let waits = pending
+            && coming.is_none()
+            && !self.offers_update()
+            && self.waiting.as_deref() == Some(version.as_str())
+            && self.update_failed.is_none();
         let (pill_word, pill_color) = match is {
             Is::Active => (t("Selected|version"), ACCENT),
             Is::Installed => (t("Installed"), DIM),
             Is::New => (t("New"), GOOD),
             Is::Older => (t("Not installed"), FAINT),
         };
-        let meta = |name: &'static str, words: String| div().flex().items_center().gap(px(7.)).child(icon(name, 13., FAINT)).child(text(12.5, DIM).child(words));
+        let meta = |name: &'static str, words: String| {
+            div().flex().items_center().gap(px(7.)).child(icon(name, 13., FAINT)).child(text(12.5, DIM).child(words))
+        };
         let mut metas = div().flex().flex_wrap().gap_x(px(20.)).gap_y(px(8.));
         if r.published_at.is_some() {
             metas = metas.child(meta("clock", date_time(r.published_at.as_deref())));
         }
         if let Some(s) = size {
-            metas = metas.child(meta("download", format!("{:.0} {}", s as f64 / 1e6, if i18n::is_ru() { "МБ" } else { "MB" })));
+            metas = metas
+                .child(meta("download", format!("{:.0} {}", s as f64 / 1e6, if i18n::is_ru() { "МБ" } else { "MB" })));
         }
         metas = metas.child(meta("shield", tr("Signed: checked before it installs").into_owned()));
         if r.prerelease {
@@ -348,11 +454,20 @@ impl Launcher {
                 .flex()
                 .flex_col()
                 .gap(px(10.))
-                .child(div().flex().items_center().gap(px(12.)).child(super::play::morse_dots()).child(text(12.5, DIM).child(words)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(super::play::morse_dots())
+                        .child(text(12.5, DIM).child(words)),
+                )
                 .children(share.map(|s| progress(s, 300.)))
                 .into_any_element()
         } else if waits {
-            text(13., DIM).child(trf("Mors {v} is downloaded: it installs when the game closes.", &[("v", &version)])).into_any_element()
+            text(13., DIM)
+                .child(trf("Mors {v} is downloaded: it installs when the game closes.", &[("v", &version)]))
+                .into_any_element()
         } else if let Some((_, what)) = &job {
             let (label, share, mb) = match &self.progress {
                 Some((what_, done, total)) if *total > 0 => (
@@ -361,7 +476,11 @@ impl Launcher {
                     format!("{:.0} / {:.0} MB", *done as f64 / 1e6, *total as f64 / 1e6),
                 ),
                 _ => (
-                    if self.status.is_empty() { tr(what).into_owned() } else { super::play::status_words_pub(&self.status).to_string() },
+                    if self.status.is_empty() {
+                        tr(what).into_owned()
+                    } else {
+                        super::play::status_words_pub(&self.status).to_string()
+                    },
                     0.,
                     String::new(),
                 ),
@@ -371,12 +490,23 @@ impl Launcher {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(div().flex().items_center().gap(px(8.)).child(text(13., INK).flex_1().child(label)).child(text(12., DIM).child(mb)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(text(13., INK).flex_1().child(label))
+                        .child(text(12., DIM).child(mb)),
+                )
                 .child(progress(share, 300.))
                 .into_any_element()
         } else {
             let disabled = other_busy || self.playing;
-            let why = if self.playing { t("Close the game first.") } else { t("Wait: the launcher is busy with another step.") };
+            let why = if self.playing {
+                t("Close the game first.")
+            } else {
+                t("Wait: the launcher is busy with another step.")
+            };
             let v1 = version.clone();
             let blocked = disabled.then(|| why.clone());
             let mut row = div().flex().items_center().gap(px(8.));
@@ -384,15 +514,18 @@ impl Launcher {
                 Is::Active => {
                     let dir = self.instance.as_ref().map(|i| i.home.clone());
                     row = row
-                        .child(icon_text_button("rel-folder", "folder-open", t("Game folder")).h(px(38.)).on_click(move |_: &ClickEvent, _, cx| {
-                            if let Some(d) = &dir {
-                                cx.open_with_system(d);
-                            }
-                        }))
+                        .child(icon_text_button("rel-folder", "folder-open", t("Game folder")).h(px(38.)).on_click(
+                            move |_: &ClickEvent, _, cx| {
+                                if let Some(d) = &dir {
+                                    cx.open_with_system(d);
+                                }
+                            },
+                        ))
                         .child(self.remove_button(&version, blocked, cx));
                 }
                 Is::Installed => {
-                    let play = primary("rel-use", t("Select this version")).h(px(38.)).min_w(px(0.)).text_size(px(13.5));
+                    let play =
+                        primary("rel-use", t("Select this version")).h(px(38.)).min_w(px(0.)).text_size(px(13.5));
                     if disabled {
                         row = row.child(tip(play.opacity(0.4).cursor_default(), why.clone()));
                     } else {
@@ -405,10 +538,15 @@ impl Launcher {
                     row = row.child(self.remove_button(&version, blocked, cx));
                 }
                 Is::New | Is::Older => {
-                    let install = primary("rel-install", trf("Install {version}", &[("version", &version)])).h(px(38.)).min_w(px(0.)).text_size(px(13.5)).child(icon("download", 15., ON_ACCENT));
+                    let install = primary("rel-install", trf("Install {version}", &[("version", &version)]))
+                        .h(px(38.))
+                        .min_w(px(0.))
+                        .text_size(px(13.5))
+                        .child(icon("download", 15., ON_ACCENT));
                     if pending {
                         // It downloads beside the game, so nothing is in its way.
-                        row = row.child(install.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_update(cx))));
+                        row =
+                            row.child(install.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_update(cx))));
                     } else if disabled {
                         row = row.child(tip(install.opacity(0.4).cursor_default(), why));
                     } else {
@@ -426,13 +564,22 @@ impl Launcher {
         let hint: Option<SharedString> = match is {
             _ if coming.is_some() || waits => None,
             Is::New | Is::Older if job.is_none() => Some(match &self.installed {
-                Some(cur) => trf("The Play button starts it from then on; Mors {cur} stays installed to go back to.", &[("cur", cur)]).into(),
+                Some(cur) => trf(
+                    "The Play button starts it from then on; Mors {cur} stays installed to go back to.",
+                    &[("cur", cur)],
+                )
+                .into(),
                 None => t("The Play button starts it from then on."),
             }),
             Is::Installed if job.is_none() => Some(t("Installed: switching to it needs no download.")),
             _ => None,
         };
-        let failed = self.version_error.as_ref().or(self.update_failed.as_ref()).filter(|(v, _)| *v == version).map(|(_, e)| e.clone());
+        let failed = self
+            .version_error
+            .as_ref()
+            .or(self.update_failed.as_ref())
+            .filter(|(v, _)| *v == version)
+            .map(|(_, e)| e.clone());
         let header = div()
             .p(px(22.))
             .rounded(px(16.))
@@ -445,8 +592,24 @@ impl Launcher {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(div().font_family(LOGO).font_weight(FontWeight::BOLD).text_size(px(26.)).text_color(rgb(INK)).child(format!("Mors {version}")))
-                    .child(div().px(px(9.)).py(px(3.)).rounded(px(7.)).bg(dim_rgba(pill_color, 0x22)).text_size(px(12.)).text_color(rgb(pill_color)).child(pill_word)),
+                    .child(
+                        div()
+                            .font_family(LOGO)
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(26.))
+                            .text_color(rgb(INK))
+                            .child(format!("Mors {version}")),
+                    )
+                    .child(
+                        div()
+                            .px(px(9.))
+                            .py(px(3.))
+                            .rounded(px(7.))
+                            .bg(dim_rgba(pill_color, 0x22))
+                            .text_size(px(12.))
+                            .text_color(rgb(pill_color))
+                            .child(pill_word),
+                    ),
             )
             .child(metas)
             .child(
@@ -465,23 +628,17 @@ impl Launcher {
         } else {
             notes_column(blocks)
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .max_w(px(760.))
-            .child(header)
-            .child(
-                div()
-                    .p(px(22.))
-                    .rounded(px(16.))
-                    .bg(rgb(S1()))
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .child(text(13., FAINT).font_weight(FontWeight::MEDIUM).child(t("What's new")))
-                    .child(notes),
-            )
+        div().flex().flex_col().gap(px(14.)).max_w(px(760.)).child(header).child(
+            div()
+                .p(px(22.))
+                .rounded(px(16.))
+                .bg(rgb(S1()))
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(text(13., FAINT).font_weight(FontWeight::MEDIUM).child(t("What's new")))
+                .child(notes),
+        )
     }
 }
 
@@ -516,8 +673,34 @@ fn short_date(iso: Option<&str>) -> String {
 fn date_time(iso: Option<&str>) -> String {
     let Some(when) = iso.and_then(super::mods::iso_time) else { return String::new() };
     let (y, mo, d, h, mi) = local_time(when);
-    let months_ru = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
-    let months_en = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    let months_ru = [
+        "января",
+        "февраля",
+        "марта",
+        "апреля",
+        "мая",
+        "июня",
+        "июля",
+        "августа",
+        "сентября",
+        "октября",
+        "ноября",
+        "декабря",
+    ];
+    let months_en = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
     let month = if i18n::is_ru() { months_ru[(mo - 1) as usize] } else { months_en[(mo - 1) as usize] };
     format!("{d} {month} {y}, {h:02}:{mi:02} · {}", super::play::ago(when))
 }
@@ -560,7 +743,10 @@ fn updating_words(u: &super::Updating) -> String {
     if u.unpacking {
         trf("Unpacking Mors {v}…", &[("v", &u.version)])
     } else if u.total > 0 {
-        trf("Downloading Mors {v} · {done} of {total} MB", &[("v", &u.version), ("done", &super::play::mb(u.done)), ("total", &super::play::mb(u.total))])
+        trf(
+            "Downloading Mors {v} · {done} of {total} MB",
+            &[("v", &u.version), ("done", &super::play::mb(u.done)), ("total", &super::play::mb(u.total))],
+        )
     } else {
         trf("Downloading Mors {v}…", &[("v", &u.version)])
     }

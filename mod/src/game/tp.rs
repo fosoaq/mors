@@ -88,7 +88,10 @@ fn plan(game: &Game<'_>, target: u32, reach: f64, step: f64) -> Option<Vec<[f64;
     // Free: no collision here, and none from below reaching up into it (a fence, a wall).
     let mut free = |c: tp::Cell| {
         blocks.block_collision_boxes(c[0], c[1], c[2]).is_empty()
-            && !blocks.block_collision_boxes(c[0], c[1] - 1, c[2]).iter().any(|b| b.max_position().y > f64::from(c[1]) + 1e-3)
+            && !blocks
+                .block_collision_boxes(c[0], c[1] - 1, c[2])
+                .iter()
+                .any(|b| b.max_position().y > f64::from(c[1]) + 1e-3)
     };
     // A little inside the reach: the target moves while the hops go.
     let goal = |c: tp::Cell| reaches(game, tp::stand(c), b, reach - 0.4);

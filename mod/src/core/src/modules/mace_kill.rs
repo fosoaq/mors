@@ -3,13 +3,17 @@
 //! up the fall, down to just over the ground, the blow, then the ground; a smash resets the fall,
 //! so landing costs nothing. On a server that refuses big moves the blow stays plain.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "mace_kill";
 
 pub fn info() -> Info {
-    Info::new(ID, "Mace Kill", Category::Combat, "Mace blows land with a long fall behind them.")
-        .setting(Setting::int("height", "Fall height", 22, 2, 80).unit(" m").help("Less if something is in the way above."))
+    Info::new(ID, "Mace Kill", Category::Combat, "Mace blows land with a long fall behind them.").setting(
+        Setting::int("height", "Fall height", 22, 2, 80).unit(" m").help("Less if something is in the way above."),
+    )
 }
 
 /// How high over the ground the move down ends (the blow goes from there).

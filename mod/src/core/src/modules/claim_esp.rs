@@ -6,7 +6,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Scene, Shape},
+    scene::{Scene, Shape, argb},
     setting::Setting,
 };
 
@@ -18,14 +18,25 @@ const SIDE: usize = 2 * RADIUS as usize + 1;
 const WAIT: u32 = 60;
 
 pub fn info() -> Info {
-    Info::new(ID, "Claim ESP", Category::Render, "Draws the borders of the land claims around you (HorizonSMP's /claims map).")
-        .safe()
-        .setting(Setting::int("refresh", "Refresh", 20, 5, 120).unit(" s").help("How often the map is asked for, and when the chunk you stand in changes."))
-        .setting(Setting::color("yours", "Yours", 0x4dff88ff))
-        .setting(Setting::color("trusted", "Trusting you", 0xf0d34aff))
-        .setting(Setting::color("others", "Someone else's", 0xff4d4dff))
-        .setting(Setting::int("height", "Height", 24, 4, 96).unit(" m").help("The walls reach this far above and below you."))
-        .setting(Setting::bool("fill", "Fill the walls", true))
+    Info::new(
+        ID,
+        "Claim ESP",
+        Category::Render,
+        "Draws the borders of the land claims around you (HorizonSMP's /claims map).",
+    )
+    .safe()
+    .setting(
+        Setting::int("refresh", "Refresh", 20, 5, 120)
+            .unit(" s")
+            .help("How often the map is asked for, and when the chunk you stand in changes."),
+    )
+    .setting(Setting::color("yours", "Yours", 0x4dff88ff))
+    .setting(Setting::color("trusted", "Trusting you", 0xf0d34aff))
+    .setting(Setting::color("others", "Someone else's", 0xff4d4dff))
+    .setting(
+        Setting::int("height", "Height", 24, 4, 96).unit(" m").help("The walls reach this far above and below you."),
+    )
+    .setting(Setting::bool("fill", "Fill the walls", true))
 }
 
 /// Whose a chunk of the map is.
@@ -134,7 +145,9 @@ impl State {
         let l = text.to_lowercase();
         self.waiting > 0
             && self.rows.is_empty()
-            && (key == Some("command.unknown.command") || l.contains("unknown or incomplete") || l.contains("unknown command"))
+            && (key == Some("command.unknown.command")
+                || l.contains("unknown or incomplete")
+                || l.contains("unknown command"))
     }
 }
 
@@ -163,7 +176,8 @@ pub fn draw(r: &Registry, s: &State, dim: &str, player: [f64; 3], scene: &mut Sc
         for i in 0..SIDE {
             let Some(cell) = at(i, j) else { continue };
             let Some(c) = colour(cell) else { continue };
-            let (x, z) = (f64::from((g.centre.0 - RADIUS + i as i32) * 16), f64::from((g.centre.1 - RADIUS + j as i32) * 16));
+            let (x, z) =
+                (f64::from((g.centre.0 - RADIUS + i as i32) * 16), f64::from((g.centre.1 - RADIUS + j as i32) * 16));
             // (neighbour, the wall's ends)
             let sides = [
                 (i.checked_sub(1).and_then(|k| at(k, j)), [x, z], [x, z + 16.0]),
@@ -177,17 +191,36 @@ pub fn draw(r: &Registry, s: &State, dim: &str, player: [f64; 3], scene: &mut Sc
                 }
                 if fill {
                     scene.add(
-                        Shape::Quad { corners: [[a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]]], color: argb(c, Some(40)) },
+                        Shape::Quad {
+                            corners: [[a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]]],
+                            color: argb(c, Some(40)),
+                        },
                         true,
                     );
                 }
                 let mut y = y0;
                 while y <= y1 {
-                    scene.add(Shape::Line { from: [a[0], y, a[1]], to: [b[0], y, b[1]], color: argb(c, Some(140)), width: 1.0 }, true);
+                    scene.add(
+                        Shape::Line {
+                            from: [a[0], y, a[1]],
+                            to: [b[0], y, b[1]],
+                            color: argb(c, Some(140)),
+                            width: 1.0,
+                        },
+                        true,
+                    );
                     y += 4.0;
                 }
                 for p in [a, b] {
-                    scene.add(Shape::Line { from: [p[0], y0, p[1]], to: [p[0], y1, p[1]], color: argb(c, Some(200)), width: 1.5 }, true);
+                    scene.add(
+                        Shape::Line {
+                            from: [p[0], y0, p[1]],
+                            to: [p[0], y1, p[1]],
+                            color: argb(c, Some(200)),
+                            width: 1.5,
+                        },
+                        true,
+                    );
                 }
             }
         }

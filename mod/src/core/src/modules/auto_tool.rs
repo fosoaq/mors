@@ -12,11 +12,17 @@ pub const PREFER: &[&str] = &["fortune", "silk_touch", "none"];
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Tool", Category::World, "Takes the fastest tool in the hotbar for the block being dug.")
-        .setting(Setting::choice("prefer", "Prefer", PREFER, "fortune").help("Between tools as fast, the one with this enchantment."))
+        .setting(
+            Setting::choice("prefer", "Prefer", PREFER, "fortune")
+                .help("Between tools as fast, the one with this enchantment."),
+        )
         .setting(Setting::bool("silk_ender", "Silk for ender chests", true))
         .setting(Setting::bool("anti_break", "Anti break", false).help("Leaves tools nearly broken alone."))
         .setting(Setting::int("anti_break_pct", "Anti break at", 10, 1, 50).unit("%").shown_when("anti_break", &["on"]))
-        .setting(Setting::bool("switch_back", "Switch back", false).help("The slot held before comes back when digging stops."))
+        .setting(
+            Setting::bool("switch_back", "Switch back", false)
+                .help("The slot held before comes back when digging stops."),
+        )
         .setting(Setting::bool("sneak_only", "Only sneaking", false))
 }
 
@@ -55,13 +61,17 @@ pub fn choose(o: &Options, block: &str, held: usize, tools: &[Tool]) -> Option<u
             _ => 0,
         }
     };
-    let best = tools
-        .iter()
-        .filter(usable)
-        .max_by(|a, b| a.speed.total_cmp(&b.speed).then(bonus(a).cmp(&bonus(b))).then((b.slot == held).cmp(&(a.slot == held)).reverse()))?;
+    let best = tools.iter().filter(usable).max_by(|a, b| {
+        a.speed
+            .total_cmp(&b.speed)
+            .then(bonus(a).cmp(&bonus(b)))
+            .then((b.slot == held).cmp(&(a.slot == held)).reverse())
+    })?;
     let now = tools.iter().find(|t| t.slot == held);
     let better = match now {
-        Some(h) => best.speed > h.speed + 1e-3 || (best.speed >= h.speed - 1e-3 && bonus(best) > bonus(h)) || !usable(&h),
+        Some(h) => {
+            best.speed > h.speed + 1e-3 || (best.speed >= h.speed - 1e-3 && bonus(best) > bonus(h)) || !usable(&h)
+        }
         None => best.speed > 1.0,
     };
     (better && best.slot != held).then_some(best.slot)

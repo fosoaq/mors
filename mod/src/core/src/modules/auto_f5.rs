@@ -1,7 +1,10 @@
 //! Auto F5: the third person view while gliding with an elytra or riding, first person again
 //! after.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_f5";
 

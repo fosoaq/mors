@@ -79,10 +79,7 @@ pub fn rustc_wrapper() -> Option<i32> {
         eprintln!("mors rustc wrapper: missing compiler");
         return Some(1);
     };
-    let status = quiet(&mut std::process::Command::new(compiler))
-        .args(args)
-        .env_remove(RUSTC_WRAPPER_ENV)
-        .status();
+    let status = quiet(&mut std::process::Command::new(compiler)).args(args).env_remove(RUSTC_WRAPPER_ENV).status();
     Some(match status {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {

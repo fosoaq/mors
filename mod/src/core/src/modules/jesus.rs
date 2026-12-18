@@ -1,7 +1,10 @@
 //! Jesus: walks on water and lava (bob mode: floats up to the surface and stays there; dips when
 //! sneaking, when burning in water, after a long fall).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "jesus";
 

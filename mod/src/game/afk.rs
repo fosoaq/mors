@@ -64,7 +64,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         });
         if due {
             let next = if random {
-                let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+                let t =
+                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
                 (game.selected + 1 + t as usize % 8) % 9
             } else {
                 (game.selected + 1) % 9
@@ -105,7 +106,8 @@ pub(in crate::game) fn frame(game: &mut Game<'_>, elapsed: std::time::Duration) 
 /// or let go) counts as being back; else the module's keys for this tick.
 pub(in crate::game) fn keys(keys: &mut horizon_client::sprint::Keys) {
     let [strafe, forward] = keys.direction();
-    let moved = keys.forward || keys.backward || keys.left || keys.right || keys.jump || strafe != 0.0 || forward != 0.0;
+    let moved =
+        keys.forward || keys.backward || keys.left || keys.right || keys.jump || strafe != 0.0 || forward != 0.0;
     let shift = keys.shift;
     let (own, push) = runtime::with(|rt| {
         let st = &mut rt.modules.anti_afk;
@@ -145,7 +147,8 @@ fn spammer(game: &mut Game<'_>) {
         if lines.is_empty() {
             return None;
         }
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+        let seed =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
         let i = sp::next(lines.len(), *sent, r.bool(sp::ID, "random"), seed);
         *sent += 1;
         let mut line = lines[i].clone();
@@ -167,7 +170,13 @@ fn auto_log(game: &mut Game<'_>) {
     use ::mors::core::modules::{auto_log as al, auto_reconnect};
     let (on, health, players, no_reconnect, once) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(al::ID), r.int(al::ID, "health") as f32, r.bool(al::ID, "players"), r.bool(al::ID, "no_reconnect"), r.bool(al::ID, "once"))
+        (
+            r.is_on(al::ID),
+            r.int(al::ID, "health") as f32,
+            r.bool(al::ID, "players"),
+            r.bool(al::ID, "no_reconnect"),
+            r.bool(al::ID, "once"),
+        )
     });
     let Some(p) = game.player.as_ref().filter(|_| on && !game.creative && game.screen != Screen::Dead) else { return };
     let low = health > 0.0 && p.health.health() + p.health.absorption() < health;
@@ -185,7 +194,11 @@ fn auto_log(game: &mut Game<'_>) {
     if !low && !stranger {
         return;
     }
-    let why = if low { format!("Auto Log: health {:.1}", p.health.health()) } else { "Auto Log: a player came near".to_owned() };
+    let why = if low {
+        format!("Auto Log: health {:.1}", p.health.health())
+    } else {
+        "Auto Log: a player came near".to_owned()
+    };
     runtime::with(|rt| {
         let r = &mut rt.registry;
         if no_reconnect && let Some(i) = r.index(auto_reconnect::ID) {

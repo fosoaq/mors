@@ -1,9 +1,9 @@
 //! The settings under an unfolded module: which rows there are, and how each is drawn.
 
-use super::{Anim, ClickGui, Hit, Popup, Typing, ANIM_MS, W};
+use super::{ANIM_MS, Anim, ClickGui, Hit, Popup, Typing, W};
 use crate::{
     bind::{self, Bind},
-    kit::{self, ease, fade, medium, Align, Argb, Ctx, Rect, DIM, FAINT, INK, S3, S4, SOFT},
+    kit::{self, Align, Argb, Ctx, DIM, FAINT, INK, Rect, S3, S4, SOFT, ease, fade, medium},
     module::Info,
     registry::Registry,
     setting::{Kind, Value},
@@ -60,7 +60,8 @@ pub(super) fn block(rows: &[Row]) -> f32 {
 }
 
 /// The colours a swatch offers besides the accent.
-const PRESETS: [u32; 8] = [0xFF4D_4DFF, 0xFFB3_47FF, 0xFFE1_4DFF, 0x7FCF_9CFF, 0x4DD0_FFFF, 0x6B7B_FFFF, 0xC77D_FFFF, 0xFFFF_FFFF];
+const PRESETS: [u32; 8] =
+    [0xFF4D_4DFF, 0xFFB3_47FF, 0xFFE1_4DFF, 0x7FCF_9CFF, 0x4DD0_FFFF, 0x6B7B_FFFF, 0xC77D_FFFF, 0xFFFF_FFFF];
 
 pub(super) fn default_bind(info: &Info) -> Bind {
     Bind { key: info.default_bind.and_then(bind::key), mode: info.default_mode() }
@@ -238,7 +239,13 @@ impl ClickGui {
             Row::Group(i, g) => {
                 let open = self.groups.contains(&(i, g));
                 ui.icon(if open { "chevron-down" } else { "chevron-right" }, [x, y + 10.0], 12.0, FAINT);
-                ui.line([x + 17.0, y + 4.0, w - 17.0, GROUP - 4.0], g, medium(13), if over { SOFT } else { FAINT }, Align::Left);
+                ui.line(
+                    [x + 17.0, y + 4.0, w - 17.0, GROUP - 4.0],
+                    g,
+                    medium(13),
+                    if over { SOFT } else { FAINT },
+                    Align::Left,
+                );
                 ui.hit(area, Hit::Group(i, g));
             }
             Row::Label(i, j) => {
@@ -247,13 +254,28 @@ impl ClickGui {
                 self.reset_icon(ui, r, i, j, [x + w - 20.0, y], accent);
             }
             Row::Chips(i, j, _) => {
-                let (Kind::Multi(options), Value::Multi(bits)) = (&r.info(i).settings[j].kind, &r.state(i).values[j]) else { return };
+                let (Kind::Multi(options), Value::Multi(bits)) = (&r.info(i).settings[j].kind, &r.state(i).values[j])
+                else {
+                    return;
+                };
                 for (k, (label, c)) in chip_places(options, w, ui.cx.width).into_iter().enumerate() {
                     let on = bits >> k & 1 == 1;
                     let cr = [x + c[0], y + c[1], c[2], c[3]];
-                    let plate = if on { fade(accent, 0.22) } else if ui.hover(cr) { S4 } else { S3 };
+                    let plate = if on {
+                        fade(accent, 0.22)
+                    } else if ui.hover(cr) {
+                        S4
+                    } else {
+                        S3
+                    };
                     ui.rect(cr, 6.0, plate);
-                    ui.line([cr[0] + 8.0, cr[1], cr[2] - 8.0, cr[3]], &label, medium(12), if on { INK } else { DIM }, Align::Left);
+                    ui.line(
+                        [cr[0] + 8.0, cr[1], cr[2] - 8.0, cr[3]],
+                        &label,
+                        medium(12),
+                        if on { INK } else { DIM },
+                        Align::Left,
+                    );
                     ui.hit(cr, Hit::Chip { i, j, k });
                 }
             }
@@ -264,7 +286,11 @@ impl ClickGui {
                 ui.line([x, y, w - tw - 26.0, 22.0], s.name, medium(13), name_ink, Align::Left);
                 ui.line([x + w - tw, y, tw + 1.0, 22.0], &text, medium(13), INK, Align::Left);
                 self.reset_icon(ui, r, i, j, [x + w - tw - 22.0, y], accent);
-                ui.slider([x, y + 24.0, w, 18.0], fraction(r, i, j, 0), Hit::Slider { i, j, part: 0, x0: x, x1: x + w });
+                ui.slider(
+                    [x, y + 24.0, w, 18.0],
+                    fraction(r, i, j, 0),
+                    Hit::Slider { i, j, part: 0, x0: x, x1: x + w },
+                );
             }
             Row::Picker(i, j) => {
                 let Value::Color(c) = r.state(i).values[j] else { return };
@@ -272,7 +298,12 @@ impl ClickGui {
                 let bar = [x + 16.0, w - 16.0];
                 for part in 1..=4u8 {
                     let y0 = y + f32::from(part - 1) * STRIP;
-                    ui.text([x, y0 + (STRIP - medium(12).line()) / 2.0], ["H", "S", "V", "A"][part as usize - 1], medium(12), FAINT);
+                    ui.text(
+                        [x, y0 + (STRIP - medium(12).line()) / 2.0],
+                        ["H", "S", "V", "A"][part as usize - 1],
+                        medium(12),
+                        FAINT,
+                    );
                     // A strip of the colours this part runs through, under the knob.
                     let steps = 16;
                     let seg = bar[1] / steps as f32;
@@ -286,7 +317,10 @@ impl ClickGui {
                     }
                     let kx = bar[0] + hsva[part as usize - 1] * bar[1];
                     ui.rect([kx - 6.0, y0 + 4.0, 12.0, 12.0], 6.0, INK);
-                    ui.hit([bar[0] - 6.0, y0, bar[1] + 12.0, STRIP], Hit::Slider { i, j, part, x0: bar[0], x1: bar[0] + bar[1] });
+                    ui.hit(
+                        [bar[0] - 6.0, y0, bar[1] + 12.0, STRIP],
+                        Hit::Slider { i, j, part, x0: bar[0], x1: bar[0] + bar[1] },
+                    );
                 }
                 let accent_rgba = (accent << 8 | accent >> 24) & 0xFFFF_FF00;
                 let mut sx = x;
@@ -306,7 +340,8 @@ impl ClickGui {
             Row::Bind(i) => {
                 let info = r.info(i);
                 let bind = &r.state(i).bind;
-                let text = if self.typing == Some(Typing::Bind(i)) { "press a key…".to_owned() } else { bind.label() };
+                let text =
+                    if self.typing == Some(Typing::Bind(i)) { "press a key…".to_owned() } else { bind.label() };
                 ui.hit(area, Hit::Bind(i));
                 let left = self.value_box(ui, [x, y, w], &text, over, self.typing == Some(Typing::Bind(i)));
                 ui.line([x, y, left - x - 24.0, LINE], "Key bind", medium(13), name_ink, Align::Left);
@@ -344,9 +379,7 @@ impl ClickGui {
                         let text = if items.is_empty() { "none".to_owned() } else { format!("{} chosen", items.len()) };
                         self.drop_box(ui, [x, y, w], &text, "chevron-right", false)[0]
                     }
-                    (Kind::Action(label), _) => {
-                        self.drop_box(ui, [x, y, w], label, "chevron-right", false)[0]
-                    }
+                    (Kind::Action(label), _) => self.drop_box(ui, [x, y, w], label, "chevron-right", false)[0],
                     (Kind::Text { .. }, Value::Text(t)) => match self.editing_text(i, j).cloned() {
                         Some(f) => self.edit_box(ui, [x, y, w], &f),
                         None => self.value_box(ui, [x, y, w], t, over, false),
@@ -387,7 +420,17 @@ impl ClickGui {
     fn value_box(&mut self, ui: &mut Ui<'_>, [x, y, w]: [f32; 3], text: &str, over: bool, active: bool) -> f32 {
         let bw = (ui.width(text, medium(13)) + 16.0).clamp(48.0, 132.0);
         let b = [x + w - bw, y + 3.0, bw, 20.0];
-        ui.rect(b, 6.0, if active { S4 } else if over { S4 } else { S3 });
+        ui.rect(
+            b,
+            6.0,
+            if active {
+                S4
+            } else if over {
+                S4
+            } else {
+                S3
+            },
+        );
         ui.line([b[0] + 8.0, b[1], bw - 12.0, 20.0], text, medium(13), if active { INK } else { SOFT }, Align::Left);
         b[0]
     }
@@ -416,7 +459,9 @@ impl ClickGui {
 
     /// A choice setting's dropdown, under (or over) its button.
     pub(super) fn dropdown(&self, ui: &mut Ui<'_>, r: &Registry, i: usize, j: usize, by: Rect) {
-        let (Kind::Choice(options), Value::Choice(now)) = (&r.info(i).settings[j].kind, &r.state(i).values[j]) else { return };
+        let (Kind::Choice(options), Value::Choice(now)) = (&r.info(i).settings[j].kind, &r.state(i).values[j]) else {
+            return;
+        };
         let widest = options.iter().map(|o| ui.width(o, medium(13))).fold(0.0, f32::max);
         let w = (widest + 50.0).max(by[2]);
         let tall = options.len() as f32 * 26.0 + 8.0;
@@ -430,7 +475,13 @@ impl ClickGui {
             if ui.hover(rr) {
                 ui.rect(rr, 6.0, S3);
             }
-            ui.line([rr[0] + 10.0, rr[1], rr[2] - 34.0, rr[3]], name, medium(13), if k == *now { INK } else { SOFT }, Align::Left);
+            ui.line(
+                [rr[0] + 10.0, rr[1], rr[2] - 34.0, rr[3]],
+                name,
+                medium(13),
+                if k == *now { INK } else { SOFT },
+                Align::Left,
+            );
             if k == *now {
                 ui.icon("check", [rr[0] + rr[2] - 22.0, rr[1] + 7.0], 12.0, ui.cx.accent);
             }

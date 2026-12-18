@@ -1,6 +1,9 @@
 //! No FOV: the view no longer widens and narrows with speed, sprinting, bows and effects.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "no_fov";
 

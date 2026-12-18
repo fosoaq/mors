@@ -4,7 +4,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Scene, Shape},
+    scene::{Scene, Shape, argb},
     setting::Setting,
 };
 use std::collections::HashMap;
@@ -62,7 +62,10 @@ pub fn draw(r: &Registry, state: &State, scene: &mut Scene) {
         let (min, max) = ([mid[0] - half, mid[1] - half, mid[2] - half], [mid[0] + half, mid[1] + half, mid[2] + half]);
         scene.add(Shape::Fill { min, max, color: argb(c, None) }, false);
         if outline {
-            let whole = ([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])], [f64::from(p[0]) + 1.0, f64::from(p[1]) + 1.0, f64::from(p[2]) + 1.0]);
+            let whole = (
+                [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])],
+                [f64::from(p[0]) + 1.0, f64::from(p[1]) + 1.0, f64::from(p[2]) + 1.0],
+            );
             scene.add(Shape::Outline { min: whole.0, max: whole.1, color: argb(c, Some(0xff)), width: 1.5 }, false);
         }
     }

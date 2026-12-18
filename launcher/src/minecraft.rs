@@ -11,8 +11,8 @@ use std::{
     io::{Read, Write},
     path::{Component, Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
         Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -32,16 +32,11 @@ struct Artifact {
 
 /// Installs the version pinned in `version_dir/research-lock.json` into an official Minecraft
 /// folder. All files come from Mojang's metadata URLs and are checked before replacing a file.
-pub(crate) fn download(
-    version_dir: &Path,
-    destination: &Path,
-    log: &mut dyn FnMut(String),
-) -> Result<(), String> {
+pub(crate) fn download(version_dir: &Path, destination: &Path, log: &mut dyn FnMut(String)) -> Result<(), String> {
     let lock_path = version_dir.join("research-lock.json");
-    let lock: Value = serde_json::from_slice(
-        &fs::read(&lock_path).map_err(|e| format!("{}: {e}", lock_path.display()))?,
-    )
-    .map_err(|_| "Minecraft's signed version lock did not read.".to_owned())?;
+    let lock: Value =
+        serde_json::from_slice(&fs::read(&lock_path).map_err(|e| format!("{}: {e}", lock_path.display()))?)
+            .map_err(|_| "Minecraft's signed version lock did not read.".to_owned())?;
     let game = &lock["minecraft"];
     let version = value_text(game, "version")?;
     let client_sha1 = value_text(game, "client_sha1")?.to_ascii_lowercase();
@@ -51,12 +46,7 @@ pub(crate) fn download(
 
     let mut manifests = vec![value_text(game, "manifest_sha1")?.to_ascii_lowercase()];
     if let Some(accepted) = game["accepted_manifest_sha1"].as_array() {
-        manifests.extend(
-            accepted
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_ascii_lowercase),
-        );
+        manifests.extend(accepted.iter().filter_map(Value::as_str).map(str::to_ascii_lowercase));
     }
     manifests.dedup();
     if manifests.iter().any(|sha1| !valid_sha1(sha1)) {
@@ -67,10 +57,7 @@ pub(crate) fn download(
         .timeout(Duration::from_secs(180))
         .user_agent(concat!("mors-launcher/", env!("CARGO_PKG_VERSION")))
         .build();
-    let version_path = destination
-        .join("versions")
-        .join(&version)
-        .join(format!("{version}.json"));
+    let version_path = destination.join("versions").join(&version).join(format!("{version}.json"));
     let mut version_bytes = None;
     let mut last_error = String::new();
     for manifest_sha1 in manifests {
@@ -93,11 +80,8 @@ pub(crate) fn download(
             Err(error) => last_error = error,
         }
     }
-    let version_bytes = version_bytes.ok_or_else(|| {
-        format!(
-            "Mojang's pinned Minecraft {version} metadata could not be downloaded: {last_error}"
-        )
-    })?;
+    let version_bytes = version_bytes
+        .ok_or_else(|| format!("Mojang's pinned Minecraft {version} metadata could not be downloaded: {last_error}"))?;
     let manifest: Value = serde_json::from_slice(&version_bytes)
         .map_err(|_| "Mojang's Minecraft version metadata did not read.".to_owned())?;
     if manifest["id"].as_str() != Some(version.as_str()) {
@@ -115,10 +99,7 @@ pub(crate) fn download(
         &mut files,
         &mut paths,
         client,
-        destination
-            .join("versions")
-            .join(&version)
-            .join(format!("{version}.jar")),
+        destination.join("versions").join(&version).join(format!("{version}.jar")),
     )?;
 
     let os = match std::env::consts::OS {
@@ -127,31 +108,19 @@ pub(crate) fn download(
         "linux" => "linux",
         _ => return Err("Mojang has no Minecraft libraries for this operating system.".into()),
     };
-    let libraries = manifest["libraries"]
-        .as_array()
-        .ok_or("Mojang's version metadata has no library list.")?;
+    let libraries = manifest["libraries"].as_array().ok_or("Mojang's version metadata has no library list.")?;
     for library in libraries.iter().filter(|library| allowed(library, os)) {
         let artifacts = &library["downloads"];
         let artifact = &artifacts["artifact"];
         if !artifact.is_null() {
             let path = safe_relative(&value_text(artifact, "path")?)?;
-            add_artifact(
-                &mut files,
-                &mut paths,
-                artifact,
-                destination.join("libraries").join(path),
-            )?;
+            add_artifact(&mut files, &mut paths, artifact, destination.join("libraries").join(path))?;
         }
         if let Some(classifier) = native_classifier(library, os) {
             let native = &artifacts["classifiers"][classifier];
             if !native.is_null() {
                 let path = safe_relative(&value_text(native, "path")?)?;
-                add_artifact(
-                    &mut files,
-                    &mut paths,
-                    native,
-                    destination.join("libraries").join(path),
-                )?;
+                add_artifact(&mut files, &mut paths, native, destination.join("libraries").join(path))?;
             }
         }
     }
@@ -159,18 +128,10 @@ pub(crate) fn download(
     let logging = &manifest["logging"]["client"]["file"];
     if !logging.is_null() {
         let path = safe_relative(&value_text(logging, "id")?)?;
-        add_artifact(
-            &mut files,
-            &mut paths,
-            logging,
-            destination.join("assets/log_configs").join(path),
-        )?;
+        add_artifact(&mut files, &mut paths, logging, destination.join("assets/log_configs").join(path))?;
     }
 
-    log(format!(
-        "Downloading Minecraft {version} from Mojang ({} game files)",
-        files.len()
-    ));
+    log(format!("Downloading Minecraft {version} from Mojang ({} game files)", files.len()));
     download_files(&agent, &files, log)?;
 
     let asset = &manifest["assetIndex"];
@@ -182,9 +143,7 @@ pub(crate) fn download(
         url: value_text(asset, "url")?,
         sha1: value_text(asset, "sha1")?.to_ascii_lowercase(),
         size: asset["size"].as_u64(),
-        path: destination
-            .join("assets/indexes")
-            .join(format!("{asset_id}.json")),
+        path: destination.join("assets/indexes").join(format!("{asset_id}.json")),
     };
     validate_artifact(&asset_index)?;
     log("Downloading Minecraft's resource index…".into());
@@ -194,10 +153,7 @@ pub(crate) fn download(
     )
     .map_err(|_| "Mojang's resource index did not read.".to_owned())?;
     let objects = asset_objects(&index, destination)?;
-    log(format!(
-        "Downloading Minecraft's resources ({} files)…",
-        objects.len()
-    ));
+    log(format!("Downloading Minecraft's resources ({} files)…", objects.len()));
     download_files(&agent, &objects, log)?;
     log(format!("Verified Minecraft {version} files from Mojang."));
     Ok(())
@@ -214,21 +170,15 @@ fn value_text(value: &Value, key: &str) -> Result<String, String> {
 fn safe_component(text: &str) -> bool {
     !text.is_empty()
         && !text.starts_with('.')
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 fn safe_relative(text: &str) -> Result<PathBuf, String> {
     let path = Path::new(text);
     if text.is_empty()
         || text.contains('\\')
-        || text
-            .split('/')
-            .any(|part| part.is_empty() || matches!(part, "." | ".."))
-        || !path
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
+        || text.split('/').any(|part| part.is_empty() || matches!(part, "." | ".."))
+        || !path.components().all(|part| matches!(part, Component::Normal(_)))
     {
         return Err("Mojang metadata contains an unsafe file path.".into());
     }
@@ -258,18 +208,14 @@ fn sha1_file(path: &Path) -> Option<String> {
 }
 
 fn verified_file(path: &Path, sha1: &str, size: Option<u64>) -> bool {
-    if size.is_some_and(|size| fs::metadata(path).map(|metadata| metadata.len()).ok() != Some(size))
-    {
+    if size.is_some_and(|size| fs::metadata(path).map(|metadata| metadata.len()).ok() != Some(size)) {
         return false;
     }
     sha1_file(path).as_deref() == Some(sha1)
 }
 
 fn partial_path(path: &Path) -> PathBuf {
-    let mut name = path
-        .file_name()
-        .map(|name| name.to_os_string())
-        .unwrap_or_else(|| "download".into());
+    let mut name = path.file_name().map(|name| name.to_os_string()).unwrap_or_else(|| "download".into());
     name.push(".partial");
     path.with_file_name(name)
 }
@@ -316,9 +262,7 @@ fn response(agent: &ureq::Agent, url: &str) -> Result<ureq::Response, String> {
     match agent.get(url).call() {
         Ok(response) => Ok(response),
         Err(ureq::Error::Status(_, response)) => Ok(response),
-        Err(ureq::Error::Transport(error)) => {
-            Err(format!("Mojang could not be reached: {}.", error.kind()))
-        }
+        Err(ureq::Error::Transport(error)) => Err(format!("Mojang could not be reached: {}.", error.kind())),
     }
 }
 
@@ -356,26 +300,16 @@ fn allowed(library: &Value, os: &str) -> bool {
         .iter()
         // Download a safe superset: feature and OS-version rules may add unused jars, but
         // omitting a jar because a launcher-only feature was guessed wrong can break prepare.
-        .any(|rule| {
-            rule["action"] == "allow" && rule["os"]["name"].as_str().is_none_or(|name| name == os)
-        })
+        .any(|rule| rule["action"] == "allow" && rule["os"]["name"].as_str().is_none_or(|name| name == os))
 }
 
 fn native_classifier(library: &Value, os: &str) -> Option<String> {
-    let arch = if cfg!(target_pointer_width = "64") {
-        "64"
-    } else {
-        "32"
-    };
-    library["natives"][os]
-        .as_str()
-        .map(|key| key.replace("${arch}", arch))
+    let arch = if cfg!(target_pointer_width = "64") { "64" } else { "32" };
+    library["natives"][os].as_str().map(|key| key.replace("${arch}", arch))
 }
 
 fn asset_objects(index: &Value, destination: &Path) -> Result<Vec<Artifact>, String> {
-    let objects = index["objects"]
-        .as_object()
-        .ok_or("Mojang's resource index has no objects.")?;
+    let objects = index["objects"].as_object().ok_or("Mojang's resource index has no objects.")?;
     let mut seen = HashSet::new();
     let mut files = Vec::with_capacity(objects.len());
     for object in objects.values() {
@@ -397,11 +331,7 @@ fn asset_objects(index: &Value, destination: &Path) -> Result<Vec<Artifact>, Str
     Ok(files)
 }
 
-fn download_files(
-    agent: &ureq::Agent,
-    files: &[Artifact],
-    log: &mut dyn FnMut(String),
-) -> Result<(), String> {
+fn download_files(agent: &ureq::Agent, files: &[Artifact], log: &mut dyn FnMut(String)) -> Result<(), String> {
     if files.is_empty() {
         return Ok(());
     }
@@ -436,10 +366,7 @@ fn download_files(
         }
         while workers.iter().any(|worker| !worker.is_finished()) {
             std::thread::sleep(Duration::from_secs(1));
-            log(format!(
-                "Mojang files: {} of {total}",
-                done.load(Ordering::Relaxed)
-            ));
+            log(format!("Mojang files: {} of {total}", done.load(Ordering::Relaxed)));
         }
     });
     if let Some(error) = error.into_inner().unwrap_or_else(|e| e.into_inner()) {
@@ -453,10 +380,7 @@ fn download_one(agent: &ureq::Agent, file: &Artifact) -> Result<(), String> {
     if verified_file(&file.path, &file.sha1, file.size) {
         return Ok(());
     }
-    let parent = file
-        .path
-        .parent()
-        .ok_or("Mojang file has no parent folder.")?;
+    let parent = file.path.parent().ok_or("Mojang file has no parent folder.")?;
     fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     let partial = partial_path(&file.path);
     let mut last_error = String::new();
@@ -470,14 +394,8 @@ fn download_one(agent: &ureq::Agent, file: &Artifact) -> Result<(), String> {
             }
         }
     }
-    let name = file
-        .path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("file");
-    Err(format!(
-        "Mojang file {name} could not be verified: {last_error}"
-    ))
+    let name = file.path.file_name().and_then(|name| name.to_str()).unwrap_or("file");
+    Err(format!("Mojang file {name} could not be verified: {last_error}"))
 }
 
 fn download_once(agent: &ureq::Agent, file: &Artifact, partial: &Path) -> Result<(), String> {
@@ -486,15 +404,12 @@ fn download_once(agent: &ureq::Agent, file: &Artifact, partial: &Path) -> Result
         return Err(format!("Mojang answered HTTP {}.", response.status()));
     }
     let mut reader = response.into_reader();
-    let mut output =
-        fs::File::create(partial).map_err(|e| format!("{}: {e}", partial.display()))?;
+    let mut output = fs::File::create(partial).map_err(|e| format!("{}: {e}", partial.display()))?;
     let mut hash = Sha1::new();
     let mut bytes = 0u64;
     let mut buffer = [0; 128 * 1024];
     loop {
-        let read = reader
-            .read(&mut buffer)
-            .map_err(|_| "Mojang's file download was interrupted.".to_owned())?;
+        let read = reader.read(&mut buffer).map_err(|_| "Mojang's file download was interrupted.".to_owned())?;
         if read == 0 {
             break;
         }
@@ -503,13 +418,9 @@ fn download_once(agent: &ureq::Agent, file: &Artifact, partial: &Path) -> Result
             return Err("Mojang's file is larger than its metadata lists.".into());
         }
         hash.update(&buffer[..read]);
-        output
-            .write_all(&buffer[..read])
-            .map_err(|e| format!("{}: {e}", partial.display()))?;
+        output.write_all(&buffer[..read]).map_err(|e| format!("{}: {e}", partial.display()))?;
     }
-    output
-        .flush()
-        .map_err(|e| format!("{}: {e}", partial.display()))?;
+    output.flush().map_err(|e| format!("{}: {e}", partial.display()))?;
     if file.size.is_some_and(|size| bytes != size) {
         return Err("Mojang's file size does not match its metadata.".into());
     }
@@ -535,13 +446,7 @@ mod tests {
     #[test]
     fn relative_download_paths_cannot_escape_the_minecraft_folder() {
         assert!(safe_relative("libraries/com/example/client.jar").is_ok());
-        for path in [
-            "",
-            "../outside",
-            "libraries//client.jar",
-            "C:\\outside.jar",
-            "/outside.jar",
-        ] {
+        for path in ["", "../outside", "libraries//client.jar", "C:\\outside.jar", "/outside.jar"] {
             assert!(safe_relative(path).is_err(), "accepted {path:?}");
         }
     }

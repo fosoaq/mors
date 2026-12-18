@@ -7,7 +7,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Label, Scene, Shape},
+    scene::{Label, Scene, Shape, argb},
     setting::Setting,
     world::View,
 };
@@ -21,7 +21,10 @@ pub fn info() -> Info {
         .setting(Setting::bool("beams", "Beams", true))
         .setting(Setting::bool("labels", "Labels", true).help("The name and the distance over each point."))
         .setting(Setting::float("range", "Range", 10000.0, 64.0, 100000.0, 64.0).unit(" m"))
-        .setting(Setting::bool("other", "Other dimension", true).help("Overworld points in the Nether at an eighth, and back."))
+        .setting(
+            Setting::bool("other", "Other dimension", true)
+                .help("Overworld points in the Nether at an eighth, and back."),
+        )
         .setting(Setting::int("deaths", "Death points", 3, 0, 10).help("Points left where you died; the oldest go."))
         .setting(Setting::color("color", "Colour", 0x40c8ffff).help("For new points."))
 }
@@ -90,7 +93,13 @@ impl Book {
         for w in &self.points {
             out.push_str(&format!(
                 "{}\t{}\t{}\t{}\t{}\t{:08x}\t{}\n",
-                w.name, w.pos[0], w.pos[1], w.pos[2], w.dim, w.color, u8::from(w.shown)
+                w.name,
+                w.pos[0],
+                w.pos[1],
+                w.pos[2],
+                w.dim,
+                w.color,
+                u8::from(w.shown)
             ));
         }
         out
@@ -143,7 +152,13 @@ impl Book {
                     }
                 };
                 self.dirty = true;
-                Ok(vec![format!("{} {name} at {} {} {}.", if moved { "Moved" } else { "Added" }, pos[0], pos[1], pos[2])])
+                Ok(vec![format!(
+                    "{} {name} at {} {} {}.",
+                    if moved { "Moved" } else { "Added" },
+                    pos[0],
+                    pos[1],
+                    pos[2]
+                )])
             }
             "remove" | "del" | "delete" | "rm" => {
                 let name = name.ok_or("Use .wp remove <name|deaths|all>")?;
@@ -179,8 +194,19 @@ impl Book {
                     .points
                     .iter()
                     .map(|w| {
-                        let d = if w.dim == here.dim { format!("{} m", distance(here.pos, w.pos).round()) } else { short(&w.dim).to_owned() };
-                        format!("{}{}  {} {} {}  ({d})", w.name, if w.shown { "" } else { " (hidden)" }, w.pos[0], w.pos[1], w.pos[2])
+                        let d = if w.dim == here.dim {
+                            format!("{} m", distance(here.pos, w.pos).round())
+                        } else {
+                            short(&w.dim).to_owned()
+                        };
+                        format!(
+                            "{}{}  {} {} {}  ({d})",
+                            w.name,
+                            if w.shown { "" } else { " (hidden)" },
+                            w.pos[0],
+                            w.pos[1],
+                            w.pos[2]
+                        )
                     })
                     .collect())
             }
@@ -236,7 +262,10 @@ pub fn draw(r: &Registry, book: &Book, dim: &str, view: &View, scene: &mut Scene
         let elsewhere = w.dim != dim;
         let alpha = if elsewhere { 0x60 } else { 0xb0 };
         if beams {
-            scene.add(Shape::Beam { base: [at[0], at[1], at[2]], height: 256.0, color: argb(w.color, Some(alpha)) }, true);
+            scene.add(
+                Shape::Beam { base: [at[0], at[1], at[2]], height: 256.0, color: argb(w.color, Some(alpha)) },
+                true,
+            );
         }
         if labels {
             // Far points are labelled a little ahead of the camera, toward them, so the label stays.
@@ -294,7 +323,13 @@ mod tests {
 
     #[test]
     fn other_dimension() {
-        let w = Waypoint { name: "x".into(), pos: [800, 70, -160], dim: "minecraft:overworld".into(), color: 0, shown: true };
+        let w = Waypoint {
+            name: "x".into(),
+            pos: [800, 70, -160],
+            dim: "minecraft:overworld".into(),
+            color: 0,
+            shown: true,
+        };
         assert_eq!(placed(&w, "minecraft:the_nether", true), Some([100.5, 70.0, -19.5]));
         assert_eq!(placed(&w, "minecraft:the_nether", false), None);
         assert_eq!(placed(&w, "minecraft:the_end", true), None);

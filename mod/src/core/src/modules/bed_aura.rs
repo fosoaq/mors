@@ -3,7 +3,10 @@
 //! range, min damage, max self damage, anti suicide, delay; the same blast as a respawn anchor's,
 //! power 5, centred on the bed's head).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "bed_aura";
 
@@ -14,7 +17,11 @@ pub fn info() -> Info {
         .setting(Setting::float("min_damage", "Minimum damage", 6.0, 0.0, 36.0, 0.5))
         .setting(Setting::float("max_self", "Maximum self damage", 8.0, 0.0, 36.0, 0.5))
         .setting(Setting::bool("anti_suicide", "Anti suicide", true))
-        .setting(Setting::int("delay", "Delay", 2, 0, 20).unit(" ticks").help("Between placing a bed and using it, and after."))
+        .setting(
+            Setting::int("delay", "Delay", 2, 0, 20)
+                .unit(" ticks")
+                .help("Between placing a bed and using it, and after."),
+        )
         .setting(Setting::bool("players", "Players", true).group("Targets"))
         .setting(Setting::bool("mobs", "Hostile mobs", false).group("Targets"))
 }

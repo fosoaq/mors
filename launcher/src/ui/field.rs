@@ -1,7 +1,9 @@
 //! A one-line text field: typing, Backspace, paste, Escape clears, Enter submits.
 
 use super::theme::*;
-use gpui::{div, prelude::*, px, rgb, AnimationExt, App, FocusHandle, KeyDownEvent, SharedString, Stateful, Div, Window};
+use gpui::{
+    AnimationExt, App, Div, FocusHandle, KeyDownEvent, SharedString, Stateful, Window, div, prelude::*, px, rgb,
+};
 
 pub struct Field {
     pub text: String,

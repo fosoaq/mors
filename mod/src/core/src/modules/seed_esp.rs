@@ -17,14 +17,31 @@ pub fn info() -> Info {
     .safe()
     .alias("world_esp")
     .alias("esp_picker")
-    .setting(Setting::action("open_picker", "Targets", "Pick").help("Choose structures, biomes, blocks, items, loot books, or mobs to highlight or hunt."))
-    .setting(Setting::int("range", "Block radius", 8, 2, 24).unit("chunks").help("Chunk radius scanned for blocks (8 chunks = 128 blocks; up to 24 chunks = 384 blocks)."))
-    .setting(Setting::int("count", "Structure count", 5, 1, 50).help("Max nearest locations shown per structure/biome."))
-    .setting(Setting::bool("by_seed", "Search blocks by seed", true).help("Predict chosen blocks outside or beyond loaded chunks using the world seed."))
+    .setting(
+        Setting::action("open_picker", "Targets", "Pick")
+            .help("Choose structures, biomes, blocks, items, loot books, or mobs to highlight or hunt."),
+    )
+    .setting(
+        Setting::int("range", "Block radius", 8, 2, 24)
+            .unit("chunks")
+            .help("Chunk radius scanned for blocks (8 chunks = 128 blocks; up to 24 chunks = 384 blocks)."),
+    )
+    .setting(
+        Setting::int("count", "Structure count", 5, 1, 50).help("Max nearest locations shown per structure/biome."),
+    )
+    .setting(
+        Setting::bool("by_seed", "Search blocks by seed", true)
+            .help("Predict chosen blocks outside or beyond loaded chunks using the world seed."),
+    )
     .setting(Setting::bool("tracers", "Tracers", false).help("Draw lines to active Seed ESP targets."))
     .setting(Setting::bool("labels", "Labels", true).help("Show name and distance tags over targets."))
-    .setting(Setting::bool("gear", "Player gear", true).help("Show armor & held items over players and near crosshair."))
-    .setting(Setting::bool("freecam_peek", "Freecam peek", true).help("Right-click chests or minecarts in Freecam to preview seed loot."))
+    .setting(
+        Setting::bool("gear", "Player gear", true).help("Show armor & held items over players and near crosshair."),
+    )
+    .setting(
+        Setting::bool("freecam_peek", "Freecam peek", true)
+            .help("Right-click chests or minecarts in Freecam to preview seed loot."),
+    )
 }
 
 pub fn hunt_info() -> Info {
@@ -37,10 +54,19 @@ pub fn hunt_info() -> Info {
     .safe()
     .alias("finder")
     .alias("seed_hunt")
-    .setting(Setting::action("open_picker", "Targets", "Pick").help("Open the Seed ESP picker to choose or pin targets for Hunt."))
+    .setting(
+        Setting::action("open_picker", "Targets", "Pick")
+            .help("Open the Seed ESP picker to choose or pin targets for Hunt."),
+    )
     .setting(Setting::bool("ping", "Sound ping", true).help("Play a sound when a hunted target enters range."))
-    .setting(Setting::bool("compass", "Compass", true).help("Show top-left directional arrow to pinned or nearest hunted target."))
+    .setting(
+        Setting::bool("compass", "Compass", true)
+            .help("Show top-left directional arrow to pinned or nearest hunted target."),
+    )
     .setting(Setting::bool("beam", "Beam", true).help("Render vertical beacon beam on nearest hunted target."))
     .setting(Setting::bool("tracer", "Tracer", true).help("Draw tracer line toward nearest hunted target."))
-    .setting(Setting::bool("action_bar", "Action bar", true).help("Show alerts on the action bar for newly found ships/chests/targets."))
+    .setting(
+        Setting::bool("action_bar", "Action bar", true)
+            .help("Show alerts on the action bar for newly found ships/chests/targets."),
+    )
 }

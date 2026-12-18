@@ -2,7 +2,10 @@
 // Combine Mobs' counts. Added as `game::mors_looks`. Their light is drawn by Mors' own render pipelines (lib.rs registers them,
 // world.rs submits the scene's sprites).
 use crate::game::Game;
-use ::mors::core::modules::{hit_particles as hp, hit_sound as hs, jump_circles as jc, kill_aura, pop_chams as pc, target_esp as te, totem_effect as tf, tp_aura};
+use ::mors::core::modules::{
+    hit_particles as hp, hit_sound as hs, jump_circles as jc, kill_aura, pop_chams as pc, target_esp as te,
+    totem_effect as tf, tp_aura,
+};
 use ::mors::core::runtime;
 use ::mors::core::scene::Scene;
 use ::mors::core::world::Entity;
@@ -69,7 +72,9 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 fn sword_block(game: &Game<'_>) {
     use ::mors::core::modules::sword_block as sb;
     let held = game.held().map(|s| s.item.to_string());
-    let (on, always) = runtime::with(|rt| (sb::wants(&rt.registry, true) || sb::wants(&rt.registry, false), rt.registry.bool(sb::ID, "always")));
+    let (on, always) = runtime::with(|rt| {
+        (sb::wants(&rt.registry, true) || sb::wants(&rt.registry, false), rt.registry.bool(sb::ID, "always"))
+    });
     let me = game.player.as_ref().map(|p| p.entity_id as i64);
     let using = always || game.agent_mouse_holds[1] || game.input_holds("key.use");
     let blocking = on && using && game.playing() && held.as_deref().is_some_and(sb::applies);
@@ -87,12 +92,20 @@ fn jumps(game: &Game<'_>, now: u64) {
     }
     let mut seen = Vec::new();
     if let Some(p) = game.player.as_ref() {
-        seen.push(jc::Footing { id: p.entity_id as u32, on_ground: p.ground.on_ground, feet: [p.position.x, p.position.y, p.position.z] });
+        seen.push(jc::Footing {
+            id: p.entity_id as u32,
+            on_ground: p.ground.on_ground,
+            feet: [p.position.x, p.position.y, p.position.z],
+        });
     }
     if others {
         let own = game.player.as_ref().map(|p| p.entity_id as u32);
         for m in game.mobs.iter().filter(|m| !m.removed && m.kind.id == "minecraft:player" && Some(m.id) != own) {
-            seen.push(jc::Footing { id: m.id, on_ground: m.on_ground, feet: [m.position.x, m.position.y, m.position.z] });
+            seen.push(jc::Footing {
+                id: m.id,
+                on_ground: m.on_ground,
+                feet: [m.position.x, m.position.y, m.position.z],
+            });
         }
     }
     runtime::with(|rt| rt.modules.jump_circles.tick(&seen, now, duration));
@@ -122,7 +135,12 @@ fn pops(game: &Game<'_>, now: u64) {
             }
         } else if let Some(m) = game.mobs.iter().find(|m| m.id as i32 == id && !m.removed) {
             let b = m.bounds();
-            found.push(([m.position.x, m.position.y, m.position.z], b.max_position().y - b.min_position().y, m.body_yaw, false));
+            found.push((
+                [m.position.x, m.position.y, m.position.z],
+                b.max_position().y - b.min_position().y,
+                m.body_yaw,
+                false,
+            ));
         }
     }
     runtime::with(|rt| {
@@ -148,7 +166,8 @@ fn sparks(game: &mut Game<'_>, id: u32) {
     use horizon_client::particles::{ParticleOptions, ParticleType};
     let Some((kind, amount, spread)) = runtime::with(|rt| {
         let r = &rt.registry;
-        r.is_on(hp::ID).then(|| (r.choice(hp::ID, "kind").to_owned(), r.float(hp::ID, "amount"), r.float(hp::ID, "spread")))
+        r.is_on(hp::ID)
+            .then(|| (r.choice(hp::ID, "kind").to_owned(), r.float(hp::ID, "amount"), r.float(hp::ID, "spread")))
     }) else {
         return;
     };
@@ -184,7 +203,12 @@ fn sounds(game: &mut Game<'_>, hits: &[u32], hurt: &[u32], now: u64) {
         let mut due = hits.iter().filter(|&&id| state.attacked(id, now, confirmed)).count();
         due += hurt.iter().filter(|&&id| state.hurt(id, now)).count();
         (due > 0 && state.may_play(now, r.int(hs::ID, "gap") as u64)).then(|| {
-            (hs::event(r.choice(hs::ID, "sound")), r.int(hs::ID, "volume") as f32 / 100.0, r.float(hs::ID, "pitch") as f32, r.float(hs::ID, "variation") as f32)
+            (
+                hs::event(r.choice(hs::ID, "sound")),
+                r.int(hs::ID, "volume") as f32 / 100.0,
+                r.float(hs::ID, "pitch") as f32,
+                r.float(hs::ID, "variation") as f32,
+            )
         })
     }) else {
         return;
@@ -192,7 +216,14 @@ fn sounds(game: &mut Game<'_>, hits: &[u32], hurt: &[u32], now: u64) {
     let seed = game.audio.next_sound_seed();
     // -1..1 from the seed: each hit a little different.
     let wobble = ((seed % 2001) as f32 / 1000.0 - 1.0) * variation;
-    game.audio.play_on_seeded(horizon_client::sound_engine::MASTER, event, None, volume, (pitch + wobble).clamp(0.25, 4.0), seed);
+    game.audio.play_on_seeded(
+        horizon_client::sound_engine::MASTER,
+        event,
+        None,
+        volume,
+        (pitch + wobble).clamp(0.25, 4.0),
+        seed,
+    );
 }
 
 /// The frame's sprites: Jump Circles' rings and Target ESP's droplets.
@@ -208,7 +239,11 @@ pub(in crate::game) fn scene(es: &[Entity], eye: [f64; 3], scene: &mut Scene) {
         let remember = (r.float(te::ID, "remember") * 1000.0) as u64;
         aura.or(away).or_else(|| rt.modules.target_esp.recent(now, remember))
     });
-    let shown = target.and_then(|id| es.iter().find(|e| e.id == id && e.alive)).map(|e| te::Target { id: e.id, min: e.min, max: e.max });
+    let shown = target.and_then(|id| es.iter().find(|e| e.id == id && e.alive)).map(|e| te::Target {
+        id: e.id,
+        min: e.min,
+        max: e.max,
+    });
     runtime::with(|rt| {
         rt.modules.target_esp.follow(shown, now);
         let r = &rt.registry;
@@ -217,11 +252,17 @@ pub(in crate::game) fn scene(es: &[Entity], eye: [f64; 3], scene: &mut Scene) {
         }
         jc::draw(r, &rt.modules.jump_circles, now, scene);
         // Combine Mobs' counts over the piles.
-        if r.is_on(::mors::core::modules::combine_mobs::ID) && r.bool(::mors::core::modules::combine_mobs::ID, "count") {
+        if r.is_on(::mors::core::modules::combine_mobs::ID) && r.bool(::mors::core::modules::combine_mobs::ID, "count")
+        {
             for &(id, n) in &rt.modules.combine_mobs.shown {
                 if let Some(e) = es.iter().find(|e| e.id == id) {
                     let at = [(e.min[0] + e.max[0]) / 2.0, e.max[1] + 0.35, (e.min[2] + e.max[2]) / 2.0];
-                    scene.labels.push(::mors::core::scene::Label { at, lines: vec![(format!("×{n}"), 0xffff9a4d)], background: true, scale: 1.0 });
+                    scene.labels.push(::mors::core::scene::Label {
+                        at,
+                        lines: vec![(format!("×{n}"), 0xffff9a4d)],
+                        background: true,
+                        scale: 1.0,
+                    });
                 }
             }
         }

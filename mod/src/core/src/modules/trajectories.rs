@@ -4,7 +4,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Scene, Shape},
+    scene::{Scene, Shape, argb},
     setting::Setting,
 };
 
@@ -66,7 +66,13 @@ pub fn launch(f: Flight, yaw: f32, pitch: f32, own: [f64; 3]) -> [f64; 3] {
 
 /// Where it flies tick by tick until `stop(from, to)` says it hit something there (returning the
 /// point), at most `steps` ticks. The points, and whether it ended on a hit.
-pub fn path(start: [f64; 3], mut v: [f64; 3], f: Flight, steps: usize, mut stop: impl FnMut([f64; 3], [f64; 3]) -> Option<[f64; 3]>) -> (Vec<[f64; 3]>, bool) {
+pub fn path(
+    start: [f64; 3],
+    mut v: [f64; 3],
+    f: Flight,
+    steps: usize,
+    mut stop: impl FnMut([f64; 3], [f64; 3]) -> Option<[f64; 3]>,
+) -> (Vec<[f64; 3]>, bool) {
     let mut at = start;
     let mut points = vec![at];
     for _ in 0..steps {

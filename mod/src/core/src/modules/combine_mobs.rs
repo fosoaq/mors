@@ -11,9 +11,14 @@ use std::collections::{BTreeSet, HashMap};
 pub const ID: &str = "combine_mobs";
 
 pub fn info() -> Info {
-    Info::new(ID, "Combine Mobs", Category::Render, "Mobs of one kind in the same block are drawn as one, with their count.")
-        .setting(Setting::bool("count", "Show the count", true))
-        .setting(Setting::bool("stands", "Armor stands too", false))
+    Info::new(
+        ID,
+        "Combine Mobs",
+        Category::Render,
+        "Mobs of one kind in the same block are drawn as one, with their count.",
+    )
+    .setting(Setting::bool("count", "Show the count", true))
+    .setting(Setting::bool("stands", "Armor stands too", false))
 }
 
 /// One mob this frame: its id, kind, whether a baby, its block.

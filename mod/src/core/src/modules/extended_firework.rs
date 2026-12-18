@@ -1,14 +1,22 @@
 //! Extended Firework: a rocket pulls you along faster while you glide (the boost's three numbers,
 //! Normal = 0.1, 1.65, 0.5 against vanilla's 0.1, 1.5, 0.5).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "extended_firework";
 
 pub fn info() -> Info {
     Info::new(ID, "Extended Firework", Category::Movement, "Rockets push your elytra flight harder.")
-        .setting(Setting::float("speed", "Speed", 1.65, 1.5, 4.0, 0.05).help("The speed a rocket pulls toward (vanilla 1.5)."))
-        .setting(Setting::float("push", "Push", 0.1, 0.0, 1.0, 0.05).help("Added along the look each tick (vanilla 0.1)."))
+        .setting(
+            Setting::float("speed", "Speed", 1.65, 1.5, 4.0, 0.05)
+                .help("The speed a rocket pulls toward (vanilla 1.5)."),
+        )
+        .setting(
+            Setting::float("push", "Push", 0.1, 0.0, 1.0, 0.05).help("Added along the look each tick (vanilla 0.1)."),
+        )
         .setting(Setting::float("pull", "Pull", 0.5, 0.1, 1.0, 0.05).help("How fast it gets there (vanilla 0.5)."))
 }
 

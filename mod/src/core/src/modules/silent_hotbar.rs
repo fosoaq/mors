@@ -7,7 +7,8 @@ use crate::module::{Category, Info};
 pub const ID: &str = "silent_hotbar";
 
 pub fn info() -> Info {
-    Info::new(ID, "Silent Hotbar", Category::Render, "The hotbar keeps showing your slot while modules take others.").safe()
+    Info::new(ID, "Silent Hotbar", Category::Render, "The hotbar keeps showing your slot while modules take others.")
+        .safe()
 }
 
 /// Watches the selected slot around each tick of the modules: what changes within it is a

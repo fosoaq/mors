@@ -1,6 +1,9 @@
 //! Macros: a key sends a chat line or command; entries are `key=line` (`g=/home`, `h=/spawn`).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "macros";
 

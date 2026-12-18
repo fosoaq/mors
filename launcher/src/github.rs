@@ -71,7 +71,12 @@ impl Release {
 fn agent() -> Result<ureq::Agent, String> {
     static AGENT: net::Kept = net::Kept::new();
     // Redirects are followed by hand (`follow_redirect`), one hop to the storage host.
-    AGENT.agent(|| ureq::AgentBuilder::new().redirects(0).timeout_connect(Duration::from_secs(20)).timeout_read(Duration::from_secs(120)))
+    AGENT.agent(|| {
+        ureq::AgentBuilder::new()
+            .redirects(0)
+            .timeout_connect(Duration::from_secs(20))
+            .timeout_read(Duration::from_secs(120))
+    })
 }
 
 fn api(agent: &ureq::Agent, url: &str) -> ureq::Request {
@@ -113,16 +118,27 @@ pub fn asset_url(tag: &str, name: &str) -> String {
 pub fn latest_tag(name: &str) -> Result<String, String> {
     let url = format!("https://github.com/{REPO}/releases/latest/download/{name}");
     let response = call(agent()?.get(&url).set("User-Agent", UA))?;
-    response.header("Location").and_then(tag_in).ok_or_else(|| format!("Nothing of {REPO} was found: there is no release yet."))
+    response
+        .header("Location")
+        .and_then(tag_in)
+        .ok_or_else(|| format!("Nothing of {REPO} was found: there is no release yet."))
 }
 
 /// The newest release's file `name` and the release's tag, read from the way GitHub leads to it.
 pub fn fetch_latest(name: &str) -> Result<(String, Vec<u8>), String> {
     let agent = agent()?;
-    let first = call(agent.get(&format!("https://github.com/{REPO}/releases/latest/download/{name}")).set("User-Agent", UA))?;
-    let tag = first.header("Location").and_then(tag_in).ok_or_else(|| format!("Nothing of {REPO} was found: there is no release yet."))?;
+    let first =
+        call(agent.get(&format!("https://github.com/{REPO}/releases/latest/download/{name}")).set("User-Agent", UA))?;
+    let tag = first
+        .header("Location")
+        .and_then(tag_in)
+        .ok_or_else(|| format!("Nothing of {REPO} was found: there is no release yet."))?;
     let mut bytes = Vec::new();
-    follow_redirect(&agent, first, 0)?.into_reader().take(1 << 20).read_to_end(&mut bytes).map_err(|e| format!("{name}: {e}"))?;
+    follow_redirect(&agent, first, 0)?
+        .into_reader()
+        .take(1 << 20)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("{name}: {e}"))?;
     Ok((tag, bytes))
 }
 
@@ -143,7 +159,11 @@ pub fn fetch_named(tag: &str, name: &str) -> Result<Vec<u8>, String> {
         answer => answer_of(answer)?,
     };
     let mut bytes = Vec::new();
-    follow_redirect(&agent, first, 0)?.into_reader().take(1 << 20).read_to_end(&mut bytes).map_err(|e| format!("{name}: {e}"))?;
+    follow_redirect(&agent, first, 0)?
+        .into_reader()
+        .take(1 << 20)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("{name}: {e}"))?;
     Ok(bytes)
 }
 
@@ -177,7 +197,8 @@ pub fn releases(home: &Home) -> Result<Vec<Release>, String> {
     }
     let etag = response.header("ETag").map(str::to_owned);
     let all: Vec<Release> = response.into_json().map_err(|e| format!("GitHub's release list did not read: {e}"))?;
-    let mut list: Vec<Release> = all.into_iter().filter(|r| !r.draft && !r.prerelease && r.version().is_some()).collect();
+    let mut list: Vec<Release> =
+        all.into_iter().filter(|r| !r.draft && !r.prerelease && r.version().is_some()).collect();
     list.sort_by_key(|r| std::cmp::Reverse(version_key(r.version().unwrap_or(""))));
     if let Some(etag) = etag {
         let keep = KeptList { etag, list };
@@ -193,7 +214,12 @@ pub fn releases(home: &Home) -> Result<Vec<Release>, String> {
 /// Validates `owner/repo`.
 pub fn plain_repo(repo: &str) -> bool {
     let Some((owner, name)) = repo.split_once('/') else { return false };
-    let ok = |s: &str| !s.is_empty() && !s.contains('/') && !s.contains("..") && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let ok = |s: &str| {
+        !s.is_empty()
+            && !s.contains('/')
+            && !s.contains("..")
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
     ok(owner) && ok(name)
 }
 
@@ -328,9 +354,7 @@ fn to_file(
     .map_err(|e| format!("{}: {e}", partial.display()))?;
     let mut reader = response.into_reader();
     loop {
-        let n = reader
-            .read(&mut buf)
-            .map_err(|e| format!("The download of {name} broke off: {e}"))?;
+        let n = reader.read(&mut buf).map_err(|e| format!("The download of {name} broke off: {e}"))?;
         if n == 0 {
             break;
         }
@@ -380,7 +404,8 @@ mod tests {
 
     #[test]
     fn the_newest_tag_is_in_the_address_github_names() {
-        let at = |tag: &str| tag_in(&format!("https://github.com/{REPO}/releases/download/{tag}/manifest-linux-x64.json"));
+        let at =
+            |tag: &str| tag_in(&format!("https://github.com/{REPO}/releases/download/{tag}/manifest-linux-x64.json"));
         assert_eq!(at("mors-v0.19.7").as_deref(), Some("mors-v0.19.7"));
         assert_eq!(at("a b"), None);
         assert_eq!(tag_in("https://github.com/someone/else/releases/download/v1/x"), None);
@@ -401,7 +426,10 @@ mod tests {
                     head.push(b[0]);
                 }
                 let head = String::from_utf8(head).unwrap().to_lowercase();
-                let from = head.lines().find_map(|l| l.strip_prefix("range: bytes=")).map(|r| r.trim_end_matches('-').parse::<usize>().unwrap());
+                let from = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("range: bytes="))
+                    .map(|r| r.trim_end_matches('-').parse::<usize>().unwrap());
                 asked.push(format!("{from:?}"));
                 let (status, part) = match from {
                     Some(n) if ranges => ("206 Partial Content", &body[n..]),

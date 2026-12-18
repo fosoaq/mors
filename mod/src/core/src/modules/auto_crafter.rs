@@ -2,7 +2,10 @@
 //! your inventory through the recipe book (as a click on a recipe does), each result taken out
 //! (the items, all at once, the delay).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_crafter";
 
@@ -58,7 +61,14 @@ mod tests {
     #[test]
     fn wanted_in_list_order() {
         let mut s = super::State::default();
-        s.add(false, [(1, "minecraft:torch".to_string()), (2, "minecraft:stick".to_string()), (3, "minecraft:stone".to_string())]);
+        s.add(
+            false,
+            [
+                (1, "minecraft:torch".to_string()),
+                (2, "minecraft:stick".to_string()),
+                (3, "minecraft:stone".to_string()),
+            ],
+        );
         let w = s.wanted(&["stick".into(), "torch".into()]);
         assert_eq!(w.iter().map(|r| r.0).collect::<Vec<_>>(), [2, 1]);
         s.remove(&[2]);

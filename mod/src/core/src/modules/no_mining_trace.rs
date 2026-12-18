@@ -1,14 +1,20 @@
 //! No Mining Trace: your crosshair goes through mobs and players to the block behind, so you
 //! keep mining past them (only with a pickaxe, entities still targeted).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "no_mining_trace";
 
 pub fn info() -> Info {
     Info::new(ID, "No Mining Trace", Category::Player, "Mines through mobs and players in the way.")
         .setting(Setting::bool("pickaxe", "Only with a pickaxe", true))
-        .setting(Setting::list("keep", "Still targeted", &[]).help("Entity ids your crosshair still meets (minecraft:villager…)."))
+        .setting(
+            Setting::list("keep", "Still targeted", &[])
+                .help("Entity ids your crosshair still meets (minecraft:villager…)."),
+        )
 }
 
 /// Whether the crosshair passes through an entity of `kind` while holding `held`.

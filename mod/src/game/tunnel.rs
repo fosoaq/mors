@@ -7,32 +7,30 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex, OnceLock,
+    atomic::{AtomicBool, Ordering},
 };
 
 use crate::game::remote::{mors_build, mors_dig, mors_seed};
 use crate::game::{Game, Screen};
 use ::mors::core::modules::stealth_tunnel::{
-    self as st, aim_angles, axis_preferred_faces, block_dig_cost, cardinal_from_yaw,
-    dig_cells_for_step, dir_index_from_vec, dist_sq_block, evaluate_tools, fallback_item_id,
-    is_falling_block, is_liquid_block, is_never_restorable, is_protected_from_stash,
-    is_restorable_block, is_shovel_block, is_shulker_item, is_stash_drop_priority,
-    is_unbreakable_block, is_xp_ore, loose_matching_items_for, needs_silk_for_exact_drop,
-    normalize_drop_to_block, plan_corridor, resolve_waypoint, run, step_angles, xp_ore_drop_item,
-    xp_ore_priority, yaw_for_dir, AltitudeMode, BackfillStatus, CellKind, HazardKind, Phase,
-    PickCandidate, PlanConfig, RotationMode, ShulkerPurpose, ShulkerSession, ShulkerStage, Stage,
-    TargetMode, ToolAction, TunnelAct, WaypointOption, WaypointPicker, BACKFILL_REACH,
-    CONFIRM_TIMEOUT_TICKS, DIRS6, HOLD_REACH,
+    self as st, AltitudeMode, BACKFILL_REACH, BackfillStatus, CONFIRM_TIMEOUT_TICKS, CellKind, DIRS6, HOLD_REACH,
+    HazardKind, Phase, PickCandidate, PlanConfig, RotationMode, ShulkerPurpose, ShulkerSession, ShulkerStage, Stage,
+    TargetMode, ToolAction, TunnelAct, WaypointOption, WaypointPicker, aim_angles, axis_preferred_faces,
+    block_dig_cost, cardinal_from_yaw, dig_cells_for_step, dir_index_from_vec, dist_sq_block, evaluate_tools,
+    fallback_item_id, is_falling_block, is_liquid_block, is_never_restorable, is_protected_from_stash,
+    is_restorable_block, is_shovel_block, is_shulker_item, is_stash_drop_priority, is_unbreakable_block, is_xp_ore,
+    loose_matching_items_for, needs_silk_for_exact_drop, normalize_drop_to_block, plan_corridor, resolve_waypoint, run,
+    step_angles, xp_ore_drop_item, xp_ore_priority, yaw_for_dir,
 };
 use ::mors::core::modules::waypoints;
 use ::mors::core::scene::{Scene, Shape};
-use ::mors::core::{runtime, NoticeKind};
+use ::mors::core::{NoticeKind, runtime};
 use horizon_client::chunk::Chunk;
 use horizon_client::menu::Input;
 use horizon_client::streaming::{ChunkGenerator as _, Proto};
-use horizon_protocol::packets::play::{self, Serverbound as S};
 use horizon_protocol::packets::Empty;
+use horizon_protocol::packets::play::{self, Serverbound as S};
 
 const OVERWORLD: &str = "minecraft:overworld";
 const NETHER: &str = "minecraft:the_nether";
@@ -91,10 +89,7 @@ fn cache_lock() -> &'static Mutex<SeedChunkCache> {
 
 fn seed_chunk_lookup(dim: &str, seed: i64, cx: i32, cz: i32) -> Option<Arc<Chunk>> {
     let mut cache = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let pos = cache
-        .chunks
-        .iter()
-        .position(|(k, _)| k.0 == dim && k.1 == seed && k.2 == cx && k.3 == cz)?;
+    let pos = cache.chunks.iter().position(|(k, _)| k.0 == dim && k.1 == seed && k.2 == cx && k.3 == cz)?;
     let entry = cache.chunks.remove(pos);
     let out = entry.1.clone();
     cache.chunks.push(entry);
@@ -273,9 +268,7 @@ fn empty_slot_count(game: &Game<'_>) -> usize {
 }
 
 fn has_room_for_item(game: &Game<'_>, item_id: &str, min_free_slots: usize) -> bool {
-    let has_partial = (0..36).any(|i| {
-        game.stack_in(i).is_some_and(|s| s.item.as_ref() == item_id && s.count < 64)
-    });
+    let has_partial = (0..36).any(|i| game.stack_in(i).is_some_and(|s| s.item.as_ref() == item_id && s.count < 64));
     if has_partial {
         return true;
     }
@@ -326,11 +319,7 @@ fn pick_candidates(game: &Game<'_>) -> Vec<PickCandidate> {
             continue;
         }
         let max = horizon_items::durability::stack_max_damage(items, stack);
-        let durability = if game.creative || max == 0 {
-            u32::MAX
-        } else {
-            max.saturating_sub(stack.damage)
-        };
+        let durability = if game.creative || max == 0 { u32::MAX } else { max.saturating_sub(stack.damage) };
         out.push(PickCandidate {
             slot,
             durability,
@@ -353,11 +342,7 @@ fn best_shovel_slot(game: &Game<'_>, prefer_silk: bool, min_durability: u32) -> 
                 return None;
             }
             let max = horizon_items::durability::stack_max_damage(items, stack);
-            let dur = if game.creative || max == 0 {
-                u32::MAX
-            } else {
-                max.saturating_sub(stack.damage)
-            };
+            let dur = if game.creative || max == 0 { u32::MAX } else { max.saturating_sub(stack.damage) };
             (dur > min_durability).then(|| {
                 (
                     (stack.enchantment_level("minecraft:silk_touch") > 0) == prefer_silk,
@@ -378,9 +363,9 @@ fn hotbar_destination(game: &Game<'_>) -> usize {
         }
     }
     for i in (0..9).rev() {
-        let is_tool = game.stack_in(i).is_some_and(|s| {
-            s.item.ends_with("_pickaxe") || s.item.ends_with("_shovel") || s.item.ends_with("_sword")
-        });
+        let is_tool = game
+            .stack_in(i)
+            .is_some_and(|s| s.item.ends_with("_pickaxe") || s.item.ends_with("_shovel") || s.item.ends_with("_sword"));
         if !is_tool {
             return i;
         }
@@ -408,12 +393,7 @@ fn bring_and_select(game: &mut Game<'_>, slot: usize) -> bool {
     ok
 }
 
-fn find_block_slot(
-    game: &mut Game<'_>,
-    expected: &str,
-    strict_stealth: bool,
-    fallback_choice: &str,
-) -> Option<usize> {
+fn find_block_slot(game: &mut Game<'_>, expected: &str, strict_stealth: bool, fallback_choice: &str) -> Option<usize> {
     let want_norm = normalize_drop_to_block(expected);
     let mut try_names = vec![want_norm];
     if !strict_stealth {
@@ -490,11 +470,7 @@ fn find_visible_place_face(
             }
             let face = (d ^ 1) as i32;
             let normal = DIRS6[face as usize];
-            let cursor = [
-                0.5 + 0.5 * normal[0] as f32,
-                0.5 + 0.5 * normal[1] as f32,
-                0.5 + 0.5 * normal[2] as f32,
-            ];
+            let cursor = [0.5 + 0.5 * normal[0] as f32, 0.5 + 0.5 * normal[1] as f32, 0.5 + 0.5 * normal[2] as f32];
             let hit_world = [
                 f64::from(neighbor[0]) + f64::from(cursor[0]),
                 f64::from(neighbor[1]) + f64::from(cursor[1]),
@@ -514,9 +490,7 @@ fn find_visible_place_face(
             }
             if strict_los {
                 let dir = [to_hit[0] / dist, to_hit[1] / dist, to_hit[2] / dist];
-                let ok = game
-                    .clip_ray(eye, dir, dist + 0.08)
-                    .is_none_or(|h| h.pos == neighbor);
+                let ok = game.clip_ray(eye, dir, dist + 0.08).is_none_or(|h| h.pos == neighbor);
                 if !ok {
                     continue;
                 }
@@ -737,12 +711,7 @@ fn handle_repair(
             });
             if wait == 0 && bring_and_select(game, slot) {
                 let seq = game.next_sequence();
-                game.send(S::UseItem(play::UseItem {
-                    hand: 0,
-                    sequence: seq,
-                    yaw: game.yaw,
-                    pitch: game.pitch,
-                }));
+                game.send(S::UseItem(play::UseItem { hand: 0, sequence: seq, yaw: game.yaw, pitch: game.pitch }));
                 game.swing_arm();
                 runtime::with(|rt| {
                     rt.modules.stealth_tunnel.xp_throw_cooldown = 3;
@@ -766,11 +735,7 @@ fn handle_repair(
         // Step 2a: If we already placed a temporary XP ore block, break it with non-Silk pickaxe.
         if let Some(ore_pos) = existing_ore {
             if !mors_build::open(game, ore_pos) {
-                let aim_pt = [
-                    f64::from(ore_pos[0]) + 0.5,
-                    f64::from(ore_pos[1]) + 0.5,
-                    f64::from(ore_pos[2]) + 0.5,
-                ];
+                let aim_pt = [f64::from(ore_pos[0]) + 0.5, f64::from(ore_pos[1]) + 0.5, f64::from(ore_pos[2]) + 0.5];
                 if !rotate_camera_to(game, s, eye, aim_pt) {
                     return;
                 }
@@ -817,7 +782,10 @@ fn handle_repair(
                 pause_with_notice(
                     game,
                     "repair_inv_full",
-                    format!("Repair paused: free an inventory slot for {} drops", drop_item.strip_prefix("minecraft:").unwrap_or(drop_item)),
+                    format!(
+                        "Repair paused: free an inventory slot for {} drops",
+                        drop_item.strip_prefix("minecraft:").unwrap_or(drop_item)
+                    ),
                     NoticeKind::Warn,
                 );
                 return;
@@ -849,21 +817,14 @@ fn handle_repair(
         let inv = inventory_counts(game);
         let can_restore = !s.strict_stealth || inv.get(&normalize_drop_to_block(&ore_name)).copied().unwrap_or(0) >= 1;
         if can_restore {
-            let aim_pt = [
-                f64::from(ore_pos[0]) + 0.5,
-                f64::from(ore_pos[1]) + 0.5,
-                f64::from(ore_pos[2]) + 0.5,
-            ];
+            let aim_pt = [f64::from(ore_pos[0]) + 0.5, f64::from(ore_pos[1]) + 0.5, f64::from(ore_pos[2]) + 0.5];
             if !rotate_camera_to(game, s, eye, aim_pt) {
                 return;
             }
             if s.strict_stealth {
                 let tick_now = runtime::with(|rt| rt.modules.stealth_tunnel.tick_counter);
                 runtime::with(|rt| {
-                    rt.modules
-                        .stealth_tunnel
-                        .backfill
-                        .record(ore_pos, ore_name.clone(), None, tick_now, false, 0);
+                    rt.modules.stealth_tunnel.backfill.record(ore_pos, ore_name.clone(), None, tick_now, false, 0);
                 });
             }
             if bring_and_select(game, ns_pick.slot) {
@@ -898,21 +859,14 @@ fn handle_repair(
 // -----------------------------------------------------------------------------
 
 fn count_shulkers(game: &Game<'_>) -> usize {
-    let main = (0..36)
-        .filter(|&i| game.stack_in(i).is_some_and(|s| is_shulker_item(&s.item)))
-        .count();
+    let main = (0..36).filter(|&i| game.stack_in(i).is_some_and(|s| is_shulker_item(&s.item))).count();
     let off = usize::from(game.offhand.as_ref().is_some_and(|s| is_shulker_item(&s.item)));
     main + off
 }
 
 /// Finds an empty 2x1 pocket cell adjacent to `feet` where a Shulker Box placed on the solid floor
 /// (`face = 1`, UP) has open air directly above it (`y + 1`) so its lid opens cleanly.
-fn find_shulker_spot(
-    game: &Game<'_>,
-    eye: [f64; 3],
-    feet: [i32; 3],
-    history: &[[f64; 3]],
-) -> Option<[i32; 3]> {
+fn find_shulker_spot(game: &Game<'_>, eye: [f64; 3], feet: [i32; 3], history: &[[f64; 3]]) -> Option<[i32; 3]> {
     let mut best: Option<(f64, [i32; 3])> = None;
     for dist in [1, 2] {
         for d in st::CARDINALS {
@@ -942,11 +896,7 @@ fn find_shulker_spot(
 
 /// Peeks into carried shulker box item data (`ItemData::container`) to pick the exact right shulker
 /// box before placing it!
-fn find_matching_shulker(
-    game: &Game<'_>,
-    purpose: &ShulkerPurpose,
-    min_durability: u32,
-) -> Option<usize> {
+fn find_matching_shulker(game: &Game<'_>, purpose: &ShulkerPurpose, min_durability: u32) -> Option<usize> {
     let items = game.items();
     let mut best: Option<(i32, usize)> = None;
     for slot in 0..36usize {
@@ -954,8 +904,7 @@ fn find_matching_shulker(
         if !is_shulker_item(&stack.item) {
             continue;
         }
-        let contents: &[(u8, horizon_items::items::ItemStack)] =
-            stack.data().map_or(&[], |d| &d.container[..]);
+        let contents: &[(u8, horizon_items::items::ItemStack)] = stack.data().map_or(&[], |d| &d.container[..]);
         let score: Option<i32> = match purpose {
             ShulkerPurpose::StashOverflow => {
                 if contents.len() < SHULKER_SLOTS {
@@ -963,7 +912,15 @@ fn find_matching_shulker(
                     // then completely empty ones).
                     let free = (SHULKER_SLOTS - contents.len()) as i32;
                     let has_drops = contents.iter().any(|(_, it)| is_stash_drop_priority(&it.item));
-                    Some(free + if has_drops { 40 } else if contents.is_empty() { 20 } else { 0 })
+                    Some(
+                        free + if has_drops {
+                            40
+                        } else if contents.is_empty() {
+                            20
+                        } else {
+                            0
+                        },
+                    )
                 } else {
                     None
                 }
@@ -977,11 +934,7 @@ fn find_matching_shulker(
                         sc += 60;
                     } else if it.item.ends_with("_pickaxe") {
                         let max = horizon_items::durability::stack_max_damage(items, it);
-                        let dur = if game.creative || max == 0 {
-                            u32::MAX
-                        } else {
-                            max.saturating_sub(it.damage)
-                        };
+                        let dur = if game.creative || max == 0 { u32::MAX } else { max.saturating_sub(it.damage) };
                         if dur > min_durability {
                             sc += 50;
                         }
@@ -1026,7 +979,8 @@ fn try_start_shulker(
     if !allowed {
         return false;
     }
-    if runtime::with(|rt| rt.modules.stealth_tunnel.shulker.is_some() || rt.modules.stealth_tunnel.shulker_cooldown > 0) {
+    if runtime::with(|rt| rt.modules.stealth_tunnel.shulker.is_some() || rt.modules.stealth_tunnel.shulker_cooldown > 0)
+    {
         return false;
     }
     let Some(shulker_slot) = find_matching_shulker(game, &purpose, s.min_durability) else {
@@ -1093,13 +1047,7 @@ fn pick_slot_to_stash(game: &Game<'_>, queued_blocks: &[String], min_free_slots:
     None
 }
 
-fn handle_shulker(
-    game: &mut Game<'_>,
-    s: &st::Settings,
-    eye: [f64; 3],
-    player_pos: [f64; 3],
-    tick_now: u64,
-) {
+fn handle_shulker(game: &mut Game<'_>, s: &st::Settings, eye: [f64; 3], player_pos: [f64; 3], tick_now: u64) {
     let Some(mut sess) = runtime::with(|rt| rt.modules.stealth_tunnel.shulker.clone()) else {
         return;
     };
@@ -1110,19 +1058,12 @@ fn handle_shulker(
 
     let spot = sess.spot;
     let shulker_open = game.container.is_some()
-        && game
-            .remote
-            .as_ref()
-            .is_some_and(|r| r.menu.as_ref().is_some_and(|(_, n)| n == "minecraft:shulker_box"));
+        && game.remote.as_ref().is_some_and(|r| r.menu.as_ref().is_some_and(|(_, n)| n == "minecraft:shulker_box"));
 
     match sess.stage {
         ShulkerStage::Place => {
             let floor = [spot[0], spot[1] - 1, spot[2]];
-            let hit_world = [
-                f64::from(floor[0]) + 0.5,
-                f64::from(floor[1]) + 1.0,
-                f64::from(floor[2]) + 0.5,
-            ];
+            let hit_world = [f64::from(floor[0]) + 0.5, f64::from(floor[1]) + 1.0, f64::from(floor[2]) + 0.5];
             if !rotate_camera_to(game, s, eye, hit_world) {
                 runtime::with(|rt| rt.modules.stealth_tunnel.status = "Aiming to place shulker box".into());
                 return;
@@ -1143,12 +1084,7 @@ fn handle_shulker(
             if !bring_and_select(game, slot) {
                 return;
             }
-            let plan = PlacePlan {
-                neighbor: floor,
-                face: 1,
-                cursor: [0.5, 1.0, 0.5],
-                hit_world,
-            };
+            let plan = PlacePlan { neighbor: floor, face: 1, cursor: [0.5, 1.0, 0.5], hit_world };
             send_place_plan(game, plan);
             sess.stage = ShulkerStage::WaitPlaced { sent_tick: tick_now };
             runtime::with(|rt| {
@@ -1242,13 +1178,7 @@ fn handle_shulker(
             }
 
             let queued_blocks: Vec<String> = runtime::with(|rt| {
-                rt.modules
-                    .stealth_tunnel
-                    .backfill
-                    .entries
-                    .iter()
-                    .map(|e| e.expected_block.clone())
-                    .collect()
+                rt.modules.stealth_tunnel.backfill.entries.iter().map(|e| e.expected_block.clone()).collect()
             });
             let shulker_has_space = (0..SHULKER_SLOTS).any(|i| game.slot_view(SHULKER_CONTAINER + i).is_none());
             let inv_empty = empty_slot_count(game);
@@ -1256,8 +1186,7 @@ fn handle_shulker(
 
             match &sess.purpose {
                 ShulkerPurpose::StashOverflow => {
-                    if shulker_has_space
-                        && let Some(pslot) = pick_slot_to_stash(game, &queued_blocks, s.min_free_slots)
+                    if shulker_has_space && let Some(pslot) = pick_slot_to_stash(game, &queued_blocks, s.min_free_slots)
                     {
                         did_move = game.tweak_click(pslot, 0, Input::QuickMove);
                     }
@@ -1272,11 +1201,7 @@ fn handle_shulker(
                     } else if inv_empty > 0 {
                         let inv_counts = inventory_counts(game);
                         let have_bottles = inv_counts.get("minecraft:experience_bottle").copied().unwrap_or(0);
-                        let have_xp_ore: u32 = inv_counts
-                            .iter()
-                            .filter(|(k, _)| is_xp_ore(k))
-                            .map(|(_, &v)| v)
-                            .sum();
+                        let have_xp_ore: u32 = inv_counts.iter().filter(|(k, _)| is_xp_ore(k)).map(|(_, &v)| v).sum();
                         let picks = pick_candidates(game);
                         let need_non_silk = !picks.iter().any(|p| !p.silk_touch && p.durability > s.min_durability);
                         let need_any_pick = !picks.iter().any(|p| p.durability > s.min_durability);
@@ -1542,11 +1467,7 @@ fn steer(game: &mut Game<'_>, run: &Run, goal: usize, look: bool, stop: bool, tu
     if at == goal {
         // A block behind that the body still touches: a step further from it.
         let behind = state(|t| {
-            t.backfill
-                .behind(at)
-                .iter()
-                .find(|e| st::overlaps_any_player_pos(&run.history, e.pos))
-                .map(|e| e.pos)
+            t.backfill.behind(at).iter().find(|e| st::overlaps_any_player_pos(&run.history, e.pos)).map(|e| e.pos)
         });
         if let Some(b) = behind {
             let c = run::center(here);
@@ -1574,8 +1495,7 @@ fn steer(game: &mut Game<'_>, run: &Run, goal: usize, look: bool, stop: bool, tu
     // Slow for the last of it, to stop in the middle of the block (never on a step still to
     // go down: sneaking holds the edge).
     keys.sneak = stop && at == goal && dist < 0.7 && here[1] == run.feet[1];
-    keys.sprint =
-        run.s.sprint && keys.forward && !keys.backward && at.abs_diff(goal) >= if stop { 2 } else { 1 };
+    keys.sprint = run.s.sprint && keys.forward && !keys.backward && at.abs_diff(goal) >= if stop { 2 } else { 1 };
     state(|t| {
         // Caught on a corner: a jump gets over it.
         if t.still_ticks > 12 {
@@ -1643,11 +1563,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     let settings = runtime::with(|rt| st::Settings::from(&rt.registry));
     let feet = mors_build::feet(game);
     let Some(eye) = game.eye_position() else { return };
-    let player_pos = game
-        .player
-        .as_ref()
-        .map(|p| [p.position.x, p.position.y, p.position.z])
-        .unwrap_or([0.0; 3]);
+    let player_pos = game.player.as_ref().map(|p| [p.position.x, p.position.y, p.position.z]).unwrap_or([0.0; 3]);
     let health = game.player.as_ref().map_or(20.0, |p| p.health.health());
     let dim = dim_id(game);
     let seed = mors_seed::current_seed();
@@ -1684,7 +1600,12 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     if settings.pause_on_damage {
         let hurt = state(|t| t.last_health.replace(health).is_some_and(|p| health < p - 0.1));
         if hurt {
-            pause_with_notice(game, "damage", format!("Stealth Tunnel paused: took damage (HP {health:.1})"), NoticeKind::Bad);
+            pause_with_notice(
+                game,
+                "damage",
+                format!("Stealth Tunnel paused: took damage (HP {health:.1})"),
+                NoticeKind::Bad,
+            );
             return;
         }
     } else {
@@ -1692,9 +1613,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
 
     // Blocks the world shows as solid again are done (a block being dug is solid until it breaks).
-    let (queued, digging) = state(|t| {
-        (t.backfill.entries.iter().map(|e| e.pos).collect::<Vec<_>>(), t.dig_progress.map(|d| d.0))
-    });
+    let (queued, digging) =
+        state(|t| (t.backfill.entries.iter().map(|e| e.pos).collect::<Vec<_>>(), t.dig_progress.map(|d| d.0)));
     for p in queued {
         if Some(p) != digging && !mors_build::open(game, p) {
             state(|t| {
@@ -1796,10 +1716,9 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
             }
             (wp, settings.waypoint.clone())
         }
-        TargetMode::Coords => (
-            Some(settings.target_coords),
-            format!("{} {}", settings.target_coords[0], settings.target_coords[2]),
-        ),
+        TargetMode::Coords => {
+            (Some(settings.target_coords), format!("{} {}", settings.target_coords[0], settings.target_coords[2]))
+        }
         TargetMode::Straight => (None, "Straight".into()),
     };
 
@@ -1814,7 +1733,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         }
     });
     state(|t| {
-        t.goal = target.map(|g| if settings.altitude == AltitudeMode::MatchTarget { g } else { [g[0], locked_y, g[2]] });
+        t.goal =
+            target.map(|g| if settings.altitude == AltitudeMode::MatchTarget { g } else { [g[0], locked_y, g[2]] });
         t.hud_target_label = target_label;
         t.hud_dist_blocks = dist_to_goal;
     });
@@ -1926,9 +1846,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 
 /// Digs on ahead of the trail and walks after it.
 fn dig_stage(game: &mut Game<'_>, run: &Run) {
-    let (len, last, full, wrap_up) = state(|t| {
-        (t.trail.len(), *t.trail.last().unwrap_or(&run.feet), t.backfill.is_full(), t.wrap_up)
-    });
+    let (len, last, full, wrap_up) =
+        state(|t| (t.trail.len(), *t.trail.last().unwrap_or(&run.feet), t.backfill.is_full(), t.wrap_up));
 
     // A block back on the walked stretch: a claim or protection, or a falling block. Dig again
     // from before it.
@@ -1991,7 +1910,9 @@ fn dig_stage(game: &mut Game<'_>, run: &Run) {
     }
 
     // Out of room with the tunnel behind still open: put the spoils in a shulker and go on.
-    if end == End::Room && try_start_shulker(game, &run.s, run.eye, run.feet, &run.history, ShulkerPurpose::StashOverflow) {
+    if end == End::Room
+        && try_start_shulker(game, &run.s, run.eye, run.feet, &run.history, ShulkerPurpose::StashOverflow)
+    {
         state(|t| t.room = None);
         return;
     }
@@ -2082,9 +2003,7 @@ fn dig_ahead(game: &mut Game<'_>, run: &Run, turned: &mut bool) -> Result<Option
         state(|t| t.room = Some(room));
     }
     for _ in 0..16 {
-        let (from, len, full) = state(|t| {
-            (*t.trail.last().unwrap_or(&run.feet), t.trail.len(), t.backfill.is_full())
-        });
+        let (from, len, full) = state(|t| (*t.trail.last().unwrap_or(&run.feet), t.trail.len(), t.backfill.is_full()));
         if len > run.s.segment {
             return Ok(Some(End::Length));
         }
@@ -2143,9 +2062,8 @@ fn dig_ahead(game: &mut Game<'_>, run: &Run, turned: &mut bool) -> Result<Option
 
         // The whole step must fit in the inventory, so no drop stays in a wall.
         let mut probe = state(|t| t.room.clone()).unwrap_or_default();
-        let fits = closed.iter().all(|&p| {
-            world_block_name(game, p).is_none_or(|n| probe.take(&normalize_drop_to_block(&n)))
-        });
+        let fits =
+            closed.iter().all(|&p| world_block_name(game, p).is_none_or(|n| probe.take(&normalize_drop_to_block(&n))));
         if run.s.min_free_slots > 0 && !fits {
             return Ok(Some(End::Room));
         }
@@ -2191,9 +2109,7 @@ fn dig_ahead(game: &mut Game<'_>, run: &Run, turned: &mut bool) -> Result<Option
         if is_restorable_block(&name) {
             let (expected, axis, seeded) = match run.seed {
                 Some(wseed) if run.s.use_seed => match seed_block_info(game, wseed, run.dim, dp) {
-                    Some((n, a))
-                        if is_restorable_block(&n) && st::seed_overrides(&n, &name, inv.contains_key(&n)) =>
-                    {
+                    Some((n, a)) if is_restorable_block(&n) && st::seed_overrides(&n, &name, inv.contains_key(&n)) => {
                         (n, a.or(axis), true)
                     }
                     _ => (name.clone(), axis, false),
@@ -2309,12 +2225,7 @@ fn seal_stage(game: &mut Game<'_>, run: &Run) {
     // Repair by XP ore needs an open cell beside the player: the column just behind stays.
     let pocket = (run.repair.is_some() && run.s.use_inventory_ores).then(|| last.saturating_sub(1));
     let behind: Vec<st::BackfillEntry> = state(|t| {
-        t.backfill
-            .behind(run.at)
-            .into_iter()
-            .filter(|e| !(run.at == last && Some(e.step) == pocket))
-            .cloned()
-            .collect()
+        t.backfill.behind(run.at).into_iter().filter(|e| !(run.at == last && Some(e.step) == pocket)).cloned().collect()
     });
     state(|t| {
         t.phase = Phase::Sealing;
@@ -2507,17 +2418,23 @@ fn upcoming_path_invalid(
     inv: &HashMap<String, u32>,
     own_cells: &HashSet<[i32; 3]>,
 ) -> bool {
-    let steps: Vec<[i32; 3]> = runtime::with(|rt| {
-        rt.modules.stealth_tunnel.path.iter().take(6).copied().collect()
-    });
+    let steps: Vec<[i32; 3]> = runtime::with(|rt| rt.modules.stealth_tunnel.path.iter().take(6).copied().collect());
     for p in steps {
         let head = [p[0], p[1] + 1, p[2]];
         let floor = [p[0], p[1] - 1, p[2]];
         let ceil = [p[0], p[1] + 2, p[2]];
-        if matches!(classify_cell(game, floor, has_silk, inv, s.strict_stealth), CellKind::Air | CellKind::Liquid | CellKind::Unloaded) {
+        if matches!(
+            classify_cell(game, floor, has_silk, inv, s.strict_stealth),
+            CellKind::Air | CellKind::Liquid | CellKind::Unloaded
+        ) {
             return true;
         }
-        if s.avoid_falling && matches!(classify_cell(game, ceil, has_silk, inv, s.strict_stealth), CellKind::Solid { falling: true, .. }) {
+        if s.avoid_falling
+            && matches!(
+                classify_cell(game, ceil, has_silk, inv, s.strict_stealth),
+                CellKind::Solid { falling: true, .. }
+            )
+        {
             return true;
         }
         for cell in [p, head] {
@@ -2689,9 +2606,15 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
             match resolved {
                 Some(p) => vec![format!(
                     "Stealth Tunnel waypoint '{name}' -> X {} Z {} (Y {} in {})",
-                    p[0], p[2], p[1], short_dim(dim)
+                    p[0],
+                    p[2],
+                    p[1],
+                    short_dim(dim)
                 )],
-                None => vec![format!("Waypoint '{name}' not found or unreachable from {}. See .tunnel list.", short_dim(dim))],
+                None => vec![format!(
+                    "Waypoint '{name}' not found or unreachable from {}. See .tunnel list.",
+                    short_dim(dim)
+                )],
             }
         }
         Some("goto" | "coords") => {
@@ -2716,7 +2639,11 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                         let _ = rt.registry.set(st::ID, "target_x", ::mors::core::setting::Value::Int(x));
                         let _ = rt.registry.set(st::ID, "target_z", ::mors::core::setting::Value::Int(z));
                         if let Some(y) = y_opt {
-                            let _ = rt.registry.set(st::ID, "target_y", ::mors::core::setting::Value::Int(y.clamp(-64, 320)));
+                            let _ = rt.registry.set(
+                                st::ID,
+                                "target_y",
+                                ::mors::core::setting::Value::Int(y.clamp(-64, 320)),
+                            );
                         }
                         rt.modules.stealth_tunnel.path.clear();
                         rt.modules.stealth_tunnel.locked_y = None;
@@ -2796,11 +2723,7 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                     ));
                 }
             }
-            if out.is_empty() {
-                vec!["No waypoints saved in compatible dimensions.".into()]
-            } else {
-                out
-            }
+            if out.is_empty() { vec!["No waypoints saved in compatible dimensions.".into()] } else { out }
         }),
         Some("clear") => {
             runtime::with(|rt| {

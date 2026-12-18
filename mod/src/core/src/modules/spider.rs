@@ -1,6 +1,9 @@
 //! Spider: climbs walls (climb speed, vanilla mode).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "spider";
 

@@ -1,7 +1,10 @@
 //! Item Highlight: the items you list get a coloured shade over their icon wherever items are
 //! drawn: the hotbar, inventories, containers (items, color).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "item_highlight";
 

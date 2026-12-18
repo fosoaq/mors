@@ -1,14 +1,32 @@
 //! Auto Smelter: an open furnace, smoker or blast furnace is fed from your inventory and emptied
 //! into it (fuel items, smeltable items, off when out of items, auto close).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_smelter";
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Smelter", Category::World, "Feeds and empties the furnace you open.")
         .setting(Setting::list("fuel", "Fuel", &["coal", "charcoal", "coal_block"]))
-        .setting(Setting::list("smelt", "Smelt", &["raw_iron", "raw_gold", "raw_copper", "iron_ore", "gold_ore", "copper_ore", "deepslate_iron_ore", "deepslate_gold_ore", "deepslate_copper_ore", "ancient_debris"]))
+        .setting(Setting::list(
+            "smelt",
+            "Smelt",
+            &[
+                "raw_iron",
+                "raw_gold",
+                "raw_copper",
+                "iron_ore",
+                "gold_ore",
+                "copper_ore",
+                "deepslate_iron_ore",
+                "deepslate_gold_ore",
+                "deepslate_copper_ore",
+                "ancient_debris",
+            ],
+        ))
         .setting(Setting::bool("off", "Off when out of items", false))
         .setting(Setting::bool("close", "Close when done", false))
 }
@@ -28,7 +46,13 @@ pub enum Move {
     Done,
 }
 
-pub fn next(input_empty: bool, fuel_empty: bool, output_full: bool, fuel_slot: Option<usize>, smelt_slot: Option<usize>) -> Move {
+pub fn next(
+    input_empty: bool,
+    fuel_empty: bool,
+    output_full: bool,
+    fuel_slot: Option<usize>,
+    smelt_slot: Option<usize>,
+) -> Move {
     if output_full {
         return Move::TakeOutput;
     }

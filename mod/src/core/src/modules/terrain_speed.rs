@@ -1,6 +1,9 @@
 //! Terrain Speed: soul sand and honey no longer slow you.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "terrain_speed";
 

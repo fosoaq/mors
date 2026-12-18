@@ -6,7 +6,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Scene, Shape},
+    scene::{Scene, Shape, argb},
     setting::Setting,
 };
 
@@ -64,13 +64,22 @@ impl Marks {
                 let before = self.list.len();
                 self.list.retain(|m| !m.name.eq_ignore_ascii_case(name));
                 self.dirty |= self.list.len() != before;
-                vec![if self.list.len() != before { format!("Marker {name} removed") } else { format!("No marker {name}") }]
+                vec![if self.list.len() != before {
+                    format!("Marker {name} removed")
+                } else {
+                    format!("No marker {name}")
+                }]
             }
             ["list"] | [] => {
                 if self.list.is_empty() {
                     vec!["No markers".into()]
                 } else {
-                    self.list.iter().map(|m| format!("{} ({}): {}", m.name, m.dim.trim_start_matches("minecraft:"), describe(&m.shape))).collect()
+                    self.list
+                        .iter()
+                        .map(|m| {
+                            format!("{} ({}): {}", m.name, m.dim.trim_start_matches("minecraft:"), describe(&m.shape))
+                        })
+                        .collect()
                 }
             }
             _ => vec!["Use .marker box|sphere|remove|list".into()],
@@ -93,7 +102,9 @@ impl Marks {
         self.list
             .iter()
             .map(|m| match &m.shape {
-                Shape3::Box(a, b) => format!("{} {} box {} {} {} {} {} {}", m.name, m.dim, a[0], a[1], a[2], b[0], b[1], b[2]),
+                Shape3::Box(a, b) => {
+                    format!("{} {} box {} {} {} {} {} {}", m.name, m.dim, a[0], a[1], a[2], b[0], b[1], b[2])
+                }
                 Shape3::Sphere(c, r) => format!("{} {} sphere {} {} {} {r}", m.name, m.dim, c[0], c[1], c[2]),
             })
             .collect::<Vec<_>>()
@@ -105,8 +116,12 @@ impl Marks {
         for line in text.lines().take(MAX) {
             let w: Vec<&str> = line.split_whitespace().collect();
             let shape = match w.as_slice() {
-                [_, _, "box", c @ ..] if c.len() == 6 => nums::<i32>(c).map(|v| Shape3::Box([v[0], v[1], v[2]], [v[3], v[4], v[5]])),
-                [_, _, "sphere", c @ ..] if c.len() == 4 => nums::<i32>(&c[..3]).zip(c[3].parse::<f64>().ok()).map(|(v, r)| Shape3::Sphere([v[0], v[1], v[2]], r.clamp(0.5, 64.0))),
+                [_, _, "box", c @ ..] if c.len() == 6 => {
+                    nums::<i32>(c).map(|v| Shape3::Box([v[0], v[1], v[2]], [v[3], v[4], v[5]]))
+                }
+                [_, _, "sphere", c @ ..] if c.len() == 4 => nums::<i32>(&c[..3])
+                    .zip(c[3].parse::<f64>().ok())
+                    .map(|(v, r)| Shape3::Sphere([v[0], v[1], v[2]], r.clamp(0.5, 64.0))),
                 _ => None,
             };
             if let Some(shape) = shape {
@@ -134,7 +149,8 @@ pub fn draw(r: &Registry, marks: &Marks, dim: &str, scene: &mut Scene) {
         match &m.shape {
             Shape3::Box(a, b) => {
                 let min = [f64::from(a[0].min(b[0])), f64::from(a[1].min(b[1])), f64::from(a[2].min(b[2]))];
-                let max = [f64::from(a[0].max(b[0])) + 1.0, f64::from(a[1].max(b[1])) + 1.0, f64::from(a[2].max(b[2])) + 1.0];
+                let max =
+                    [f64::from(a[0].max(b[0])) + 1.0, f64::from(a[1].max(b[1])) + 1.0, f64::from(a[2].max(b[2])) + 1.0];
                 scene.add(Shape::Outline { min, max, color: argb(c, Some(0xff)), width: 2.0 }, walls);
                 if fill {
                     scene.add(Shape::Fill { min, max, color: argb(c, Some(40)) }, walls);
@@ -153,7 +169,8 @@ pub fn draw(r: &Registry, marks: &Marks, dim: &str, scene: &mut Scene) {
 /// A wire sphere: 8 meridians and 7 parallels, 24 segments each.
 pub fn sphere_lines(o: [f64; 3], r: f64) -> Vec<([f64; 3], [f64; 3])> {
     use std::f64::consts::PI;
-    let at = |lat: f64, lon: f64| [o[0] + r * lat.cos() * lon.cos(), o[1] + r * lat.sin(), o[2] + r * lat.cos() * lon.sin()];
+    let at =
+        |lat: f64, lon: f64| [o[0] + r * lat.cos() * lon.cos(), o[1] + r * lat.sin(), o[2] + r * lat.cos() * lon.sin()];
     let mut out = Vec::new();
     const SEG: usize = 24;
     for k in 0..8 {
@@ -188,6 +205,10 @@ mod tests {
         assert_eq!(back.list, m.list);
         m.command(&["remove", "BASE"], "x");
         assert_eq!(m.list.len(), 1);
-        assert!(sphere_lines([0.0; 3], 2.0).iter().all(|(a, _)| ((a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt() - 2.0).abs() < 1e-9));
+        assert!(
+            sphere_lines([0.0; 3], 2.0)
+                .iter()
+                .all(|(a, _)| ((a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt() - 2.0).abs() < 1e-9)
+        );
     }
 }

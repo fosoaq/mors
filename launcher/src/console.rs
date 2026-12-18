@@ -72,7 +72,12 @@ mod tests {
         let window = unsafe { GetConsoleWindow() };
         assert!(window == 0 || unsafe { IsWindowVisible(window) } == 0, "its window shows");
         // As Horizon's program starts the game: a console program, no flags of its own.
-        let mut child = Command::new("cmd.exe").args(["/d", "/c", "pause"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let mut child = Command::new("cmd.exe")
+            .args(["/d", "/c", "pause"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
         let shares = (0..500).any(|_| {
             let mut ids = [0u32; 64];
             let n = unsafe { GetConsoleProcessList(ids.as_mut_ptr(), 64) } as usize;

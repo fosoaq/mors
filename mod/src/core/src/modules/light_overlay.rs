@@ -5,7 +5,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Scene, Shape},
+    scene::{Scene, Shape, argb},
     setting::Setting,
 };
 
@@ -16,7 +16,10 @@ pub fn info() -> Info {
         .safe()
         .setting(Setting::int("horizontal", "Horizontal range", 12, 2, 32).unit("blocks"))
         .setting(Setting::int("vertical", "Vertical range", 8, 2, 32).unit("blocks"))
-        .setting(Setting::bool("night", "Night spots", true).help("Also where only the sky lights the block (spawns at night)."))
+        .setting(
+            Setting::bool("night", "Night spots", true)
+                .help("Also where only the sky lights the block (spawns at night)."),
+        )
         .setting(Setting::bool("through", "Through walls", false))
         .setting(Setting::color("color", "Color", 0xFF3030FF))
         .setting(Setting::color("night_color", "Night color", 0xFFD020FF))

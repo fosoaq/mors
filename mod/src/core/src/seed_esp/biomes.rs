@@ -1,6 +1,6 @@
 //! Biomes tab: biomes, biome-exclusive blocks/items (`found:`), and biome-exclusive mobs (`lives:`).
 
-use super::structures::{flat_distance, Placement, Structure, StructureKind, END, NETHER, OVERWORLD};
+use super::structures::{END, NETHER, OVERWORLD, Placement, Structure, StructureKind, flat_distance};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
@@ -9,12 +9,8 @@ pub const FOUND_PREFIX: &str = "found:";
 pub const LIVES_PREFIX: &str = "lives:";
 pub const PREFIXES: [&str; 3] = [BIOME_PREFIX, FOUND_PREFIX, LIVES_PREFIX];
 
-pub const CAVES: [&str; 4] = [
-    "minecraft:lush_caves",
-    "minecraft:dripstone_caves",
-    "minecraft:deep_dark",
-    "minecraft:sulfur_caves",
-];
+pub const CAVES: [&str; 4] =
+    ["minecraft:lush_caves", "minecraft:dripstone_caves", "minecraft:deep_dark", "minecraft:sulfur_caves"];
 pub const SURFACE_HEIGHT: i32 = 256;
 pub const CAVE_HEIGHTS: [i32; 5] = [48, 24, 0, -24, -48];
 pub const STEP: i32 = 64;
@@ -183,7 +179,11 @@ pub const KINDS: &[StructureKind] = &[
     found!("mangrove_log", OVERWORLD, ["mangrove_swamp"]),
     found!("mud", OVERWORLD, ["mangrove_swamp"]),
     found!("acacia_log", OVERWORLD, ["savanna", "savanna_plateau", "windswept_savanna"]),
-    found!("birch_log", OVERWORLD, ["birch_forest", "old_growth_birch_forest", "forest", "flower_forest", "dark_forest", "meadow"]),
+    found!(
+        "birch_log",
+        OVERWORLD,
+        ["birch_forest", "old_growth_birch_forest", "forest", "flower_forest", "dark_forest", "meadow"]
+    ),
     found!(
         "spruce_log",
         OVERWORLD,
@@ -204,12 +204,24 @@ pub const KINDS: &[StructureKind] = &[
     found!("podzol", OVERWORLD, ["old_growth_pine_taiga", "old_growth_spruce_taiga", "bamboo_jungle"]),
     found!("mossy_cobblestone", OVERWORLD, ["old_growth_pine_taiga", "old_growth_spruce_taiga"]),
     found!("mycelium", OVERWORLD, ["mushroom_fields"]),
-    found!("bee_nest", OVERWORLD, ["meadow", "plains", "sunflower_plains", "cherry_grove", "flower_forest", "mangrove_swamp"]),
+    found!(
+        "bee_nest",
+        OVERWORLD,
+        ["meadow", "plains", "sunflower_plains", "cherry_grove", "flower_forest", "mangrove_swamp"]
+    ),
     found!("sunflower", OVERWORLD, ["sunflower_plains"]),
-    found!("rose_bush", OVERWORLD, ["flower_forest", "forest", "birch_forest", "old_growth_birch_forest", "dark_forest"]),
+    found!(
+        "rose_bush",
+        OVERWORLD,
+        ["flower_forest", "forest", "birch_forest", "old_growth_birch_forest", "dark_forest"]
+    ),
     found!("lilac", OVERWORLD, ["flower_forest", "forest", "birch_forest", "old_growth_birch_forest", "dark_forest"]),
     found!("peony", OVERWORLD, ["flower_forest", "forest", "birch_forest", "old_growth_birch_forest", "dark_forest"]),
-    found!("lily_of_the_valley", OVERWORLD, ["flower_forest", "forest", "birch_forest", "old_growth_birch_forest", "dark_forest"]),
+    found!(
+        "lily_of_the_valley",
+        OVERWORLD,
+        ["flower_forest", "forest", "birch_forest", "old_growth_birch_forest", "dark_forest"]
+    ),
     found!("allium", OVERWORLD, ["flower_forest", "meadow"]),
     found!("cornflower", OVERWORLD, ["plains", "sunflower_plains", "flower_forest", "meadow"]),
     found!("azure_bluet", OVERWORLD, ["plains", "sunflower_plains", "flower_forest", "meadow"]),
@@ -258,7 +270,11 @@ pub const KINDS: &[StructureKind] = &[
     ),
     found!("sea_pickle", OVERWORLD, ["warm_ocean"]),
     found!("brain_coral_block", OVERWORLD, ["warm_ocean"]),
-    found!("kelp", OVERWORLD, ["ocean", "deep_ocean", "cold_ocean", "deep_cold_ocean", "lukewarm_ocean", "deep_lukewarm_ocean"]),
+    found!(
+        "kelp",
+        OVERWORLD,
+        ["ocean", "deep_ocean", "cold_ocean", "deep_cold_ocean", "lukewarm_ocean", "deep_lukewarm_ocean"]
+    ),
     found!("glow_berries", OVERWORLD, ["lush_caves"]),
     found!("flowering_azalea", OVERWORLD, ["lush_caves"]),
     found!("spore_blossom", OVERWORLD, ["lush_caves"]),
@@ -289,8 +305,16 @@ pub const KINDS: &[StructureKind] = &[
     lives!("goat", OVERWORLD, ["snowy_slopes", "jagged_peaks", "frozen_peaks"]),
     lives!("turtle", OVERWORLD, ["beach"]),
     lives!("camel", OVERWORLD, ["desert"]),
-    lives!("armadillo", OVERWORLD, ["savanna", "savanna_plateau", "windswept_savanna", "badlands", "eroded_badlands", "wooded_badlands"]),
-    lives!("fox", OVERWORLD, ["taiga", "snowy_taiga", "old_growth_pine_taiga", "old_growth_spruce_taiga", "grove", "dappled_forest"]),
+    lives!(
+        "armadillo",
+        OVERWORLD,
+        ["savanna", "savanna_plateau", "windswept_savanna", "badlands", "eroded_badlands", "wooded_badlands"]
+    ),
+    lives!(
+        "fox",
+        OVERWORLD,
+        ["taiga", "snowy_taiga", "old_growth_pine_taiga", "old_growth_spruce_taiga", "grove", "dappled_forest"]
+    ),
     lives!(
         "wolf",
         OVERWORLD,
@@ -308,7 +332,11 @@ pub const KINDS: &[StructureKind] = &[
     ),
     lives!("llama", OVERWORLD, ["savanna_plateau", "windswept_hills", "windswept_gravelly_hills", "windswept_forest"]),
     lives!("horse", OVERWORLD, ["plains", "sunflower_plains", "savanna", "savanna_plateau", "windswept_savanna"]),
-    lives!("donkey", OVERWORLD, ["plains", "sunflower_plains", "savanna", "savanna_plateau", "windswept_savanna", "meadow"]),
+    lives!(
+        "donkey",
+        OVERWORLD,
+        ["plains", "sunflower_plains", "savanna", "savanna_plateau", "windswept_savanna", "meadow"]
+    ),
     lives!("dolphin", OVERWORLD, ["ocean", "deep_ocean", "lukewarm_ocean", "deep_lukewarm_ocean", "warm_ocean"]),
     lives!("pufferfish", OVERWORLD, ["lukewarm_ocean", "deep_lukewarm_ocean", "warm_ocean"]),
     lives!("creaking", OVERWORLD, ["pale_garden"]),
@@ -510,7 +538,7 @@ impl Grid {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{normalize, structure_id, structure_kind, Tab, STRUCTURES};
+    use super::super::{STRUCTURES, Tab, normalize, structure_id, structure_kind};
     use super::*;
 
     fn kind(key: &str) -> usize {
@@ -556,8 +584,11 @@ mod tests {
     fn the_nearest_places_are_found_and_merged() {
         let mut grid = Grid::default();
         grid.of(5, OVERWORLD);
-        let (bamboo, mushrooms, lush) =
-            (kind("found:minecraft:bamboo"), kind("biome:minecraft:mushroom_fields"), kind("biome:minecraft:lush_caves"));
+        let (bamboo, mushrooms, lush) = (
+            kind("found:minecraft:bamboo"),
+            kind("biome:minecraft:mushroom_fields"),
+            kind("biome:minecraft:lush_caves"),
+        );
         let s = grid.search(&STRUCTURES, &[bamboo, lush], [0.0; 2], 2, usize::MAX, world);
         assert!(s.done);
         let near = &s.places[&bamboo];
@@ -586,7 +617,9 @@ mod tests {
         let mut grid = Grid::default();
         grid.of(5, NETHER);
         let k = kind("biome:minecraft:basalt_deltas");
-        let s = grid.search(&STRUCTURES, &[k], [0.0; 2], 1, usize::MAX, |q| vec![Some("minecraft:nether_wastes".into()); q.len()]);
+        let s = grid.search(&STRUCTURES, &[k], [0.0; 2], 1, usize::MAX, |q| {
+            vec![Some("minecraft:nether_wastes".into()); q.len()]
+        });
         assert!(s.done && s.places[&k].is_empty());
         assert!(grid.surface.len() < 4 * (NEAR / STEP).pow(2) as usize);
     }

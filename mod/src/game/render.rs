@@ -1,9 +1,9 @@
 // Render modules, the game side: Fullbright, Zoom, X-Ray. Added as `game::mors_render`.
 use crate::game::Game;
 use ::mors::core::modules::{fullbright, xray, zoom};
+use ::mors::core::runtime;
 use horizon_world::registry::BlockStateId;
 use std::sync::{Arc, RwLock};
-use ::mors::core::runtime;
 
 /// After the game set the renderer's fullbright (each tick): held on while the module is.
 pub(in crate::game) fn fullbright(game: &mut Game<'_>) {
@@ -19,9 +19,7 @@ pub(in crate::game) fn fullbright(game: &mut Game<'_>) {
         let r = &rt.registry;
         r.is_on(fullbright::ID) || (r.is_on(xray::ID) && r.bool(xray::ID, "fullbright"))
     });
-    if lit
-        && let Some(r) = game.renderer.as_mut()
-    {
+    if lit && let Some(r) = game.renderer.as_mut() {
         r.fullbright = true;
     }
 }
@@ -33,7 +31,8 @@ pub(in crate::game) fn zoom(zoom: &mut Option<mod_api::Zoom>) {
     }
     let ask = runtime::with(|rt| {
         let r = &rt.registry;
-        r.is_on(zoom::ID).then(|| zoom::request(r.float(zoom::ID, "factor"), r.bool(zoom::ID, "smooth"), r.float(zoom::ID, "turn")))
+        r.is_on(zoom::ID)
+            .then(|| zoom::request(r.float(zoom::ID, "factor"), r.bool(zoom::ID, "smooth"), r.float(zoom::ID, "turn")))
     });
     if let Some((factor, smooth, turn)) = ask {
         *zoom = Some(mod_api::Zoom { factor, smooth, turn });
@@ -56,7 +55,14 @@ pub(in crate::game) fn xray_tick(game: &mut Game<'_>) {
             "glass" => Ghost::Glass { rgb: r.color(xray::ID, "ghost_color") >> 8 },
             _ => Ghost::Blocks { opacity: r.int(xray::ID, "ghost_opacity").clamp(5, 100) as u8 },
         });
-        (wanted, rt.modules.xray.built.clone(), on && r.bool(xray::ID, "exposed_only"), rt.modules.xray.exposed, ghost, rt.modules.xray.ghost)
+        (
+            wanted,
+            rt.modules.xray.built.clone(),
+            on && r.bool(xray::ID, "exposed_only"),
+            rt.modules.xray.exposed,
+            ghost,
+            rt.modules.xray.ghost,
+        )
     });
     if wanted == built && exposed == was_exposed && ghost == was_ghost {
         return;
@@ -69,19 +75,27 @@ pub(in crate::game) fn xray_tick(game: &mut Game<'_>) {
             (0..registry.len())
                 .map(|i| {
                     let Some(s) = registry.state(BlockStateId(i as u32)) else { return u32::MAX };
-                    ::mors::core::live::ghost_sprites(&s.name).iter().find_map(|n| sprites.get(n).copied()).unwrap_or(u32::MAX)
+                    ::mors::core::live::ghost_sprites(&s.name)
+                        .iter()
+                        .find_map(|n| sprites.get(n).copied())
+                        .unwrap_or(u32::MAX)
                 })
                 .collect::<Vec<u32>>(),
         )
     });
     ::mors::core::live::set_ghost(ghost, layers);
     let registry = game.pack.assets.registry;
-    let names: Vec<&str> = (0..registry.len()).map(|i| registry.state(BlockStateId(i as u32)).map_or("", |s| s.name.as_str())).collect();
+    let names: Vec<&str> =
+        (0..registry.len()).map(|i| registry.state(BlockStateId(i as u32)).map_or("", |s| s.name.as_str())).collect();
     let table = wanted.as_ref().map(|view| Arc::<[bool]>::from(view.hidden(names.iter().copied())));
     // Exposed only: the shown blocks (not the fluids) checked for air around them while meshing.
     let checked = match (&wanted, exposed) {
         (Some(view), true) => Some(Arc::<[bool]>::from(
-            names.iter().enumerate().map(|(i, n)| i != 0 && !matches!(*n, "minecraft:water" | "minecraft:lava") && view.shows(n)).collect::<Vec<bool>>(),
+            names
+                .iter()
+                .enumerate()
+                .map(|(i, n)| i != 0 && !matches!(*n, "minecraft:water" | "minecraft:lava") && view.shows(n))
+                .collect::<Vec<bool>>(),
         )),
         _ => None,
     };
@@ -109,5 +123,9 @@ pub(in crate::game) fn xray_asked() -> bool {
 
 /// Whether X-Ray hides `state`.
 pub(in crate::game) fn xray_hides(state: BlockStateId) -> bool {
-    HIDDEN.read().ok().and_then(|t| t.as_ref().map(|t| t.get(state.0 as usize).copied().unwrap_or(true))).unwrap_or(false)
+    HIDDEN
+        .read()
+        .ok()
+        .and_then(|t| t.as_ref().map(|t| t.get(state.0 as usize).copied().unwrap_or(true)))
+        .unwrap_or(false)
 }

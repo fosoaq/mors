@@ -7,7 +7,10 @@
 //! an opcode, a length and JSON; a handshake with the ID, then `SET_ACTIVITY`. It runs on its
 //! own thread; closing the connection takes the activity down.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 use std::io::{self, Read, Write};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -17,8 +20,14 @@ pub const ID: &str = "discord_presence";
 pub fn info() -> Info {
     Info::new(ID, "Discord Presence", Category::Client, "Shows what you play in your Discord profile.")
         .safe()
-        .setting(Setting::text("app_id", "Application ID", "").help("From Discord's developer portal; its name is the game shown."))
-        .setting(Setting::text("line1", "First line", "Playing with Mors").help("{server} {dimension} {player} {modules} {version}"))
+        .setting(
+            Setting::text("app_id", "Application ID", "")
+                .help("From Discord's developer portal; its name is the game shown."),
+        )
+        .setting(
+            Setting::text("line1", "First line", "Playing with Mors")
+                .help("{server} {dimension} {player} {modules} {version}"),
+        )
         .setting(Setting::text("line2", "Second line", "{dimension}"))
         .setting(Setting::bool("time", "Show the time played", true))
 }
@@ -104,7 +113,10 @@ pub fn set_activity(a: &Activity, pid: u32, nonce: u64) -> String {
     if let Some(t) = a.start {
         fields.push(format!("\"timestamps\":{{\"start\":{t}}}"));
     }
-    format!("{{\"cmd\":\"SET_ACTIVITY\",\"args\":{{\"pid\":{pid},\"activity\":{{{}}}}},\"nonce\":\"{nonce}\"}}", fields.join(","))
+    format!(
+        "{{\"cmd\":\"SET_ACTIVITY\",\"args\":{{\"pid\":{pid},\"activity\":{{{}}}}},\"nonce\":\"{nonce}\"}}",
+        fields.join(",")
+    )
 }
 
 const HANDSHAKE: u32 = 0;
@@ -242,7 +254,12 @@ mod ipc {
 
     pub fn open() -> Option<Pipe> {
         (0..10).find_map(|i| {
-            std::fs::OpenOptions::new().read(true).write(true).security_qos_flags(IDENTIFY_ONLY).open(format!(r"\\.\pipe\discord-ipc-{i}")).ok()
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .security_qos_flags(IDENTIFY_ONLY)
+                .open(format!(r"\\.\pipe\discord-ipc-{i}"))
+                .ok()
         })
     }
 }
@@ -256,7 +273,13 @@ pub enum Status {
 }
 
 /// Keeps `wanted` shown over `pipe` until the channel closes.
-fn serve(mut pipe: impl Read + Write, id: &str, wanted: &mpsc::Receiver<Activity>, first: Activity, status: &mpsc::Sender<Status>) -> io::Result<()> {
+fn serve(
+    mut pipe: impl Read + Write,
+    id: &str,
+    wanted: &mpsc::Receiver<Activity>,
+    first: Activity,
+    status: &mpsc::Sender<Status>,
+) -> io::Result<()> {
     ask(&mut pipe, HANDSHAKE, &format!("{{\"v\":1,\"client_id\":{}}}", quoted(id)))?;
     let mut activity = first;
     let mut nonce = 0;
@@ -337,7 +360,12 @@ mod tests {
 
     #[test]
     fn lines_ids_and_the_command() {
-        let f = Facts { server: "play.{player}.net".into(), dimension: "minecraft:the_nether".into(), player: "Bo".into(), modules: 3 };
+        let f = Facts {
+            server: "play.{player}.net".into(),
+            dimension: "minecraft:the_nether".into(),
+            player: "Bo".into(),
+            modules: 3,
+        };
         assert_eq!(line("{dimension}, {modules} on", &f).as_deref(), Some("the nether, 3 on"));
         assert_eq!(line("{server} {nope} {", &f).as_deref(), Some("play.{player}.net {nope} {"));
         assert_eq!(line("x", &f), None);
@@ -345,7 +373,10 @@ mod tests {
         assert_eq!(app_id(" 123456789012345678 "), Some("123456789012345678"));
         assert_eq!(app_id("abc"), None);
         let a = Activity { details: Some("say \"hi\"\n".into()), state: None, start: Some(5) };
-        assert_eq!(set_activity(&a, 7, 1), r#"{"cmd":"SET_ACTIVITY","args":{"pid":7,"activity":{"details":"say \"hi\"\u000a","timestamps":{"start":5}}},"nonce":"1"}"#);
+        assert_eq!(
+            set_activity(&a, 7, 1),
+            r#"{"cmd":"SET_ACTIVITY","args":{"pid":7,"activity":{"details":"say \"hi\"\u000a","timestamps":{"start":5}}},"nonce":"1"}"#
+        );
     }
 
     #[cfg(unix)]

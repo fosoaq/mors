@@ -88,7 +88,9 @@ pub fn slots(panels: usize, screen: [f32; 2]) -> Slots {
     let rows = panels.div_ceil(columns).max(1);
     let x = ((screen[0] - (columns as f32 * (W + GAP) - GAP)) / 2.0).round().max(0.0);
     let high = ((screen[1] - TOP - FOOT - GAP * (rows - 1) as f32) / rows as f32).floor().max(HEADER + ROW * 3.0 + PAD);
-    let at = (0..columns * rows).map(|n| [x + (n % columns) as f32 * (W + GAP), TOP + (n / columns) as f32 * (high + GAP)]).collect();
+    let at = (0..columns * rows)
+        .map(|n| [x + (n % columns) as f32 * (W + GAP), TOP + (n / columns) as f32 * (high + GAP)])
+        .collect();
     Slots { at, high: (rows > 1).then_some(high) }
 }
 

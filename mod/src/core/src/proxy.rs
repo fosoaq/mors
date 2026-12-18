@@ -48,7 +48,8 @@ pub struct Proxy {
     pub password: String,
 }
 
-const FORMS: &str = "Write host:port, host:port:name:password or socks5://name:password@host:port (socks4://, http://).";
+const FORMS: &str =
+    "Write host:port, host:port:name:password or socks5://name:password@host:port (socks4://, http://).";
 
 fn split_host_port(s: &str) -> Option<(&str, u16)> {
     let (host, port) = match s.strip_prefix('[') {
@@ -87,7 +88,12 @@ impl Proxy {
         // host:port:name:password, where a password may hold anything; else name:password@host:port.
         let parts: Vec<&str> = rest.splitn(4, ':').collect();
         let (address, user, password) = match parts[..] {
-            [host, port, user, password] if !host.starts_with('[') && !host.contains('@') && !user.contains('@') && port.parse::<u16>().is_ok() => {
+            [host, port, user, password]
+                if !host.starts_with('[')
+                    && !host.contains('@')
+                    && !user.contains('@')
+                    && port.parse::<u16>().is_ok() =>
+            {
                 (&rest[..host.len() + 1 + port.len()], user, password)
             }
             _ => match rest.rsplit_once('@') {
@@ -141,10 +147,7 @@ impl Proxy {
             Kind::Http => self.http(&mut stream, host, port),
         }
         .map_err(fail)?;
-        stream
-            .set_read_timeout(None)
-            .and_then(|()| stream.set_write_timeout(None))
-            .map_err(|e| fail(e.to_string()))?;
+        stream.set_read_timeout(None).and_then(|()| stream.set_write_timeout(None)).map_err(|e| fail(e.to_string()))?;
         Ok(stream)
     }
 
@@ -158,7 +161,15 @@ impl Proxy {
         self.redirect_at(host, port, "1.1.1.1", 53, &["1.1.1.1:53", "8.8.8.8:53"], timeout)
     }
 
-    fn redirect_at(&self, host: &str, port: u16, dns_host: &str, dns_port: u16, direct: &[&str], timeout: Duration) -> Result<(String, u16), String> {
+    fn redirect_at(
+        &self,
+        host: &str,
+        port: u16,
+        dns_host: &str,
+        dns_port: u16,
+        direct: &[&str],
+        timeout: Duration,
+    ) -> Result<(String, u16), String> {
         let same = || (host.to_owned(), port);
         if port != 25565 || is_local(host) || host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok() {
             return Ok(same());
@@ -333,9 +344,18 @@ fn base64(data: &[u8]) -> String {
 }
 
 fn proxy_itself_failed(err: &str) -> bool {
-    ["unknown host:", "not reached:", "the name has no address", "the name or password was refused", "it wants a sign-in it was not given", "not a SOCKS5 proxy", "not a SOCKS4 proxy", "not an HTTP proxy"]
-        .iter()
-        .any(| needle| err.contains(needle))
+    [
+        "unknown host:",
+        "not reached:",
+        "the name has no address",
+        "the name or password was refused",
+        "it wants a sign-in it was not given",
+        "not a SOCKS5 proxy",
+        "not a SOCKS4 proxy",
+        "not an HTTP proxy",
+    ]
+    .iter()
+    .any(|needle| err.contains(needle))
 }
 
 fn srv_query(host: &str) -> Option<Vec<u8>> {
@@ -387,7 +407,9 @@ fn dns_name(buf: &[u8], mut pos: usize) -> Option<(String, usize)> {
 /// A host name or an address as written in a CONNECT line: letters, digits, `-`, `_`, `.`, and
 /// `:` with brackets for IPv6; at most 253 characters.
 fn is_host_name(host: &str) -> bool {
-    !host.is_empty() && host.len() <= 253 && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '[' | ']'))
+    !host.is_empty()
+        && host.len() <= 253
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '[' | ']'))
 }
 
 /// One SRV question over a TCP stream: `None` if it was not answered, `Some(None)` if the name
@@ -433,7 +455,10 @@ fn srv_answer(buf: &[u8]) -> Option<Option<(String, u16)>> {
             let weight = u16::from_be_bytes([rdata[2], rdata[3]]);
             let port = u16::from_be_bytes([rdata[4], rdata[5]]);
             if let Some((target, _)) = dns_name(buf, pos + 6) {
-                if is_host_name(&target) && port != 0 && best.as_ref().is_none_or(|b| (prio, std::cmp::Reverse(weight)) < (b.0, std::cmp::Reverse(b.1))) {
+                if is_host_name(&target)
+                    && port != 0
+                    && best.as_ref().is_none_or(|b| (prio, std::cmp::Reverse(weight)) < (b.0, std::cmp::Reverse(b.1)))
+                {
                     best = Some((prio, weight, target, port));
                 }
             }
@@ -466,12 +491,18 @@ pub fn parse_many(text: &str) -> (Vec<Proxy>, Vec<String>) {
     let (mut found, mut bad) = (Vec::new(), Vec::new());
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         // Whole first: a password may have a comma in it.
-        let parts: Vec<&str> = if Proxy::parse(line).is_ok() && line.matches("://").count() < 2 && !line.contains([',', ';']) {
-            vec![line]
-        } else {
-            let apart: Vec<&str> = line.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|p| !p.is_empty()).collect();
-            if apart.iter().all(|p| Proxy::parse(p).is_ok()) || Proxy::parse(line).is_err() { apart } else { vec![line] }
-        };
+        let parts: Vec<&str> =
+            if Proxy::parse(line).is_ok() && line.matches("://").count() < 2 && !line.contains([',', ';']) {
+                vec![line]
+            } else {
+                let apart: Vec<&str> =
+                    line.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|p| !p.is_empty()).collect();
+                if apart.iter().all(|p| Proxy::parse(p).is_ok()) || Proxy::parse(line).is_err() {
+                    apart
+                } else {
+                    vec![line]
+                }
+            };
         for part in parts {
             match Proxy::parse(part) {
                 Ok(p) if !found.contains(&p) => found.push(p),
@@ -497,7 +528,10 @@ fn check_at(proxy: &Proxy, host: &str, port: u16, timeout: Duration) -> (Checked
         let mut s = proxy.connect(host, port, timeout)?;
         let left = || timeout.checked_sub(started.elapsed()).filter(|t| !t.is_zero()).ok_or("too slow");
         s.set_write_timeout(Some(left()?)).map_err(|e| e.to_string())?;
-        send(&mut s, format!("GET /cdn-cgi/trace HTTP/1.0\r\nHost: cloudflare.com\r\nConnection: close\r\n\r\n").as_bytes())?;
+        send(
+            &mut s,
+            format!("GET /cdn-cgi/trace HTTP/1.0\r\nHost: cloudflare.com\r\nConnection: close\r\n\r\n").as_bytes(),
+        )?;
         let (mut page, mut ms, mut some) = (Vec::new(), None, [0; 1024]);
         loop {
             s.set_read_timeout(Some(left()?)).map_err(|e| e.to_string())?;
@@ -515,7 +549,13 @@ fn check_at(proxy: &Proxy, host: &str, port: u16, timeout: Duration) -> (Checked
     };
     match ask() {
         // A page of the proxy's own ("pay first") is no answer.
-        Ok((ms, page)) if page.lines().next().is_some_and(|l| l.starts_with("HTTP/") && l.split_whitespace().nth(1) == Some("200")) && page.contains("loc=") => {
+        Ok((ms, page))
+            if page
+                .lines()
+                .next()
+                .is_some_and(|l| l.starts_with("HTTP/") && l.split_whitespace().nth(1) == Some("200"))
+                && page.contains("loc=") =>
+        {
             let code = page.lines().find_map(|l| l.trim().strip_prefix("loc="));
             (Checked::Answers { ms }, code.and_then(country))
         }
@@ -585,7 +625,10 @@ mod tests {
     fn the_forms_proxies_come_in() {
         assert_eq!(Proxy::parse("1.2.3.4:1080"), Ok(proxy(Kind::Socks5, "1.2.3.4", 1080, "", "")));
         assert_eq!(Proxy::parse("p.example:80:bob:s3:c@t"), Ok(proxy(Kind::Socks5, "p.example", 80, "bob", "s3:c@t")));
-        assert_eq!(Proxy::parse("http://bob:p@ss@p.example:8080/"), Ok(proxy(Kind::Http, "p.example", 8080, "bob", "p@ss")));
+        assert_eq!(
+            Proxy::parse("http://bob:p@ss@p.example:8080/"),
+            Ok(proxy(Kind::Http, "p.example", 8080, "bob", "p@ss"))
+        );
         assert_eq!(Proxy::parse("SOCKS4://[2001:db8::1]:9"), Ok(proxy(Kind::Socks4, "2001:db8::1", 9, "", "")));
         for bad in ["", "p.example", "p.example:0", "p.example:x", "https://p.example:1", "a b:1", "::1:1080"] {
             assert!(Proxy::parse(bad).is_err(), "{bad}");
@@ -673,7 +716,8 @@ mod tests {
 
     #[test]
     fn a_pasted_text_gives_every_proxy_in_it() {
-        let (found, bad) = parse_many("# mine\n1.1.1.1:1, http://2.2.2.2:2 ; nonsense\n\n3.3.3.3:3:bob:p,w\r\n1.1.1.1:1\n");
+        let (found, bad) =
+            parse_many("# mine\n1.1.1.1:1, http://2.2.2.2:2 ; nonsense\n\n3.3.3.3:3:bob:p,w\r\n1.1.1.1:1\n");
         assert_eq!(found.iter().map(Proxy::address).collect::<Vec<_>>(), ["1.1.1.1:1", "2.2.2.2:2", "3.3.3.3:3"]);
         assert_eq!(found[2].password, "p,w");
         assert_eq!(bad, ["nonsense"]);
@@ -704,7 +748,10 @@ mod tests {
     fn a_name_that_is_not_a_host_never_reaches_a_handshake() {
         let p = proxy(Kind::Http, "127.0.0.1", 9, "", "");
         for bad in ["a\r\nHost: x", "a b", "", "a/b", "x\0"] {
-            assert!(p.connect(bad, 25565, Duration::from_millis(100)).unwrap_err().contains("not a valid host name"), "{bad:?}");
+            assert!(
+                p.connect(bad, 25565, Duration::from_millis(100)).unwrap_err().contains("not a valid host name"),
+                "{bad:?}"
+            );
         }
         assert!(!is_host_name(&"a".repeat(254)) && is_host_name("play.example.org") && is_host_name("[::1]"));
     }
@@ -721,7 +768,10 @@ mod tests {
             }
         });
         let started = Instant::now();
-        assert_eq!(check(&proxy(Kind::Http, "127.0.0.1", port, "", ""), Duration::from_millis(300)).0, Checked::NoAnswer);
+        assert_eq!(
+            check(&proxy(Kind::Http, "127.0.0.1", port, "", ""), Duration::from_millis(300)).0,
+            Checked::NoAnswer
+        );
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 
@@ -729,9 +779,7 @@ mod tests {
     fn srv_redirect_asks_dns_over_tcp_through_the_proxy() {
         let ask_connect = b"CONNECT 1.1.1.1:53 HTTP/1.1\r\nHost: 1.1.1.1:53\r\n\r\n".to_vec();
         let ask_dns = srv_query("play.example.org").unwrap();
-        let mut msg = vec![
-            0x4d, 0x53, 0x81, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
-        ];
+        let mut msg = vec![0x4d, 0x53, 0x81, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00];
         msg.extend_from_slice(&ask_dns[2 + 12..]);
         let rdata = b"\x00\x0a\x00\x05\x63\xe2\x04node\x07example\x03org\x00";
         msg.extend_from_slice(&[0xc0, 0x0c, 0x00, 0x21, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c]);
@@ -741,16 +789,32 @@ mod tests {
         framed.extend_from_slice(&msg);
         let port = fake(vec![(ask_connect, b"HTTP/1.1 200 OK\r\n\r\n".to_vec()), (ask_dns, framed)]);
         let p = proxy(Kind::Http, "127.0.0.1", port, "", "");
-        assert_eq!(p.redirect_at("play.example.org", 25565, "1.1.1.1", 53, &[], Duration::from_secs(3)).unwrap(), ("node.example.org".into(), 25570));
+        assert_eq!(
+            p.redirect_at("play.example.org", 25565, "1.1.1.1", 53, &[], Duration::from_secs(3)).unwrap(),
+            ("node.example.org".into(), 25570)
+        );
         // Non-default ports and local addresses skip SRV completely.
-        assert_eq!(p.redirect("play.example.org", 25566, Duration::from_secs(1)).unwrap(), ("play.example.org".into(), 25566));
+        assert_eq!(
+            p.redirect("play.example.org", 25566, Duration::from_secs(1)).unwrap(),
+            ("play.example.org".into(), 25566)
+        );
         assert_eq!(p.redirect("127.0.0.1", 25565, Duration::from_secs(1)).unwrap(), ("127.0.0.1".into(), 25565));
         // A proxy that blocks port 53 and no resolver to fall back on keeps the original address.
-        let blocked = fake(vec![(b"CONNECT 1.1.1.1:53 HTTP/1.1\r\nHost: 1.1.1.1:53\r\n\r\n".to_vec(), b"HTTP/1.1 403 Forbidden\r\n\r\n".to_vec())]);
+        let blocked = fake(vec![(
+            b"CONNECT 1.1.1.1:53 HTTP/1.1\r\nHost: 1.1.1.1:53\r\n\r\n".to_vec(),
+            b"HTTP/1.1 403 Forbidden\r\n\r\n".to_vec(),
+        )]);
         let p2 = proxy(Kind::Http, "127.0.0.1", blocked, "", "");
-        assert_eq!(p2.redirect_at("play.example.org", 25565, "1.1.1.1", 53, &[], Duration::from_secs(3)).unwrap(), ("play.example.org".into(), 25565));
+        assert_eq!(
+            p2.redirect_at("play.example.org", 25565, "1.1.1.1", 53, &[], Duration::from_secs(3)).unwrap(),
+            ("play.example.org".into(), 25565)
+        );
         // A dead proxy fails immediately.
         let dead = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        assert!(proxy(Kind::Socks5, "127.0.0.1", dead, "", "").redirect("play.example.org", 25565, Duration::from_secs(1)).is_err());
+        assert!(
+            proxy(Kind::Socks5, "127.0.0.1", dead, "", "")
+                .redirect("play.example.org", 25565, Duration::from_secs(1))
+                .is_err()
+        );
     }
 }

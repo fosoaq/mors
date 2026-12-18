@@ -53,7 +53,8 @@ pub const FONTS: [(&str, &str); 9] = [
     ("Montserrat", "montserrat"),
 ];
 /// `FONTS`' shown names, for the setting.
-pub const FONT_NAMES: &[&str] = &["Inter", "Onest", "Manrope", "Golos Text", "Geologica", "Rubik", "Unbounded", "Exo 2", "Montserrat"];
+pub const FONT_NAMES: &[&str] =
+    &["Inter", "Onest", "Manrope", "Golos Text", "Geologica", "Rubik", "Unbounded", "Exo 2", "Montserrat"];
 
 /// The file name of the font shown as `name`.
 pub fn font_file(name: &str) -> &'static str {
@@ -85,37 +86,99 @@ impl Font {
 /// What the game draws, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Draw {
-    Rect { r: Rect, radius: f32, color: Argb },
+    Rect {
+        r: Rect,
+        radius: f32,
+        color: Argb,
+    },
     /// A filled outline, clockwise (`paint` makes them).
-    Shape { points: Vec<[f32; 2]>, color: Argb },
+    Shape {
+        points: Vec<[f32; 2]>,
+        color: Argb,
+    },
     /// The world behind this rounded rect blurred, `alpha` of the way; drawn under everything.
-    Frost { r: Rect, radius: f32, alpha: f32 },
+    Frost {
+        r: Rect,
+        radius: f32,
+        alpha: f32,
+    },
     /// The rim of a rounded rect, `width` thick, inside it.
-    Outline { r: Rect, radius: f32, width: f32, color: Argb },
+    Outline {
+        r: Rect,
+        radius: f32,
+        width: f32,
+        color: Argb,
+    },
     /// The game's own font, in GUI pixels (the title's and the HUD's older parts).
-    Text { at: [f32; 2], text: String, color: Argb },
+    Text {
+        at: [f32; 2],
+        text: String,
+        color: Argb,
+    },
     /// The chosen font. `size` is the height in the units drawn in: a fraction once scaled.
-    Type { at: [f32; 2], text: String, size: f32, weight: Weight, color: Argb },
+    Type {
+        at: [f32; 2],
+        text: String,
+        size: f32,
+        weight: Weight,
+        color: Argb,
+    },
     /// A line icon (`mors:gui/icon/<name>`), square.
-    Icon { name: &'static str, at: [f32; 2], size: f32, color: Argb },
+    Icon {
+        name: &'static str,
+        at: [f32; 2],
+        size: f32,
+        color: Argb,
+    },
     /// What follows is cut to this rect, until `Unclip`.
     Clip(Rect),
     Unclip,
     /// The game's font scaled about its top left, with the game's shadow.
-    Label { at: [f32; 2], text: String, color: Argb, scale: f32, shadow: bool },
+    Label {
+        at: [f32; 2],
+        text: String,
+        color: Argb,
+        scale: f32,
+        shadow: bool,
+    },
     /// The icon of the player's inventory slot (0..36), 16 × 16 GUI pixels times `scale`.
-    Item { at: [f32; 2], slot: usize, scale: f32 },
+    Item {
+        at: [f32; 2],
+        slot: usize,
+        scale: f32,
+    },
     /// The icon of a block or an item by its id, square.
-    Stack { id: String, at: [f32; 2], size: f32 },
+    Stack {
+        id: String,
+        at: [f32; 2],
+        size: f32,
+    },
     /// A player's face, by name or UUID (the default face until the skin is there).
-    Head { who: String, at: [f32; 2], size: f32 },
+    Head {
+        who: String,
+        at: [f32; 2],
+        size: f32,
+    },
     /// A player's whole model in a rect, turned (degrees).
-    Skin { who: String, r: Rect, yaw: f32, pitch: f32 },
+    Skin {
+        who: String,
+        r: Rect,
+        yaw: f32,
+        pitch: f32,
+    },
     /// Part of a picture (a mod texture, `mors:gui/...`) mapped onto a quad: corners clockwise
     /// from the top left, each with its picture coordinates (0..1); `tint` is ARGB.
-    Picture { name: &'static str, quad: [[f32; 2]; 4], uv: [[f32; 2]; 4], tint: Argb },
+    Picture {
+        name: &'static str,
+        quad: [[f32; 2]; 4],
+        uv: [[f32; 2]; 4],
+        tint: Argb,
+    },
     /// A filled triangle, each corner its own ARGB colour (blended between them).
-    Triangle { points: [[f32; 2]; 3], colors: [Argb; 3] },
+    Triangle {
+        points: [[f32; 2]; 3],
+        colors: [Argb; 3],
+    },
 }
 
 impl Draw {
@@ -127,13 +190,19 @@ impl Draw {
             Draw::Rect { r, radius, color } => Draw::Rect { r: q(r), radius: radius * k, color },
             Draw::Shape { points, color } => Draw::Shape { points: points.into_iter().map(p).collect(), color },
             Draw::Frost { r, radius, alpha } => Draw::Frost { r: q(r), radius: radius * k, alpha },
-            Draw::Outline { r, radius, width, color } => Draw::Outline { r: q(r), radius: radius * k, width: width * k, color },
+            Draw::Outline { r, radius, width, color } => {
+                Draw::Outline { r: q(r), radius: radius * k, width: width * k, color }
+            }
             Draw::Text { at, text, color } => Draw::Text { at: p(at), text, color },
-            Draw::Type { at, text, size, weight, color } => Draw::Type { at: p(at), text, size: size * k, weight, color },
+            Draw::Type { at, text, size, weight, color } => {
+                Draw::Type { at: p(at), text, size: size * k, weight, color }
+            }
             Draw::Icon { name, at, size, color } => Draw::Icon { name, at: p(at), size: size * k, color },
             Draw::Clip(r) => Draw::Clip(q(r)),
             Draw::Unclip => Draw::Unclip,
-            Draw::Label { at, text, color, scale, shadow } => Draw::Label { at: p(at), text, color, scale: scale * k, shadow },
+            Draw::Label { at, text, color, scale, shadow } => {
+                Draw::Label { at: p(at), text, color, scale: scale * k, shadow }
+            }
             Draw::Item { at, slot, scale } => Draw::Item { at: p(at), slot, scale: scale * k },
             Draw::Stack { id, at, size } => Draw::Stack { id, at: p(at), size: size * k },
             Draw::Head { who, at, size } => Draw::Head { who, at: p(at), size: size * k },
@@ -156,7 +225,12 @@ impl Draw {
             | Draw::Picture { tint: color, .. } => *color = fade(*color, a),
             Draw::Frost { alpha, .. } => *alpha *= a.clamp(0.0, 1.0),
             Draw::Triangle { colors, .. } => *colors = colors.map(|c| fade(c, a)),
-            Draw::Clip(_) | Draw::Unclip | Draw::Item { .. } | Draw::Stack { .. } | Draw::Head { .. } | Draw::Skin { .. } => {}
+            Draw::Clip(_)
+            | Draw::Unclip
+            | Draw::Item { .. }
+            | Draw::Stack { .. }
+            | Draw::Head { .. }
+            | Draw::Skin { .. } => {}
         }
         self
     }
@@ -347,7 +421,13 @@ impl<'a, H: Clone> Ui<'a, H> {
     /// Text from its line's top left; how wide it is.
     pub fn text(&mut self, at: [f32; 2], text: &str, font: Font, color: Argb) -> f32 {
         let w = self.width(text, font);
-        self.draws.push(Draw::Type { at, text: text.to_owned(), size: f32::from(font.size), weight: font.weight, color });
+        self.draws.push(Draw::Type {
+            at,
+            text: text.to_owned(),
+            size: f32::from(font.size),
+            weight: font.weight,
+            color,
+        });
         w
     }
 
@@ -482,7 +562,10 @@ impl<'a, H: Clone> Ui<'a, H> {
     /// Choices side by side, one picked; `r`'s width is shared evenly when `even`. How wide it is.
     pub fn choices(&mut self, r: Rect, names: &[&str], picked: usize, even: bool, h: impl Fn(usize) -> H) -> f32 {
         let font = medium(14);
-        let widths: Vec<f32> = names.iter().map(|n| if even { (r[2] - 6.0) / names.len() as f32 } else { (self.width(n, font) + 26.0).round() }).collect();
+        let widths: Vec<f32> = names
+            .iter()
+            .map(|n| if even { (r[2] - 6.0) / names.len() as f32 } else { (self.width(n, font) + 26.0).round() })
+            .collect();
         let all = widths.iter().sum::<f32>() + 6.0;
         self.rect([r[0], r[1], all, r[3]], 10.0, S2);
         let mut x = r[0] + 3.0;
@@ -532,7 +615,13 @@ impl<'a, H: Clone> Ui<'a, H> {
             if !icon.is_empty() {
                 self.icon(icon, [r[0] + 10.0, r[1] + 8.5], 17.0, if *bad { BAD } else { DIM });
             }
-            self.line([r[0] + 37.0, r[1], r[2] - 45.0, r[3]], text, medium(15), if *bad { BAD } else { INK }, Align::Left);
+            self.line(
+                [r[0] + 37.0, r[1], r[2] - 45.0, r[3]],
+                text,
+                medium(15),
+                if *bad { BAD } else { INK },
+                Align::Left,
+            );
             self.hit(r, h(n));
         }
     }
@@ -755,7 +844,11 @@ pub mod tests {
         let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/mors");
         for (name, file) in FONTS {
             assert_eq!(font_file(name), file);
-            for f in [format!("font/{file}_medium_10.json"), format!("font/{file}_bold_40.json"), format!("resourcepacks/font_{file}/pack.mcmeta")] {
+            for f in [
+                format!("font/{file}_medium_10.json"),
+                format!("font/{file}_bold_40.json"),
+                format!("resourcepacks/font_{file}/pack.mcmeta"),
+            ] {
                 assert!(std::path::Path::new(assets).join(&f).exists(), "{f}");
             }
         }
@@ -765,7 +858,11 @@ pub mod tests {
     fn a_menu_stays_on_the_screen() {
         let cx = ctx([0.0, 0.0]);
         let mut ui: Ui<'_, usize> = Ui::new(&cx);
-        ui.menu([1900.0, 1060.0, 20.0, 20.0], &[("x", "Remove", true), ("", "A longer entry of the menu", false)], |n| n);
+        ui.menu(
+            [1900.0, 1060.0, 20.0, 20.0],
+            &[("x", "Remove", true), ("", "A longer entry of the menu", false)],
+            |n| n,
+        );
         for (r, _) in &ui.hits {
             assert!(r[0] >= 8.0 && r[0] + r[2] <= 1912.0 && r[1] + r[3] <= 1060.0, "{r:?}");
         }

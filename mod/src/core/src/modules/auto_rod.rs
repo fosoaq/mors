@@ -2,7 +2,10 @@
 //! hit knocks them back and breaks their combo), reeled in after a moment, and your slot is
 //! given back (range, pull ticks, cooldown, min health, max enemies).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_rod";
 
@@ -10,7 +13,11 @@ pub fn info() -> Info {
     Info::new(ID, "Auto Rod", Category::Combat, "Casts a fishing rod at players coming at you.")
         .setting(Setting::float("min_range", "Min range", 3.5, 0.0, 10.0, 0.5).unit("blocks"))
         .setting(Setting::float("max_range", "Max range", 8.0, 2.0, 20.0, 0.5).unit("blocks"))
-        .setting(Setting::float("angle", "Max angle", 25.0, 5.0, 90.0, 5.0).unit("°").help("How far off your view the target may be."))
+        .setting(
+            Setting::float("angle", "Max angle", 25.0, 5.0, 90.0, 5.0)
+                .unit("°")
+                .help("How far off your view the target may be."),
+        )
         .setting(Setting::int("pull", "Pull after", 8, 2, 40).unit("ticks"))
         .setting(Setting::int("cooldown", "Cooldown", 20, 0, 100).unit("ticks"))
         .setting(Setting::bool("friends", "Skip friends", true))

@@ -1,7 +1,10 @@
 //! Auto Login: logs in on servers that ask for a password (AuthMe's `/login`). The password stays
 //! in your profile file in plain text.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_login";
 
@@ -10,7 +13,9 @@ pub fn info() -> Info {
         .setting(Setting::text("password", "Password", ""))
         .setting(Setting::text("command", "Command", "/login"))
         .setting(Setting::int("delay", "Delay", 20, 0, 200).unit("ticks"))
-        .setting(Setting::list("servers", "Servers", &[]).help("Server addresses it logs in on (play.example.net or play.example.net:25566); none: it sends nothing."))
+        .setting(Setting::list("servers", "Servers", &[]).help(
+            "Server addresses it logs in on (play.example.net or play.example.net:25566); none: it sends nothing.",
+        ))
 }
 
 /// The host and port of an address, lowercased, the port 25565 when none is given.

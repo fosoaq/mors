@@ -4,7 +4,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Scene, Shape},
+    scene::{Scene, Shape, argb},
     setting::Setting,
 };
 
@@ -21,7 +21,10 @@ pub fn info() -> Info {
 pub fn draw(r: &Registry, block: Option<[i32; 3]>, scene: &mut Scene) {
     let Some(b) = block.filter(|_| r.is_on(ID)) else { return };
     let c = r.color(ID, "color");
-    let (min, max) = ([f64::from(b[0]) - 0.002, f64::from(b[1]) - 0.002, f64::from(b[2]) - 0.002], [f64::from(b[0]) + 1.002, f64::from(b[1]) + 1.002, f64::from(b[2]) + 1.002]);
+    let (min, max) = (
+        [f64::from(b[0]) - 0.002, f64::from(b[1]) - 0.002, f64::from(b[2]) - 0.002],
+        [f64::from(b[0]) + 1.002, f64::from(b[1]) + 1.002, f64::from(b[2]) + 1.002],
+    );
     scene.add(Shape::Outline { min, max, color: argb(c, Some(0xff)), width: r.float(ID, "width") as f32 }, false);
     let fill = r.int(ID, "fill").clamp(0, 255) as u8;
     if fill > 0 {

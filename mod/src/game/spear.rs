@@ -18,7 +18,12 @@ fn target(game: &Game<'_>, max: f64, reach: f64) -> Option<([f64; 3], f64)> {
     let me = game.player.as_ref().map(|p| p.entity_id as i64);
     let mut best: Option<f64> = None;
     for m in &game.mobs {
-        if m.removed || !m.alive() || Some(m.id as i64) == me || Some(m.id) == game.riding || crate::game::mors_world::not_target(game, m.id) {
+        if m.removed
+            || !m.alive()
+            || Some(m.id as i64) == me
+            || Some(m.id) == game.riding
+            || crate::game::mors_world::not_target(game, m.id)
+        {
             continue;
         }
         if let Some(t) = crate::game::ray_box(eye, dir, max, m.bounds())

@@ -1,7 +1,10 @@
 //! Velocity: takes less knockback (knockback and explosions, each with a horizontal and a
 //! vertical share).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "velocity";
 
@@ -11,8 +14,16 @@ pub fn info() -> Info {
         .setting(Setting::int("horizontal", "Horizontal", 0, 0, 100).unit("%").shown_when("knockback", &["on"]))
         .setting(Setting::int("vertical", "Vertical", 0, 0, 100).unit("%").shown_when("knockback", &["on"]))
         .setting(Setting::bool("explosions", "Explosions", true))
-        .setting(Setting::int("explosion_horizontal", "Explosion horizontal", 0, 0, 100).unit("%").shown_when("explosions", &["on"]))
-        .setting(Setting::int("explosion_vertical", "Explosion vertical", 0, 0, 100).unit("%").shown_when("explosions", &["on"]))
+        .setting(
+            Setting::int("explosion_horizontal", "Explosion horizontal", 0, 0, 100)
+                .unit("%")
+                .shown_when("explosions", &["on"]),
+        )
+        .setting(
+            Setting::int("explosion_vertical", "Explosion vertical", 0, 0, 100)
+                .unit("%")
+                .shown_when("explosions", &["on"]),
+        )
 }
 
 /// The speed after a push of `push` on top of `before`, kept to `h`% and `v`% of the push.

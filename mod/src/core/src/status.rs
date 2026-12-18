@@ -57,7 +57,13 @@ impl State {
     }
 }
 
-fn row<'a>(ui: &mut Ui<'a, Choice>, y: f32, words: Vec<(&str, Argb)>, choice: Choice, picture: impl FnOnce(&mut Ui<'a, Choice>, [f32; 2])) {
+fn row<'a>(
+    ui: &mut Ui<'a, Choice>,
+    y: f32,
+    words: Vec<(&str, Argb)>,
+    choice: Choice,
+    picture: impl FnOnce(&mut Ui<'a, Choice>, [f32; 2]),
+) {
     let font = medium(17);
     let w: f32 = words.iter().map(|(t, _)| ui.width(t, font)).sum();
     let r = [X, y, w + 52.0, H];
@@ -78,7 +84,10 @@ mod tests {
     use crate::kit::tests::ctx;
 
     fn said(d: &[Draw]) -> String {
-        d.iter().filter_map(|d| if let Draw::Type { text, .. } = d { Some(text.as_str()) } else { None }).collect::<Vec<_>>().join("|")
+        d.iter()
+            .filter_map(|d| if let Draw::Type { text, .. } = d { Some(text.as_str()) } else { None })
+            .collect::<Vec<_>>()
+            .join("|")
     }
 
     #[test]
@@ -91,6 +100,9 @@ mod tests {
         assert_eq!(s.press([900.0, 30.0]), None);
         assert_eq!(said(&s.frame(&ctx([0.0, 0.0]), &Facts::default())), "No account|No proxy");
         let broken = Facts { broken: true, ..f };
-        assert!(said(&s.frame(&ctx([0.0, 0.0]), &broken)).ends_with("The proxy can't be used"), "never looks like a direct connection");
+        assert!(
+            said(&s.frame(&ctx([0.0, 0.0]), &broken)).ends_with("The proxy can't be used"),
+            "never looks like a direct connection"
+        );
     }
 }

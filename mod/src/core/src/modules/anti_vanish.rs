@@ -8,7 +8,10 @@
 //!
 //! The sensors are ported from Autism Client (GPL-3.0); see CREDITS.md.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 use std::collections::BTreeMap;
 
 pub const ID: &str = "anti_vanish";
@@ -21,10 +24,24 @@ pub fn info() -> Info {
         .setting(Setting::bool("chat", "Chat lines", true))
         .setting(Setting::bool("sound", "Sound", true))
         .setting(Setting::bool("flash", "Screen flash", true))
-        .setting(Setting::bool("vanished", "Vanished players", true).help("Players off the list without a leave message."))
-        .setting(Setting::bool("probe", "Tab probe", true).group("Sensors").help("Asks the server to complete a command's player names: one it knows but the list hides is vanished."))
-        .setting(Setting::text("probe_command", "Probe command", "minecraft:msg").group("Sensors").shown_when("probe", &["on"]))
-        .setting(Setting::bool("sounds", "Suspicious sounds", true).group("Sensors").help("Chests, doors, buttons, levers heard where nobody is."))
+        .setting(
+            Setting::bool("vanished", "Vanished players", true).help("Players off the list without a leave message."),
+        )
+        .setting(
+            Setting::bool("probe", "Tab probe", true).group("Sensors").help(
+                "Asks the server to complete a command's player names: one it knows but the list hides is vanished.",
+            ),
+        )
+        .setting(
+            Setting::text("probe_command", "Probe command", "minecraft:msg")
+                .group("Sensors")
+                .shown_when("probe", &["on"]),
+        )
+        .setting(
+            Setting::bool("sounds", "Suspicious sounds", true)
+                .group("Sensors")
+                .help("Chests, doors, buttons, levers heard where nobody is."),
+        )
         .setting(Setting::bool("invisible", "Invisible players", true).group("Sensors"))
         .setting(Setting::int("range", "Range", 64, 8, 160).unit(" m").group("Sensors"))
 }
@@ -33,8 +50,18 @@ pub fn info() -> Info {
 pub fn suspicious_sound(id: &str) -> bool {
     let path = id.rsplit(':').next().unwrap_or(id);
     [
-        "chest.open", "chest.close", "chest.locked", "barrel.open", "barrel.close", "shulker_box.open",
-        "shulker_box.close", "door.open", "door.close", "fence_gate.open", "fence_gate.close", "button.click",
+        "chest.open",
+        "chest.close",
+        "chest.locked",
+        "barrel.open",
+        "barrel.close",
+        "shulker_box.open",
+        "shulker_box.close",
+        "door.open",
+        "door.close",
+        "fence_gate.open",
+        "fence_gate.close",
+        "button.click",
         "lever.click",
     ]
     .iter()
@@ -389,7 +416,15 @@ impl Tracker {
         }
         let dist = self.dist(uuid, me);
         self.pending.retain(|p| p.uuid != uuid);
-        self.pending.push(Pending { uuid, name: k.name.clone(), shown: k.shown.clone(), at: now, dist, spectator, listed: k.listed });
+        self.pending.push(Pending {
+            uuid,
+            name: k.name.clone(),
+            shown: k.shown.clone(),
+            at: now,
+            dist,
+            spectator,
+            listed: k.listed,
+        });
     }
     /// The spectators come whose join message came, or had its time.
     fn settle_arrivals(&mut self, now: f64, events: &mut Vec<Event>) {
@@ -397,7 +432,8 @@ impl Tracker {
             if !self.players.get(&a.uuid).is_some_and(|k| k.mode == SPECTATOR) {
                 continue;
             }
-            let told = self.told_of(Said::Joined, &a.name, a.shown.as_deref(), a.at - MESSAGE_BEFORE, a.at + JOIN_AFTER);
+            let told =
+                self.told_of(Said::Joined, &a.name, a.shown.as_deref(), a.at - MESSAGE_BEFORE, a.at + JOIN_AFTER);
             if told || now - a.at >= JOIN_AFTER {
                 events.push(Event::Arrived { name: a.name, silent: !told });
             } else {
@@ -426,7 +462,8 @@ impl Tracker {
         }
         let all = self.pending.clone();
         // A crowd goes whole: the last of it must not be left to look alone.
-        self.pending.retain(|p| !due(p) && !(crowded(p, &all) && all.iter().any(|o| due(o) && (o.at - p.at).abs() <= 1.0)));
+        self.pending
+            .retain(|p| !due(p) && !(crowded(p, &all) && all.iter().any(|o| due(o) && (o.at - p.at).abs() <= 1.0)));
         for p in all.iter().filter(|p| due(p) && !crowded(p, &all)) {
             let counts = p.listed;
             if counts {
@@ -439,7 +476,13 @@ impl Tracker {
                 continue;
             }
             self.gone.push(Gone { uuid: p.uuid, name: p.name.clone(), shown: p.shown.clone(), at: p.at });
-            events.push(Event::Vanished { name: p.name.clone(), dist: p.dist, spectator: p.spectator, told: self.told, of: self.told + self.untold - 1 });
+            events.push(Event::Vanished {
+                name: p.name.clone(),
+                dist: p.dist,
+                spectator: p.spectator,
+                told: self.told,
+                of: self.told + self.untold - 1,
+            });
         }
     }
     /// The HUD's lines: the spectators by name, then who vanished from the list, newest first.
@@ -453,7 +496,11 @@ impl Tracker {
             .collect();
         out.sort_by_key(|l| l.name.to_lowercase());
         if tab {
-            out.extend(self.gone.iter().rev().filter(|g| now - g.at < GONE_SHOWN).map(|g| Line { name: g.name.clone(), vanished: true, secs: Some(secs(g.at)) }));
+            out.extend(self.gone.iter().rev().filter(|g| now - g.at < GONE_SHOWN).map(|g| Line {
+                name: g.name.clone(),
+                vanished: true,
+                secs: Some(secs(g.at)),
+            }));
         }
         out
     }
@@ -505,7 +552,6 @@ pub fn clock(secs: u64) -> String {
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,7 +570,6 @@ mod tests {
         let mut s = Sensors::default();
         assert!(s.fresh("x", 0.0, 60.0) && !s.fresh("x", 30.0, 60.0) && s.fresh("x", 61.0, 60.0));
     }
-
 
     const ME: [f64; 3] = [0.0, 64.0, 0.0];
 
@@ -547,7 +592,6 @@ mod tests {
         assert!(t.look(at + 2.5, ME, list, &[]).is_empty());
     }
 
-
     #[test]
     fn going_in_and_out_of_spectator_is_told_with_how_far() {
         let (mut t, mut list) = settled(2);
@@ -557,7 +601,11 @@ mod tests {
         assert_eq!(t.lines(71.2, true), [Line { name: "Player2".into(), vanished: false, secs: Some(10) }]);
         assert!(t.look(80.0, ME, &list, &[]).is_empty(), "told once");
         list[0].mode = SPECTATOR;
-        assert_eq!(t.look(90.0, ME, &list, &[]), [Event::Entered { name: "Player1".into(), dist: None }], "out of sight");
+        assert_eq!(
+            t.look(90.0, ME, &list, &[]),
+            [Event::Entered { name: "Player1".into(), dist: None }],
+            "out of sight"
+        );
         list[1].mode = 0;
         assert_eq!(t.look(91.0, ME, &list, &[]), [Event::Left { name: "Player2".into() }]);
     }
@@ -584,7 +632,10 @@ mod tests {
         t.look(79.9, ME, &list, &[(3, [0.0, 64.0, 12.0])]);
         let gone = list.pop().unwrap();
         assert!(t.look(80.0, ME, &list, &[]).is_empty(), "its message is waited for");
-        assert_eq!(t.look(82.1, ME, &list, &[]), [Event::Vanished { name: "Player3".into(), dist: Some(12.0), spectator: false, told: 1, of: 1 }]);
+        assert_eq!(
+            t.look(82.1, ME, &list, &[]),
+            [Event::Vanished { name: "Player3".into(), dist: Some(12.0), spectator: false, told: 1, of: 1 }]
+        );
         assert!(t.lines(83.0, true)[0].vanished);
         assert!(t.lines(83.0, false).is_empty());
         list.push(gone);
@@ -598,7 +649,10 @@ mod tests {
         leave(&mut t, &mut list, 70.0);
         list[1].listed = false;
         t.look(80.0, ME, &list, &[]);
-        assert_eq!(t.look(82.1, ME, &list, &[]), [Event::Vanished { name: "Player2".into(), dist: None, spectator: false, told: 1, of: 1 }]);
+        assert_eq!(
+            t.look(82.1, ME, &list, &[]),
+            [Event::Vanished { name: "Player2".into(), dist: None, spectator: false, told: 1, of: 1 }]
+        );
         assert!(t.look(84.0, ME, &list, &[]).is_empty(), "once");
     }
 
@@ -667,7 +721,10 @@ mod tests {
         t.look(70.0, ME, &list, &[]);
         list.pop();
         assert!(t.look(71.0, ME, &list, &[]).is_empty());
-        assert_eq!(t.look(73.1, ME, &list, &[]), [Event::Vanished { name: "Player3".into(), dist: None, spectator: true, told: 1, of: 1 }]);
+        assert_eq!(
+            t.look(73.1, ME, &list, &[]),
+            [Event::Vanished { name: "Player3".into(), dist: None, spectator: true, told: 1, of: 1 }]
+        );
         // On a server that sends none, and one who just came.
         let (mut t, mut list) = settled(2);
         list.push(p(3, SPECTATOR));
@@ -705,7 +762,10 @@ mod tests {
         }
         list.pop();
         t.look(80.0, ME, &list, &[]);
-        assert_eq!(t.look(82.1, ME, &list, &[]), [Event::Vanished { name: "Player2".into(), dist: None, spectator: false, told: 1, of: 1 }]);
+        assert_eq!(
+            t.look(82.1, ME, &list, &[]),
+            [Event::Vanished { name: "Player2".into(), dist: None, spectator: false, told: 1, of: 1 }]
+        );
         // And one is.
         let (mut t, mut list) = settled(3);
         t.said(Said::Left, "Player3 left the game".into(), 79.5);
@@ -725,7 +785,10 @@ mod tests {
         t.said(Said::Joined, "Other joined the game".into(), 65.0);
         list.pop();
         t.look(80.0, ME, &list, &[]);
-        assert_eq!(t.look(82.1, ME, &list, &[]), [Event::Vanished { name: "Player3".into(), dist: None, spectator: false, told: 0, of: 0 }]);
+        assert_eq!(
+            t.look(82.1, ME, &list, &[]),
+            [Event::Vanished { name: "Player3".into(), dist: None, spectator: false, told: 0, of: 0 }]
+        );
     }
 
     #[test]

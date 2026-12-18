@@ -75,8 +75,12 @@ impl Tag {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Tag::Native => "Compiled into the game: installing, updating or removing it takes a Build. It runs with full access to your computer.",
-            Tag::Ported => "A Java mod from Modrinth, carried over to Horizon: blocks, items, recipes and textures. What is only Java code in it doesn't run.",
+            Tag::Native => {
+                "Compiled into the game: installing, updating or removing it takes a Build. It runs with full access to your computer."
+            }
+            Tag::Ported => {
+                "A Java mod from Modrinth, carried over to Horizon: blocks, items, recipes and textures. What is only Java code in it doesn't run."
+            }
         }
     }
 }
@@ -111,9 +115,15 @@ pub fn installed(cli: &Cli) -> Result<Vec<Item>, String> {
             id: s(m, "slug"),
             title: s(m, "title"),
             version: s(m, "number"),
-            note: m.get("source").map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())).unwrap_or_default(),
+            note: m
+                .get("source")
+                .map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string()))
+                .unwrap_or_default(),
             // The list may not say; the game goes by `horizon-mods.txt`.
-            on: m.get("enabled").and_then(Value::as_bool).unwrap_or_else(|| lines.lines().any(|l| l.trim() == format!("mod.{}:true", s(m, "slug")))),
+            on: m
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| lines.lines().any(|l| l.trim() == format!("mod.{}:true", s(m, "slug")))),
             path: None,
             icon: None,
             built: false,
@@ -218,8 +228,20 @@ pub fn install(cli: &Cli, found: &Found, horizon: bool) -> Result<(), String> {
 
 pub fn switch(cli: &Cli, item: &Item, on: bool) -> Result<(), String> {
     match item.what {
-        What::Mod => cli.run_quiet(&["mods", if on { "enable" } else { "disable" }, &item.id, "--instance", INSTANCE]).map(drop),
-        What::Pack { shader } => cli.run_quiet(&["packs", if on { "on" } else { "off" }, &item.id, "--kind", kind_arg(shader), "--instance", INSTANCE]).map(drop),
+        What::Mod => {
+            cli.run_quiet(&["mods", if on { "enable" } else { "disable" }, &item.id, "--instance", INSTANCE]).map(drop)
+        }
+        What::Pack { shader } => cli
+            .run_quiet(&[
+                "packs",
+                if on { "on" } else { "off" },
+                &item.id,
+                "--kind",
+                kind_arg(shader),
+                "--instance",
+                INSTANCE,
+            ])
+            .map(drop),
         What::Hmod => set_line(&cli.instance_home(), &item.id, Some(on)),
         What::Native | What::Built | What::Core => set_line(&cli.instance_home(), &item.id, Some(on)),
     }
@@ -228,12 +250,16 @@ pub fn switch(cli: &Cli, item: &Item, on: bool) -> Result<(), String> {
 pub fn remove(cli: &Cli, item: &Item) -> Result<(), String> {
     match item.what {
         What::Mod => cli.run_quiet(&["mods", "remove", &item.id, "--instance", INSTANCE]).map(drop),
-        What::Pack { shader } => cli.run_quiet(&["packs", "remove", &item.id, "--kind", kind_arg(shader), "--instance", INSTANCE]).map(drop),
+        What::Pack { shader } => {
+            cli.run_quiet(&["packs", "remove", &item.id, "--kind", kind_arg(shader), "--instance", INSTANCE]).map(drop)
+        }
         What::Built | What::Core => Err("It is part of the game's build: it can't be removed alone.".into()),
         What::Native => {
             // Only a plain `.hmod` straight in the native mods folder.
             let home = cli.native_home();
-            match item.path.as_ref().filter(|p| p.parent() == Some(home.as_path()) && p.file_name().is_some_and(|n| plain_hmod(&n.to_string_lossy()))) {
+            match item.path.as_ref().filter(|p| {
+                p.parent() == Some(home.as_path()) && p.file_name().is_some_and(|n| plain_hmod(&n.to_string_lossy()))
+            }) {
                 Some(p) => {
                     fs::remove_file(p).map_err(|e| e.to_string())?;
                     // Its switch goes with it, unless another file of the mod (another version) stays.
@@ -248,7 +274,10 @@ pub fn remove(cli: &Cli, item: &Item) -> Result<(), String> {
         What::Hmod => {
             let home = cli.instance_home();
             // Only a file the notes may name: in horizon-mods/, a plain `.hmod`.
-            if let Some(p) = item.path.as_ref().filter(|p| p.parent() == Some(home.join("horizon-mods").as_path()) && p.file_name().is_some_and(|n| plain_hmod(&n.to_string_lossy()))) {
+            if let Some(p) = item.path.as_ref().filter(|p| {
+                p.parent() == Some(home.join("horizon-mods").as_path())
+                    && p.file_name().is_some_and(|n| plain_hmod(&n.to_string_lossy()))
+            }) {
                 fs::remove_file(p).map_err(|e| e.to_string())?;
                 let mut notes = notes(&home);
                 notes.retain(|file, _| p.file_name().is_none_or(|n| n.to_string_lossy() != file.as_str()));
@@ -261,11 +290,7 @@ pub fn remove(cli: &Cli, item: &Item) -> Result<(), String> {
 
 /// `packs on/off/remove` take a shader pack only with `--kind shader`.
 fn kind_arg(shader: bool) -> &'static str {
-    if shader {
-        "shader"
-    } else {
-        "resource"
-    }
+    if shader { "shader" } else { "resource" }
 }
 
 /// The resource and shader packs' files, whether each is on, and whether it is a shader pack.
@@ -276,7 +301,9 @@ pub fn pack_files(cli: &Cli) -> Result<Vec<(String, bool, bool)>, String> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|p| (s(p, "file"), p.get("enabled").and_then(Value::as_bool).unwrap_or(false), s(p, "kind").contains("shader")))
+        .map(|p| {
+            (s(p, "file"), p.get("enabled").and_then(Value::as_bool).unwrap_or(false), s(p, "kind").contains("shader"))
+        })
         .collect())
 }
 
@@ -305,7 +332,10 @@ pub fn plain_id(id: &str) -> bool {
 
 /// A `.hmod` file's own name in `horizon-mods/`: one plain component, not hidden.
 pub(crate) fn plain_hmod(name: &str) -> bool {
-    !name.starts_with('.') && name.ends_with(".hmod") && Path::new(name).file_name().is_some_and(|f| f == name) && !name.contains("..")
+    !name.starts_with('.')
+        && name.ends_with(".hmod")
+        && Path::new(name).file_name().is_some_and(|f| f == name)
+        && !name.contains("..")
 }
 
 /// What the launcher knows of the `.hmod` files it put in (their names are the authors').
@@ -349,15 +379,18 @@ pub fn built_in(versions: &Path, build: &str, off: &std::collections::HashSet<St
         .filter(|(id, _)| !id.is_empty() && id != "mors")
         .map(|(id, version)| {
             let core = crate::native::is_core(&id);
-            let icon = (id == "baritone").then(|| {
-                let dir = versions.parent().unwrap_or(versions).join(".mors-icons");
-                fs::create_dir_all(&dir).ok()?;
-                let file = dir.join("baritone.png");
-                (fs::read(&file).ok().as_deref() == Some(BARITONE_ICON) || fs::write(&file, BARITONE_ICON).is_ok())
-                    .then(|| format!("file:{}", file.display()))
-            }).flatten();
+            let icon = (id == "baritone")
+                .then(|| {
+                    let dir = versions.parent().unwrap_or(versions).join(".mors-icons");
+                    fs::create_dir_all(&dir).ok()?;
+                    let file = dir.join("baritone.png");
+                    (fs::read(&file).ok().as_deref() == Some(BARITONE_ICON) || fs::write(&file, BARITONE_ICON).is_ok())
+                        .then(|| format!("file:{}", file.display()))
+                })
+                .flatten();
             let note = if id == "baritone" {
-                "Pathfinder for Horizon: walks, mines, follows, explores, builds, farms and flies an elytra (/b help).".into()
+                "Pathfinder for Horizon: walks, mines, follows, explores, builds, farms and flies an elytra (/b help)."
+                    .into()
             } else {
                 String::new()
             };
@@ -392,7 +425,12 @@ pub fn disabled_ids(home: &Path) -> std::collections::HashSet<String> {
 /// The native `.hmod` files in `native_home` (`horizon-native-mods/`): each with its switch
 /// (`off`: the ones turned off) and whether the build Mors plays holds it (one added since waits for
 /// a Build).
-pub fn native_files(native_home: &Path, versions: &Path, playing: &str, off: &std::collections::HashSet<String>) -> Vec<Item> {
+pub fn native_files(
+    native_home: &Path,
+    versions: &Path,
+    playing: &str,
+    off: &std::collections::HashSet<String>,
+) -> Vec<Item> {
     // Built means this version is: a new file of a mod the build holds at another version waits for a Build.
     let built = crate::native::built_versions(versions, playing);
     let mut out: Vec<Item> = fs::read_dir(native_home)
@@ -410,7 +448,8 @@ pub fn native_files(native_home: &Path, versions: &Path, playing: &str, off: &st
                 let dir = native_home.parent()?.join(".mors-icons");
                 fs::create_dir_all(&dir).ok()?;
                 let file = dir.join(format!("{}-{}.png", p.id, p.version));
-                (fs::read(&file).ok().as_deref() == Some(bytes.as_slice()) || fs::write(&file, bytes).is_ok()).then(|| format!("file:{}", file.display()))
+                (fs::read(&file).ok().as_deref() == Some(bytes.as_slice()) || fs::write(&file, bytes).is_ok())
+                    .then(|| format!("file:{}", file.display()))
             });
             Some(Item {
                 what: What::Native,
@@ -482,7 +521,11 @@ pub fn add_native(cli: &Cli, file: &Path) -> Result<Vec<String>, String> {
     let mut replaced = Vec::new();
     for e in fs::read_dir(&home).into_iter().flatten().flatten() {
         let other = e.file_name().to_string_lossy().into_owned();
-        if other != name && plain_hmod(&other) && crate::native::read(&e.path()).is_ok_and(|p| p.native && p.id == id) && fs::remove_file(e.path()).is_ok() {
+        if other != name
+            && plain_hmod(&other)
+            && crate::native::read(&e.path()).is_ok_and(|p| p.native && p.id == id)
+            && fs::remove_file(e.path()).is_ok()
+        {
             replaced.push(other);
         }
     }
@@ -521,7 +564,14 @@ pub fn hmods(home: &Path) -> Vec<Item> {
 }
 
 /// Puts a `.hmod` in `horizon-mods/` and turns it on (`mod.<id>:true`), as the game's docs say.
-pub fn add_hmod(cli: &Cli, file: &Path, id: &str, title: &str, version: &str, icon: Option<String>) -> Result<(), String> {
+pub fn add_hmod(
+    cli: &Cli,
+    file: &Path,
+    id: &str,
+    title: &str,
+    version: &str,
+    icon: Option<String>,
+) -> Result<(), String> {
     let home = cli.instance_home();
     let name = file.file_name().ok_or("no file name")?.to_string_lossy().into_owned();
     if !plain_hmod(&name) || !plain_id(id) {
@@ -531,7 +581,8 @@ pub fn add_hmod(cli: &Cli, file: &Path, id: &str, title: &str, version: &str, ic
     fs::copy(file, home.join("horizon-mods").join(&name)).map_err(|e| e.to_string())?;
     let mut n = notes(&home);
     // Another file of the same mod (an older version) goes: the new one takes its place.
-    let old: Vec<String> = n.iter().filter(|(f, note)| note.id == id && **f != name && plain_hmod(f)).map(|(f, _)| f.clone()).collect();
+    let old: Vec<String> =
+        n.iter().filter(|(f, note)| note.id == id && **f != name && plain_hmod(f)).map(|(f, _)| f.clone()).collect();
     for f in old {
         let _ = fs::remove_file(home.join("horizon-mods").join(&f));
         n.remove(&f);

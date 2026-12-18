@@ -17,7 +17,11 @@ pub fn info() -> Info {
     .alias("drag_move")
     .safe()
     .setting(Setting::bool("shift_drag", "Shift + left drag", true))
-    .setting(Setting::int("step_px", "Sample step", 4, 2, 16).unit(" px").help("Interpolate cursor path every N pixels so fast sweeps hit every slot."))
+    .setting(
+        Setting::int("step_px", "Sample step", 4, 2, 16)
+            .unit(" px")
+            .help("Interpolate cursor path every N pixels so fast sweeps hit every slot."),
+    )
 }
 
 /// A cursor sweep across the open inventory/container grid.

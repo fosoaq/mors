@@ -22,7 +22,7 @@ use horizon_client::clipboard::Clipboard as _;
 use horizon_client::containers::BlockEntity;
 use horizon_client::extras::Corner;
 use horizon_client::extras_hud::Corners;
-use horizon_client::hud::{rgba, HudBatch};
+use horizon_client::hud::{HudBatch, rgba};
 use horizon_client::items::ItemStack;
 use horizon_client::mobs::spawner::{SpawnDataExt, SpawnerExt};
 use horizon_client::sound_engine::MASTER;
@@ -160,9 +160,7 @@ fn dim_id(game: &Game<'_>) -> &'static str {
 }
 
 fn player_pos(game: &Game<'_>) -> Option<[f64; 3]> {
-    game.player
-        .as_ref()
-        .map(|p| [p.position.x, p.position.y, p.position.z])
+    game.player.as_ref().map(|p| [p.position.x, p.position.y, p.position.z])
 }
 
 fn pretty_id(id: &str) -> String {
@@ -182,26 +180,17 @@ fn pretty_id(id: &str) -> String {
 
 fn block_display_name(game: &Game<'_>, id: &str) -> String {
     let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
-    game.pack
-        .names
-        .display_get(&format!("block.{ns}.{path}"))
-        .unwrap_or_else(|| game.pack.names.display_item(id))
+    game.pack.names.display_get(&format!("block.{ns}.{path}")).unwrap_or_else(|| game.pack.names.display_item(id))
 }
 
 fn entity_display_name(game: &Game<'_>, id: &str) -> String {
     let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
-    game.pack
-        .names
-        .display_get(&format!("entity.{ns}.{path}"))
-        .unwrap_or_else(|| pretty_id(id))
+    game.pack.names.display_get(&format!("entity.{ns}.{path}")).unwrap_or_else(|| pretty_id(id))
 }
 
 fn enchant_display_name(game: &Game<'_>, id: &str) -> String {
     let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
-    game.pack
-        .names
-        .display_get(&format!("enchantment.{ns}.{path}"))
-        .unwrap_or_else(|| pretty_id(id))
+    game.pack.names.display_get(&format!("enchantment.{ns}.{path}")).unwrap_or_else(|| pretty_id(id))
 }
 
 /// Keeps every tab-listed player's downloaded skin uploaded into `game.gui.atlas` while the
@@ -258,11 +247,7 @@ fn block_icon_id(game: &Game<'_>, block_id: &str) -> Option<String> {
         _ if bare.ends_with("candle_cake") => "minecraft:cake",
         _ => "",
     };
-    if !mapped.is_empty() && has_item(mapped) {
-        Some(mapped.to_owned())
-    } else {
-        Some(String::new())
-    }
+    if !mapped.is_empty() && has_item(mapped) { Some(mapped.to_owned()) } else { Some(String::new()) }
 }
 
 fn mob_icon_id(game: &Game<'_>, mob_id: &str) -> String {
@@ -335,24 +320,18 @@ pub(in crate::game) fn populate_catalogs(game: &mut Game<'_>) {
         }
     }
     block_entries.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
-    let icon_by_block: HashMap<String, String> = block_entries
-        .iter()
-        .map(|(id, _, icon)| (format!("{}{id}", st::BLOCK_PREFIX), icon.clone()))
-        .collect();
-    let mut base_blocks = st::thing_catalog(
-        block_entries.into_iter().map(|(id, name, _)| (id, name)),
-        st::BLOCK_PREFIX,
-        "",
-    );
+    let icon_by_block: HashMap<String, String> =
+        block_entries.iter().map(|(id, _, icon)| (format!("{}{id}", st::BLOCK_PREFIX), icon.clone())).collect();
+    let mut base_blocks =
+        st::thing_catalog(block_entries.into_iter().map(|(id, name, _)| (id, name)), st::BLOCK_PREFIX, "");
     for e in &mut base_blocks {
         if let Some(icon) = icon_by_block.get(&e.id) {
             e.icon = icon.clone();
         }
     }
     let known_mob = |id: &str| game.res.mob_types().contains_key(id);
-    let blocks_cat = st::with_spawners(base_blocks, known_mob, |m| {
-        format!("Spawner: {}", entity_display_name(game, m))
-    });
+    let blocks_cat =
+        st::with_spawners(base_blocks, known_mob, |m| format!("Spawner: {}", entity_display_name(game, m)));
 
     // Unique items
     let mut item_pairs: Vec<(String, String)> = game
@@ -504,7 +483,8 @@ fn refresh_list_rows(game: &Game<'_>) {
                 let p = kind.at(st_entry);
                 let d = st::flat_distance(at, p).round() as i64;
                 let text = st::structure_label(kind.key);
-                let subtitle = format!("Block ({}, {}, {})", p[0].round() as i32, p[1].round() as i32, p[2].round() as i32);
+                let subtitle =
+                    format!("Block ({}, {}, {})", p[0].round() as i32, p[1].round() as i32, p[2].round() as i32);
                 let col = if settings.hunted.0.contains(&id) { st::HUNTED } else { kind.color };
                 b_rows.push(st::ListRow {
                     text,
@@ -522,15 +502,11 @@ fn refresh_list_rows(game: &Game<'_>) {
 
         // Loot Books list: seed-predicted structure loot chests containing chosen enchanted books
         let mut bk_rows = Vec::new();
-        let wanted_books: Vec<&str> = settings
-            .shown
-            .books()
-            .into_iter()
-            .chain(settings.hunted.books())
-            .collect();
+        let wanted_books: Vec<&str> = settings.shown.books().into_iter().chain(settings.hunted.books()).collect();
         if !wanted_books.is_empty() {
             for (k_idx, kind) in st::STRUCTURES.iter().enumerate() {
-                if !st::is_book_kind(k_idx) || kind.dimension != dim || !settings.book_sources.allows_kind_key(kind.key) {
+                if !st::is_book_kind(k_idx) || kind.dimension != dim || !settings.book_sources.allows_kind_key(kind.key)
+                {
                     continue;
                 }
                 for st_entry in s.laid.nearest(k_idx, at, settings.count) {
@@ -550,7 +526,13 @@ fn refresh_list_rows(game: &Game<'_>) {
                             .any(|(ench, _)| settings.hunted.0.contains(&format!("{}{ench}", books::BOOK_PREFIX)));
                         bk_rows.push(st::ListRow {
                             text: matched.join(", "),
-                            subtitle: format!("{} · Chest ({}, {}, {})", st::structure_label(kind.key), c.at[0], c.at[1], c.at[2]),
+                            subtitle: format!(
+                                "{} · Chest ({}, {}, {})",
+                                st::structure_label(kind.key),
+                                c.at[0],
+                                c.at[1],
+                                c.at[2]
+                            ),
                             distance: Some(d),
                             color: if is_hunted { st::HUNTED } else { kind.color },
                             kind: Some(k_idx),
@@ -570,7 +552,14 @@ fn refresh_list_rows(game: &Game<'_>) {
 // Background workers: structures, biomes, loot chests, foreseen spawners & SeedBlocks
 // -----------------------------------------------------------------------------
 
-fn structures_worker(game: &Game<'_>, seed: Option<i64>, dim: &'static str, at: [f64; 3], active_kinds: &[usize], count: usize) {
+fn structures_worker(
+    game: &Game<'_>,
+    seed: Option<i64>,
+    dim: &'static str,
+    at: [f64; 3],
+    active_kinds: &[usize],
+    count: usize,
+) {
     let Some(seed) = seed else { return };
     let (todo, need_rings) = st::state(|s| {
         if s.laid.seed != Some(seed) || s.laid.dimension != dim {
@@ -599,9 +588,8 @@ fn structures_worker(game: &Game<'_>, seed: Option<i64>, dim: &'static str, at: 
     std::thread::spawn(move || {
         let mut rings_out = None;
         if need_rings {
-            rings_out = t
-                .ring_positions("strongholds")
-                .map(|v| v.into_iter().map(|cp| [cp.x, cp.z]).collect::<Vec<_>>());
+            rings_out =
+                t.ring_positions("strongholds").map(|v| v.into_iter().map(|cp| [cp.x, cp.z]).collect::<Vec<_>>());
         }
         let mut asked = Vec::new();
         let mut found = Vec::new();
@@ -648,11 +636,7 @@ fn structure_from_start(set: &'static str, chunk: [i32; 2], start: &StructureSta
         }
         if start.name == "minecraft:stronghold" && tname.contains("Library") {
             let pb = p.bounding_box();
-            library = Some([
-                (pb.min[0] + pb.max[0]) / 2,
-                (pb.min[1] + pb.max[1]) / 2,
-                (pb.min[2] + pb.max[2]) / 2,
-            ]);
+            library = Some([(pb.min[0] + pb.max[0]) / 2, (pb.min[1] + pb.max[1]) / 2, (pb.min[2] + pb.max[2]) / 2]);
         }
     }
     // Check set match heuristically by structure name mapping
@@ -695,7 +679,14 @@ fn structure_from_start(set: &'static str, chunk: [i32; 2], start: &StructureSta
     })
 }
 
-fn biomes_worker(game: &Game<'_>, seed: Option<i64>, dim: &'static str, at: [f64; 3], biome_kinds: &[usize], count: usize) {
+fn biomes_worker(
+    game: &Game<'_>,
+    seed: Option<i64>,
+    dim: &'static str,
+    at: [f64; 3],
+    biome_kinds: &[usize],
+    count: usize,
+) {
     let Some(seed) = seed else { return };
     let job = st::state(|s| {
         if s.laid.biome_busy || !s.laid.biomes_wanted(biome_kinds, [at[0], at[2]], count) {
@@ -713,9 +704,8 @@ fn biomes_worker(game: &Game<'_>, seed: Option<i64>, dim: &'static str, at: [f64
     std::thread::spawn(move || {
         let mut grid = GRID.lock().unwrap_or_else(|e| e.into_inner());
         grid.of(seed, dim);
-        let search = grid.search(&st::STRUCTURES, &kinds, [at[0], at[2]], count, biomes::PER_JOB, |quarts| {
-            t.noise_biomes(quarts)
-        });
+        let search = grid
+            .search(&st::STRUCTURES, &kinds, [at[0], at[2]], count, biomes::PER_JOB, |quarts| t.noise_biomes(quarts));
         let cell = biomes::cell_of([at[0], at[2]]);
         st::state(|s| {
             if s.laid.generation == generation {
@@ -765,7 +755,14 @@ fn roll_pending_loot(
     (holds, bks, stacks)
 }
 
-fn loot_worker(game: &Game<'_>, seed: Option<i64>, dim: &'static str, at: [f64; 3], loot_kinds: &[usize], count: usize) {
+fn loot_worker(
+    game: &Game<'_>,
+    seed: Option<i64>,
+    dim: &'static str,
+    at: [f64; 3],
+    loot_kinds: &[usize],
+    count: usize,
+) {
     let Some(seed) = seed else { return };
     let todo_idx = st::state(|s| {
         if !s.laid.busy {
@@ -824,13 +821,17 @@ fn loot_worker(game: &Game<'_>, seed: Option<i64>, dim: &'static str, at: [f64; 
     });
 }
 
-fn foreseen_worker(game: &Game<'_>, seed: Option<i64>, dim: &'static str, at: [f64; 3], settings: &st::Settings, filtered_kinds: &[usize]) {
+fn foreseen_worker(
+    game: &Game<'_>,
+    seed: Option<i64>,
+    dim: &'static str,
+    at: [f64; 3],
+    settings: &st::Settings,
+    filtered_kinds: &[usize],
+) {
     let wants = st::foreseen_wants(&settings.hunted, dim);
-    let features: Vec<usize> = filtered_kinds
-        .iter()
-        .copied()
-        .filter(|&k| st::STRUCTURES[k].placement == st::Placement::Features)
-        .collect();
+    let features: Vec<usize> =
+        filtered_kinds.iter().copied().filter(|&k| st::STRUCTURES[k].placement == st::Placement::Features).collect();
     let gone: Vec<[i32; 3]> = st::state(|s| s.world)
         .and_then(|w| settings.chests.get(&w))
         .map(|m| m.iter().filter(|(_, e)| **e == st::Elytra::Gone).map(|(c, _)| *c).collect())
@@ -875,7 +876,8 @@ fn foreseen_worker(game: &Game<'_>, seed: Option<i64>, dim: &'static str, at: [f
         for dx in 0..n {
             for dz in 0..n {
                 let (cx, cz) = (x0 + dx, z0 + dz);
-                let mut region: [Proto; 9] = std::array::from_fn(|i| protos.remove(&around(cx, cz, i)).expect("tile proto"));
+                let mut region: [Proto; 9] =
+                    std::array::from_fn(|i| protos.remove(&around(cx, cz, i)).expect("tile proto"));
                 t.decorate(&mut worker, &mut region);
                 let mut f_chests = Vec::new();
                 // Re-insert neighbours; finish middle
@@ -958,13 +960,7 @@ fn seed_blocks_worker(game: &Game<'_>, seed: Option<i64>, dim: &'static str, at:
         st::state(|s| s.seed_blocks.reset(None, dim, Vec::new()));
         return;
     }
-    let all_entries: Vec<String> = settings
-        .shown
-        .0
-        .iter()
-        .chain(settings.hunted.0.iter())
-        .cloned()
-        .collect();
+    let all_entries: Vec<String> = settings.shown.0.iter().chain(settings.hunted.0.iter()).cloned().collect();
     let targets = blocks::seed_block_targets(all_entries.iter().map(String::as_str), false);
     let center = [(at[0].floor() as i32) >> 4, (at[2].floor() as i32) >> 4];
     let job = st::state(|s| {
@@ -996,9 +992,7 @@ fn seed_blocks_worker(game: &Game<'_>, seed: Option<i64>, dim: &'static str, at:
         let [_, _, _, _, middle, ..] = region;
         let chunk = t.finish(middle);
         let mut hits: Vec<([i32; 3], String)> = Vec::new();
-        let positions = chunk.blocks_where(|sid| {
-            reg.state(sid).is_some_and(|st| target_set.contains(&st.name))
-        });
+        let positions = chunk.blocks_where(|sid| reg.state(sid).is_some_and(|st| target_set.contains(&st.name)));
         for p in positions {
             let sid = horizon_world::registry::BlockStateId(chunk.get(p.x & 15, p.y, p.z & 15));
             if let Some(st) = reg.state(sid) {
@@ -1019,14 +1013,7 @@ fn seed_blocks_worker(game: &Game<'_>, seed: Option<i64>, dim: &'static str, at:
 
 fn suppress_loaded_seed_blocks(game: &Game<'_>) {
     let reg = game.pack.assets.registry;
-    let check: Vec<([i32; 3], String)> = st::state(|s| {
-        s.seed_blocks
-            .chunks
-            .values()
-            .flatten()
-            .cloned()
-            .collect()
-    });
+    let check: Vec<([i32; 3], String)> = st::state(|s| s.seed_blocks.chunks.values().flatten().cloned().collect());
     if check.is_empty() {
         return;
     }
@@ -1086,7 +1073,9 @@ fn scan_loaded_blocks(game: &Game<'_>, at: [f64; 3], settings: &st::Settings) {
             let shown_ref: BTreeSet<&str> = shown_blocks.iter().map(String::as_str).collect();
             let hunted_ref: BTreeSet<&str> = hunted_blocks.iter().map(String::as_str).collect();
             s.blocks.mask = blocks::block_mask(
-                (0..reg.len()).map(|i| reg.state(horizon_world::registry::BlockStateId(i as u32)).map_or("", |bs| bs.name.as_str())),
+                (0..reg.len()).map(|i| {
+                    reg.state(horizon_world::registry::BlockStateId(i as u32)).map_or("", |bs| bs.name.as_str())
+                }),
                 &shown_ref,
                 &hunted_ref,
             );
@@ -1108,12 +1097,8 @@ fn scan_loaded_blocks(game: &Game<'_>, at: [f64; 3], settings: &st::Settings) {
         let Some(chunk) = game.world.chunks.get_chunk(c[0], c[1]) else {
             continue;
         };
-        let fp: Vec<(u64, u32)> = chunk
-            .sections
-            .iter()
-            .enumerate()
-            .map(|(i, sec)| (i as u64, Arc::as_ptr(sec) as usize as u32))
-            .collect();
+        let fp: Vec<(u64, u32)> =
+            chunk.sections.iter().enumerate().map(|(i, sec)| (i as u64, Arc::as_ptr(sec) as usize as u32)).collect();
         let cached = st::state(|s| s.blocks.chunks.get(c).is_some_and(|(old_fp, _)| *old_fp == fp));
         if !cached {
             to_scan.push((*c, fp));
@@ -1149,10 +1134,7 @@ fn scan_loaded_blocks(game: &Game<'_>, at: [f64; 3], settings: &st::Settings) {
                 let Some(bs) = reg.state(horizon_world::registry::BlockStateId(sid)) else {
                     continue;
                 };
-                let mob = st::SPAWNER_BLOCKS
-                    .contains(&bs.name.as_str())
-                    .then(|| spawner_mob(game, pos))
-                    .flatten();
+                let mob = st::SPAWNER_BLOCKS.contains(&bs.name.as_str()).then(|| spawner_mob(game, pos)).flatten();
                 let show_hit = settings.shown.has_block(&bs.name, mob.as_deref());
                 let hunt_hit = settings.hunted.has_block(&bs.name, mob.as_deref());
                 if !show_hit && !hunt_hit {
@@ -1179,37 +1161,30 @@ fn scan_loaded_blocks(game: &Game<'_>, at: [f64; 3], settings: &st::Settings) {
 // End Ship Elytra, Loot Chests, Carts & Librarian Stream Watchers
 // -----------------------------------------------------------------------------
 
-fn watch_end_ships(game: &Game<'_>, at: [f64; 3], settings: &mut st::Settings, world: Option<i64>, flash: &mut Option<st::Flash>) {
+fn watch_end_ships(
+    game: &Game<'_>,
+    at: [f64; 3],
+    settings: &mut st::Settings,
+    world: Option<i64>,
+    flash: &mut Option<st::Flash>,
+) {
     let Some(w) = world else { return };
     if dim_id(game) != END {
         return;
     }
-    let ships_in_laid: Vec<[i32; 2]> = st::state(|s| {
-        s.laid
-            .found
-            .iter()
-            .filter(|f| f.ship.is_some())
-            .map(|f| f.chunk)
-            .collect()
-    });
+    let ships_in_laid: Vec<[i32; 2]> =
+        st::state(|s| s.laid.found.iter().filter(|f| f.ship.is_some()).map(|f| f.chunk).collect());
     for c in ships_in_laid {
         let Some((min, max)) = st::state(|s| s.laid.found.iter().find(|f| f.chunk == c).and_then(|f| f.ship)) else {
             continue;
         };
-        let center = st::block_center([
-            (min[0] + max[0]) / 2,
-            (min[1] + max[1]) / 2,
-            (min[2] + max[2]) / 2,
-        ]);
+        let center = st::block_center([(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]);
         let near = st::flat_distance(at, center) <= st::FRAMELESS_NEAR;
         let frames: Vec<bool> = game
             .item_frames
             .iter()
             .filter(|f| {
-                f.pos[0] >= min[0] - 4
-                    && f.pos[0] <= max[0] + 4
-                    && f.pos[2] >= min[2] - 4
-                    && f.pos[2] <= max[2] + 4
+                f.pos[0] >= min[0] - 4 && f.pos[0] <= max[0] + 4 && f.pos[2] >= min[2] - 4 && f.pos[2] <= max[2] + 4
             })
             .map(|f| f.item.as_ref().is_some_and(|st| st.item.as_ref() == "minecraft:elytra"))
             .collect();
@@ -1219,16 +1194,9 @@ fn watch_end_ships(game: &Game<'_>, at: [f64; 3], settings: &mut st::Settings, w
             let prev = map.insert(c, judged);
             if prev != Some(judged) {
                 st::state(|s| s.dirty = true);
-                let msg = if judged == st::Elytra::Here {
-                    "End Ship: Elytra HERE!"
-                } else {
-                    "End Ship: Elytra GONE!"
-                };
-                *flash = Some(st::Flash {
-                    good: judged == st::Elytra::Here,
-                    text: msg.to_owned(),
-                    left: st::FLASH_FRAMES,
-                });
+                let msg = if judged == st::Elytra::Here { "End Ship: Elytra HERE!" } else { "End Ship: Elytra GONE!" };
+                *flash =
+                    Some(st::Flash { good: judged == st::Elytra::Here, text: msg.to_owned(), left: st::FLASH_FRAMES });
             }
         }
         st::state(|s| {
@@ -1265,10 +1233,8 @@ fn watch_containers(game: &Game<'_>, at: [f64; 3], settings: &mut st::Settings, 
             }
         }
         if !stacks.is_empty() {
-            let borrowed: Vec<(&str, Vec<(&str, u32)>)> = stacks
-                .iter()
-                .map(|(i, e)| (i.as_str(), e.iter().map(|(k, l)| (k.as_str(), *l)).collect()))
-                .collect();
+            let borrowed: Vec<(&str, Vec<(&str, u32)>)> =
+                stacks.iter().map(|(i, e)| (i.as_str(), e.iter().map(|(k, l)| (k.as_str(), *l)).collect())).collect();
             let (holds, _) = st::holds_of(&borrowed);
             let still: Vec<&str> = stacks.iter().map(|(i, _)| i.as_str()).collect();
             let _ = still;
@@ -1396,10 +1362,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     let book_entries: Vec<&str> = settings.shown.books().into_iter().chain(settings.hunted.books()).collect();
     let book_filtered = st::filtered_book_kinds(book_entries.iter().copied(), dim, &settings.book_sources);
     let laid_books: Vec<&'static str> = book_entries.iter().filter_map(|b| st::enchantment(b)).collect();
-    let laid_items: Vec<&'static str> = item_entries
-        .iter()
-        .filter_map(|i| ::mors::core::seed_esp::loot::chest_item(i))
-        .collect();
+    let laid_items: Vec<&'static str> =
+        item_entries.iter().filter_map(|i| ::mors::core::seed_esp::loot::chest_item(i)).collect();
     st::state(|s| {
         s.laid.set_books(laid_books);
         s.laid.set_items(laid_items);
@@ -1623,9 +1587,7 @@ pub(in crate::game) fn sent(game: &Game<'_>, packet: &Serverbound) {
 // -----------------------------------------------------------------------------
 
 pub(in crate::game) fn freecam_peek(game: &mut Game<'_>) -> bool {
-    let enabled = runtime::with(|rt| {
-        rt.registry.is_on(mod_esp::ID) && rt.registry.bool(mod_esp::ID, "freecam_peek")
-    });
+    let enabled = runtime::with(|rt| rt.registry.is_on(mod_esp::ID) && rt.registry.bool(mod_esp::ID, "freecam_peek"));
     if !enabled {
         return false;
     }
@@ -1746,7 +1708,12 @@ pub(in crate::game) fn scene(game: &Game<'_>, view: &View, scene: &mut Scene) {
             let p = [d.position.x, d.position.y, d.position.z];
             if look.style.boxes() || hunt {
                 scene.add(
-                    Shape::Outline { min: [p[0] - 0.2, p[1], p[2] - 0.2], max: [p[0] + 0.2, p[1] + 0.4, p[2] + 0.2], color: col, width: 1.6 },
+                    Shape::Outline {
+                        min: [p[0] - 0.2, p[1], p[2] - 0.2],
+                        max: [p[0] + 0.2, p[1] + 0.4, p[2] + 0.2],
+                        color: col,
+                        width: 1.6,
+                    },
                     true,
                 );
             }
@@ -1776,9 +1743,15 @@ pub(in crate::game) fn scene(game: &Game<'_>, view: &View, scene: &mut Scene) {
                 let col = if db.hunted { st::HUNTED } else { 0xFF40E0FF };
                 scene.add(Shape::Outline { min, max, color: col, width: 1.8 }, true);
                 if look.tracers || tracers_on {
-                    scene.add(Shape::Line { from: view.camera, to: st::block_center(db.at), color: col, width: 1.2 }, true);
+                    scene.add(
+                        Shape::Line { from: view.camera, to: st::block_center(db.at), color: col, width: 1.2 },
+                        true,
+                    );
                 }
-                if look.labels && labels_on && let Some(lbl) = &db.name {
+                if look.labels
+                    && labels_on
+                    && let Some(lbl) = &db.name
+                {
                     let d = st::distance(at, st::block_center(db.at)).round() as i64;
                     scene.labels.push(Label {
                         at: [min[0] + 0.5, max[1] + 0.2, min[2] + 0.5],
@@ -1800,7 +1773,10 @@ pub(in crate::game) fn scene(game: &Game<'_>, view: &View, scene: &mut Scene) {
                     scene.add(Shape::Outline { min, max, color: col, width: 1.5 }, true);
                     scene.add(Shape::Fill { min, max, color: (col & 0x00FF_FFFF) | 0x2600_0000 }, true);
                     if look.tracers || tracers_on {
-                        scene.add(Shape::Line { from: view.camera, to: st::block_center(h.pos), color: col, width: 1.1 }, true);
+                        scene.add(
+                            Shape::Line { from: view.camera, to: st::block_center(h.pos), color: col, width: 1.1 },
+                            true,
+                        );
                     }
                     if look.labels && labels_on {
                         let c = st::block_center(h.pos);
@@ -1857,8 +1833,10 @@ pub(in crate::game) fn scene(game: &Game<'_>, view: &View, scene: &mut Scene) {
                     }
                     // Render specific filtered loot chests inside structure
                     if let Some(chests) = &st_entry.chests {
-                        let shown_items: Vec<&str> = settings.shown.items().into_iter().chain(settings.hunted.items()).collect();
-                        let shown_books: Vec<&str> = settings.shown.books().into_iter().chain(settings.hunted.books()).collect();
+                        let shown_items: Vec<&str> =
+                            settings.shown.items().into_iter().chain(settings.hunted.items()).collect();
+                        let shown_books: Vec<&str> =
+                            settings.shown.books().into_iter().chain(settings.hunted.books()).collect();
                         for c in chests {
                             let matched_item = c.chosen_items(&shown_items).next();
                             let matched_book = c.chosen(&shown_books).next();
@@ -2052,11 +2030,7 @@ pub(in crate::game) fn command(game: &mut Game<'_>, rest: &[&str]) -> Vec<String
             let Some(raw) = rest.get(1) else {
                 return vec!["Use .esp add <id> (e.g. .esp add block:diamond_ore)".into()];
             };
-            let candidate = if raw.contains(':') {
-                (*raw).to_owned()
-            } else {
-                format!("{}{raw}", st::BLOCK_PREFIX)
-            };
+            let candidate = if raw.contains(':') { (*raw).to_owned() } else { format!("{}{raw}", st::BLOCK_PREFIX) };
             let Some(norm) = st::normalize(&candidate).or_else(|| st::normalize(raw)) else {
                 return vec![format!("Unknown target '{raw}'.")];
             };
@@ -2117,7 +2091,8 @@ pub(in crate::game) fn command(game: &mut Game<'_>, rest: &[&str]) -> Vec<String
         }
         _ => {
             runtime::with(|rt| {
-                rt.registry.notify(NoticeKind::Info, ".esp [open|add <id>|hunt <id>|byseed <on|off>|sources ...|clear]");
+                rt.registry
+                    .notify(NoticeKind::Info, ".esp [open|add <id>|hunt <id>|byseed <on|off>|sources ...|clear]");
             });
             vec!["Use .esp [open|add <id>|hunt <id>|byseed <on|off>|sources <items|books> <id>|clear]".into()]
         }

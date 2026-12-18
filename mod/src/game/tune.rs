@@ -9,8 +9,8 @@ use horizon_protocol::packets::{
     Empty,
     play::{self, Serverbound as S},
 };
-use std::collections::VecDeque;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 
 /// The farthest a block's middle may be from the eyes.
 const REACH: f64 = 4.8;
@@ -156,7 +156,12 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 fn prepare(game: &mut Game<'_>) {
     let (name, any, transpose, chords) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.text(nb::ID, "song").to_owned(), r.choice(nb::ID, "instruments") == "any", r.bool(nb::ID, "transpose"), r.bool(nb::ID, "polyphonic"))
+        (
+            r.text(nb::ID, "song").to_owned(),
+            r.choice(nb::ID, "instruments") == "any",
+            r.bool(nb::ID, "transpose"),
+            r.bool(nb::ID, "polyphonic"),
+        )
     });
     let song = match read(game, &name) {
         Ok(notes) => nb::Song::new(&notes, any, transpose, chords),
@@ -169,7 +174,10 @@ fn prepare(game: &mut Game<'_>) {
     let found = around(game);
     let (blocks, missing) = nb::assign(&voices, &found);
     if missing > 0 {
-        return stop(NoticeKind::Warn, format!("Notebot needs {} more within reach (air above each).", nb::wanted(&voices, &found)));
+        return stop(
+            NoticeKind::Warn,
+            format!("Notebot needs {} more within reach (air above each).", nb::wanted(&voices, &found)),
+        );
     }
     runtime::with(|rt| {
         rt.registry.notify(NoticeKind::Info, format!("Notebot: tuning {} blocks.", blocks.len()));
@@ -182,7 +190,12 @@ fn prepare(game: &mut Game<'_>) {
 fn tune(game: &mut Game<'_>) {
     let (delay, check, rotate, swings) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.int(nb::ID, "tune_delay") as u32, r.int(nb::ID, "check_delay") as u32, r.bool(nb::ID, "rotate"), r.bool(nb::ID, "swing"))
+        (
+            r.int(nb::ID, "tune_delay") as u32,
+            r.int(nb::ID, "check_delay") as u32,
+            r.bool(nb::ID, "rotate"),
+            r.bool(nb::ID, "swing"),
+        )
     });
     if let Some(pos) = USES.with_borrow_mut(VecDeque::pop_front) {
         if rotate {
@@ -191,7 +204,15 @@ fn tune(game: &mut Game<'_>) {
         // A sneaking use would place the held block instead.
         game.remote_send_carried();
         let sequence = game.next_sequence();
-        game.send(S::UseItemOn(play::UseItemOn { hand: 0, pos, face: 1, cursor: [0.5, 1.0, 0.5], inside: false, world_border: false, sequence }));
+        game.send(S::UseItemOn(play::UseItemOn {
+            hand: 0,
+            pos,
+            face: 1,
+            cursor: [0.5, 1.0, 0.5],
+            inside: false,
+            world_border: false,
+            sequence,
+        }));
         if swings {
             swing(game);
         }
@@ -222,7 +243,9 @@ fn play(game: &mut Game<'_>, t: u32) {
         let again = rt.registry.bool(nb::ID, "loop");
         let (rotate, swings) = (rt.registry.bool(nb::ID, "rotate"), rt.registry.bool(nb::ID, "swing"));
         let s = &rt.modules.notebot;
-        let due: Vec<[i32; 3]> = s.song.ticks.get(&t).map_or_else(Vec::new, |voices| voices.iter().filter_map(|v| s.blocks.iter().find(|b| b.0 == *v).map(|b| b.1)).collect());
+        let due: Vec<[i32; 3]> = s.song.ticks.get(&t).map_or_else(Vec::new, |voices| {
+            voices.iter().filter_map(|v| s.blocks.iter().find(|b| b.0 == *v).map(|b| b.1)).collect()
+        });
         (due, s.song.end(), again, rotate, swings)
     });
     let eye = game.eye_position();

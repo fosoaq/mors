@@ -2,18 +2,38 @@
 //! yourself, for a while and within a range, everyone or no one while nobody is locked — or a
 //! filter of names, as a whitelist or a blacklist).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "target_lock";
 
 pub fn info() -> Info {
     Info::new(ID, "Target Lock", Category::Combat, "Keeps the attacking modules on chosen players.")
         .setting(Setting::choice("mode", "Mode", &["temporary", "filter"], "temporary"))
-        .setting(Setting::int("time", "Lock time", 30, 0, 120).unit(" s").help("How long a player you hit stays locked.").shown_when("mode", &["temporary"]))
-        .setting(Setting::float("range", "Lock range", 20.0, 8.0, 40.0, 1.0).unit(" m").help("Farther away, the lock ends.").shown_when("mode", &["temporary"]))
-        .setting(Setting::bool("none_unlocked", "No one while unlocked", false).help("Off: everyone is a target until you hit someone.").shown_when("mode", &["temporary"]))
+        .setting(
+            Setting::int("time", "Lock time", 30, 0, 120)
+                .unit(" s")
+                .help("How long a player you hit stays locked.")
+                .shown_when("mode", &["temporary"]),
+        )
+        .setting(
+            Setting::float("range", "Lock range", 20.0, 8.0, 40.0, 1.0)
+                .unit(" m")
+                .help("Farther away, the lock ends.")
+                .shown_when("mode", &["temporary"]),
+        )
+        .setting(
+            Setting::bool("none_unlocked", "No one while unlocked", false)
+                .help("Off: everyone is a target until you hit someone.")
+                .shown_when("mode", &["temporary"]),
+        )
         .setting(Setting::list("names", "Names", &[]).shown_when("mode", &["filter"]))
-        .setting(Setting::choice("filter", "Filter", &["whitelist", "blacklist"], "whitelist").shown_when("mode", &["filter"]))
+        .setting(
+            Setting::choice("filter", "Filter", &["whitelist", "blacklist"], "whitelist")
+                .shown_when("mode", &["filter"]),
+        )
 }
 
 /// Players locked on: entity id and until when (ms).

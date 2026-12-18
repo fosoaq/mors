@@ -48,9 +48,7 @@ fn off_sq(pos: [f64; 3], cell: [i32; 3]) -> f64 {
 pub fn locate(trail: &[[i32; 3]], pos: [f64; 3], hint: usize) -> usize {
     let last = trail.len().saturating_sub(1);
     let best = |from: usize, to: usize| {
-        (from..=to)
-            .filter_map(|i| trail.get(i).map(|&c| (i, off_sq(pos, c))))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
+        (from..=to).filter_map(|i| trail.get(i).map(|&c| (i, off_sq(pos, c)))).min_by(|a, b| a.1.total_cmp(&b.1))
     };
     let near = best(hint.saturating_sub(3).min(last), (hint + 3).min(last));
     match near {
@@ -74,9 +72,7 @@ pub fn straight(trail: &[[i32; 3]], at: usize, goal: usize, ahead: usize) -> usi
     }
     let step = |i: usize| if goal > i { i + 1 } else { i - 1 };
     let first = step(at);
-    let delta = |a: usize, b: usize| {
-        [trail[b][0] - trail[a][0], trail[b][1] - trail[a][1], trail[b][2] - trail[a][2]]
-    };
+    let delta = |a: usize, b: usize| [trail[b][0] - trail[a][0], trail[b][1] - trail[a][1], trail[b][2] - trail[a][2]];
     let way = delta(at, first);
     let mut end = first;
     for _ in 1..ahead {

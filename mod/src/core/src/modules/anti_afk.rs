@@ -10,38 +10,58 @@ use crate::{
     setting::Setting,
 };
 
-
 pub const ID: &str = "anti_afk";
 
 pub fn info() -> Info {
-    Info::new(ID, "Anti AFK", Category::Player, "Plays a little while you are away, so the server sees you at the keyboard.")
-        .setting(Setting::choice("mode", "Mode", &["wander", "routine"], "wander").help("Wander: small turns and steps. Routine: spin, jumps, sneaks, strafes."))
-        .setting(Setting::int("delay_min", "Start after min", 30, 1, 300).unit(" s"))
-        .setting(Setting::int("delay_max", "Start after max", 40, 1, 300).unit(" s"))
-        .setting(Setting::bool("screens", "Behind screens", true).help("Also behind any open screen (menus, chests, chat, pause)."))
-        .setting(Setting::bool("fights", "Wait for fights", false).help("Keeps still while Kill Aura fights."))
-        .setting(Setting::int("pause", "Longest pause", 5, 1, 30).unit(" s").group("Wander"))
-        .setting(Setting::bool("turn", "Turn", true).group("Wander"))
-        .setting(Setting::int("yaw", "Largest yaw turn", 20, 1, 180).unit("°").group("Wander"))
-        .setting(Setting::int("pitch", "Largest pitch turn", 8, 1, 90).unit("°").group("Wander"))
-        .setting(Setting::bool("walk", "Walk", true).group("Wander"))
-        .setting(Setting::bool("keep_close", "Keep close", true).group("Wander").help("Walks and turns back to where the wait ended."))
-        .setting(Setting::bool("careful", "Careful", false).group("Wander").help("Walks sneaking, so no edge is walked off."))
-        .setting(Setting::bool("jump", "Jump", true))
-        .setting(Setting::bool("swing", "Swing", false))
-        .setting(Setting::bool("sneak", "Sneak", false).group("Routine"))
-        .setting(Setting::int("sneak_ticks", "Sneak time", 5, 1, 100).unit(" ticks").group("Routine"))
-        .setting(Setting::bool("strafe", "Strafe", false).group("Routine"))
-        .setting(Setting::bool("spin", "Spin", true).group("Routine"))
-        .setting(Setting::int("spin_speed", "Spin speed", 7, 1, 30).unit("°/tick").group("Routine"))
-        .setting(Setting::int("spin_pitch", "Spin pitch", 0, -90, 90).unit("°").group("Routine"))
-        .setting(Setting::bool("hotbar", "Switch hotbar", false).group("Hotbar").help("Selects another hotbar slot now and then."))
-        .setting(Setting::int("hotbar_every", "Switch every", 5, 1, 120).unit(" s").group("Hotbar"))
-        .setting(Setting::bool("hotbar_random", "Random slot", true).group("Hotbar"))
-        .setting(Setting::bool("messages", "Send messages", false).group("Chat").help("Mind the server's spam rules."))
-        .setting(Setting::bool("random", "Random message", false).group("Chat"))
-        .setting(Setting::int("every", "Message every", 60, 5, 600).unit(" s").group("Chat"))
-        .setting(Setting::list("lines", "Messages", &[]).group("Chat"))
+    Info::new(
+        ID,
+        "Anti AFK",
+        Category::Player,
+        "Plays a little while you are away, so the server sees you at the keyboard.",
+    )
+    .setting(
+        Setting::choice("mode", "Mode", &["wander", "routine"], "wander")
+            .help("Wander: small turns and steps. Routine: spin, jumps, sneaks, strafes."),
+    )
+    .setting(Setting::int("delay_min", "Start after min", 30, 1, 300).unit(" s"))
+    .setting(Setting::int("delay_max", "Start after max", 40, 1, 300).unit(" s"))
+    .setting(
+        Setting::bool("screens", "Behind screens", true)
+            .help("Also behind any open screen (menus, chests, chat, pause)."),
+    )
+    .setting(Setting::bool("fights", "Wait for fights", false).help("Keeps still while Kill Aura fights."))
+    .setting(Setting::int("pause", "Longest pause", 5, 1, 30).unit(" s").group("Wander"))
+    .setting(Setting::bool("turn", "Turn", true).group("Wander"))
+    .setting(Setting::int("yaw", "Largest yaw turn", 20, 1, 180).unit("°").group("Wander"))
+    .setting(Setting::int("pitch", "Largest pitch turn", 8, 1, 90).unit("°").group("Wander"))
+    .setting(Setting::bool("walk", "Walk", true).group("Wander"))
+    .setting(
+        Setting::bool("keep_close", "Keep close", true)
+            .group("Wander")
+            .help("Walks and turns back to where the wait ended."),
+    )
+    .setting(
+        Setting::bool("careful", "Careful", false).group("Wander").help("Walks sneaking, so no edge is walked off."),
+    )
+    .setting(Setting::bool("jump", "Jump", true))
+    .setting(Setting::bool("swing", "Swing", false))
+    .setting(Setting::bool("sneak", "Sneak", false).group("Routine"))
+    .setting(Setting::int("sneak_ticks", "Sneak time", 5, 1, 100).unit(" ticks").group("Routine"))
+    .setting(Setting::bool("strafe", "Strafe", false).group("Routine"))
+    .setting(Setting::bool("spin", "Spin", true).group("Routine"))
+    .setting(Setting::int("spin_speed", "Spin speed", 7, 1, 30).unit("°/tick").group("Routine"))
+    .setting(Setting::int("spin_pitch", "Spin pitch", 0, -90, 90).unit("°").group("Routine"))
+    .setting(
+        Setting::bool("hotbar", "Switch hotbar", false)
+            .group("Hotbar")
+            .help("Selects another hotbar slot now and then."),
+    )
+    .setting(Setting::int("hotbar_every", "Switch every", 5, 1, 120).unit(" s").group("Hotbar"))
+    .setting(Setting::bool("hotbar_random", "Random slot", true).group("Hotbar"))
+    .setting(Setting::bool("messages", "Send messages", false).group("Chat").help("Mind the server's spam rules."))
+    .setting(Setting::bool("random", "Random message", false).group("Chat"))
+    .setting(Setting::int("every", "Message every", 60, 5, 600).unit(" s").group("Chat"))
+    .setting(Setting::list("lines", "Messages", &[]).group("Chat"))
 }
 
 impl Settings {
@@ -72,7 +92,12 @@ impl Settings {
             messages: r.bool(ID, "messages"),
             random: r.bool(ID, "random"),
             every: int("every"),
-            lines: r.list(ID, "lines").iter().map(|l| l.chars().take(LONGEST_LINE).collect()).take(MOST_LINES).collect(),
+            lines: r
+                .list(ID, "lines")
+                .iter()
+                .map(|l| l.chars().take(LONGEST_LINE).collect())
+                .take(MOST_LINES)
+                .collect(),
         }
     }
 }
@@ -385,10 +410,7 @@ impl Afk {
         t.took += dt;
         let p = (t.took / t.time.max(1e-3)).min(1.0);
         let e = p * p * (3.0 - 2.0 * p);
-        let look = (
-            t.from.0 + wrap180(t.to.0 - t.from.0) * e,
-            (t.from.1 + (t.to.1 - t.from.1) * e).clamp(-90.0, 90.0),
-        );
+        let look = (t.from.0 + wrap180(t.to.0 - t.from.0) * e, (t.from.1 + (t.to.1 - t.from.1) * e).clamp(-90.0, 90.0));
         if p >= 1.0 {
             self.turn = None;
         }
@@ -577,7 +599,15 @@ pub fn towards(at: [f64; 2], yaw: f32, to: [f64; 2]) -> [f32; 2] {
     let r = f64::from(yaw).to_radians();
     let forward = (-r.sin() * dx + r.cos() * dz) / len;
     let left = (r.cos() * dx + r.sin() * dz) / len;
-    let axis = |v: f64| if v > 0.33 { 1.0 } else if v < -0.33 { -1.0 } else { 0.0 };
+    let axis = |v: f64| {
+        if v > 0.33 {
+            1.0
+        } else if v < -0.33 {
+            -1.0
+        } else {
+            0.0
+        }
+    };
     [axis(left), axis(forward)]
 }
 
@@ -655,7 +685,9 @@ mod tests {
         assert!((0..40).all(|_| afk.step(&s, seen([0.0; 2], 0.0, 0.0)) == Doing::default()));
         // Not allowed (a screen, dead): nothing either.
         let mut afk = Afk::with_rng(Rng::new(7));
-        assert!((0..400).all(|_| afk.step(&s, Seen { allowed: false, ..seen([0.0; 2], 0.0, 0.0) }) == Doing::default()));
+        assert!(
+            (0..400).all(|_| afk.step(&s, Seen { allowed: false, ..seen([0.0; 2], 0.0, 0.0) }) == Doing::default())
+        );
     }
 
     #[test]
@@ -677,7 +709,14 @@ mod tests {
 
     #[test]
     fn wander_without_keeping_close_may_drift_but_each_move_is_small() {
-        let s = Settings { delay_min: 1, delay_max: 1, keep_close: false, jump: false, careful: true, ..Settings::default() };
+        let s = Settings {
+            delay_min: 1,
+            delay_max: 1,
+            keep_close: false,
+            jump: false,
+            careful: true,
+            ..Settings::default()
+        };
         let mut afk = Afk::with_rng(Rng::new(3));
         let (out, looks, _, _) = run(&mut afk, &s, 20 * 60);
         assert!(looks.iter().any(|l| l.is_some()));
@@ -735,7 +774,14 @@ mod tests {
 
     #[test]
     fn riding_never_walks_or_sneaks() {
-        let s = Settings { mode: Mode::Routine, delay_min: 1, delay_max: 1, sneak: true, strafe: true, ..Settings::default() };
+        let s = Settings {
+            mode: Mode::Routine,
+            delay_min: 1,
+            delay_max: 1,
+            sneak: true,
+            strafe: true,
+            ..Settings::default()
+        };
         let mut afk = Afk::with_rng(Rng::new(5));
         for _ in 0..600 {
             let d = afk.step(&s, Seen { riding: true, ..seen([0.0; 2], 0.0, 0.0) });

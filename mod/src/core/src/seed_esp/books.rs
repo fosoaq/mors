@@ -107,7 +107,8 @@ impl Stream {
     }
 
     pub fn find(&self, from: usize, limit: usize, wanted: impl Fn(&Book) -> bool) -> Option<(usize, Book)> {
-        (from..self.len().min(from.saturating_add(limit))).find_map(|i| self.book(i).filter(|b| wanted(b)).map(|b| (i, b)))
+        (from..self.len().min(from.saturating_add(limit)))
+            .find_map(|i| self.book(i).filter(|b| wanted(b)).map(|b| (i, b)))
     }
 
     pub fn forget(&mut self) {
@@ -405,12 +406,17 @@ pub struct GuideView {
 
 #[cfg(test)]
 mod tests {
+    use super::super::structures::{OVERWORLD, Tab, normalize};
     use super::*;
-    use super::super::structures::{normalize, Tab, OVERWORLD};
 
     fn roll(e: &str, price: u32) -> Vec<String> {
         vec![
-            offer_line("minecraft:enchanted_book", &[(e, 1)], ("minecraft:emerald", price), Some(("minecraft:book", 1))),
+            offer_line(
+                "minecraft:enchanted_book",
+                &[(e, 1)],
+                ("minecraft:emerald", price),
+                Some(("minecraft:book", 1)),
+            ),
             offer_line("minecraft:bookshelf", &[], ("minecraft:emerald", 9), None),
         ]
     }

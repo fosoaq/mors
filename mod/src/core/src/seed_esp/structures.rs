@@ -3,7 +3,7 @@
 
 use super::biomes;
 use super::blocks::{BlockScan, SeedBlocks};
-use super::books::{Books, BOOK_PREFIX};
+use super::books::{BOOK_PREFIX, Books};
 use super::sources::{BookSources, ItemSources};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Mutex, MutexGuard};
@@ -80,7 +80,9 @@ pub fn normalize_id(id: &str) -> Option<String> {
     let id = id.trim().to_ascii_lowercase();
     let id = if id.contains(':') { id } else { format!("minecraft:{id}") };
     let (space, path) = id.split_once(':')?;
-    let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-./".contains(c));
+    let ok = |s: &str| {
+        !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-./".contains(c))
+    };
     (ok(space) && ok(path)).then_some(id)
 }
 
@@ -143,7 +145,8 @@ impl Chosen {
 
     pub fn has_block(&self, block: &str, mob: Option<&str>) -> bool {
         self.0.contains(&format!("{BLOCK_PREFIX}{block}"))
-            || (SPAWNER_BLOCKS.contains(&block) && mob.is_some_and(|m| self.0.contains(&format!("{SPAWNER_PREFIX}{m}"))))
+            || (SPAWNER_BLOCKS.contains(&block)
+                && mob.is_some_and(|m| self.0.contains(&format!("{SPAWNER_PREFIX}{m}"))))
     }
 
     pub fn books(&self) -> BTreeSet<&str> {
@@ -400,10 +403,7 @@ impl Settings {
             }
         }
         // Migrate untouched v1 configs that saved the old pre-filled hostile-mob list.
-        if !v2
-            && out.shown.0.len() == DEFAULT_SHOWN.len()
-            && DEFAULT_SHOWN.iter().all(|id| out.shown.0.contains(*id))
-        {
+        if !v2 && out.shown.0.len() == DEFAULT_SHOWN.len() && DEFAULT_SHOWN.iter().all(|id| out.shown.0.contains(*id)) {
             out.shown.0.clear();
         }
         out
@@ -466,7 +466,12 @@ pub fn worn<'a>(pieces: &[Option<&'a str>]) -> Vec<Worn<'a>> {
     out
 }
 
-pub fn aimed(eye: [f64; 3], look: [f64; 3], targets: impl IntoIterator<Item = (i32, [f64; 3])>, cone: f64) -> Option<i32> {
+pub fn aimed(
+    eye: [f64; 3],
+    look: [f64; 3],
+    targets: impl IntoIterator<Item = (i32, [f64; 3])>,
+    cone: f64,
+) -> Option<i32> {
     let cos = cone.to_radians().cos();
     targets
         .into_iter()
@@ -770,7 +775,8 @@ impl Spread {
     pub fn start(self, seed: i64, sector: [i32; 2]) -> [i32; 2] {
         let mut r = JavaRandom::with_salt(seed, sector[0], sector[1], self.salt);
         let limit = self.spacing - self.separation;
-        let mut spread = || if self.triangular { (r.next_int(limit) + r.next_int(limit)) / 2 } else { r.next_int(limit) };
+        let mut spread =
+            || if self.triangular { (r.next_int(limit) + r.next_int(limit)) / 2 } else { r.next_int(limit) };
         let sx = spread();
         let sz = spread();
         [sector[0] * self.spacing + sx, sector[1] * self.spacing + sz]
@@ -857,20 +863,55 @@ pub const NETHERITE_UPGRADE: &str = "minecraft:netherite_upgrade_smithing_templa
 pub const CHEST_ONLY_BOOKS: [&str; 2] = [SWIFT_SNEAK, SOUL_SPEED];
 
 pub const ENCHANTMENTS: [&str; 43] = [
-    "minecraft:protection", "minecraft:fire_protection", "minecraft:feather_falling", "minecraft:blast_protection",
-    "minecraft:projectile_protection", "minecraft:respiration", "minecraft:aqua_affinity", "minecraft:thorns",
-    "minecraft:depth_strider", "minecraft:sharpness", "minecraft:smite", "minecraft:bane_of_arthropods",
-    "minecraft:knockback", "minecraft:fire_aspect", "minecraft:looting", "minecraft:sweeping_edge",
-    "minecraft:efficiency", "minecraft:silk_touch", "minecraft:unbreaking", "minecraft:fortune", "minecraft:power",
-    "minecraft:punch", "minecraft:flame", "minecraft:infinity", "minecraft:luck_of_the_sea", "minecraft:lure",
-    "minecraft:loyalty", "minecraft:impaling", "minecraft:riptide", "minecraft:channeling", "minecraft:multishot",
-    "minecraft:quick_charge", "minecraft:piercing", "minecraft:density", "minecraft:breach", "minecraft:lunge",
-    "minecraft:binding_curse", "minecraft:vanishing_curse", SWIFT_SNEAK, SOUL_SPEED, "minecraft:frost_walker",
-    "minecraft:mending", "minecraft:wind_burst",
+    "minecraft:protection",
+    "minecraft:fire_protection",
+    "minecraft:feather_falling",
+    "minecraft:blast_protection",
+    "minecraft:projectile_protection",
+    "minecraft:respiration",
+    "minecraft:aqua_affinity",
+    "minecraft:thorns",
+    "minecraft:depth_strider",
+    "minecraft:sharpness",
+    "minecraft:smite",
+    "minecraft:bane_of_arthropods",
+    "minecraft:knockback",
+    "minecraft:fire_aspect",
+    "minecraft:looting",
+    "minecraft:sweeping_edge",
+    "minecraft:efficiency",
+    "minecraft:silk_touch",
+    "minecraft:unbreaking",
+    "minecraft:fortune",
+    "minecraft:power",
+    "minecraft:punch",
+    "minecraft:flame",
+    "minecraft:infinity",
+    "minecraft:luck_of_the_sea",
+    "minecraft:lure",
+    "minecraft:loyalty",
+    "minecraft:impaling",
+    "minecraft:riptide",
+    "minecraft:channeling",
+    "minecraft:multishot",
+    "minecraft:quick_charge",
+    "minecraft:piercing",
+    "minecraft:density",
+    "minecraft:breach",
+    "minecraft:lunge",
+    "minecraft:binding_curse",
+    "minecraft:vanishing_curse",
+    SWIFT_SNEAK,
+    SOUL_SPEED,
+    "minecraft:frost_walker",
+    "minecraft:mending",
+    "minecraft:wind_burst",
 ];
 
 pub fn on_random_loot(enchantment: &str) -> bool {
-    ENCHANTMENTS.contains(&enchantment) && !CHEST_ONLY_BOOKS.contains(&enchantment) && enchantment != "minecraft:wind_burst"
+    ENCHANTMENTS.contains(&enchantment)
+        && !CHEST_ONLY_BOOKS.contains(&enchantment)
+        && enchantment != "minecraft:wind_burst"
 }
 
 pub fn enchantment(id: &str) -> Option<&'static str> {
@@ -931,7 +972,10 @@ pub struct Chest {
 
 impl Chest {
     pub fn chosen<'a, 'b>(&'a self, chosen: &'a [&'b str]) -> impl Iterator<Item = (&'static str, u32)> + 'a {
-        self.books.iter().copied().filter(move |(e, _)| chosen.iter().any(|s| s == e) && self.holds.contains(&Loot::Book(e)))
+        self.books
+            .iter()
+            .copied()
+            .filter(move |(e, _)| chosen.iter().any(|s| s == e) && self.holds.contains(&Loot::Book(e)))
     }
 
     pub fn chosen_items<'a, 'b>(&'a self, chosen: &'a [&'b str]) -> impl Iterator<Item = &'static str> + 'a {
@@ -988,8 +1032,10 @@ pub const OMINOUS_VAULTS: &str = "ominous_vaults";
 pub const OMINOUS_VAULT: &str = "minecraft:ominous_vault";
 pub const TRIAL_SPAWNERS: &str = "trial_spawners";
 pub const TRIAL_SPAWNER: &str = "minecraft:trial_spawner";
-pub const FEATURE_TABLES: [(&str, &str, &str); 2] =
-    [("minecraft:chests/simple_dungeon", DUNGEONS, DUNGEON), ("minecraft:archaeology/desert_well", DESERT_WELLS, DESERT_WELL)];
+pub const FEATURE_TABLES: [(&str, &str, &str); 2] = [
+    ("minecraft:chests/simple_dungeon", DUNGEONS, DUNGEON),
+    ("minecraft:archaeology/desert_well", DESERT_WELLS, DESERT_WELL),
+];
 pub const FEATURE_REACH: i32 = SPAWNER_TILES * SPAWNER_TILE * 16;
 
 pub static STRUCTURES: [StructureKind; SETS.len() + biomes::KINDS.len()] = {
@@ -1003,51 +1049,218 @@ pub static STRUCTURES: [StructureKind; SETS.len() + biomes::KINDS.len()] = {
 };
 
 const SETS: [StructureKind; 60] = [
-    kind!("village", OVERWORLD, "villages", spread(34, 8, 10387312, false),
-        ["minecraft:village_plains", "minecraft:village_desert", "minecraft:village_savanna", "minecraft:village_snowy", "minecraft:village_taiga"],
-        "minecraft:bell", 0xFFFFD700, 4000),
-    kind!("pillager_outpost", OVERWORLD, "pillager_outposts", spread(32, 8, 165745296, false),
-        ["minecraft:pillager_outpost"], "minecraft:crossbow", 0xFFB0B0B0, 4000),
-    kind!("mansion", OVERWORLD, "woodland_mansions", spread(80, 20, 10387319, true),
-        ["minecraft:mansion"], "minecraft:totem_of_undying", 0xFFA0522D, 12000),
-    kind!("monument", OVERWORLD, "ocean_monuments", spread(32, 5, 10387313, true),
-        ["minecraft:monument"], "minecraft:prismarine_shard", 0xFF40E0D0, 4000),
-    kind!("stronghold", OVERWORLD, "strongholds", Placement::Rings,
-        ["minecraft:stronghold"], "minecraft:ender_eye", 0xFFB48CFF, 30000),
-    kind!("desert_pyramid", OVERWORLD, "desert_pyramids", spread(32, 8, 14357617, false),
-        ["minecraft:desert_pyramid"], "minecraft:chiseled_sandstone", 0xFFE8D28A, 4000),
-    kind!("jungle_pyramid", OVERWORLD, "jungle_temples", spread(32, 8, 14357619, false),
-        ["minecraft:jungle_pyramid"], "minecraft:mossy_cobblestone", 0xFF5FAF4F, 4000),
-    kind!("swamp_hut", OVERWORLD, "swamp_huts", spread(32, 8, 14357620, false),
-        ["minecraft:swamp_hut"], "minecraft:cauldron", 0xFF6A8F5A, 4000),
-    kind!("igloo", OVERWORLD, "igloos", spread(32, 8, 14357618, false),
-        ["minecraft:igloo"], "minecraft:snow_block", 0xFFE0F4FF, 4000),
-    kind!("shipwreck", OVERWORLD, "shipwrecks", spread(24, 4, 165745295, false),
-        ["minecraft:shipwreck", "minecraft:shipwreck_beached"], "minecraft:oak_boat", 0xFFC08040, 3000),
-    kind!("ocean_ruin", OVERWORLD, "ocean_ruins", spread(20, 8, 14357621, false),
-        ["minecraft:ocean_ruin_cold", "minecraft:ocean_ruin_warm"], "minecraft:sea_pickle", 0xFF5090C0, 3000),
-    kind!("buried_treasure", OVERWORLD, "buried_treasures", Placement::Treasures,
-        ["minecraft:buried_treasure"], "minecraft:heart_of_the_sea", 0xFF3070FF, 800),
-    kind!("ruined_portal", OVERWORLD, "ruined_portals", spread(40, 15, 34222645, false),
-        ["minecraft:ruined_portal", "minecraft:ruined_portal_desert", "minecraft:ruined_portal_jungle", "minecraft:ruined_portal_swamp",
-         "minecraft:ruined_portal_mountain", "minecraft:ruined_portal_ocean"],
-        "minecraft:crying_obsidian", 0xFF9050E0, 3000),
-    kind!("ancient_city", OVERWORLD, "ancient_cities", spread(24, 8, 20083232, false),
-        ["minecraft:ancient_city"], "minecraft:sculk_shrieker", 0xFF0F6F6F, 4000),
-    kind!("trial_chambers", OVERWORLD, "trial_chambers", spread(34, 12, 94251327, false),
-        ["minecraft:trial_chambers"], "minecraft:trial_key", 0xFFE77C56, 3000),
-    kind!("trail_ruins", OVERWORLD, "trail_ruins", spread(34, 8, 83469867, false),
-        ["minecraft:trail_ruins"], "minecraft:brush", 0xFFC09070, 4000),
-    kind!("abandoned_camp", OVERWORLD, "abandoned_camp", spread(37, 8, 91231127, false),
-        ["minecraft:abandoned_camp_bamboo_jungle", "minecraft:abandoned_camp_birch_forest", "minecraft:abandoned_camp_cherry_grove",
-         "minecraft:abandoned_camp_dappled_forest", "minecraft:abandoned_camp_flower_forest", "minecraft:abandoned_camp_forest",
-         "minecraft:abandoned_camp_meadow", "minecraft:abandoned_camp_old_growth_pine_taiga", "minecraft:abandoned_camp_old_growth_birch_forest",
-         "minecraft:abandoned_camp_old_growth_spruce_taiga", "minecraft:abandoned_camp_pale_garden", "minecraft:abandoned_camp_savanna",
-         "minecraft:abandoned_camp_snowy_taiga", "minecraft:abandoned_camp_sparse_jungle", "minecraft:abandoned_camp_swamp",
-         "minecraft:abandoned_camp_taiga", "minecraft:abandoned_camp_windswept_forest", "minecraft:abandoned_camp_wooded_badlands"],
-        "minecraft:campfire", 0xFFFF9030, 4000),
-    kind!("mineshaft", OVERWORLD, "mineshafts", Placement::Mineshafts,
-        ["minecraft:mineshaft", "minecraft:mineshaft_mesa"], "minecraft:rail", 0xFF9C7A50, 400),
+    kind!(
+        "village",
+        OVERWORLD,
+        "villages",
+        spread(34, 8, 10387312, false),
+        [
+            "minecraft:village_plains",
+            "minecraft:village_desert",
+            "minecraft:village_savanna",
+            "minecraft:village_snowy",
+            "minecraft:village_taiga"
+        ],
+        "minecraft:bell",
+        0xFFFFD700,
+        4000
+    ),
+    kind!(
+        "pillager_outpost",
+        OVERWORLD,
+        "pillager_outposts",
+        spread(32, 8, 165745296, false),
+        ["minecraft:pillager_outpost"],
+        "minecraft:crossbow",
+        0xFFB0B0B0,
+        4000
+    ),
+    kind!(
+        "mansion",
+        OVERWORLD,
+        "woodland_mansions",
+        spread(80, 20, 10387319, true),
+        ["minecraft:mansion"],
+        "minecraft:totem_of_undying",
+        0xFFA0522D,
+        12000
+    ),
+    kind!(
+        "monument",
+        OVERWORLD,
+        "ocean_monuments",
+        spread(32, 5, 10387313, true),
+        ["minecraft:monument"],
+        "minecraft:prismarine_shard",
+        0xFF40E0D0,
+        4000
+    ),
+    kind!(
+        "stronghold",
+        OVERWORLD,
+        "strongholds",
+        Placement::Rings,
+        ["minecraft:stronghold"],
+        "minecraft:ender_eye",
+        0xFFB48CFF,
+        30000
+    ),
+    kind!(
+        "desert_pyramid",
+        OVERWORLD,
+        "desert_pyramids",
+        spread(32, 8, 14357617, false),
+        ["minecraft:desert_pyramid"],
+        "minecraft:chiseled_sandstone",
+        0xFFE8D28A,
+        4000
+    ),
+    kind!(
+        "jungle_pyramid",
+        OVERWORLD,
+        "jungle_temples",
+        spread(32, 8, 14357619, false),
+        ["minecraft:jungle_pyramid"],
+        "minecraft:mossy_cobblestone",
+        0xFF5FAF4F,
+        4000
+    ),
+    kind!(
+        "swamp_hut",
+        OVERWORLD,
+        "swamp_huts",
+        spread(32, 8, 14357620, false),
+        ["minecraft:swamp_hut"],
+        "minecraft:cauldron",
+        0xFF6A8F5A,
+        4000
+    ),
+    kind!(
+        "igloo",
+        OVERWORLD,
+        "igloos",
+        spread(32, 8, 14357618, false),
+        ["minecraft:igloo"],
+        "minecraft:snow_block",
+        0xFFE0F4FF,
+        4000
+    ),
+    kind!(
+        "shipwreck",
+        OVERWORLD,
+        "shipwrecks",
+        spread(24, 4, 165745295, false),
+        ["minecraft:shipwreck", "minecraft:shipwreck_beached"],
+        "minecraft:oak_boat",
+        0xFFC08040,
+        3000
+    ),
+    kind!(
+        "ocean_ruin",
+        OVERWORLD,
+        "ocean_ruins",
+        spread(20, 8, 14357621, false),
+        ["minecraft:ocean_ruin_cold", "minecraft:ocean_ruin_warm"],
+        "minecraft:sea_pickle",
+        0xFF5090C0,
+        3000
+    ),
+    kind!(
+        "buried_treasure",
+        OVERWORLD,
+        "buried_treasures",
+        Placement::Treasures,
+        ["minecraft:buried_treasure"],
+        "minecraft:heart_of_the_sea",
+        0xFF3070FF,
+        800
+    ),
+    kind!(
+        "ruined_portal",
+        OVERWORLD,
+        "ruined_portals",
+        spread(40, 15, 34222645, false),
+        [
+            "minecraft:ruined_portal",
+            "minecraft:ruined_portal_desert",
+            "minecraft:ruined_portal_jungle",
+            "minecraft:ruined_portal_swamp",
+            "minecraft:ruined_portal_mountain",
+            "minecraft:ruined_portal_ocean"
+        ],
+        "minecraft:crying_obsidian",
+        0xFF9050E0,
+        3000
+    ),
+    kind!(
+        "ancient_city",
+        OVERWORLD,
+        "ancient_cities",
+        spread(24, 8, 20083232, false),
+        ["minecraft:ancient_city"],
+        "minecraft:sculk_shrieker",
+        0xFF0F6F6F,
+        4000
+    ),
+    kind!(
+        "trial_chambers",
+        OVERWORLD,
+        "trial_chambers",
+        spread(34, 12, 94251327, false),
+        ["minecraft:trial_chambers"],
+        "minecraft:trial_key",
+        0xFFE77C56,
+        3000
+    ),
+    kind!(
+        "trail_ruins",
+        OVERWORLD,
+        "trail_ruins",
+        spread(34, 8, 83469867, false),
+        ["minecraft:trail_ruins"],
+        "minecraft:brush",
+        0xFFC09070,
+        4000
+    ),
+    kind!(
+        "abandoned_camp",
+        OVERWORLD,
+        "abandoned_camp",
+        spread(37, 8, 91231127, false),
+        [
+            "minecraft:abandoned_camp_bamboo_jungle",
+            "minecraft:abandoned_camp_birch_forest",
+            "minecraft:abandoned_camp_cherry_grove",
+            "minecraft:abandoned_camp_dappled_forest",
+            "minecraft:abandoned_camp_flower_forest",
+            "minecraft:abandoned_camp_forest",
+            "minecraft:abandoned_camp_meadow",
+            "minecraft:abandoned_camp_old_growth_pine_taiga",
+            "minecraft:abandoned_camp_old_growth_birch_forest",
+            "minecraft:abandoned_camp_old_growth_spruce_taiga",
+            "minecraft:abandoned_camp_pale_garden",
+            "minecraft:abandoned_camp_savanna",
+            "minecraft:abandoned_camp_snowy_taiga",
+            "minecraft:abandoned_camp_sparse_jungle",
+            "minecraft:abandoned_camp_swamp",
+            "minecraft:abandoned_camp_taiga",
+            "minecraft:abandoned_camp_windswept_forest",
+            "minecraft:abandoned_camp_wooded_badlands"
+        ],
+        "minecraft:campfire",
+        0xFFFF9030,
+        4000
+    ),
+    kind!(
+        "mineshaft",
+        OVERWORLD,
+        "mineshafts",
+        Placement::Mineshafts,
+        ["minecraft:mineshaft", "minecraft:mineshaft_mesa"],
+        "minecraft:rail",
+        0xFF9C7A50,
+        400
+    ),
     StructureKind {
         key: "emerald_mountains",
         dimension: OVERWORLD,
@@ -1060,10 +1273,26 @@ const SETS: [StructureKind; 60] = [
         reach: 4000,
         loot: None,
     },
-    kind!("fortress", NETHER, "nether_complexes", spread(27, 4, 30084232, false),
-        ["minecraft:fortress"], "minecraft:nether_bricks", 0xFFC03030, 3000),
-    kind!("bastion_remnant", NETHER, "nether_complexes", spread(27, 4, 30084232, false),
-        ["minecraft:bastion_remnant"], "minecraft:gilded_blackstone", 0xFFE0B030, 3000),
+    kind!(
+        "fortress",
+        NETHER,
+        "nether_complexes",
+        spread(27, 4, 30084232, false),
+        ["minecraft:fortress"],
+        "minecraft:nether_bricks",
+        0xFFC03030,
+        3000
+    ),
+    kind!(
+        "bastion_remnant",
+        NETHER,
+        "nether_complexes",
+        spread(27, 4, 30084232, false),
+        ["minecraft:bastion_remnant"],
+        "minecraft:gilded_blackstone",
+        0xFFE0B030,
+        3000
+    ),
     StructureKind {
         key: "bastion_template",
         dimension: NETHER,
@@ -1088,10 +1317,26 @@ const SETS: [StructureKind; 60] = [
         reach: 3000,
         loot: Some(Loot::Book(SOUL_SPEED)),
     },
-    kind!("nether_ruined_portal", NETHER, "ruined_portals", spread(40, 15, 34222645, false),
-        ["minecraft:ruined_portal_nether"], "minecraft:crying_obsidian", 0xFF9050E0, 3000),
-    kind!("end_city", END, "end_cities", spread(20, 11, 10387313, true),
-        ["minecraft:end_city"], "minecraft:purpur_block", 0xFFD0A0FF, 4000),
+    kind!(
+        "nether_ruined_portal",
+        NETHER,
+        "ruined_portals",
+        spread(40, 15, 34222645, false),
+        ["minecraft:ruined_portal_nether"],
+        "minecraft:crying_obsidian",
+        0xFF9050E0,
+        3000
+    ),
+    kind!(
+        "end_city",
+        END,
+        "end_cities",
+        spread(20, 11, 10387313, true),
+        ["minecraft:end_city"],
+        "minecraft:purpur_block",
+        0xFFD0A0FF,
+        4000
+    ),
     StructureKind {
         key: "end_ship",
         dimension: END,
@@ -1104,78 +1349,328 @@ const SETS: [StructureKind; 60] = [
         reach: 4000,
         loot: None,
     },
-    books!("books_ancient_city", OVERWORLD, "ancient_cities", spread(24, 8, 20083232, false),
-        ["minecraft:ancient_city"], 4000, true, [SWIFT_SNEAK]),
-    books!("books_mansion", OVERWORLD, "woodland_mansions", spread(80, 20, 10387319, true),
-        ["minecraft:mansion"], 12000, true, []),
-    books!("books_stronghold", OVERWORLD, "strongholds", Placement::Rings,
-        ["minecraft:stronghold"], 30000, true, []),
-    books!("books_desert_pyramid", OVERWORLD, "desert_pyramids", spread(32, 8, 14357617, false),
-        ["minecraft:desert_pyramid"], 4000, true, []),
-    books!("books_jungle_pyramid", OVERWORLD, "jungle_temples", spread(32, 8, 14357619, false),
-        ["minecraft:jungle_pyramid"], 4000, true, []),
-    books!("books_pillager_outpost", OVERWORLD, "pillager_outposts", spread(32, 8, 165745296, false),
-        ["minecraft:pillager_outpost"], 4000, true, []),
-    books!("books_ocean_ruin", OVERWORLD, "ocean_ruins", spread(20, 8, 14357621, false),
-        ["minecraft:ocean_ruin_cold", "minecraft:ocean_ruin_warm"], 3000, true, []),
-    books!("books_mineshaft", OVERWORLD, "mineshafts", Placement::Mineshafts,
-        ["minecraft:mineshaft", "minecraft:mineshaft_mesa"], 400, true, []),
+    books!(
+        "books_ancient_city",
+        OVERWORLD,
+        "ancient_cities",
+        spread(24, 8, 20083232, false),
+        ["minecraft:ancient_city"],
+        4000,
+        true,
+        [SWIFT_SNEAK]
+    ),
+    books!(
+        "books_mansion",
+        OVERWORLD,
+        "woodland_mansions",
+        spread(80, 20, 10387319, true),
+        ["minecraft:mansion"],
+        12000,
+        true,
+        []
+    ),
+    books!("books_stronghold", OVERWORLD, "strongholds", Placement::Rings, ["minecraft:stronghold"], 30000, true, []),
+    books!(
+        "books_desert_pyramid",
+        OVERWORLD,
+        "desert_pyramids",
+        spread(32, 8, 14357617, false),
+        ["minecraft:desert_pyramid"],
+        4000,
+        true,
+        []
+    ),
+    books!(
+        "books_jungle_pyramid",
+        OVERWORLD,
+        "jungle_temples",
+        spread(32, 8, 14357619, false),
+        ["minecraft:jungle_pyramid"],
+        4000,
+        true,
+        []
+    ),
+    books!(
+        "books_pillager_outpost",
+        OVERWORLD,
+        "pillager_outposts",
+        spread(32, 8, 165745296, false),
+        ["minecraft:pillager_outpost"],
+        4000,
+        true,
+        []
+    ),
+    books!(
+        "books_ocean_ruin",
+        OVERWORLD,
+        "ocean_ruins",
+        spread(20, 8, 14357621, false),
+        ["minecraft:ocean_ruin_cold", "minecraft:ocean_ruin_warm"],
+        3000,
+        true,
+        []
+    ),
+    books!(
+        "books_mineshaft",
+        OVERWORLD,
+        "mineshafts",
+        Placement::Mineshafts,
+        ["minecraft:mineshaft", "minecraft:mineshaft_mesa"],
+        400,
+        true,
+        []
+    ),
     books!("books_dungeon", OVERWORLD, DUNGEONS, Placement::Features, [DUNGEON], FEATURE_REACH, true, []),
-    books!("books_bastion", NETHER, "nether_complexes", spread(27, 4, 30084232, false),
-        ["minecraft:bastion_remnant"], 3000, false, [SOUL_SPEED]),
-    items!("items_village", OVERWORLD, "villages", spread(34, 8, 10387312, false),
-        ["minecraft:village_plains", "minecraft:village_desert", "minecraft:village_savanna", "minecraft:village_snowy", "minecraft:village_taiga"],
-        4000, super::loot::VILLAGE),
-    items!("items_pillager_outpost", OVERWORLD, "pillager_outposts", spread(32, 8, 165745296, false),
-        ["minecraft:pillager_outpost"], 4000, super::loot::PILLAGER_OUTPOST),
-    items!("items_mansion", OVERWORLD, "woodland_mansions", spread(80, 20, 10387319, true),
-        ["minecraft:mansion"], 12000, super::loot::MANSION),
-    items!("items_stronghold", OVERWORLD, "strongholds", Placement::Rings,
-        ["minecraft:stronghold"], 30000, super::loot::STRONGHOLD),
-    items!("items_desert_pyramid", OVERWORLD, "desert_pyramids", spread(32, 8, 14357617, false),
-        ["minecraft:desert_pyramid"], 4000, super::loot::DESERT_PYRAMID),
-    items!("items_jungle_pyramid", OVERWORLD, "jungle_temples", spread(32, 8, 14357619, false),
-        ["minecraft:jungle_pyramid"], 4000, super::loot::JUNGLE_PYRAMID),
-    items!("items_igloo", OVERWORLD, "igloos", spread(32, 8, 14357618, false),
-        ["minecraft:igloo"], 4000, super::loot::IGLOO),
-    items!("items_shipwreck", OVERWORLD, "shipwrecks", spread(24, 4, 165745295, false),
-        ["minecraft:shipwreck", "minecraft:shipwreck_beached"], 3000, super::loot::SHIPWRECK),
-    items!("items_ocean_ruin", OVERWORLD, "ocean_ruins", spread(20, 8, 14357621, false),
-        ["minecraft:ocean_ruin_cold", "minecraft:ocean_ruin_warm"], 3000, super::loot::OCEAN_RUIN),
-    items!("items_buried_treasure", OVERWORLD, "buried_treasures", Placement::Treasures,
-        ["minecraft:buried_treasure"], 800, super::loot::BURIED_TREASURE),
-    items!("items_ruined_portal", OVERWORLD, "ruined_portals", spread(40, 15, 34222645, false),
-        ["minecraft:ruined_portal", "minecraft:ruined_portal_desert", "minecraft:ruined_portal_jungle", "minecraft:ruined_portal_swamp",
-         "minecraft:ruined_portal_mountain", "minecraft:ruined_portal_ocean"],
-        3000, super::loot::RUINED_PORTAL),
-    items!("items_ancient_city", OVERWORLD, "ancient_cities", spread(24, 8, 20083232, false),
-        ["minecraft:ancient_city"], 4000, super::loot::ANCIENT_CITY),
-    items!("items_trial_chambers", OVERWORLD, "trial_chambers", spread(34, 12, 94251327, false),
-        ["minecraft:trial_chambers"], 3000, super::loot::TRIAL_CHAMBERS),
-    items!("items_trail_ruins", OVERWORLD, "trail_ruins", spread(34, 8, 83469867, false),
-        ["minecraft:trail_ruins"], 4000, super::loot::TRAIL_RUINS),
-    items!("items_mineshaft", OVERWORLD, "mineshafts", Placement::Mineshafts,
-        ["minecraft:mineshaft", "minecraft:mineshaft_mesa"], 400, super::loot::MINESHAFT),
+    books!(
+        "books_bastion",
+        NETHER,
+        "nether_complexes",
+        spread(27, 4, 30084232, false),
+        ["minecraft:bastion_remnant"],
+        3000,
+        false,
+        [SOUL_SPEED]
+    ),
+    items!(
+        "items_village",
+        OVERWORLD,
+        "villages",
+        spread(34, 8, 10387312, false),
+        [
+            "minecraft:village_plains",
+            "minecraft:village_desert",
+            "minecraft:village_savanna",
+            "minecraft:village_snowy",
+            "minecraft:village_taiga"
+        ],
+        4000,
+        super::loot::VILLAGE
+    ),
+    items!(
+        "items_pillager_outpost",
+        OVERWORLD,
+        "pillager_outposts",
+        spread(32, 8, 165745296, false),
+        ["minecraft:pillager_outpost"],
+        4000,
+        super::loot::PILLAGER_OUTPOST
+    ),
+    items!(
+        "items_mansion",
+        OVERWORLD,
+        "woodland_mansions",
+        spread(80, 20, 10387319, true),
+        ["minecraft:mansion"],
+        12000,
+        super::loot::MANSION
+    ),
+    items!(
+        "items_stronghold",
+        OVERWORLD,
+        "strongholds",
+        Placement::Rings,
+        ["minecraft:stronghold"],
+        30000,
+        super::loot::STRONGHOLD
+    ),
+    items!(
+        "items_desert_pyramid",
+        OVERWORLD,
+        "desert_pyramids",
+        spread(32, 8, 14357617, false),
+        ["minecraft:desert_pyramid"],
+        4000,
+        super::loot::DESERT_PYRAMID
+    ),
+    items!(
+        "items_jungle_pyramid",
+        OVERWORLD,
+        "jungle_temples",
+        spread(32, 8, 14357619, false),
+        ["minecraft:jungle_pyramid"],
+        4000,
+        super::loot::JUNGLE_PYRAMID
+    ),
+    items!(
+        "items_igloo",
+        OVERWORLD,
+        "igloos",
+        spread(32, 8, 14357618, false),
+        ["minecraft:igloo"],
+        4000,
+        super::loot::IGLOO
+    ),
+    items!(
+        "items_shipwreck",
+        OVERWORLD,
+        "shipwrecks",
+        spread(24, 4, 165745295, false),
+        ["minecraft:shipwreck", "minecraft:shipwreck_beached"],
+        3000,
+        super::loot::SHIPWRECK
+    ),
+    items!(
+        "items_ocean_ruin",
+        OVERWORLD,
+        "ocean_ruins",
+        spread(20, 8, 14357621, false),
+        ["minecraft:ocean_ruin_cold", "minecraft:ocean_ruin_warm"],
+        3000,
+        super::loot::OCEAN_RUIN
+    ),
+    items!(
+        "items_buried_treasure",
+        OVERWORLD,
+        "buried_treasures",
+        Placement::Treasures,
+        ["minecraft:buried_treasure"],
+        800,
+        super::loot::BURIED_TREASURE
+    ),
+    items!(
+        "items_ruined_portal",
+        OVERWORLD,
+        "ruined_portals",
+        spread(40, 15, 34222645, false),
+        [
+            "minecraft:ruined_portal",
+            "minecraft:ruined_portal_desert",
+            "minecraft:ruined_portal_jungle",
+            "minecraft:ruined_portal_swamp",
+            "minecraft:ruined_portal_mountain",
+            "minecraft:ruined_portal_ocean"
+        ],
+        3000,
+        super::loot::RUINED_PORTAL
+    ),
+    items!(
+        "items_ancient_city",
+        OVERWORLD,
+        "ancient_cities",
+        spread(24, 8, 20083232, false),
+        ["minecraft:ancient_city"],
+        4000,
+        super::loot::ANCIENT_CITY
+    ),
+    items!(
+        "items_trial_chambers",
+        OVERWORLD,
+        "trial_chambers",
+        spread(34, 12, 94251327, false),
+        ["minecraft:trial_chambers"],
+        3000,
+        super::loot::TRIAL_CHAMBERS
+    ),
+    items!(
+        "items_trail_ruins",
+        OVERWORLD,
+        "trail_ruins",
+        spread(34, 8, 83469867, false),
+        ["minecraft:trail_ruins"],
+        4000,
+        super::loot::TRAIL_RUINS
+    ),
+    items!(
+        "items_mineshaft",
+        OVERWORLD,
+        "mineshafts",
+        Placement::Mineshafts,
+        ["minecraft:mineshaft", "minecraft:mineshaft_mesa"],
+        400,
+        super::loot::MINESHAFT
+    ),
     items!("items_dungeon", OVERWORLD, DUNGEONS, Placement::Features, [DUNGEON], FEATURE_REACH, super::loot::DUNGEON),
-    items!("items_desert_well", OVERWORLD, DESERT_WELLS, Placement::Features, [DESERT_WELL], FEATURE_REACH, super::loot::DESERT_WELL),
-    items!("items_ominous_vault", OVERWORLD, OMINOUS_VAULTS, Placement::Features, [OMINOUS_VAULT], FEATURE_REACH, super::loot::OMINOUS_VAULT),
-    items!("items_trial_spawner", OVERWORLD, TRIAL_SPAWNERS, Placement::Features, [TRIAL_SPAWNER], FEATURE_REACH, super::loot::TRIAL_SPAWNER),
-    items!("items_abandoned_camp", OVERWORLD, "abandoned_camp", spread(37, 8, 91231127, false),
-        ["minecraft:abandoned_camp_bamboo_jungle", "minecraft:abandoned_camp_birch_forest", "minecraft:abandoned_camp_cherry_grove",
-         "minecraft:abandoned_camp_dappled_forest", "minecraft:abandoned_camp_flower_forest", "minecraft:abandoned_camp_forest",
-         "minecraft:abandoned_camp_meadow", "minecraft:abandoned_camp_old_growth_pine_taiga", "minecraft:abandoned_camp_old_growth_birch_forest",
-         "minecraft:abandoned_camp_old_growth_spruce_taiga", "minecraft:abandoned_camp_pale_garden", "minecraft:abandoned_camp_savanna",
-         "minecraft:abandoned_camp_snowy_taiga", "minecraft:abandoned_camp_sparse_jungle", "minecraft:abandoned_camp_swamp",
-         "minecraft:abandoned_camp_taiga", "minecraft:abandoned_camp_windswept_forest", "minecraft:abandoned_camp_wooded_badlands"],
-        4000, super::loot::ABANDONED_CAMP),
-    items!("items_fortress", NETHER, "nether_complexes", spread(27, 4, 30084232, false),
-        ["minecraft:fortress"], 3000, super::loot::FORTRESS),
-    items!("items_bastion_remnant", NETHER, "nether_complexes", spread(27, 4, 30084232, false),
-        ["minecraft:bastion_remnant"], 3000, super::loot::BASTION),
-    items!("items_nether_ruined_portal", NETHER, "ruined_portals", spread(40, 15, 34222645, false),
-        ["minecraft:ruined_portal_nether"], 3000, super::loot::RUINED_PORTAL),
-    items!("items_end_city", END, "end_cities", spread(20, 11, 10387313, true),
-        ["minecraft:end_city"], 4000, super::loot::END_CITY),
+    items!(
+        "items_desert_well",
+        OVERWORLD,
+        DESERT_WELLS,
+        Placement::Features,
+        [DESERT_WELL],
+        FEATURE_REACH,
+        super::loot::DESERT_WELL
+    ),
+    items!(
+        "items_ominous_vault",
+        OVERWORLD,
+        OMINOUS_VAULTS,
+        Placement::Features,
+        [OMINOUS_VAULT],
+        FEATURE_REACH,
+        super::loot::OMINOUS_VAULT
+    ),
+    items!(
+        "items_trial_spawner",
+        OVERWORLD,
+        TRIAL_SPAWNERS,
+        Placement::Features,
+        [TRIAL_SPAWNER],
+        FEATURE_REACH,
+        super::loot::TRIAL_SPAWNER
+    ),
+    items!(
+        "items_abandoned_camp",
+        OVERWORLD,
+        "abandoned_camp",
+        spread(37, 8, 91231127, false),
+        [
+            "minecraft:abandoned_camp_bamboo_jungle",
+            "minecraft:abandoned_camp_birch_forest",
+            "minecraft:abandoned_camp_cherry_grove",
+            "minecraft:abandoned_camp_dappled_forest",
+            "minecraft:abandoned_camp_flower_forest",
+            "minecraft:abandoned_camp_forest",
+            "minecraft:abandoned_camp_meadow",
+            "minecraft:abandoned_camp_old_growth_pine_taiga",
+            "minecraft:abandoned_camp_old_growth_birch_forest",
+            "minecraft:abandoned_camp_old_growth_spruce_taiga",
+            "minecraft:abandoned_camp_pale_garden",
+            "minecraft:abandoned_camp_savanna",
+            "minecraft:abandoned_camp_snowy_taiga",
+            "minecraft:abandoned_camp_sparse_jungle",
+            "minecraft:abandoned_camp_swamp",
+            "minecraft:abandoned_camp_taiga",
+            "minecraft:abandoned_camp_windswept_forest",
+            "minecraft:abandoned_camp_wooded_badlands"
+        ],
+        4000,
+        super::loot::ABANDONED_CAMP
+    ),
+    items!(
+        "items_fortress",
+        NETHER,
+        "nether_complexes",
+        spread(27, 4, 30084232, false),
+        ["minecraft:fortress"],
+        3000,
+        super::loot::FORTRESS
+    ),
+    items!(
+        "items_bastion_remnant",
+        NETHER,
+        "nether_complexes",
+        spread(27, 4, 30084232, false),
+        ["minecraft:bastion_remnant"],
+        3000,
+        super::loot::BASTION
+    ),
+    items!(
+        "items_nether_ruined_portal",
+        NETHER,
+        "ruined_portals",
+        spread(40, 15, 34222645, false),
+        ["minecraft:ruined_portal_nether"],
+        3000,
+        super::loot::RUINED_PORTAL
+    ),
+    items!(
+        "items_end_city",
+        END,
+        "end_cities",
+        spread(20, 11, 10387313, true),
+        ["minecraft:end_city"],
+        4000,
+        super::loot::END_CITY
+    ),
 ];
 
 pub fn book_kinds<'a>(books: impl IntoIterator<Item = &'a str> + Clone, dimension: &str) -> Vec<usize> {
@@ -1192,10 +1687,7 @@ pub fn filtered_book_kinds<'a>(
     dimension: &str,
     sources: &BookSources,
 ) -> Vec<usize> {
-    book_kinds(books, dimension)
-        .into_iter()
-        .filter(|&k| sources.allows_kind_key(STRUCTURES[k].key))
-        .collect()
+    book_kinds(books, dimension).into_iter().filter(|&k| sources.allows_kind_key(STRUCTURES[k].key)).collect()
 }
 
 pub fn item_kinds<'a>(items: impl IntoIterator<Item = &'a str> + Clone, dimension: &str) -> Vec<usize> {
@@ -1212,10 +1704,7 @@ pub fn filtered_item_kinds<'a>(
     dimension: &str,
     sources: &ItemSources,
 ) -> Vec<usize> {
-    item_kinds(items, dimension)
-        .into_iter()
-        .filter(|&k| sources.allows_kind_key(STRUCTURES[k].key))
-        .collect()
+    item_kinds(items, dimension).into_iter().filter(|&k| sources.allows_kind_key(STRUCTURES[k].key)).collect()
 }
 
 pub fn is_item_kind(kind: usize) -> bool {
@@ -1462,7 +1951,8 @@ impl Laid {
         let rings = self.rings.as_deref().unwrap_or(&[]);
         let mut per_kind: Vec<std::vec::IntoIter<[i32; 2]>> = Vec::new();
         let mut out: Vec<(&'static str, [i32; 2])> = Vec::new();
-        let kinds: Vec<usize> = kinds.iter().copied().filter(|&k| STRUCTURES[k].placement != Placement::Biomes).collect();
+        let kinds: Vec<usize> =
+            kinds.iter().copied().filter(|&k| STRUCTURES[k].placement != Placement::Biomes).collect();
         for &k in &kinds {
             let kind = &STRUCTURES[k];
             let mut found = 0;
@@ -1557,8 +2047,10 @@ impl Laid {
             if kind.loot.is_none() {
                 continue;
             }
-            let mut near: Vec<(f64, usize)> =
-                (0..self.found.len()).filter(|&i| kind.may_match(&self.found[i])).map(|i| (flat_distance(at, kind.at(&self.found[i])), i)).collect();
+            let mut near: Vec<(f64, usize)> = (0..self.found.len())
+                .filter(|&i| kind.may_match(&self.found[i]))
+                .map(|i| (flat_distance(at, kind.at(&self.found[i])), i))
+                .collect();
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut known = 0;
             for (d, i) in near {
@@ -1597,7 +2089,9 @@ impl Laid {
         for &k in kinds.iter().filter(|&&k| is_hidden_kind(k)) {
             let kind = &STRUCTURES[k];
             let reach = self.reach_of(k);
-            if reach >= MAX_REACH || matches!(kind.placement, Placement::Rings | Placement::Biomes | Placement::Features) {
+            if reach >= MAX_REACH
+                || matches!(kind.placement, Placement::Rings | Placement::Biomes | Placement::Features)
+            {
                 continue;
             }
             let holders = self.found.iter().filter(|s| kind.matches(s)).count();
@@ -1605,7 +2099,10 @@ impl Laid {
             if holders >= count || pending {
                 continue;
             }
-            let all_asked = kind.candidates_in(seed, [at[0], at[2]], rings, reach).iter().all(|c| self.asked.contains(&(kind.set, *c)));
+            let all_asked = kind
+                .candidates_in(seed, [at[0], at[2]], rings, reach)
+                .iter()
+                .all(|c| self.asked.contains(&(kind.set, *c)));
             if all_asked {
                 grown.push((k, (reach + reach / 2).min(MAX_REACH)));
             }
@@ -1617,7 +2114,9 @@ impl Laid {
 
     pub fn loot_progress(&self, kinds: &[usize]) -> (usize, i32) {
         let hidden: Vec<usize> = kinds.iter().copied().filter(|&k| is_hidden_kind(k)).collect();
-        let of = |s: &Structure| hidden.iter().any(|&k| STRUCTURES[k].set == s.set && STRUCTURES[k].names.contains(&s.name.as_str()));
+        let of = |s: &Structure| {
+            hidden.iter().any(|&k| STRUCTURES[k].set == s.set && STRUCTURES[k].names.contains(&s.name.as_str()))
+        };
         let looked = self.found.iter().filter(|s| s.chests.is_some() && of(s)).count();
         (looked, hidden.iter().map(|&k| self.reach_of(k)).max().unwrap_or(0))
     }
@@ -1728,7 +2227,11 @@ pub struct OpenRead {
 pub const OPEN_SETTLE: u32 = 4;
 
 pub fn chests_line(chests: &BTreeMap<[i32; 3], Elytra>) -> String {
-    chests.iter().map(|(c, e)| format!("{}:{}:{}:{}", c[0], c[1], c[2], u8::from(*e == Elytra::Here))).collect::<Vec<_>>().join("|")
+    chests
+        .iter()
+        .map(|(c, e)| format!("{}:{}:{}:{}", c[0], c[1], c[2], u8::from(*e == Elytra::Here)))
+        .collect::<Vec<_>>()
+        .join("|")
 }
 
 pub fn chests_read(text: &str) -> BTreeMap<[i32; 3], Elytra> {
@@ -1791,7 +2294,11 @@ pub fn eye_guess(lines: &[Line]) -> Option<[f64; 2]> {
 }
 
 pub fn ships_line(ships: &BTreeMap<[i32; 2], Elytra>) -> String {
-    ships.iter().map(|(c, e)| format!("{}:{}:{}", c[0], c[1], u8::from(*e == Elytra::Here))).collect::<Vec<_>>().join("|")
+    ships
+        .iter()
+        .map(|(c, e)| format!("{}:{}:{}", c[0], c[1], u8::from(*e == Elytra::Here)))
+        .collect::<Vec<_>>()
+        .join("|")
 }
 
 pub fn ships_read(text: &str) -> BTreeMap<[i32; 2], Elytra> {
@@ -1858,7 +2365,12 @@ pub struct Entry {
     pub face: Option<String>,
 }
 
-pub fn mob_catalog(mobs: Vec<(String, String, String)>, players: &[(String, String)], all: &str, everyone: &str) -> Vec<Entry> {
+pub fn mob_catalog(
+    mobs: Vec<(String, String, String)>,
+    players: &[(String, String)],
+    all: &str,
+    everyone: &str,
+) -> Vec<Entry> {
     let head = "minecraft:player_head".to_owned();
     let mut out = vec![
         Entry { id: ALL_MOBS.into(), name: all.into(), icon: "minecraft:spawner".into(), face: None },
@@ -1882,8 +2394,12 @@ pub fn mob_catalog(mobs: Vec<(String, String, String)>, players: &[(String, Stri
 
 pub fn thing_catalog(things: impl Iterator<Item = (String, String)>, prefix: &str, all: &str) -> Vec<Entry> {
     let mut seen = BTreeSet::new();
-    let every = (prefix == ITEM_PREFIX)
-        .then(|| Entry { id: ALL_ITEMS.into(), name: all.into(), icon: "minecraft:bundle".into(), face: None });
+    let every = (prefix == ITEM_PREFIX).then(|| Entry {
+        id: ALL_ITEMS.into(),
+        name: all.into(),
+        icon: "minecraft:bundle".into(),
+        face: None,
+    });
     every
         .into_iter()
         .chain(
@@ -1898,7 +2414,11 @@ pub fn thing_catalog(things: impl Iterator<Item = (String, String)>, prefix: &st
         .collect()
 }
 
-pub fn with_spawners(mut blocks: Vec<Entry>, known: impl Fn(&str) -> bool, name: impl Fn(&str) -> String) -> Vec<Entry> {
+pub fn with_spawners(
+    mut blocks: Vec<Entry>,
+    known: impl Fn(&str) -> bool,
+    name: impl Fn(&str) -> String,
+) -> Vec<Entry> {
     let at = blocks.iter().position(|e| e.id == format!("{BLOCK_PREFIX}minecraft:spawner")).map_or(0, |i| i + 1);
     let spawners = SPAWNER_MOBS.into_iter().filter(|m| known(m)).map(|m| Entry {
         id: format!("{SPAWNER_PREFIX}{m}"),
@@ -2036,10 +2556,8 @@ mod tests {
         assert!(item_src.allows_dropped());
 
         let apple = "minecraft:enchanted_golden_apple";
-        let kinds: Vec<&'static str> = filtered_item_kinds([apple], OVERWORLD, &item_src)
-            .into_iter()
-            .map(|k| STRUCTURES[k].key)
-            .collect();
+        let kinds: Vec<&'static str> =
+            filtered_item_kinds([apple], OVERWORLD, &item_src).into_iter().map(|k| STRUCTURES[k].key).collect();
         assert_eq!(kinds, ["items_desert_pyramid"]);
 
         let mut book_src = BookSources::none();

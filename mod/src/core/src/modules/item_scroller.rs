@@ -2,7 +2,10 @@
 //! pass is shift-clicked over to the other side, as if you shift-clicked them one by one (the
 //! delay).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 use std::collections::VecDeque;
 
 pub const ID: &str = "item_scroller";

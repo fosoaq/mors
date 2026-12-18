@@ -7,17 +7,35 @@
 pub const PRIORITIES: &[&str] = &["angle", "distance", "health"];
 pub const ROTATIONS: &[&str] = &["none", "hit", "always"];
 
-use crate::{module::{Category, Info}, registry::Registry, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    registry::Registry,
+    setting::Setting,
+};
 
 pub const ID: &str = "kill_aura";
 
 pub fn info() -> Info {
     Info::new(ID, "Kill Aura", Category::Combat, "Hits the nearest target in reach at full charge.")
         .bind("r")
-        .setting(Setting::float("range", "Range", f64::from(RANGE_DEFAULT), f64::from(RANGE_MIN), f64::from(RANGE_MAX), 0.1).unit(" m"))
-        .setting(Setting::float("walls_range", "Walls range", 3.5, 0.0, f64::from(RANGE_MAX), 0.1).unit(" m").help("Reach for targets behind blocks.").shown_when("walls", &["on"]))
-        .setting(Setting::choice("priority", "Priority", PRIORITIES, "angle").help("Which target first: nearest to the crosshair, nearest, or weakest."))
-        .setting(Setting::int("max_targets", "Max targets", 1, 1, 5).help("Targets hit at each full charge (the others at a weaker charge)."))
+        .setting(
+            Setting::float("range", "Range", f64::from(RANGE_DEFAULT), f64::from(RANGE_MIN), f64::from(RANGE_MAX), 0.1)
+                .unit(" m"),
+        )
+        .setting(
+            Setting::float("walls_range", "Walls range", 3.5, 0.0, f64::from(RANGE_MAX), 0.1)
+                .unit(" m")
+                .help("Reach for targets behind blocks.")
+                .shown_when("walls", &["on"]),
+        )
+        .setting(
+            Setting::choice("priority", "Priority", PRIORITIES, "angle")
+                .help("Which target first: nearest to the crosshair, nearest, or weakest."),
+        )
+        .setting(
+            Setting::int("max_targets", "Max targets", 1, 1, 5)
+                .help("Targets hit at each full charge (the others at a weaker charge)."),
+        )
         .setting(Setting::bool("players", "Players", true).group("Targets"))
         .setting(Setting::bool("hostile", "Hostile", true).group("Targets"))
         .setting(Setting::bool("passive", "Passive", false).group("Targets").help("Animals, villagers, golems."))
@@ -25,24 +43,64 @@ pub fn info() -> Info {
         .setting(Setting::bool("ignore_named", "Ignore named", false).group("Targets").help("Mobs with a name tag."))
         .setting(Setting::bool("ignore_babies", "Ignore babies", true).group("Targets"))
         .setting(Setting::bool("ignore_tamed", "Ignore tamed", true).group("Targets"))
-        .setting(Setting::bool("ignore_shield", "Ignore shields", true).group("Targets").help("Not a player blocking with a shield, unless an axe is held or Break shields swaps to one."))
-        .setting(Setting::bool("break_shield", "Break shields", true).group("Targets").help("Swap to a hotbar axe against a shield-blocking player."))
+        .setting(
+            Setting::bool("ignore_shield", "Ignore shields", true)
+                .group("Targets")
+                .help("Not a player blocking with a shield, unless an axe is held or Break shields swaps to one."),
+        )
+        .setting(
+            Setting::bool("break_shield", "Break shields", true)
+                .group("Targets")
+                .help("Swap to a hotbar axe against a shield-blocking player."),
+        )
         .setting(Setting::bool("walls", "Through walls", false))
-        .setting(Setting::bool("weapon_only", "Weapon only", false).help("Only with a sword, an axe, a mace or a trident."))
-        .setting(Setting::bool("auto_switch", "Auto switch", false).help("Takes the hotbar's best weapon for the fight."))
-        .setting(Setting::bool("swap_back", "Swap back", true).help("The slot held before comes back after the fight.").shown_when("auto_switch", &["on"]))
-        .setting(Setting::choice("rotate", "Rotate", ROTATIONS, "none").help("Turn the view to the target: never, for each blow, or all the fight."))
-        .setting(Setting::bool("silent", "Silent", true).help("Only the server sees the turn; your view stays.").shown_when("rotate", &["hit", "always"]))
-        .setting(Setting::float("jitter", "Aim jitter", 0.0, 0.0, 5.0, 0.25).unit(" deg").help("Small angular variation applied on each turn.").shown_when("rotate", &["hit", "always"]))
-        .setting(Setting::float("cooldown_min", "Min charge", 1.0, 0.5, 1.0, 0.05).help("Minimum attack cooldown fraction required before swinging."))
+        .setting(
+            Setting::bool("weapon_only", "Weapon only", false).help("Only with a sword, an axe, a mace or a trident."),
+        )
+        .setting(
+            Setting::bool("auto_switch", "Auto switch", false).help("Takes the hotbar's best weapon for the fight."),
+        )
+        .setting(
+            Setting::bool("swap_back", "Swap back", true)
+                .help("The slot held before comes back after the fight.")
+                .shown_when("auto_switch", &["on"]),
+        )
+        .setting(
+            Setting::choice("rotate", "Rotate", ROTATIONS, "none")
+                .help("Turn the view to the target: never, for each blow, or all the fight."),
+        )
+        .setting(
+            Setting::bool("silent", "Silent", true)
+                .help("Only the server sees the turn; your view stays.")
+                .shown_when("rotate", &["hit", "always"]),
+        )
+        .setting(
+            Setting::float("jitter", "Aim jitter", 0.0, 0.0, 5.0, 0.25)
+                .unit(" deg")
+                .help("Small angular variation applied on each turn.")
+                .shown_when("rotate", &["hit", "always"]),
+        )
+        .setting(
+            Setting::float("cooldown_min", "Min charge", 1.0, 0.5, 1.0, 0.05)
+                .help("Minimum attack cooldown fraction required before swinging."),
+        )
         .setting(Setting::bool("only_click", "Only on click", false).help("Only while the attack button is held."))
         .setting(Setting::bool("only_look", "Only on look", false).help("Only the target under the crosshair."))
         .setting(Setting::bool("pause_use", "Pause on use", false).help("Not while eating, drinking or blocking."))
-        .setting(Setting::bool("pause_mining", "Pause while mining", true).help("Pause attacks while actively breaking a block."))
-        .setting(Setting::bool("pause_inventory", "Pause in inventory", true).help("Not while a container or the inventory is open."))
+        .setting(
+            Setting::bool("pause_mining", "Pause while mining", true)
+                .help("Pause attacks while actively breaking a block."),
+        )
+        .setting(
+            Setting::bool("pause_inventory", "Pause in inventory", true)
+                .help("Not while a container or the inventory is open."),
+        )
         .setting(Setting::bool("crits", "Only critical hits", false).help("Jumps and strikes on the way down."))
         .setting(Setting::bool("afk", "Behind the pause menu", true))
-        .setting(Setting::int("group", "Wait for a pile", i64::from(GROUP_MIN), i64::from(GROUP_MIN), i64::from(GROUP_MAX)).help("Blows start once this many targets are in reach."))
+        .setting(
+            Setting::int("group", "Wait for a pile", i64::from(GROUP_MIN), i64::from(GROUP_MIN), i64::from(GROUP_MAX))
+                .help("Blows start once this many targets are in reach."),
+        )
 }
 
 impl Settings {
@@ -89,9 +147,6 @@ impl Settings {
         }
     }
 }
-
-
-
 
 /// The reach a player may set, in blocks from the eyes to the target's box.
 /// Vanilla's own is 3 (survival); a server accepts up to its range plus 3.
@@ -561,10 +616,7 @@ pub fn leap(s: &Settings, target: bool, stance: Stance, charged: impl Fn(f32) ->
     if !s.crits || !target || stance.barred {
         return Leap::default();
     }
-    Leap {
-        jump: stance.on_ground && charged(JUMP_LEAD),
-        no_sprint: !stance.on_ground && charged(SPRINT_LEAD),
-    }
+    Leap { jump: stance.on_ground && charged(JUMP_LEAD), no_sprint: !stance.on_ground && charged(SPRINT_LEAD) }
 }
 
 /// What the game tells the striker each tick.
@@ -738,10 +790,16 @@ mod tests {
 
     #[test]
     fn the_best_weapon_in_the_hotbar() {
-        let bar: Vec<Option<String>> = [None, Some("minecraft:iron_axe"), Some("minecraft:stone_sword"), Some("minecraft:diamond_sword"), Some("minecraft:bread")]
-            .into_iter()
-            .map(|i| i.map(String::from))
-            .collect();
+        let bar: Vec<Option<String>> = [
+            None,
+            Some("minecraft:iron_axe"),
+            Some("minecraft:stone_sword"),
+            Some("minecraft:diamond_sword"),
+            Some("minecraft:bread"),
+        ]
+        .into_iter()
+        .map(|i| i.map(String::from))
+        .collect();
         assert_eq!(best_weapon(&bar), Some(3));
         assert_eq!(best_weapon(&[Some("minecraft:dirt".into())]), None);
     }
@@ -842,7 +900,12 @@ mod tests {
         f.step(true, false, false);
         assert!(!f.on());
         f.step(true, true, true);
-        let after = (0..100).take_while(|_| { f.step(true, false, false); f.on() }).count();
+        let after = (0..100)
+            .take_while(|_| {
+                f.step(true, false, false);
+                f.on()
+            })
+            .count();
         assert_eq!(after as u32, FIGHT_TICKS - 1);
         f.step(true, true, true);
         f.step(false, false, false);
@@ -940,8 +1003,16 @@ mod tests {
             assert_eq!(bullet_distance([0.0; 3], min, max, [0.0, bad, 0.0]), f64::INFINITY);
         }
         assert_eq!(box_distance([0.0; 3], [1.0; 3], [0.0; 3]), f64::INFINITY, "inside out");
-        assert_eq!(bullet_distance([0.0; 3], [1e6, 0.0, 0.0], [1e6 + 0.3, 0.3, 0.3], [-5e5, 0.0, 0.0]), f64::INFINITY, "a made-up speed");
-        assert_eq!(bullet_distance([0.0; 3], [1.0, -0.1, -0.1], [1.3, 0.2, 0.2], [-1.0, 0.0, 0.0]), 0.0, "through the eyes");
+        assert_eq!(
+            bullet_distance([0.0; 3], [1e6, 0.0, 0.0], [1e6 + 0.3, 0.3, 0.3], [-5e5, 0.0, 0.0]),
+            f64::INFINITY,
+            "a made-up speed"
+        );
+        assert_eq!(
+            bullet_distance([0.0; 3], [1.0, -0.1, -0.1], [1.3, 0.2, 0.2], [-1.0, 0.0, 0.0]),
+            0.0,
+            "through the eyes"
+        );
     }
 
     #[test]
@@ -964,5 +1035,4 @@ mod tests {
         let (y, pt) = with_jitter(90.0, 0.0, 2.0, 42);
         assert!((y - 90.0).abs() <= 2.0 && pt.abs() <= 2.0);
     }
-
 }

@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use super::structures::{block_center, distance, normalize_id, BLOCK_PREFIX, HUNT, SHOW, SPAWNER_BLOCKS};
+use super::structures::{BLOCK_PREFIX, HUNT, SHOW, SPAWNER_BLOCKS, block_center, distance, normalize_id};
 
 /// Max blocks stored per chunk in loaded-chunk scans.
 pub const BLOCKS_PER_CHUNK: usize = 512;
@@ -131,11 +131,7 @@ impl SeedBlocks {
     }
 
     /// Collects visible/hunted seed-predicted hits nearest `eye` first, up to `SEED_BLOCKS_MAX`.
-    pub fn hits<'a>(
-        &'a self,
-        eye: [f64; 3],
-        filter: impl Fn(&str) -> (bool, bool),
-    ) -> Vec<SeedBlockHit> {
+    pub fn hits<'a>(&'a self, eye: [f64; 3], filter: impl Fn(&str) -> (bool, bool)) -> Vec<SeedBlockHit> {
         let mut out: Vec<(f64, SeedBlockHit)> = Vec::new();
         for list in self.chunks.values() {
             for (pos, id) in list {
@@ -146,10 +142,7 @@ impl SeedBlocks {
                 if !shown && !hunted {
                     continue;
                 }
-                out.push((
-                    distance(eye, block_center(*pos)),
-                    SeedBlockHit { pos: *pos, block_id: id.clone(), hunted },
-                ));
+                out.push((distance(eye, block_center(*pos)), SeedBlockHit { pos: *pos, block_id: id.clone(), hunted }));
             }
         }
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -160,10 +153,7 @@ impl SeedBlocks {
 
 /// Extracts non-spawner chosen block IDs (`block:...`) eligible for full-chunk world-seed search.
 /// Spawners and vaults are handled separately by `Foreseen`.
-pub fn seed_block_targets<'a>(
-    entries: impl IntoIterator<Item = &'a str>,
-    spawners_from_seed: bool,
-) -> Vec<String> {
+pub fn seed_block_targets<'a>(entries: impl IntoIterator<Item = &'a str>, spawners_from_seed: bool) -> Vec<String> {
     let mut set = BTreeSet::new();
     for entry in entries {
         if let Some(id) = entry.strip_prefix(BLOCK_PREFIX) {
@@ -179,7 +169,11 @@ pub fn seed_block_targets<'a>(
 }
 
 /// Builds a fast lookup table mapping each block state ID to `SHOW | HUNT`.
-pub fn block_mask<'a>(states: impl Iterator<Item = &'a str>, shown: &BTreeSet<&str>, hunted: &BTreeSet<&str>) -> Arc<[u8]> {
+pub fn block_mask<'a>(
+    states: impl Iterator<Item = &'a str>,
+    shown: &BTreeSet<&str>,
+    hunted: &BTreeSet<&str>,
+) -> Arc<[u8]> {
     states
         .map(|name| u8::from(shown.contains(name)) * SHOW | u8::from(hunted.contains(name)) * HUNT)
         .collect::<Vec<_>>()
@@ -188,9 +182,8 @@ pub fn block_mask<'a>(states: impl Iterator<Item = &'a str>, shown: &BTreeSet<&s
 
 /// Chunks within `range` around `center`, nearest first.
 pub fn chunks_around(center: [i32; 2], range: i32) -> Vec<[i32; 2]> {
-    let mut chunks: Vec<[i32; 2]> = (-range..=range)
-        .flat_map(|dx| (-range..=range).map(move |dz| [center[0] + dx, center[1] + dz]))
-        .collect();
+    let mut chunks: Vec<[i32; 2]> =
+        (-range..=range).flat_map(|dx| (-range..=range).map(move |dz| [center[0] + dx, center[1] + dz])).collect();
     chunks.sort_by_key(|c| (c[0] - center[0]).pow(2) + (c[1] - center[1]).pow(2));
     chunks
 }

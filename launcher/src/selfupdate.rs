@@ -5,7 +5,7 @@
 
 use crate::{
     archive, content, github,
-    home::{remove_inside, Home},
+    home::{Home, remove_inside},
     manifest::LauncherRef,
     settings::Settings,
 };
@@ -15,8 +15,8 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Mutex,
+        atomic::{AtomicBool, Ordering},
     },
 };
 
@@ -142,7 +142,8 @@ pub fn stage(home: &Home, offer: &Offer, asked: bool, progress: &mut dyn FnMut(u
     remove_inside(&home.root, &dir).map_err(|e| e.to_string())?;
     archive::unpack(&file, &dir)?;
     let _ = fs::remove_file(&file);
-    let ready = Staged { version: r.version.clone(), sha256: r.archive.sha256.clone(), program: r.program.clone(), asked };
+    let ready =
+        Staged { version: r.version.clone(), sha256: r.archive.sha256.clone(), program: r.program.clone(), asked };
     if !ready.path(home).exists() {
         return Err(format!("{} is not in the launcher's archive.", r.program));
     }
@@ -255,7 +256,8 @@ pub enum RestartError {
 
 /// Puts the waiting launcher in place of the running one and starts it. The caller quits next.
 pub fn restart_into(staged: &Path) -> Result<(), RestartError> {
-    let current = installed_at().ok_or_else(|| RestartError::Replace("Where the launcher runs from is unknown.".into()))?;
+    let current =
+        installed_at().ok_or_else(|| RestartError::Replace("Where the launcher runs from is unknown.".into()))?;
     swap(staged, &current).map_err(RestartError::Replace)?;
     SETTLED.store(true, Ordering::SeqCst);
     start(&current).map_err(RestartError::Start)
@@ -363,7 +365,8 @@ pub fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
 fn section(markdown: &str, title: &str) -> Option<String> {
     let rank = |l: &str| l.chars().take_while(|&c| c == '#').count();
     let mut lines = markdown.lines();
-    let heading = lines.by_ref().find(|l| rank(l) > 0 && l.trim_start_matches('#').trim().eq_ignore_ascii_case(title))?;
+    let heading =
+        lines.by_ref().find(|l| rank(l) > 0 && l.trim_start_matches('#').trim().eq_ignore_ascii_case(title))?;
     let top = rank(heading);
     let text = lines.take_while(|l| !(1..=top).contains(&rank(l))).collect::<Vec<_>>().join("\n");
     Some(text.trim().to_owned()).filter(|t| !t.is_empty())
@@ -433,7 +436,8 @@ impl<'a> Situation<'a> {
 
     /// The version to download now, if it is time.
     pub fn wanted(&self) -> Option<&'a str> {
-        self.missing().filter(|_| (self.auto || self.asked) && !self.blocked && !self.failed && self.downloading.is_none())
+        self.missing()
+            .filter(|_| (self.auto || self.asked) && !self.blocked && !self.failed && self.downloading.is_none())
     }
 
     pub fn phase(&self) -> Phase<'a> {
@@ -557,7 +561,11 @@ mod tests {
             let dir = updates(&home).join(version);
             app(&dir.join("Mors.app"), version);
             if note {
-                write_note(&dir, &Staged { version: version.into(), sha256: "s".into(), program: "Mors.app".into(), asked: false }).unwrap();
+                write_note(
+                    &dir,
+                    &Staged { version: version.into(), sha256: "s".into(), program: "Mors.app".into(), asked: false },
+                )
+                .unwrap();
             }
         };
         assert_eq!(staged(&home), None);

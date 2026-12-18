@@ -2,7 +2,7 @@
 // runtime in the `mors` crate. Added to the game as `game::mors_bus` (a child of `game`, so it
 // reaches `Game`'s private fields and its modules' `pub(super)` methods).
 use crate::game::{Game, Screen};
-use ::mors::core::command::{typed, Typed};
+use ::mors::core::command::{Typed, typed};
 use ::mors::core::runtime;
 use horizon_client::chat::ChatSource;
 use horizon_client::extras_hud::Corners;
@@ -13,10 +13,7 @@ use std::ops::ControlFlow;
 const GRAY: u32 = 0xB8BCCB;
 
 fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 thread_local! {
@@ -27,7 +24,10 @@ thread_local! {
 /// Silent Hotbar: before the HUD draws, your own slot made the selected one.
 pub(in crate::game) fn silent_hotbar_swap(game: &mut Game<'_>) {
     use ::mors::core::modules::silent_hotbar as sh;
-    let shown = runtime::try_with(|rt| rt.registry.is_on(sh::ID).then(|| rt.modules.silent_hotbar.shown(game.selected)).flatten()).flatten();
+    let shown = runtime::try_with(|rt| {
+        rt.registry.is_on(sh::ID).then(|| rt.modules.silent_hotbar.shown(game.selected)).flatten()
+    })
+    .flatten();
     if let Some(slot) = shown {
         REAL_SLOT.set(Some(game.selected));
         game.selected = slot;
@@ -168,7 +168,10 @@ pub(in crate::game) fn key(game: &mut Game<'_>, key: &str, action: mod_api::KeyA
     }
     runtime::with(|rt| rt.registry.key(key, pressed));
     if pressed
-        && runtime::with(|rt| rt.registry.is_on(::mors::core::modules::auto_run::ID) && rt.registry.bool(::mors::core::modules::auto_run::ID, "stop_keys"))
+        && runtime::with(|rt| {
+            rt.registry.is_on(::mors::core::modules::auto_run::ID)
+                && rt.registry.bool(::mors::core::modules::auto_run::ID, "stop_keys")
+        })
         && (key == game.settings.keys.get("key.forward") || key == game.settings.keys.get("key.back"))
     {
         runtime::with(|rt| rt.modules.auto_run.stop_key_down());
@@ -179,7 +182,8 @@ pub(in crate::game) fn key(game: &mut Game<'_>, key: &str, action: mod_api::KeyA
         if !pressed || !r.is_on(::mors::core::modules::macros::ID) {
             return None;
         }
-        ::mors::core::modules::macros::line_for(r.list(::mors::core::modules::macros::ID, "macros"), key).map(str::to_owned)
+        ::mors::core::modules::macros::line_for(r.list(::mors::core::modules::macros::ID, "macros"), key)
+            .map(str::to_owned)
     });
     if let Some(line) = line
         && let Err(e) = game.send_chat(&line)
@@ -194,7 +198,9 @@ pub(in crate::game) fn packet_log(out: bool, debug: String) {
     use ::mors::core::modules::packet_logger as pl;
     let keep = runtime::with(|rt| {
         let r = &rt.registry;
-        r.is_on(pl::ID) && r.bool(pl::ID, if out { "outgoing" } else { "incoming" }) && pl::kept(r.list(pl::ID, "only"), r.list(pl::ID, "skip"), pl::name(&debug))
+        r.is_on(pl::ID)
+            && r.bool(pl::ID, if out { "outgoing" } else { "incoming" })
+            && pl::kept(r.list(pl::ID, "only"), r.list(pl::ID, "skip"), pl::name(&debug))
     });
     if keep {
         let mut line: String = debug.chars().take(400).collect();
@@ -325,12 +331,20 @@ fn better_chat(game: &mut Game<'_>, message: &str) -> ControlFlow<()> {
     use ::mors::core::modules::better_chat as bc;
     let (on, coords, prefix, suffix) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(bc::ID), r.bool(bc::ID, "coords"), r.text(bc::ID, "prefix").to_owned(), r.text(bc::ID, "suffix").to_owned())
+        (
+            r.is_on(bc::ID),
+            r.bool(bc::ID, "coords"),
+            r.text(bc::ID, "prefix").to_owned(),
+            r.text(bc::ID, "suffix").to_owned(),
+        )
     });
     if !on {
         return ControlFlow::Continue(());
     }
-    let at = game.player.as_ref().map(|p| [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32]);
+    let at = game
+        .player
+        .as_ref()
+        .map(|p| [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32]);
     // Commands (a /tp, a /home set) go to the server, not to other players.
     if coords && !message.starts_with('/') && at.is_some_and(|at| bc::gives_coords(message, at)) {
         game.ui.chat.add_recent(message.trim());

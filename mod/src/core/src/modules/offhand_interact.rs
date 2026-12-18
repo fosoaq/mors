@@ -1,7 +1,10 @@
 //! Offhand Interact: every use of the main hand on a block is also made with the off hand, at the
 //! same spot (optionally cancelling the main hand's).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "offhand_interact";
 

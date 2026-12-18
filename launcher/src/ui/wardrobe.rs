@@ -2,9 +2,13 @@
 //! a card under the pointer tries its item on), a row per part of the body with what is on it
 //! and what the account owns for it, and the Shop. Horizon's cosmetics code draws the player.
 
-use super::{t, theme::*, Launcher};
-use gpui::{div, img, prelude::*, px, rgb, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, RenderImage, SharedString};
+use super::{Launcher, t, theme::*};
+use gpui::{
+    ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, RenderImage,
+    SharedString, div, img, prelude::*, px, rgb,
+};
 use horizon_cosmetics::preview::Camera;
+use mors_core::share::AccountKind;
 use mors_launcher::{
     cli::Cli,
     cosmetics::{self, Catalogue, Entry, Me, Session},
@@ -12,7 +16,6 @@ use mors_launcher::{
     i18n::{self, tr},
     skins,
 };
-use mors_core::share::AccountKind;
 use std::{collections::HashMap, sync::Arc};
 
 /// The player's view, in points.
@@ -88,11 +91,7 @@ impl Default for WardrobeState {
 }
 
 fn lang() -> &'static str {
-    if i18n::is_ru() {
-        "ru_ru"
-    } else {
-        "en_us"
-    }
+    if i18n::is_ru() { "ru_ru" } else { "en_us" }
 }
 
 impl Launcher {
@@ -101,7 +100,9 @@ impl Launcher {
     pub fn wardrobe_account(&self) -> Option<mors_launcher::cli::Account> {
         match self.shared_current() {
             Some(a) if a.kind != AccountKind::Microsoft => None,
-            Some(a) => mors_launcher::accounts::in_program(&self.accounts, a).cloned().or_else(|| self.current_account().cloned()),
+            Some(a) => mors_launcher::accounts::in_program(&self.accounts, a)
+                .cloned()
+                .or_else(|| self.current_account().cloned()),
             None => self.current_account().cloned(),
         }
     }
@@ -118,15 +119,26 @@ impl Launcher {
             return;
         }
         let w = &mut self.wardrobe;
-        (w.for_uuid, w.skin, w.me, w.session, w.picture, w.drawn, w.skin_done, w.error) = (Some(key.clone()), None, None, None, None, None, false, None);
-        let who = a.uuid.as_ref().map(|u| mors_launcher::accounts::plain(u)).filter(|u| u.len() == 32).unwrap_or_else(|| a.name.clone());
+        (w.for_uuid, w.skin, w.me, w.session, w.picture, w.drawn, w.skin_done, w.error) =
+            (Some(key.clone()), None, None, None, None, None, false, None);
+        let who = a
+            .uuid
+            .as_ref()
+            .map(|u| mors_launcher::accounts::plain(u))
+            .filter(|u| u.len() == 32)
+            .unwrap_or_else(|| a.name.clone());
         let home = self.home.clone();
         cx.spawn(async move |this, cx| {
             let skin = cx
                 .background_executor()
                 .spawn(async move {
                     let bytes = skins::who(&who).map(|_| skins::content(&home, &who)).ok()?;
-                    (bytes.len() == 1 + skins::SIZE).then(|| (Arc::new(horizon_cosmetics::Texture { width: 64, height: 64, rgba: bytes[1..].to_vec() }), bytes[0] == 1))
+                    (bytes.len() == 1 + skins::SIZE).then(|| {
+                        (
+                            Arc::new(horizon_cosmetics::Texture { width: 64, height: 64, rgba: bytes[1..].to_vec() }),
+                            bytes[0] == 1,
+                        )
+                    })
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -170,7 +182,9 @@ impl Launcher {
                 .background_executor()
                 .spawn(async move {
                     let slim = game::skin_slim(&kept_cache, &kept_uuid);
-                    game::skin_kept(&kept_cache, &kept_uuid).and_then(|s| cosmetics::skin_texture(&s)).map(|s| (Arc::new(s), slim))
+                    game::skin_kept(&kept_cache, &kept_uuid)
+                        .and_then(|s| cosmetics::skin_texture(&s))
+                        .map(|s| (Arc::new(s), slim))
                 })
                 .await;
             if kept.is_some() {
@@ -215,13 +229,20 @@ impl Launcher {
                         // What the account wears, at once: the first picture shows it dressed.
                         let mut worn = Vec::new();
                         if let (Ok(cat), Ok((_, me))) = (&catalogue, &signed) {
-                            let wanted: Vec<_> = me.equipped.values().filter_map(|id| cat.items.iter().find(|e| &e.id == id)).cloned().collect();
+                            let wanted: Vec<_> = me
+                                .equipped
+                                .values()
+                                .filter_map(|id| cat.items.iter().find(|e| &e.id == id))
+                                .cloned()
+                                .collect();
                             let got: Vec<_> = wanted
                                 .iter()
                                 .map(|e| {
                                     let models = models.clone();
                                     let e = e.clone();
-                                    scope.spawn(move || cosmetics::item(&models, &e).ok().map(|m| (e.id.clone(), Arc::new(m))))
+                                    scope.spawn(move || {
+                                        cosmetics::item(&models, &e).ok().map(|m| (e.id.clone(), Arc::new(m)))
+                                    })
                                 })
                                 .collect();
                             worn = got.into_iter().filter_map(|h| h.join().ok().flatten()).collect();
@@ -253,7 +274,11 @@ impl Launcher {
     }
 
     /// A change to the outfit, then the account's answer.
-    fn wardrobe_do(&mut self, cx: &mut Context<Self>, job: impl FnOnce(&Session) -> Result<Me, String> + Send + 'static) {
+    fn wardrobe_do(
+        &mut self,
+        cx: &mut Context<Self>,
+        job: impl FnOnce(&Session) -> Result<Me, String> + Send + 'static,
+    ) {
         let Some(s) = self.wardrobe.session.clone() else { return };
         cx.spawn(async move |this, cx| {
             let r = cx.background_executor().spawn(async move { job(&s) }).await;
@@ -295,7 +320,9 @@ impl Launcher {
 
     /// What the player wears in the view: each slot's item, the tried one in its slot.
     fn outfit(&mut self, cx: &mut Context<Self>) -> (Vec<Arc<horizon_cosmetics::Item>>, String) {
-        let (Some(cat), Some(me)) = (self.wardrobe.catalogue.clone(), self.wardrobe.me.clone()) else { return (Vec::new(), String::new()) };
+        let (Some(cat), Some(me)) = (self.wardrobe.catalogue.clone(), self.wardrobe.me.clone()) else {
+            return (Vec::new(), String::new());
+        };
         let mut worn = me.equipped.clone();
         if let Some((slot, id)) = self.wardrobe.trying.clone() {
             worn.insert(slot, id);
@@ -350,7 +377,11 @@ impl Launcher {
         } else if uuid.is_some() && (self.wardrobe.for_uuid != uuid || stale) && !self.wardrobe.loading {
             self.wardrobe_load(cx);
         }
-        let name = other.as_ref().map(|a| a.name.clone()).or_else(|| self.wardrobe_account().map(|a| a.name.clone())).unwrap_or_default();
+        let name = other
+            .as_ref()
+            .map(|a| a.name.clone())
+            .or_else(|| self.wardrobe_account().map(|a| a.name.clone()))
+            .unwrap_or_default();
         let visible = self.wardrobe.me.as_ref().map(|m| m.visible).unwrap_or(true);
         let picture = self.wardrobe_picture(window, cx);
         let dragging = self.wardrobe.drag.is_some();
@@ -400,7 +431,11 @@ impl Launcher {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(text(12.5, FAINT).child(if self.wardrobe.skin_done { t("No skin to show.") } else { t("Your skin is on its way…") }))
+                    .child(text(12.5, FAINT).child(if self.wardrobe.skin_done {
+                        t("No skin to show.")
+                    } else {
+                        t("Your skin is on its way…")
+                    }))
                     .into_any_element(),
             });
         let stage = div()
@@ -437,9 +472,11 @@ impl Launcher {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(switch("w-visible", visible).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.wardrobe_do(cx, move |s| cosmetics::set_visible(s, !visible));
-                        })))
+                        .child(switch("w-visible", visible).on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                this.wardrobe_do(cx, move |s| cosmetics::set_visible(s, !visible));
+                            },
+                        )))
                         .child(text(12.5, DIM).child(t("Others see my cosmetics"))),
                 )
             });
@@ -447,74 +484,95 @@ impl Launcher {
             .flex()
             .items_center()
             .gap(px(2.))
-            .child(tab("w-wardrobe", t("Wardrobe"), self.wardrobe.tab == WardrobeTab::Wardrobe).child(icon("shirt", 14., DIM)).on_click(cx.listener(
-                |this, _: &ClickEvent, _, cx| {
-                    this.wardrobe.tab = WardrobeTab::Wardrobe;
-                    cx.notify();
-                },
-            )))
-            .child(tab("w-shop", t("Shop"), self.wardrobe.tab == WardrobeTab::Shop).child(icon("sparkles", 14., DIM)).on_click(cx.listener(
-                |this, _: &ClickEvent, _, cx| {
-                    this.wardrobe.tab = WardrobeTab::Shop;
-                    cx.notify();
-                },
-            )))
+            .child(
+                tab("w-wardrobe", t("Wardrobe"), self.wardrobe.tab == WardrobeTab::Wardrobe)
+                    .child(icon("shirt", 14., DIM))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.wardrobe.tab = WardrobeTab::Wardrobe;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                tab("w-shop", t("Shop"), self.wardrobe.tab == WardrobeTab::Shop)
+                    .child(icon("sparkles", 14., DIM))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.wardrobe.tab = WardrobeTab::Shop;
+                        cx.notify();
+                    })),
+            )
             .child(div().flex_1())
-            .child(tip(icon_button("w-refresh", "refresh-cw", 32.), t("Refresh")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.wardrobe.for_uuid = None;
-                cx.notify();
-            })));
+            .child(tip(icon_button("w-refresh", "refresh-cw", 32.), t("Refresh")).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.wardrobe.for_uuid = None;
+                    cx.notify();
+                },
+            )));
         let body = match self.wardrobe.tab {
             WardrobeTab::Wardrobe => self.wardrobe_slots(cx).into_any_element(),
             WardrobeTab::Shop => self.shop_view(cx).into_any_element(),
         };
-        div()
-            .size_full()
-            .flex()
-            .child(stage)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .pl(px(24.))
-                    .pr(px(36.))
-                    .pt(px(22.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .child(tabs)
-                    .child(div().id("w-body").flex_1().min_h(px(0.)).overflow_y_scroll().pb(px(24.)).child(body)),
-            )
+        div().size_full().flex().child(stage).child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .pl(px(24.))
+                .pr(px(36.))
+                .pt(px(22.))
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .child(tabs)
+                .child(div().id("w-body").flex_1().min_h(px(0.)).overflow_y_scroll().pb(px(24.)).child(body)),
+        )
     }
 
     /// Before anything can be shown: no account, still loading, or a failure.
     /// Before anything can be shown: no account, still loading, or a failure, as a big state in
     /// the middle (as the Library's empty worlds and servers).
     fn wardrobe_blocked(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let big = |el: gpui::Div| div().size_full().min_h(px(420.)).flex().items_center().justify_center().child(el).into_any_element();
+        let big = |el: gpui::Div| {
+            div().size_full().min_h(px(420.)).flex().items_center().justify_center().child(el).into_any_element()
+        };
         if let Some(a) = self.wardrobe_other() {
             return Some(big(super::mods::empty_state(
                 "user",
                 t("Cosmetics need a Microsoft account"),
-                i18n::trf("{name} plays without one. Choose a Microsoft account to wear cosmetics.", &[("name", &a.name)]).into(),
+                i18n::trf(
+                    "{name} plays without one. Choose a Microsoft account to wear cosmetics.",
+                    &[("name", &a.name)],
+                )
+                .into(),
             )));
         }
         if self.wardrobe_account().is_none() {
-            return Some(big(super::mods::empty_state("user", t("Sign in first"), t("Cosmetics belong to your Microsoft account: add it from the account menu at the top right."))));
+            return Some(big(super::mods::empty_state(
+                "user",
+                t("Sign in first"),
+                t("Cosmetics belong to your Microsoft account: add it from the account menu at the top right."),
+            )));
         }
         if self.wardrobe.loading {
-            return Some(big(
-                super::mods::empty_state("shirt", t("Opening your Wardrobe…"), t("Signing in to Horizon's cosmetics with your Microsoft account. It takes a few seconds."))
-                    .child(div().pt(px(6.)).child(super::play::morse_dots())),
-            ));
+            return Some(big(super::mods::empty_state(
+                "shirt",
+                t("Opening your Wardrobe…"),
+                t("Signing in to Horizon's cosmetics with your Microsoft account. It takes a few seconds."),
+            )
+            .child(div().pt(px(6.)).child(super::play::morse_dots()))));
         }
         if self.wardrobe.catalogue.is_none() || self.wardrobe.me.is_none() {
-            let why = self.wardrobe.error.clone().map(|e| tr(&e).into_owned()).unwrap_or_else(|| tr("Something went wrong.").into_owned());
+            let why = self
+                .wardrobe
+                .error
+                .clone()
+                .map(|e| tr(&e).into_owned())
+                .unwrap_or_else(|| tr("Something went wrong.").into_owned());
             return Some(big(super::mods::empty_state("info", t("The Wardrobe didn't open"), why.into()).child(
-                div().pt(px(8.)).child(button("w-retry", t("Try again")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.wardrobe_load(cx);
-                    cx.notify();
-                }))),
+                div().pt(px(8.)).child(button("w-retry", t("Try again")).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.wardrobe_load(cx);
+                        cx.notify();
+                    },
+                ))),
             )));
         }
         None
@@ -548,7 +606,8 @@ impl Launcher {
             );
         }
         for (slot, label, note) in SLOTS {
-            let owned: Vec<Entry> = cat.items.iter().filter(|e| e.slot == slot && me.owned.contains(&e.id)).cloned().collect();
+            let owned: Vec<Entry> =
+                cat.items.iter().filter(|e| e.slot == slot && me.owned.contains(&e.id)).cloned().collect();
             let worn = me.equipped.get(slot).and_then(|id| cat.items.iter().find(|e| &e.id == id)).cloned();
             let open = self.wardrobe.open_slot == Some(slot);
             let worn_name: SharedString = match &worn {
@@ -578,7 +637,12 @@ impl Launcher {
                             .child(text(12., FAINT).child(t(note))),
                     )
                     .child(text(13., if worn.is_some() { ACCENT } else { DIM }).child(worn_name))
-                    .child(text(12., FAINT).w(px(70.)).text_right().child(i18n::trf("{n} owned", &[("n", &owned.len().to_string())])))
+                    .child(
+                        text(12., FAINT)
+                            .w(px(70.))
+                            .text_right()
+                            .child(i18n::trf("{n} owned", &[("n", &owned.len().to_string())])),
+                    )
                     .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., FAINT))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.wardrobe.open_slot = if this.wardrobe.open_slot == Some(slot) { None } else { Some(slot) };
@@ -586,7 +650,8 @@ impl Launcher {
                     })),
             );
             if open {
-                let mut cards = owned.into_iter().map(|e| self.cosmetic_card(e, &me, cx).into_any_element()).collect::<Vec<_>>();
+                let mut cards =
+                    owned.into_iter().map(|e| self.cosmetic_card(e, &me, cx).into_any_element()).collect::<Vec<_>>();
                 let any_worn = worn.is_some();
                 cards.insert(
                     0,
@@ -618,12 +683,16 @@ impl Launcher {
                         .flex_col()
                         .gap(px(10.))
                         .child(div().grid().grid_cols(3).gap(px(8.)).children(cards))
-                        .child(div().flex().child(link(format!("more-{slot}"), t("Get more in the Shop")).child(icon("arrow-up-right", 13., DIM)).on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.wardrobe.tab = WardrobeTab::Shop;
-                                cx.notify();
-                            }),
-                        ))),
+                        .child(
+                            div().flex().child(
+                                link(format!("more-{slot}"), t("Get more in the Shop"))
+                                    .child(icon("arrow-up-right", 13., DIM))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.wardrobe.tab = WardrobeTab::Shop;
+                                        cx.notify();
+                                    })),
+                            ),
+                        ),
                 );
             }
             col = col.child(row);
@@ -691,7 +760,10 @@ impl Launcher {
                 } else {
                     t("Horizon's shop isn't selling right now: these are the prices it will have.")
                 }))
-                .child(icon_text_button("shop-site", "external-link", t("Open the shop")).on_click(|_: &ClickEvent, _, cx| cx.open_url(cosmetics::SHOP_URL))),
+                .child(
+                    icon_text_button("shop-site", "external-link", t("Open the shop"))
+                        .on_click(|_: &ClickEvent, _, cx| cx.open_url(cosmetics::SHOP_URL)),
+                ),
         );
         if items.is_empty() {
             return col.child(text(13., FAINT).child(t("Nothing is on sale right now."))).into_any_element();
@@ -701,7 +773,8 @@ impl Launcher {
             .map(|e| {
                 let owned = me.owned.contains(&e.id);
                 let (slot, id) = (e.slot.clone(), e.id.clone());
-                let slot_name = SLOTS.iter().find(|s| s.0 == e.slot).map(|s| t(s.1)).unwrap_or_else(|| e.slot.clone().into());
+                let slot_name =
+                    SLOTS.iter().find(|s| s.0 == e.slot).map(|s| t(s.1)).unwrap_or_else(|| e.slot.clone().into());
                 div()
                     .id(gpui::ElementId::Name(format!("shop-{}", e.id).into()))
                     .rounded(px(12.))
@@ -720,21 +793,17 @@ impl Launcher {
                     }))
                     .child(text(13.5, INK).font_weight(FontWeight::MEDIUM).child(e.name(lang()).to_owned()))
                     .child(text(11.5, DIM).child(slot_name))
-                    .when_some(e.line(lang()).map(|l| l.to_owned()), |d, l| d.child(text(11.5, FAINT).line_clamp(3).child(l)))
+                    .when_some(e.line(lang()).map(|l| l.to_owned()), |d, l| {
+                        d.child(text(11.5, FAINT).line_clamp(3).child(l))
+                    })
                     .child(div().flex_1())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .pt(px(4.))
-                            .child(if owned {
-                                text(12.5, GOOD).child(t("Yours")).into_any_element()
-                            } else {
-                                button(format!("buy-{}", e.id), e.price().unwrap_or_else(|| tr("Buy").into_owned()))
-                                    .on_click(|_: &ClickEvent, _, cx| cx.open_url(cosmetics::SHOP_URL))
-                                    .into_any_element()
-                            }),
-                    )
+                    .child(div().flex().items_center().pt(px(4.)).child(if owned {
+                        text(12.5, GOOD).child(t("Yours")).into_any_element()
+                    } else {
+                        button(format!("buy-{}", e.id), e.price().unwrap_or_else(|| tr("Buy").into_owned()))
+                            .on_click(|_: &ClickEvent, _, cx| cx.open_url(cosmetics::SHOP_URL))
+                            .into_any_element()
+                    }))
             })
             .collect::<Vec<_>>();
         col.child(text(11.5, FAINT).child(t("Hover a card to try it on.")))

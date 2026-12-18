@@ -20,7 +20,10 @@ pub fn info() -> Info {
     .alias("rust_run")
     .safe()
     .setting(Setting::bool("sprint", "Sprint", true).help("Hold sprint automatically while running."))
-    .setting(Setting::bool("smooth_climb", "Smooth climb", true).help("Auto-jump onto 1-block ledges and smooth the camera step."))
+    .setting(
+        Setting::bool("smooth_climb", "Smooth climb", true)
+            .help("Auto-jump onto 1-block ledges and smooth the camera step."),
+    )
     .setting(Setting::bool("stop_keys", "Stop on W/S", true).help("Turn off when you manually press forward or back."))
     .setting(Setting::bool("swim", "Float in liquids", true).help("Hold jump in water/lava unless sneaking."))
 }

@@ -5,7 +5,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Scene, Shape},
+    scene::{Scene, Shape, argb},
     setting::Setting,
 };
 
@@ -44,10 +44,19 @@ pub fn draw(r: &Registry, s: &State, scene: &mut Scene) {
         let min = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
         let max = [min[0] + 1.0, min[1] + 1.0, min[2] + 1.0];
         scene.add(Shape::Outline { min, max, color: argb(c, Some(0xff)), width: 1.5 }, true);
-        if i == 0 && let Some(d) = s.done {
+        if i == 0
+            && let Some(d) = s.done
+        {
             let h = 0.5 * f64::from(d.clamp(0.0, 1.0));
             let mid = [min[0] + 0.5, min[1] + 0.5, min[2] + 0.5];
-            scene.add(Shape::Fill { min: [mid[0] - h, mid[1] - h, mid[2] - h], max: [mid[0] + h, mid[1] + h, mid[2] + h], color: argb(c, Some(0x60)) }, true);
+            scene.add(
+                Shape::Fill {
+                    min: [mid[0] - h, mid[1] - h, mid[2] - h],
+                    max: [mid[0] + h, mid[1] + h, mid[2] + h],
+                    color: argb(c, Some(0x60)),
+                },
+                true,
+            );
         }
     }
 }

@@ -1,16 +1,25 @@
 //! Auto Clicker: clicks for you: left and right each off, held or always, a delay each, in screens
 //! or not, wait for the attack charge, only on an entity or a block.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_clicker";
 pub const MODES: &[&str] = &["off", "held", "always"];
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Clicker", Category::Combat, "Clicks the attack and use buttons for you.")
-        .setting(Setting::choice("left", "Left", MODES, "held").help("Held: while you hold the button. Always: all the time."))
+        .setting(
+            Setting::choice("left", "Left", MODES, "held")
+                .help("Held: while you hold the button. Always: all the time."),
+        )
         .setting(Setting::int("left_delay", "Left every", 2, 1, 40).unit("ticks"))
-        .setting(Setting::bool("charge", "Wait for charge", true).help("Left clicks wait until the attack is fully charged."))
+        .setting(
+            Setting::bool("charge", "Wait for charge", true)
+                .help("Left clicks wait until the attack is fully charged."),
+        )
         .setting(Setting::choice("right", "Right", MODES, "off"))
         .setting(Setting::int("right_delay", "Right every", 4, 1, 40).unit("ticks"))
 }

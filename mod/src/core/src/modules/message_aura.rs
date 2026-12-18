@@ -1,6 +1,9 @@
 //! Message Aura: messages every player who comes near (message, ignore friends).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "message_aura";
 

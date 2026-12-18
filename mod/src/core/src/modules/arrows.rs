@@ -175,7 +175,8 @@ mod tests {
         let r = on();
         let near = draw(&r, &[Other { right: 0.0, ahead: 2.0, friend: false }], [0.0; 2]);
         let far = draw(&r, &[Other { right: 0.0, ahead: 120.0, friend: false }], [0.0; 2]);
-        let alpha = |d: &[Draw]| if let Draw::Triangle { colors, .. } = d.last().unwrap() { colors[0] >> 24 } else { 0 };
+        let alpha =
+            |d: &[Draw]| if let Draw::Triangle { colors, .. } = d.last().unwrap() { colors[0] >> 24 } else { 0 };
         assert!(alpha(&near) > alpha(&far) * 2, "{} {}", alpha(&near), alpha(&far));
         for design in ["Solid", "Outline", "Chevron"] {
             assert!(!shape(design, [0.0; 2], 1.0, 9.0, 0xffffffff, 0xff000000).is_empty());

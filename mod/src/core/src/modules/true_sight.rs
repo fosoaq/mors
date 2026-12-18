@@ -1,7 +1,10 @@
 //! True Sight: invisible players and mobs are drawn as if they weren't. Their name tags show
 //! again too.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 use std::collections::BTreeSet;
 
 pub const ID: &str = "true_sight";

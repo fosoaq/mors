@@ -1,7 +1,10 @@
 //! E-Chest Farmer: ender chests placed and mined, one after another, on the block you look at
 //! when it starts, for their obsidian (amount, self toggle).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "echest_farmer";
 

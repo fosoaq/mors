@@ -2,7 +2,10 @@
 //! mode, air place, extend, keep Y via "only on ground", same Y, rotate, swing, auto switch, sneak
 //! to go down, render).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "scaffold";
 pub const LISTS: &[&str] = &["off", "whitelist", "blacklist"];
@@ -15,7 +18,10 @@ pub fn info() -> Info {
         .setting(Setting::bool("tower", "Tower", true).help("With Keep Y, holding jump still builds up."))
         .setting(Setting::bool("keep_y", "Keep Y", false).help("Stays at the height it started (jumping bridges)."))
         .setting(Setting::bool("down", "Sneak goes down", true).help("Holding sneak places a block lower."))
-        .setting(Setting::bool("air_place", "Air place", false).help("Places with nothing to place against (servers with an anticheat refuse)."))
+        .setting(
+            Setting::bool("air_place", "Air place", false)
+                .help("Places with nothing to place against (servers with an anticheat refuse)."),
+        )
         .setting(Setting::bool("rotate", "Rotate", false).help("Tells the server you look at the block."))
         .setting(Setting::bool("swing", "Swing", true))
         .setting(Setting::bool("switch_back", "Switch back", true))
@@ -35,7 +41,15 @@ pub fn targets(feet: [i32; 3], y: i32, dir: [i32; 2], extend: i32) -> Vec<[i32; 
 
 /// The walk's direction on the grid from the horizontal velocity, or none while standing.
 pub fn direction(vx: f64, vz: f64) -> [i32; 2] {
-    let sign = |v: f64| if v > 0.03 { 1 } else if v < -0.03 { -1 } else { 0 };
+    let sign = |v: f64| {
+        if v > 0.03 {
+            1
+        } else if v < -0.03 {
+            -1
+        } else {
+            0
+        }
+    };
     if vx.abs() >= vz.abs() { [sign(vx), 0] } else { [0, sign(vz)] }
 }
 

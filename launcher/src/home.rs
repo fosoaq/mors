@@ -57,10 +57,7 @@ impl Home {
 
     /// What is installed; empty when nothing is yet or the file does not read.
     pub fn load(&self) -> State {
-        fs::read(self.state_path())
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        fs::read(self.state_path()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
     }
 
     /// The state as the disk bears it out: a version whose files are gone is not installed. If
@@ -141,10 +138,7 @@ fn default_root() -> PathBuf {
     if cfg!(target_os = "macos") {
         home.join("Library/Application Support/mors-launcher")
     } else if cfg!(windows) {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or(home)
-            .join("mors-launcher")
+        std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or(home).join("mors-launcher")
     } else {
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
@@ -200,7 +194,8 @@ impl State {
         if self.client.is_some() {
             return;
         }
-        let number = |c: &ClientInstalled| c.version.split('.').map(|n| n.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+        let number =
+            |c: &ClientInstalled| c.version.split('.').map(|n| n.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
         if let Some(i) = (0..self.kept.len()).max_by_key(|&i| number(&self.kept[i])) {
             self.client = Some(self.kept.remove(i));
         }
@@ -227,20 +222,14 @@ impl ClientInstalled {
     }
 
     pub fn present(&self, home: &Home) -> bool {
-        [&self.base, &self.build]
-            .iter()
-            .all(|tag| home.versions().join(tag).join(".installed").is_file())
+        [&self.base, &self.build].iter().all(|tag| home.versions().join(tag).join(".installed").is_file())
     }
 }
 
 /// Removes `path` when it lies inside `root` (a guard against a bad name in a manifest).
 pub fn remove_inside(root: &Path, path: &Path) -> io::Result<()> {
     if !path.starts_with(root) || path == root {
-        return Err(io::Error::other(format!(
-            "refusing to remove {} outside {}",
-            path.display(),
-            root.display()
-        )));
+        return Err(io::Error::other(format!("refusing to remove {} outside {}", path.display(), root.display())));
     }
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
@@ -260,11 +249,7 @@ mod tests {
         let home = Home::at(&dir);
         assert_eq!(home.load(), State::default());
         let state = State {
-            cli: Some(CliInstalled {
-                version: "0.2.107".into(),
-                sha256: "ab".into(),
-                program: dir.join("cli/x"),
-            }),
+            cli: Some(CliInstalled { version: "0.2.107".into(), sha256: "ab".into(), program: dir.join("cli/x") }),
             client: None,
             kept: Vec::new(),
             removed: Vec::new(),
@@ -292,7 +277,12 @@ mod tests {
                 fs::write(home.versions().join(&tag).join(".installed"), "").unwrap();
             }
         }
-        home.save(&State { client: Some(one("0.13.1")), kept: vec![one("0.9.0"), one("0.13.0"), one("0.10.0")], ..State::default() }).unwrap();
+        home.save(&State {
+            client: Some(one("0.13.1")),
+            kept: vec![one("0.9.0"), one("0.13.0"), one("0.10.0")],
+            ..State::default()
+        })
+        .unwrap();
         let state = home.reconcile();
         assert_eq!(state.installed().map(|c| c.version.as_str()).collect::<Vec<_>>(), ["0.10.0", "0.9.0"]);
         assert_eq!(home.load(), state);

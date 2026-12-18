@@ -1,6 +1,9 @@
 //! Auto Web: puts cobwebs on the nearest player's feet (range, doubles = the head too, rotate).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_web";
 

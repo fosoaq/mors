@@ -3,7 +3,10 @@
 //! now empty, so the swap goes out with the event. Modes: Smart puts a totem in the off hand only
 //! in danger (low health, gliding, a deadly fall), Strict always, Used only replaces a used one.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_totem";
 pub const MODES: &[&str] = &["used", "smart", "strict"];
@@ -15,10 +18,25 @@ pub fn danger(health: f32, limit: f32, gliding: bool, elytra: bool, fall_distanc
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Totem", Category::Combat, "Keeps a totem in the off hand.")
-        .setting(Setting::choice("mode", "Mode", MODES, "smart").help("Used: only a used totem is replaced. Smart: a totem goes there in danger. Strict: always."))
-        .setting(Setting::int("health", "Health", 10, 1, 36).help("Smart: at or below this health (2 = a heart).").shown_when("mode", &["smart"]))
-        .setting(Setting::bool("elytra", "Gliding", true).help("Smart: while gliding with an elytra.").shown_when("mode", &["smart"]))
-        .setting(Setting::bool("fall", "Deadly fall", true).help("Smart: when the fall so far would kill.").shown_when("mode", &["smart"]))
+        .setting(
+            Setting::choice("mode", "Mode", MODES, "smart")
+                .help("Used: only a used totem is replaced. Smart: a totem goes there in danger. Strict: always."),
+        )
+        .setting(
+            Setting::int("health", "Health", 10, 1, 36)
+                .help("Smart: at or below this health (2 = a heart).")
+                .shown_when("mode", &["smart"]),
+        )
+        .setting(
+            Setting::bool("elytra", "Gliding", true)
+                .help("Smart: while gliding with an elytra.")
+                .shown_when("mode", &["smart"]),
+        )
+        .setting(
+            Setting::bool("fall", "Deadly fall", true)
+                .help("Smart: when the fall so far would kill.")
+                .shown_when("mode", &["smart"]),
+        )
         .setting(Setting::bool("report", "Report", true).help("Says how many totems are left after one is used."))
 }
 

@@ -13,7 +13,13 @@ pub fn info() -> Info {
 /// Whether a block id is a container Ghost Hand opens.
 pub fn container(block: &str) -> bool {
     let b = block.strip_prefix("minecraft:").unwrap_or(block);
-    b.ends_with("chest") || b.ends_with("shulker_box") || b.ends_with("barrel") || matches!(b, "hopper" | "dispenser" | "dropper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter")
+    b.ends_with("chest")
+        || b.ends_with("shulker_box")
+        || b.ends_with("barrel")
+        || matches!(
+            b,
+            "hopper" | "dispenser" | "dropper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter"
+        )
 }
 
 #[cfg(test)]

@@ -2,8 +2,8 @@
 //! downloading, ready or why it did not go in. The update as a whole, with the game's, is in
 //! `updates`.
 
-use super::{t, theme::*, Launcher};
-use gpui::{div, prelude::*, px, ClickEvent, Context, SharedString};
+use super::{Launcher, t, theme::*};
+use gpui::{ClickEvent, Context, SharedString, div, prelude::*, px};
 use mors_launcher::{
     flow::{self, Event},
     i18n::{tr, trf},
@@ -86,7 +86,8 @@ impl Launcher {
     }
 
     fn own_situation(&self) -> selfupdate::Situation<'_> {
-        let offered = self.own.offer.as_ref().map(|o| (o.launcher.version.as_str(), o.launcher.archive.sha256.as_str()));
+        let offered =
+            self.own.offer.as_ref().map(|o| (o.launcher.version.as_str(), o.launcher.archive.sha256.as_str()));
         let version = offered.map(|o| o.0);
         selfupdate::Situation {
             offered,
@@ -107,7 +108,9 @@ impl Launcher {
     pub fn newer_launcher(&self) -> Option<String> {
         match self.own_phase() {
             Phase::Nothing => None,
-            Phase::Offered(v) | Phase::Downloading(v) | Phase::Ready(v) | Phase::Failed(v) | Phase::Blocked(v) => Some(v.to_owned()),
+            Phase::Offered(v) | Phase::Downloading(v) | Phase::Ready(v) | Phase::Failed(v) | Phase::Blocked(v) => {
+                Some(v.to_owned())
+            }
         }
     }
 
@@ -154,38 +157,43 @@ impl Launcher {
         let (tx, rx) = async_channel::unbounded();
         let home = self.home.clone();
         std::thread::spawn(move || flow::download_launcher(&home, &tx, &offer, asked));
-        cx.spawn(async move |this, cx| loop {
-            let event = rx.recv().await.unwrap_or_else(|_| Event::Done(Err("The download stopped without an answer.".into())));
-            let done = matches!(event, Event::Done(_));
-            let alive = this.update(cx, |this, cx| {
-                match event {
-                    Event::Progress(_, so_far, total) => {
-                        if let Some(d) = &mut this.own.download {
-                            (d.1, d.2) = (so_far, total);
-                        }
-                    }
-                    Event::Done(result) => {
-                        this.own.download = None;
-                        match result {
-                            Ok(()) => {
-                                this.own.staged = selfupdate::staged(&this.home);
-                                // A newer one may have been named while this one came down.
-                                this.launcher_step(cx);
-                            }
-                            Err(e) => {
-                                this.log.push(vec![format!("Launcher update: {e}")]);
-                                this.own.failed = Some(Failure::Download(e));
+        cx.spawn(async move |this, cx| {
+            loop {
+                let event = rx
+                    .recv()
+                    .await
+                    .unwrap_or_else(|_| Event::Done(Err("The download stopped without an answer.".into())));
+                let done = matches!(event, Event::Done(_));
+                let alive = this.update(cx, |this, cx| {
+                    match event {
+                        Event::Progress(_, so_far, total) => {
+                            if let Some(d) = &mut this.own.download {
+                                (d.1, d.2) = (so_far, total);
                             }
                         }
-                        // The game's part waited for this one.
-                        this.after_check(cx);
+                        Event::Done(result) => {
+                            this.own.download = None;
+                            match result {
+                                Ok(()) => {
+                                    this.own.staged = selfupdate::staged(&this.home);
+                                    // A newer one may have been named while this one came down.
+                                    this.launcher_step(cx);
+                                }
+                                Err(e) => {
+                                    this.log.push(vec![format!("Launcher update: {e}")]);
+                                    this.own.failed = Some(Failure::Download(e));
+                                }
+                            }
+                            // The game's part waited for this one.
+                            this.after_check(cx);
+                        }
+                        event => this.apply(event, cx),
                     }
-                    event => this.apply(event, cx),
+                    cx.notify();
+                });
+                if done || alive.is_err() {
+                    break;
                 }
-                cx.notify();
-            });
-            if done || alive.is_err() {
-                break;
             }
         })
         .detach();
@@ -222,7 +230,10 @@ impl Launcher {
     pub fn launcher_restart_wait(&self) -> Option<SharedString> {
         if self.playing || self.starting {
             Some(t("It goes in when you close the game and then the launcher."))
-        } else if self.nb.running || !self.mods.jobs.is_empty() || (self.busy && !self.looking && self.applying.is_none()) {
+        } else if self.nb.running
+            || !self.mods.jobs.is_empty()
+            || (self.busy && !self.looking && self.applying.is_none())
+        {
             Some(t("You can restart once the launcher finishes the step it is on."))
         } else {
             None
@@ -261,25 +272,41 @@ impl Launcher {
     /// The words for the newer launcher; None when there is none.
     pub fn launcher_words(&self) -> Option<Words> {
         let out = t("A launcher update is out");
-        let words = |color: u32, title: SharedString, line: String| Words { color, title, line: line.into(), progress: None, act: None };
+        let words = |color: u32, title: SharedString, line: String| Words {
+            color,
+            title,
+            line: line.into(),
+            progress: None,
+            act: None,
+        };
         Some(match self.own_phase() {
             Phase::Nothing => return None,
             Phase::Offered(_) => {
                 let size = self.own.offer.as_ref().map(|o| megabytes(o.launcher.archive.size)).unwrap_or_default();
-                Words { act: Some((Act::Download, t("Update"))), ..words(ACCENT, out, trf("{size} MB to download.", &[("size", &size)])) }
+                Words {
+                    act: Some((Act::Download, t("Update"))),
+                    ..words(ACCENT, out, trf("{size} MB to download.", &[("size", &size)]))
+                }
             }
             Phase::Downloading(_) => {
                 let (done, total) = self.own.download.as_ref().map_or((0, 0), |d| (d.1, d.2));
                 let line = if total > 0 {
-                    trf("Downloading · {done} of {total} MB", &[("done", &megabytes(done)), ("total", &megabytes(total))])
+                    trf(
+                        "Downloading · {done} of {total} MB",
+                        &[("done", &megabytes(done)), ("total", &megabytes(total))],
+                    )
                 } else {
                     tr("Downloading…").into_owned()
                 };
-                Words { progress: Some(if total > 0 { done as f32 / total as f32 } else { 0. }), ..words(ACCENT, out, line) }
+                Words {
+                    progress: Some(if total > 0 { done as f32 / total as f32 } else { 0. }),
+                    ..words(ACCENT, out, line)
+                }
             }
             Phase::Ready(_) => {
                 let line = if self.installs_on_close() {
-                    tr("Downloaded. Restart to use it, or it goes in by itself when you close the launcher.").into_owned()
+                    tr("Downloaded. Restart to use it, or it goes in by itself when you close the launcher.")
+                        .into_owned()
                 } else {
                     tr("Downloaded. Restart to use it.").into_owned()
                 };
@@ -288,7 +315,10 @@ impl Launcher {
             Phase::Failed(_) => {
                 let why = match &self.own.failed {
                     Some(Failure::Download(e)) => download_words(e),
-                    Some(Failure::Start) => tr("The new version is in place but did not start. Close the launcher and open it again.").into_owned(),
+                    Some(Failure::Start) => {
+                        tr("The new version is in place but did not start. Close the launcher and open it again.")
+                            .into_owned()
+                    }
                     _ => tr("The new version could not be put in place. The old one still works.").into_owned(),
                 };
                 let act = (!matches!(self.own.failed, Some(Failure::Start))).then(|| (Act::Retry, t("Try again")));
@@ -296,9 +326,13 @@ impl Launcher {
             }
             Phase::Blocked(_) => {
                 let line = if cfg!(target_os = "macos") {
-                    tr("The launcher can't update itself where it is. Move Mors to Applications and open it from there.")
+                    tr(
+                        "The launcher can't update itself where it is. Move Mors to Applications and open it from there.",
+                    )
                 } else {
-                    tr("The launcher can't update itself where it is. Move it to a folder you can write to and open it from there.")
+                    tr(
+                        "The launcher can't update itself where it is. Move it to a folder you can write to and open it from there.",
+                    )
                 };
                 Words { act: Some((Act::Retry, t("Try again"))), ..words(WARN, out, line.into_owned()) }
             }
@@ -315,7 +349,9 @@ impl Launcher {
     pub fn launcher_row(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let words = self.launcher_words();
         let (note, color): (SharedString, u32) = match (&words, self.newer_launcher()) {
-            (Some(w), Some(v)) => (format!("{}: {v}. {}", w.title, w.line).into(), if w.color == ACCENT { INK } else { w.color }),
+            (Some(w), Some(v)) => {
+                (format!("{}: {v}. {}", w.title, w.line).into(), if w.color == ACCENT { INK } else { w.color })
+            }
             _ if self.checked.is_none() => (t("Not checked yet"), DIM),
             _ => (t("This is the newest the last check found"), DIM),
         };
@@ -323,7 +359,9 @@ impl Launcher {
         let act = words.and_then(|w| w.act);
         let wait = act.as_ref().filter(|a| matches!(a.0, Act::Restart)).and_then(|_| self.launcher_restart_wait());
         let button = act.filter(|_| wait.is_none()).map(|(act, label)| {
-            button("launcher-row-act", label).flex_none().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.launcher_act(act, cx)))
+            button("launcher-row-act", label)
+                .flex_none()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.launcher_act(act, cx)))
         });
         div()
             .w_full()
@@ -344,10 +382,12 @@ impl Launcher {
                     .children(share.map(|s| progress(s, 300.)))
                     .children(wait.map(|why| text(11.5, DIM).w_full().child(why))),
             )
-            .child(link("launcher-row-changes", t("What's new")).flex_none().on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.open_launcher_notes(None);
-                cx.notify();
-            })))
+            .child(link("launcher-row-changes", t("What's new")).flex_none().on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.open_launcher_notes(None);
+                    cx.notify();
+                },
+            )))
             .children(button)
             .into_any_element()
     }

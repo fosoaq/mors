@@ -3,7 +3,11 @@
 //! Reads the fork's replaceable `item_draw::dropped_item_pose`: the mixin builds the matrix from
 //! this plan.
 
-use crate::{module::{Category, Info}, registry::Registry, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    registry::Registry,
+    setting::Setting,
+};
 
 pub const ID: &str = "item_physics";
 
@@ -12,7 +16,9 @@ pub const FLAT_DEPTH: f32 = 0.15;
 
 pub fn info() -> Info {
     Info::new(ID, "Item Physics", Category::Render, "Dropped items lie on the ground and do not spin.")
-        .setting(Setting::bool("flat", "Lie flat", true).help("Flat items (ingots, tools) lie down; blocks stay upright."))
+        .setting(
+            Setting::bool("flat", "Lie flat", true).help("Flat items (ingots, tools) lie down; blocks stay upright."),
+        )
         .setting(Setting::bool("still", "Stop spinning", true))
         .setting(Setting::bool("rest", "Rest on the ground", true).help("No floating up and down."))
 }
@@ -36,11 +42,8 @@ pub fn plan(r: &Registry, bob: f32, min_offset_y: f32, spin: f32, depth: f32, bo
     }
     let flat = r.bool(ID, "flat") && depth < FLAT_DEPTH;
     let yaw = if r.bool(ID, "still") { bob_offset } else { spin };
-    let lift = if r.bool(ID, "rest") {
-        if flat { depth / 2.0 + 0.01 } else { min_offset_y }
-    } else {
-        bob + min_offset_y
-    };
+    let lift =
+        if r.bool(ID, "rest") { if flat { depth / 2.0 + 0.01 } else { min_offset_y } } else { bob + min_offset_y };
     Some(Plan { yaw, lift, flat })
 }
 

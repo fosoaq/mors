@@ -165,7 +165,8 @@ fn sign_profiles(dir: &Path) -> Result<(), String> {
     let sk = minisign::SecretKeyBox::from_string(&secret)
         .and_then(|b| b.into_secret_key(Some(password()?)))
         .map_err(|e| e.to_string())?;
-    let signature = minisign::sign(None, &sk, Cursor::new(&bytes), Some("mors profiles"), None).map_err(|e| e.to_string())?;
+    let signature =
+        minisign::sign(None, &sk, Cursor::new(&bytes), Some("mors profiles"), None).map_err(|e| e.to_string())?;
     manifest::signed(&bytes, &signature.to_string(), manifest::PUBLIC_KEY)?;
     fs::write(dir.join("index.json"), &bytes).map_err(|e| e.to_string())?;
     fs::write(dir.join("index.json.minisig"), signature.to_string()).map_err(|e| e.to_string())?;
@@ -204,7 +205,8 @@ fn sign_mods(dir: &Path) -> Result<(), String> {
     }
     let bytes = serde_json::to_vec_pretty(&index).map_err(|e| e.to_string())?;
     let sk = load_secret_key()?;
-    let signature = minisign::sign(None, &sk, Cursor::new(&bytes), Some("mors mods"), None).map_err(|e| e.to_string())?;
+    let signature =
+        minisign::sign(None, &sk, Cursor::new(&bytes), Some("mors mods"), None).map_err(|e| e.to_string())?;
     mors_launcher::first_party::verify_index(&bytes, &signature.to_string(), manifest::PUBLIC_KEY)?;
     fs::write(&index_path, &bytes).map_err(|e| e.to_string())?;
     fs::write(dir.join("index.json.minisig"), signature.to_string()).map_err(|e| e.to_string())?;
@@ -240,18 +242,21 @@ fn publish_mod(flags: &HashMap<String, String>) -> Result<(), String> {
     }
     let file_meta = file_ref(&hmod)?;
     let index_path = mods_dir.join("index.json");
-    let mut index: mors_launcher::first_party::Index = fs::read(&index_path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let mut index: mors_launcher::first_party::Index =
+        fs::read(&index_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let existing = index.mods.iter().find(|e| e.id == pkg.id).cloned();
     // A mod id stays with the repository that brought it; a new id only when asked for (`--allow-new yes`).
     match &existing {
         Some(e) if e.repo != repo => {
-            return Err(format!("{} names the mod '{}', which belongs to {} in the feed, not {repo}", hmod.display(), pkg.id, e.repo))
+            return Err(format!(
+                "{} names the mod '{}', which belongs to {} in the feed, not {repo}",
+                hmod.display(),
+                pkg.id,
+                e.repo
+            ));
         }
         None if flags.get("allow-new").map(String::as_str) != Some("yes") => {
-            return Err(format!("'{}' is not in the feed yet: add it with --allow-new yes", pkg.id))
+            return Err(format!("'{}' is not in the feed yet: add it with --allow-new yes", pkg.id));
         }
         _ => {}
     }
@@ -289,7 +294,13 @@ fn publish_mod(flags: &HashMap<String, String>) -> Result<(), String> {
     let published = flags
         .get("published")
         .cloned()
-        .or_else(|| existing.as_ref().filter(|e| e.version == pkg.version).map(|e| e.published.clone()).filter(|p| !p.is_empty()))
+        .or_else(|| {
+            existing
+                .as_ref()
+                .filter(|e| e.version == pkg.version)
+                .map(|e| e.published.clone())
+                .filter(|p| !p.is_empty())
+        })
         .unwrap_or_default();
     let fallback_release = match flags.get("fallback-release").map(String::as_str) {
         Some("") | Some("none") => None,
@@ -315,8 +326,16 @@ fn publish_mod(flags: &HashMap<String, String>) -> Result<(), String> {
         credits: pkg.credits,
         homepage: pkg.homepage,
         issues: pkg.issues,
-        icon: if icon_rel.is_empty() { existing.as_ref().map(|e| e.icon.clone()).unwrap_or_default() } else { icon_rel },
-        icon_sha256: if icon_sha.is_empty() { existing.as_ref().map(|e| e.icon_sha256.clone()).unwrap_or_default() } else { icon_sha },
+        icon: if icon_rel.is_empty() {
+            existing.as_ref().map(|e| e.icon.clone()).unwrap_or_default()
+        } else {
+            icon_rel
+        },
+        icon_sha256: if icon_sha.is_empty() {
+            existing.as_ref().map(|e| e.icon_sha256.clone()).unwrap_or_default()
+        } else {
+            icon_sha
+        },
         categories,
         horizon: hmod_horizon_pin(&hmod).unwrap_or_default(),
     };
@@ -374,12 +393,7 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
     archive::pack(
         &package,
         &[
-            Folder {
-                source: &base_dir,
-                name: &format!("versions/{base_name}"),
-                skip: LEAVE_OUT,
-                replace: &[],
-            },
+            Folder { source: &base_dir, name: &format!("versions/{base_name}"), skip: LEAVE_OUT, replace: &[] },
             Folder {
                 source: &build_dir,
                 name: &format!("versions/{build}"),
@@ -392,10 +406,7 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
     let app_name = cli_app.file_name().ok_or("--cli-app has no name")?.to_string_lossy().into_owned();
     let cli_archive = out.join(format!("horizon-launcher-{cli_version}-{platform}.tar.gz"));
     println!("packing {} …", cli_archive.display());
-    archive::pack(
-        &cli_archive,
-        &[Folder { source: &cli_app, name: &app_name, skip: &[], replace: &[] }],
-    )?;
+    archive::pack(&cli_archive, &[Folder { source: &cli_app, name: &app_name, skip: &[], replace: &[] }])?;
     let program = if cfg!(target_os = "macos") {
         format!("{app_name}/Contents/MacOS/horizon-launcher")
     } else if cfg!(windows) {
@@ -455,7 +466,14 @@ fn sdk_pack(flags: &HashMap<String, String>) -> Result<(), String> {
         .ok()
         .and_then(|v| v["revision"].as_str().map(str::to_owned))
         .ok_or("developer.json names no revision")?;
-    let sdk = pack_sdk(Path::new(need(flags, "sdk")?), &developer, Path::new(need(flags, "mixins")?), &horizon, &out, manifest::platform())?;
+    let sdk = pack_sdk(
+        Path::new(need(flags, "sdk")?),
+        &developer,
+        Path::new(need(flags, "mixins")?),
+        &horizon,
+        &out,
+        manifest::platform(),
+    )?;
     println!("{}  {}  {}", sdk.tag, sdk.revision, sdk.archive.file);
     Ok(())
 }
@@ -508,9 +526,23 @@ fn add_sdk(flags: &HashMap<String, String>) -> Result<(), String> {
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let mut m: Manifest = serde_json::from_slice(&fs::read(&given).map_err(|e| format!("{}: {e}", given.display()))?)
         .map_err(|e| format!("the manifest does not read: {e}"))?;
-    m.sdk = Some(pack_sdk(Path::new(need(flags, "sdk")?), Path::new(need(flags, "developer")?), Path::new(need(flags, "mixins")?), &m.horizon.clone(), &out, &m.platform.clone())?);
+    m.sdk = Some(pack_sdk(
+        Path::new(need(flags, "sdk")?),
+        Path::new(need(flags, "developer")?),
+        Path::new(need(flags, "mixins")?),
+        &m.horizon.clone(),
+        &out,
+        &m.platform.clone(),
+    )?);
     let (manifest_path, signature_path) = write_signed(&m, &out, flags.get("no-sign").is_some())?;
-    for path in [Some(&out.join(&m.sdk.as_ref().map(|s| s.archive.file.clone()).unwrap_or_default())), Some(&manifest_path), signature_path.as_ref()].into_iter().flatten() {
+    for path in [
+        Some(&out.join(&m.sdk.as_ref().map(|s| s.archive.file.clone()).unwrap_or_default())),
+        Some(&manifest_path),
+        signature_path.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
         println!("{}  {}", fs::metadata(path).map(|m| m.len()).unwrap_or(0), path.display());
     }
     Ok(())
@@ -519,7 +551,14 @@ fn add_sdk(flags: &HashMap<String, String>) -> Result<(), String> {
 /// Packs the mod tools: the SDK folder (`--sdk`, the fork's prebuilt SDK for this computer) and the
 /// developer base's provenance (`--developer`, its `versions/developer-<digest>` folder: only
 /// `developer.json` and `developer-source.tar` go in, the game itself is in the main package).
-fn pack_sdk(sdk: &Path, developer: &Path, mixins: &Path, horizon: &str, out: &Path, platform: &str) -> Result<manifest::SdkRef, String> {
+fn pack_sdk(
+    sdk: &Path,
+    developer: &Path,
+    mixins: &Path,
+    horizon: &str,
+    out: &Path,
+    platform: &str,
+) -> Result<manifest::SdkRef, String> {
     let tag = developer.file_name().ok_or("--developer has no name")?.to_string_lossy().into_owned();
     if !tag.starts_with("developer-") {
         return Err("--developer is not a developer-… version folder".into());
@@ -538,7 +577,9 @@ fn pack_sdk(sdk: &Path, developer: &Path, mixins: &Path, horizon: &str, out: &Pa
     // The patched horizon-mixins tool (`native/tools/<pin>/patched-<hash>` of a launcher that built
     // Mors): the game's own source for it is gone, so a player's launcher cannot build it.
     let (pin, patched) = match (mixins.parent().and_then(Path::file_name), mixins.file_name()) {
-        (Some(pin), Some(patched)) if patched.to_string_lossy().starts_with("patched-") => (pin.to_string_lossy().into_owned(), patched.to_string_lossy().into_owned()),
+        (Some(pin), Some(patched)) if patched.to_string_lossy().starts_with("patched-") => {
+            (pin.to_string_lossy().into_owned(), patched.to_string_lossy().into_owned())
+        }
         _ => return Err("--mixins is not a native/tools/<pin>/patched-<hash> folder".into()),
     };
     let tool = format!("bin/horizon-mixins{}", std::env::consts::EXE_SUFFIX);
@@ -580,7 +621,11 @@ fn pack_launcher(app: &Path, lv: &str, out: &Path, platform: &str) -> Result<man
     } else {
         format!("{name}/mors-launcher")
     };
-    let in_app = if platform.starts_with("macos") { app.join("Contents/MacOS/mors-launcher") } else { app.with_file_name(&program) };
+    let in_app = if platform.starts_with("macos") {
+        app.join("Contents/MacOS/mors-launcher")
+    } else {
+        app.with_file_name(&program)
+    };
     if !in_app.is_file() {
         return Err(format!("{} is not there: not a {platform} launcher", in_app.display()));
     }
@@ -648,7 +693,8 @@ fn write_signed(manifest: &Manifest, out: &Path, unsigned: bool) -> Result<(Path
     let sk = minisign::SecretKeyBox::from_string(&secret)
         .and_then(|b| b.into_secret_key(Some(password()?)))
         .map_err(|e| e.to_string())?;
-    let signature = minisign::sign(None, &sk, Cursor::new(&bytes), Some(&format!("mors {version} {platform}")), None).map_err(|e| e.to_string())?;
+    let signature = minisign::sign(None, &sk, Cursor::new(&bytes), Some(&format!("mors {version} {platform}")), None)
+        .map_err(|e| e.to_string())?;
     let signature_path = out.join(format!("{}.minisig", manifest::name(platform)));
     fs::write(&signature_path, signature.to_string()).map_err(|e| e.to_string())?;
     manifest::verify(&bytes, &signature.to_string(), manifest::PUBLIC_KEY)?;
@@ -674,8 +720,13 @@ fn verify(dir: &Path) -> Result<(), String> {
         if m.platform != platform {
             return Err(format!("{platform}: the manifest is for {}", m.platform));
         }
-        println!("{platform}: signed, Mors {} ({}), Horizon's program {}, launcher {}", m.version, m.build, m.cli.version,
-            m.launcher.as_ref().map_or("not named", |l| l.version.as_str()));
+        println!(
+            "{platform}: signed, Mors {} ({}), Horizon's program {}, launcher {}",
+            m.version,
+            m.build,
+            m.cli.version,
+            m.launcher.as_ref().map_or("not named", |l| l.version.as_str())
+        );
         let files = [
             Some(&m.package),
             Some(&m.cli.archive),
@@ -684,9 +735,15 @@ fn verify(dir: &Path) -> Result<(), String> {
         ];
         for file in files.into_iter().flatten() {
             let Some(assets) = &assets else { continue };
-            let asset = assets["assets"].as_array().into_iter().flatten().find(|a| a["name"] == file.file.as_str())
+            let asset = assets["assets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|a| a["name"] == file.file.as_str())
                 .ok_or_else(|| format!("{platform}: {} is not on the release", file.file))?;
-            if asset["size"].as_u64() != Some(file.size) || asset["digest"] != format!("sha256:{}", file.sha256).as_str() {
+            if asset["size"].as_u64() != Some(file.size)
+                || asset["digest"] != format!("sha256:{}", file.sha256).as_str()
+            {
                 return Err(format!("{platform}: {} on the release is not the file the manifest names", file.file));
             }
             println!("  {} matches", file.file);
@@ -709,7 +766,10 @@ fn sign_manifest(flags: &HashMap<String, String>) -> Result<(), String> {
     // Only the manifest asked for: its platform and version must be the ones named.
     let (platform, version) = (need(flags, "platform")?, need(flags, "version")?);
     if m.platform != platform || m.version != version {
-        return Err(format!("the manifest is Mors {} for {}, not {version} for {platform}: not signed", m.version, m.platform));
+        return Err(format!(
+            "the manifest is Mors {} for {}, not {version} for {platform}: not signed",
+            m.version, m.platform
+        ));
     }
     let (path, signature) = write_signed(&m, &out, false)?;
     println!("{}  {}", path.display(), signature.map_or(String::new(), |s| s.display().to_string()));
@@ -727,9 +787,18 @@ fn add_launcher(flags: &HashMap<String, String>) -> Result<(), String> {
         .map_err(|e| format!("the manifest does not read: {e}"))?;
     m.launcher = Some(pack_launcher(&app, lv, &out, &m.platform.clone())?);
     // Only a Mac makes disk images: elsewhere the installer comes from where the app was built.
-    let dmg = (cfg!(target_os = "macos") && m.platform.starts_with("macos")).then(|| make_dmg(&app, &out)).transpose()?;
+    let dmg =
+        (cfg!(target_os = "macos") && m.platform.starts_with("macos")).then(|| make_dmg(&app, &out)).transpose()?;
     let (manifest_path, signature_path) = write_signed(&m, &out, false)?;
-    for path in [Some(&out.join(format!("mors-launcher-{lv}-{}.tar.gz", m.platform))), dmg.as_ref(), Some(&manifest_path), signature_path.as_ref()].into_iter().flatten() {
+    for path in [
+        Some(&out.join(format!("mors-launcher-{lv}-{}.tar.gz", m.platform))),
+        dmg.as_ref(),
+        Some(&manifest_path),
+        signature_path.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
         println!("{}  {}", fs::metadata(path).map(|m| m.len()).unwrap_or(0), path.display());
     }
     Ok(())

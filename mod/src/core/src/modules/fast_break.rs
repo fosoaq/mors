@@ -2,20 +2,30 @@
 //! with a tool; no break delay: the game's 5 ticks between blocks). The server checks the dig's
 //! time itself: below about 0.7 it refuses the break.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "fast_break";
 
 pub fn info() -> Info {
     Info::new(ID, "Fast Break", Category::World, "Breaks blocks sooner and without the wait between them.")
-        .setting(Setting::float("break_at", "Break at", 0.8, 0.5, 1.0, 0.05).help("How far along the dig ends (1 = the game's). Servers refuse much below 0.7."))
+        .setting(
+            Setting::float("break_at", "Break at", 0.8, 0.5, 1.0, 0.05)
+                .help("How far along the dig ends (1 = the game's). Servers refuse much below 0.7."),
+        )
         .setting(Setting::bool("no_delay", "No break delay", true).help("No 5-tick wait before the next block."))
         .setting(Setting::bool("only_tool", "Only with a tool", false))
 }
 
 /// A digging tool.
 pub fn tool(item: &str) -> bool {
-    item.ends_with("_pickaxe") || item.ends_with("_axe") || item.ends_with("_shovel") || item.ends_with("_hoe") || item == "minecraft:shears"
+    item.ends_with("_pickaxe")
+        || item.ends_with("_axe")
+        || item.ends_with("_shovel")
+        || item.ends_with("_hoe")
+        || item == "minecraft:shears"
 }
 
 /// The dig's progress after Fast Break: done (1) once it is past `break_at`.

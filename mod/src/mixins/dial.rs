@@ -3,7 +3,11 @@
 // with the launcher on every connection. No proxy in use and this
 // network's own addresses: the game's own connection. Anything wrong with the proxy: the connection
 // fails; it never goes out directly instead.
-fn mors_dial(host: &str, port: u16, timeout: Duration) -> ::core::ops::ControlFlow<Option<Result<(Connection, String, u16), String>>> {
+fn mors_dial(
+    host: &str,
+    port: u16,
+    timeout: Duration,
+) -> ::core::ops::ControlFlow<Option<Result<(Connection, String, u16), String>>> {
     use ::core::ops::ControlFlow::{Break, Continue};
     use ::mors::core::proxy;
     let chosen = match ::mors::active_proxy() {
@@ -21,7 +25,11 @@ fn mors_dial(host: &str, port: u16, timeout: Duration) -> ::core::ops::ControlFl
         Ok(found) => found,
         Err(e) => return Break(Some(Err(e))),
     };
-    log::info!("Mors: connecting to {target}:{target_port} through the {} proxy {}", chosen.kind.name(), chosen.address());
+    log::info!(
+        "Mors: connecting to {target}:{target_port} through the {} proxy {}",
+        chosen.kind.name(),
+        chosen.address()
+    );
     Break(Some(chosen.connect(&target, target_port, timeout).and_then(|stream| {
         let connection = Connection::from_stream(stream).map_err(|e| e.to_string())?;
         Ok((connection, target, target_port))

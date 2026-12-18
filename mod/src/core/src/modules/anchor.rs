@@ -1,14 +1,21 @@
 //! Anchor: over a hole (a 1×1 pit walled on four sides), you are pulled into its middle and down
 //! it (max height, min pitch, cancel jump in hole, pull, pull speed).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "anchor";
 
 pub fn info() -> Info {
     Info::new(ID, "Anchor", Category::Movement, "Pulls you into holes you pass over.")
         .setting(Setting::int("max_height", "Max height", 10, 1, 30).unit("blocks"))
-        .setting(Setting::float("min_pitch", "Min pitch", 0.0, -90.0, 90.0, 5.0).unit("°").help("Only while looking at least this far down."))
+        .setting(
+            Setting::float("min_pitch", "Min pitch", 0.0, -90.0, 90.0, 5.0)
+                .unit("°")
+                .help("Only while looking at least this far down."),
+        )
         .setting(Setting::bool("cancel_jump", "No jumping in a hole", false))
         .setting(Setting::bool("pull", "Pull down", true))
         .setting(Setting::float("pull_speed", "Pull speed", 0.3, 0.05, 2.0, 0.05).shown_when("pull", &["on"]))

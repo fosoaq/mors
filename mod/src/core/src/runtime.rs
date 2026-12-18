@@ -7,7 +7,7 @@ use crate::{
     modules::States,
     profile,
     registry::{Friend, NoticeKind, Registry},
-    share::{Content, Saved, Shared, BUSY},
+    share::{BUSY, Content, Saved, Shared},
 };
 use std::sync::Mutex;
 
@@ -111,7 +111,17 @@ impl Runtime {
     }
 
     pub fn with_modules(infos: Vec<Info>) -> Runtime {
-        Runtime { registry: Registry::new(infos), modules: States::default(), notices: Vec::new(), on: None, unsaved: None, look: 0, joined: None, failed: None, passthrough: false }
+        Runtime {
+            registry: Registry::new(infos),
+            modules: States::default(),
+            notices: Vec::new(),
+            on: None,
+            unsaved: None,
+            look: 0,
+            joined: None,
+            failed: None,
+            passthrough: false,
+        }
     }
 
     /// Once a tick: loads the profile the first time, writes it a second after changes, takes up
@@ -210,7 +220,8 @@ impl Runtime {
         };
         self.failed = None;
         let first = self.on.is_none();
-        let (other, changed) = self.on.as_ref().map_or((true, true), |on| (on.name != state.name, on.content != state.content));
+        let (other, changed) =
+            self.on.as_ref().map_or((true, true), |on| (on.name != state.name, on.content != state.content));
         if !first {
             self.note_changes();
             if self.unsaved.is_some() && (other || changed) {
@@ -243,7 +254,15 @@ impl Runtime {
             Some(on) if !other && !changed => on.said,
             _ => self.content(state.content.as_ref()),
         };
-        self.on = Some(On { name: state.name, by_server: state.by_server, chosen: state.chosen, content: state.content, said, friends: state.friends, stamp });
+        self.on = Some(On {
+            name: state.name,
+            by_server: state.by_server,
+            chosen: state.chosen,
+            content: state.content,
+            said,
+            friends: state.friends,
+            stamp,
+        });
     }
 
     fn load(&mut self, content: Option<&Content>, now_ms: u64) {
@@ -260,7 +279,10 @@ impl Runtime {
 
     /// The registry as `over` would be written.
     fn content(&self, over: Option<&Content>) -> Content {
-        Content { lines: profile::save_over(&self.registry, over.map_or("", |c| c.lines.as_str())), secrets: profile::secrets(&self.registry) }
+        Content {
+            lines: profile::save_over(&self.registry, over.map_or("", |c| c.lines.as_str())),
+            secrets: profile::secrets(&self.registry),
+        }
     }
 
     /// Writes the changes. False while the other program is writing: again at once.
@@ -268,7 +290,9 @@ impl Runtime {
         let Some(on) = self.on.as_ref() else { return true };
         let now = self.content(on.content.as_ref());
         let written = (|| {
-            let friends = (on.friends != self.registry.friends()).then(|| shared.merge_friends(&on.friends, self.registry.friends())).transpose()?;
+            let friends = (on.friends != self.registry.friends())
+                .then(|| shared.merge_friends(&on.friends, self.registry.friends()))
+                .transpose()?;
             let saved = (now != on.said).then(|| shared.autosave(&on.name, on.content.as_ref(), &now)).transpose()?;
             Ok::<_, String>((friends, saved))
         })();
@@ -326,7 +350,9 @@ impl Runtime {
         let modules = r
             .infos()
             // The HUD and the title screen are always on: not worth a line.
-            .filter(|(i, m)| m.id != "hud" && m.id != crate::modules::title_screen::ID && r.state(*i).on && !r.state(*i).hidden)
+            .filter(|(i, m)| {
+                m.id != "hud" && m.id != crate::modules::title_screen::ID && r.state(*i).on && !r.state(*i).hidden
+            })
             .map(|(_, m)| m.name)
             .collect();
         let notices = if r.bool("hud", "notices") {
@@ -474,7 +500,10 @@ mod tests {
         assert!(rt.registry.is_on("zoom") && !rt.registry.is_on("sprint") && rt.registry.bool("hud", "watermark"));
         assert_eq!(f.text("Default").unwrap(), "# mors profile 1\non zoom\n");
         let kept = f.0.profile_versions("Default");
-        let texts: Vec<String> = kept.iter().map(|v| std::fs::read_to_string(f.0.profiles_dir().join(format!(".versions/Default/{v}.mors"))).unwrap()).collect();
+        let texts: Vec<String> = kept
+            .iter()
+            .map(|v| std::fs::read_to_string(f.0.profiles_dir().join(format!(".versions/Default/{v}.mors"))).unwrap())
+            .collect();
         assert!(texts.iter().any(|t| t.contains("watermark off")), "{texts:?}");
     }
 
@@ -489,7 +518,14 @@ mod tests {
         f.0.set_profile_hud("Default", true).unwrap();
         ticks(&mut rt, &f.0, SAVE_AFTER * 2);
         let text = f.text("Default").unwrap();
-        for line in ["# about: Mine.", "# server: play.example.net", "# hud: ", "on sprint", "on gone_module", "set hud watermark off"] {
+        for line in [
+            "# about: Mine.",
+            "# server: play.example.net",
+            "# hud: ",
+            "on sprint",
+            "on gone_module",
+            "set hud watermark off",
+        ] {
             assert!(text.contains(line), "{line}: {text}");
         }
     }
@@ -508,7 +544,10 @@ mod tests {
         rt.joined("EU.example.net:25565");
         ticks(&mut rt, &f.0, 3);
         assert_eq!(rt.profile(), Some("PvP"));
-        assert!(f.0.profiles().unwrap().iter().any(|p| p.current && p.name == "Default"), "the next start is on the player's own choice");
+        assert!(
+            f.0.profiles().unwrap().iter().any(|p| p.current && p.name == "Default"),
+            "the next start is on the player's own choice"
+        );
         // What is changed there stays there, and it stays on while it does.
         set(&mut rt, "hud", "watermark", "off");
         ticks(&mut rt, &f.0, SAVE_AFTER * 2);

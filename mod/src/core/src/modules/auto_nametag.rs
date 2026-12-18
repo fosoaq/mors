@@ -1,7 +1,10 @@
 //! Auto Nametag: puts the name tags of your hotbar on the mobs around you (so they don't
 //! despawn): entities, range, renametag, priority.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_nametag";
 

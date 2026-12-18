@@ -2,10 +2,14 @@
 // (keys); Air Jump, High Jump, Spider, Step, Speed, Flight (speeds and attributes, each tick).
 // Added as `game::mors_movement`.
 use crate::game::{Game, Screen};
-use ::mors::core::modules::{air_jump, anti_levitation, elytra_boost, rotation, anti_void, auto_jump, auto_run, auto_walk, elytra_fly, fast_climb, long_jump, no_jump_delay, reach, reverse_step, snap_tap, strafe, flight, high_jump, inventory_move, jesus, no_slow, parkour, safe_walk, sneak, speed, spider, sprint, step};
+use ::mors::core::modules::{
+    air_jump, anti_levitation, anti_void, auto_jump, auto_run, auto_walk, elytra_boost, elytra_fly, fast_climb, flight,
+    high_jump, inventory_move, jesus, long_jump, no_jump_delay, no_slow, parkour, reach, reverse_step, rotation,
+    safe_walk, snap_tap, sneak, speed, spider, sprint, step, strafe,
+};
 use ::mors::core::moves::{self, Footprint};
-use horizon_client::actions::Action;
 use ::mors::core::runtime;
+use horizon_client::actions::Action;
 use horizon_client::sprint::Keys;
 
 /// The movement keys as they leave the input, for this tick.
@@ -25,7 +29,11 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
     if behind_screen(game) {
         let (jump, sneak, sprint) = runtime::with(|rt| {
             let r = &rt.registry;
-            (r.bool(inventory_move::ID, "jump"), r.bool(inventory_move::ID, "sneak"), r.bool(inventory_move::ID, "sprint"))
+            (
+                r.bool(inventory_move::ID, "jump"),
+                r.bool(inventory_move::ID, "sneak"),
+                r.bool(inventory_move::ID, "sprint"),
+            )
         });
         let held = |a: Action| game.keys.held(a);
         keys.forward = held(Action::Forward);
@@ -40,7 +48,9 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
     snap(&mut keys);
     auto_walk(game, &mut keys);
     // Highway Builder walks while the road ahead is built.
-    if runtime::with(|rt| rt.modules.highway.walk && rt.registry.is_on(::mors::core::modules::highway_builder::ID)) && game.playing() {
+    if runtime::with(|rt| rt.modules.highway.walk && rt.registry.is_on(::mors::core::modules::highway_builder::ID))
+        && game.playing()
+    {
         (keys.forward, keys.backward, keys.left, keys.right) = (true, false, false, false);
         keys.analog = None;
     }
@@ -69,9 +79,17 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
     // Auto Run: holds forward, sprint (optional), float-swim, and requests auto-jump climb.
     if !tunnel_active
         && let Some((sprint_ar, smooth_climb, stop_keys, swim)) = runtime::with(|rt| {
-        let r = &rt.registry;
-        r.is_on(auto_run::ID).then(|| (r.bool(auto_run::ID, "sprint"), r.bool(auto_run::ID, "smooth_climb"), r.bool(auto_run::ID, "stop_keys"), r.bool(auto_run::ID, "swim")))
-    }) && game.player.is_some()
+            let r = &rt.registry;
+            r.is_on(auto_run::ID).then(|| {
+                (
+                    r.bool(auto_run::ID, "sprint"),
+                    r.bool(auto_run::ID, "smooth_climb"),
+                    r.bool(auto_run::ID, "stop_keys"),
+                    r.bool(auto_run::ID, "swim"),
+                )
+            })
+        })
+        && game.player.is_some()
     {
         let stop_held = game.playing() && (game.keys.held(Action::Forward) != game.keys.held(Action::Back));
         let had_forward = keys.forward || keys.backward;
@@ -93,9 +111,7 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
             if smooth_climb {
                 runtime::with(|rt| rt.modules.auto_run.request_climb());
             }
-            if swim
-                && let Some(p) = game.player.as_ref()
-            {
+            if swim && let Some(p) = game.player.as_ref() {
                 let in_fluid = p.fluids.was_touching_water || p.is_in_lava();
                 let diving = game.playing() && game.keys.held(Action::Sneak);
                 keys.jump |= auto_run::swim_jump(in_fluid, diving);
@@ -107,8 +123,9 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
             keys.sprint = true;
         }
     }
-    let (on, omni, water) =
-        runtime::with(|rt| (rt.registry.is_on(sprint::ID), rt.registry.bool(sprint::ID, "omni"), rt.registry.bool(sprint::ID, "water")));
+    let (on, omni, water) = runtime::with(|rt| {
+        (rt.registry.is_on(sprint::ID), rt.registry.bool(sprint::ID, "omni"), rt.registry.bool(sprint::ID, "water"))
+    });
     let wet = game.player.as_ref().is_some_and(|p| p.fluids.was_touching_water);
     if on && !tunnel_active && (water || !wet) {
         let seen = sprint::Keys {
@@ -124,13 +141,22 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
         }
     }
     edges(game, &mut keys);
-    if runtime::with(|rt| rt.registry.is_on(::mors::core::modules::anchor::ID) && rt.registry.bool(::mors::core::modules::anchor::ID, "cancel_jump"))
-        && hole_under(game, 1).is_some_and(|(_, d)| d == 0)
+    if runtime::with(|rt| {
+        rt.registry.is_on(::mors::core::modules::anchor::ID)
+            && rt.registry.bool(::mors::core::modules::anchor::ID, "cancel_jump")
+    }) && hole_under(game, 1).is_some_and(|(_, d)| d == 0)
     {
         keys.jump = false;
     }
     // Twerk: the sneak key up and down.
-    let twerk = runtime::with(|rt| rt.registry.is_on(::mors::core::modules::twerk::ID).then(|| ::mors::core::modules::twerk::down(rt.modules.server_ticks, rt.registry.int(::mors::core::modules::twerk::ID, "every") as u64)));
+    let twerk = runtime::with(|rt| {
+        rt.registry.is_on(::mors::core::modules::twerk::ID).then(|| {
+            ::mors::core::modules::twerk::down(
+                rt.modules.server_ticks,
+                rt.registry.int(::mors::core::modules::twerk::ID, "every") as u64,
+            )
+        })
+    });
     if let Some(down) = twerk {
         keys.shift = down;
     }
@@ -153,7 +179,8 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
 
 /// Inventory Move: a screen it walks behind is open (no text field taking the keys).
 fn behind_screen(game: &Game<'_>) -> bool {
-    let (on, screens) = runtime::with(|rt| (rt.registry.is_on(inventory_move::ID), rt.registry.choice(inventory_move::ID, "screens")));
+    let (on, screens) =
+        runtime::with(|rt| (rt.registry.is_on(inventory_move::ID), rt.registry.choice(inventory_move::ID, "screens")));
     if !on || game.title.is_some() || game.dialog_open() || game.sign_edit.is_some() || game.book.is_some() {
         return false;
     }
@@ -162,7 +189,11 @@ fn behind_screen(game: &Game<'_>) -> bool {
     match screens {
         "inventory" => inventory,
         "containers" => inventory || container,
-        _ => inventory || container || !matches!(game.screen, Screen::Playing | Screen::Chat | Screen::Dead | Screen::Win),
+        _ => {
+            inventory
+                || container
+                || !matches!(game.screen, Screen::Playing | Screen::Chat | Screen::Dead | Screen::Win)
+        }
     }
 }
 
@@ -179,7 +210,9 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     if game.player.is_none() || !behind_screen(game) {
         return;
     }
-    let (arrows, speed) = runtime::with(|rt| (rt.registry.bool(inventory_move::ID, "arrows"), rt.registry.float(inventory_move::ID, "arrow_speed") as f32));
+    let (arrows, speed) = runtime::with(|rt| {
+        (rt.registry.bool(inventory_move::ID, "arrows"), rt.registry.float(inventory_move::ID, "arrow_speed") as f32)
+    });
     if !arrows {
         return;
     }
@@ -197,7 +230,12 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 fn auto_walk(game: &Game<'_>, keys: &mut Keys) {
     let (on, direction, stop, jump) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(auto_walk::ID), r.choice(auto_walk::ID, "direction"), r.bool(auto_walk::ID, "stop_on_input"), r.bool(auto_walk::ID, "jump"))
+        (
+            r.is_on(auto_walk::ID),
+            r.choice(auto_walk::ID, "direction"),
+            r.bool(auto_walk::ID, "stop_on_input"),
+            r.bool(auto_walk::ID, "jump"),
+        )
     });
     if !on || !game.playing() {
         return;
@@ -224,7 +262,13 @@ fn auto_walk(game: &Game<'_>, keys: &mut Keys) {
 fn rotation_tick(game: &mut Game<'_>) {
     let (on, yaw, yaw_angle, pitch, pitch_angle) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(rotation::ID), r.choice(rotation::ID, "yaw"), r.float(rotation::ID, "yaw_angle") as f32, r.bool(rotation::ID, "pitch"), r.float(rotation::ID, "pitch_angle") as f32)
+        (
+            r.is_on(rotation::ID),
+            r.choice(rotation::ID, "yaw"),
+            r.float(rotation::ID, "yaw_angle") as f32,
+            r.bool(rotation::ID, "pitch"),
+            r.float(rotation::ID, "pitch_angle") as f32,
+        )
     });
     if !on || game.player.is_none() {
         return;
@@ -265,18 +309,31 @@ fn edges(game: &Game<'_>, keys: &mut Keys) {
         let r = &rt.registry;
         (
             (r.is_on(sneak::ID), r.bool(sneak::ID, "only_ground")),
-            (r.is_on(safe_walk::ID), r.int(safe_walk::ID, "fall") as i32, r.float(safe_walk::ID, "edge"), r.bool(safe_walk::ID, "sprinting")),
+            (
+                r.is_on(safe_walk::ID),
+                r.int(safe_walk::ID, "fall") as i32,
+                r.float(safe_walk::ID, "edge"),
+                r.bool(safe_walk::ID, "sprinting"),
+            ),
             (r.is_on(parkour::ID), r.float(parkour::ID, "edge"), r.bool(parkour::ID, "sprint_only")),
             (r.is_on(step::ID) && r.choice(step::ID, "mode") == "jump", r.choice(step::ID, "when")),
         )
     });
-    let ((sneak_on, sneak_ground), (safe_on, fall, safe_edge, safe_sprint), (parkour_on, parkour_edge, parkour_sprint), (step_jump, step_when)) = r;
+    let (
+        (sneak_on, sneak_ground),
+        (safe_on, fall, safe_edge, safe_sprint),
+        (parkour_on, parkour_edge, parkour_sprint),
+        (step_jump, step_when),
+    ) = r;
     let grounded = p.ground.on_ground && !p.flying && !p.fluids.was_touching_water && !p.fall_flying && !p.is_passenger;
     if sneak_on && (!sneak_ground || grounded) {
         keys.shift = true;
     }
     let moving = keys.forward || keys.backward || keys.left || keys.right;
-    if grounded && runtime::with(|rt| rt.registry.is_on(auto_jump::ID) && rt.registry.choice(auto_jump::ID, "when") == "always") && !keys.shift {
+    if grounded
+        && runtime::with(|rt| rt.registry.is_on(auto_jump::ID) && rt.registry.choice(auto_jump::ID, "when") == "always")
+        && !keys.shift
+    {
         keys.jump = true;
     }
     if !grounded || !moving {
@@ -286,7 +343,11 @@ fn edges(game: &Game<'_>, keys: &mut Keys) {
     // Where the feet will be: this tick's speed, looked ahead twice (the keys still speed it up).
     let foot = Footprint::around(p.position.x, p.position.z, 0.3).moved(p.velocity.x * 2.0, p.velocity.z * 2.0);
     let solid = |x, y, z| solid(game, x, y, z);
-    if safe_on && (safe_sprint || !sprinting) && !keys.jump && safe_walk::drops(foot, p.position.y, safe_edge, fall, solid) {
+    if safe_on
+        && (safe_sprint || !sprinting)
+        && !keys.jump
+        && safe_walk::drops(foot, p.position.y, safe_edge, fall, solid)
+    {
         keys.shift = true;
     }
     if parkour_on && !keys.shift && (!parkour_sprint || sprinting) {
@@ -322,7 +383,13 @@ fn anchor(game: &mut Game<'_>) {
     use ::mors::core::modules::anchor as an;
     let (on, depth, min_pitch, pull, pull_speed) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(an::ID), r.int(an::ID, "max_height") as i32, r.float(an::ID, "min_pitch") as f32, r.bool(an::ID, "pull"), r.float(an::ID, "pull_speed"))
+        (
+            r.is_on(an::ID),
+            r.int(an::ID, "max_height") as i32,
+            r.float(an::ID, "min_pitch") as f32,
+            r.bool(an::ID, "pull"),
+            r.float(an::ID, "pull_speed"),
+        )
     });
     if !on || game.pitch < min_pitch || game.player.as_ref().is_none_or(|p| p.flying || p.fall_flying) {
         return;
@@ -346,7 +413,8 @@ fn terrain(game: &mut Game<'_>) {
     });
     let Some(p) = game.player.as_ref().filter(|p| on && p.ground.on_ground) else { return };
     let (x, y, z) = (p.position.x.floor() as i32, (p.position.y - 0.5).floor() as i32, p.position.z.floor() as i32);
-    let block = game.pack.assets.registry.state(game.world.block(x, y, z)).map(|s| s.name.to_string()).unwrap_or_default();
+    let block =
+        game.pack.assets.registry.state(game.world.block(x, y, z)).map(|s| s.name.to_string()).unwrap_or_default();
     let Some(f) = ts::factor(&block, soul, honey) else { return };
     let Some(p) = game.player.as_mut() else { return };
     p.velocity.x /= f;
@@ -356,7 +424,13 @@ fn terrain(game: &mut Game<'_>) {
 /// Trident Boost: the tick a riptide spin starts, its launch speed multiplied.
 fn trident_boost(game: &mut Game<'_>) {
     use ::mors::core::modules::trident_boost as tb;
-    let (on, multiplier, was) = runtime::with(|rt| (rt.registry.is_on(tb::ID) && !rt.registry.panicked(), rt.registry.float(tb::ID, "multiplier"), rt.modules.spin_was));
+    let (on, multiplier, was) = runtime::with(|rt| {
+        (
+            rt.registry.is_on(tb::ID) && !rt.registry.panicked(),
+            rt.registry.float(tb::ID, "multiplier"),
+            rt.modules.spin_was,
+        )
+    });
     let Some(p) = game.player.as_mut() else { return };
     let spin = p.auto_spin_attack_ticks;
     runtime::with(|rt| rt.modules.spin_was = spin);
@@ -372,7 +446,15 @@ fn arrow_dodge(game: &mut Game<'_>) {
     use ::mors::core::modules::arrow_dodge as ad;
     let o = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(ad::ID) && !r.panicked()).then(|| (r.float(ad::ID, "speed"), r.float(ad::ID, "distance"), r.bool(ad::ID, "ground"), r.bool(ad::ID, "all"), r.int(ad::ID, "steps") as u32))
+        (r.is_on(ad::ID) && !r.panicked()).then(|| {
+            (
+                r.float(ad::ID, "speed"),
+                r.float(ad::ID, "distance"),
+                r.bool(ad::ID, "ground"),
+                r.bool(ad::ID, "all"),
+                r.int(ad::ID, "steps") as u32,
+            )
+        })
     });
     let Some((speed, margin, ground, all, steps)) = o else { return };
     let Some(p) = game.player.as_ref() else { return };
@@ -384,7 +466,10 @@ fn arrow_dodge(game: &mut Game<'_>) {
         .projectiles
         .iter()
         .filter(|s| s.id != 0 && (all || matches!(s.kind, horizon_client::projectiles::ProjectileKind::Arrow { .. })))
-        .map(|s| ad::Shot { position: [s.position.x, s.position.y, s.position.z], velocity: [s.velocity.x, s.velocity.y, s.velocity.z] })
+        .map(|s| ad::Shot {
+            position: [s.position.x, s.position.y, s.position.z],
+            velocity: [s.velocity.x, s.velocity.y, s.velocity.z],
+        })
         .filter(|s| s.velocity.iter().map(|v| v * v).sum::<f64>() > 0.01)
         .filter_map(|s| ad::hits(s, min, max, margin, steps).map(|t| (t, s)))
         .min_by_key(|(t, _)| *t);
@@ -417,7 +502,12 @@ fn anti_bounce(game: &mut Game<'_>) {
     }
     let (x, z) = (p.position.x.floor() as i32, p.position.z.floor() as i32);
     let under = (p.position.y - 0.2).floor() as i32;
-    let slime = game.pack.assets.registry.state(game.world.block(x, under, z)).is_some_and(|s| &*s.name == "minecraft:slime_block");
+    let slime = game
+        .pack
+        .assets
+        .registry
+        .state(game.world.block(x, under, z))
+        .is_some_and(|s| &*s.name == "minecraft:slime_block");
     if slime && let Some(p) = game.player.as_mut() {
         p.velocity.y = 0.0;
     }
@@ -439,7 +529,11 @@ fn slippy(game: &mut Game<'_>) {
     let states = rebuild.then(|| {
         let registry = &game.pack.assets.registry;
         (0..registry.len() as u32)
-            .map(|i| registry.state(horizon_world::registry::BlockStateId(i)).is_some_and(|s| sl::slides(&key.0, &key.1, &s.name)))
+            .map(|i| {
+                registry
+                    .state(horizon_world::registry::BlockStateId(i))
+                    .is_some_and(|s| sl::slides(&key.0, &key.1, &s.name))
+            })
             .collect::<Vec<bool>>()
     });
     runtime::with(|rt| {
@@ -463,11 +557,25 @@ fn boat_fly(game: &mut Game<'_>) {
     let Some(id) = game.riding.filter(|_| on) else { return };
     let playing = game.playing();
     let held = |a: Action| playing && game.keys.held(a);
-    let (fwd, back, left, right, up, down) = (held(Action::Forward), held(Action::Back), held(Action::Left), held(Action::Right), held(Action::Jump), held(Action::Sprint));
-    let input = [f32::from(u8::from(left)) - f32::from(u8::from(right)), f32::from(u8::from(fwd)) - f32::from(u8::from(back))];
+    let (fwd, back, left, right, up, down) = (
+        held(Action::Forward),
+        held(Action::Back),
+        held(Action::Left),
+        held(Action::Right),
+        held(Action::Jump),
+        held(Action::Sprint),
+    );
+    let input =
+        [f32::from(u8::from(left)) - f32::from(u8::from(right)), f32::from(u8::from(fwd)) - f32::from(u8::from(back))];
     let dir = moves::heading(game.yaw, input);
     let Some(i) = game.boats.iter().position(|b| b.id == id) else { return };
-    let y = if up { vertical } else if down { -vertical } else { -fall };
+    let y = if up {
+        vertical
+    } else if down {
+        -vertical
+    } else {
+        -fall
+    };
     game.boats.update(i, |b| {
         b.velocity.x = dir.0 * speed;
         b.velocity.z = dir.1 * speed;
@@ -478,12 +586,20 @@ fn boat_fly(game: &mut Game<'_>) {
 /// Block Bounce: the tick a jump leaves a bouncy block, more speed up.
 fn block_bounce(game: &mut Game<'_>) {
     use ::mors::core::modules::block_bounce as bb;
-    let Some(motion) = runtime::with(|rt| (rt.registry.is_on(bb::ID) && !rt.registry.panicked()).then(|| rt.registry.float(bb::ID, "motion"))) else { return };
-    let Some((pos, grounded, vy)) = game.player.as_ref().map(|p| (p.position, p.ground.on_ground, p.velocity.y)) else { return };
+    let Some(motion) = runtime::with(|rt| {
+        (rt.registry.is_on(bb::ID) && !rt.registry.panicked()).then(|| rt.registry.float(bb::ID, "motion"))
+    }) else {
+        return;
+    };
+    let Some((pos, grounded, vy)) = game.player.as_ref().map(|p| (p.position, p.ground.on_ground, p.velocity.y)) else {
+        return;
+    };
     let under = game.world.block(pos.x.floor() as i32, (pos.y - 0.01).floor() as i32, pos.z.floor() as i32);
     let bouncy = grounded && game.pack.assets.registry.state(under).is_some_and(|s| bb::bouncy(&s.name));
     let was = runtime::with(|rt| std::mem::replace(&mut rt.modules.bounce_from, bouncy));
-    if was && !grounded && vy > 0.3
+    if was
+        && !grounded
+        && vy > 0.3
         && let Some(p) = game.player.as_mut()
     {
         p.velocity.y += motion;
@@ -497,13 +613,30 @@ fn auto_wasp(game: &mut Game<'_>) {
         let r = &rt.registry;
         (r.is_on(aw::ID) && !r.panicked()).then(|| {
             (
-                [r.float(aw::ID, "range"), r.float(aw::ID, "horizontal"), r.float(aw::ID, "vertical"), r.float(aw::ID, "offset")],
-                [r.bool(aw::ID, "avoid_landing"), r.bool(aw::ID, "predict"), r.bool(aw::ID, "friends"), r.bool(aw::ID, "mobs")],
+                [
+                    r.float(aw::ID, "range"),
+                    r.float(aw::ID, "horizontal"),
+                    r.float(aw::ID, "vertical"),
+                    r.float(aw::ID, "offset"),
+                ],
+                [
+                    r.bool(aw::ID, "avoid_landing"),
+                    r.bool(aw::ID, "predict"),
+                    r.bool(aw::ID, "friends"),
+                    r.bool(aw::ID, "mobs"),
+                ],
             )
         })
     });
     let Some(([range, horizontal, vertical, offset], [avoid, predict, friends, mobs])) = o else { return };
-    let Some(me) = game.player.as_ref().filter(|p| p.fall_flying).map(|p| (p.entity_id as i64, [p.position.x, p.position.y, p.position.z])) else { return };
+    let Some(me) = game
+        .player
+        .as_ref()
+        .filter(|p| p.fall_flying)
+        .map(|p| (p.entity_id as i64, [p.position.x, p.position.y, p.position.z]))
+    else {
+        return;
+    };
     let dist = |a: [f64; 3]| ((a[0] - me.1[0]).powi(2) + (a[1] - me.1[1]).powi(2) + (a[2] - me.1[2]).powi(2)).sqrt();
     let target = game
         .mobs
@@ -545,7 +678,15 @@ fn entity_control(game: &mut Game<'_>) {
     let o = runtime::with(|rt| {
         let r = &rt.registry;
         (r.is_on(ec::ID) && !r.panicked()).then(|| {
-            (r.bool(ec::ID, "saddle"), r.bool(ec::ID, "speed"), r.float(ec::ID, "speed_value") / 20.0, r.bool(ec::ID, "ground"), r.bool(ec::ID, "water"), r.bool(ec::ID, "fly"), r.float(ec::ID, "vertical"))
+            (
+                r.bool(ec::ID, "saddle"),
+                r.bool(ec::ID, "speed"),
+                r.float(ec::ID, "speed_value") / 20.0,
+                r.bool(ec::ID, "ground"),
+                r.bool(ec::ID, "water"),
+                r.bool(ec::ID, "fly"),
+                r.float(ec::ID, "vertical"),
+            )
         })
     });
     let riding = game.riding.and_then(|id| game.mobs.iter().position(|m| m.id == id && ec::rideable(&m.kind.id)));
@@ -572,8 +713,16 @@ fn entity_control(game: &mut Game<'_>) {
     runtime::with(|rt| rt.modules.spoofed_saddles = still);
     let playing = game.playing();
     let held = |a: Action| playing && game.keys.held(a);
-    let (fwd, back, left, right, up, down) = (held(Action::Forward), held(Action::Back), held(Action::Left), held(Action::Right), held(Action::Jump), held(Action::Sprint));
-    let input = [f32::from(u8::from(left)) - f32::from(u8::from(right)), f32::from(u8::from(fwd)) - f32::from(u8::from(back))];
+    let (fwd, back, left, right, up, down) = (
+        held(Action::Forward),
+        held(Action::Back),
+        held(Action::Left),
+        held(Action::Right),
+        held(Action::Jump),
+        held(Action::Sprint),
+    );
+    let input =
+        [f32::from(u8::from(left)) - f32::from(u8::from(right)), f32::from(u8::from(fwd)) - f32::from(u8::from(back))];
     let m = &game.mobs[i];
     let wet = m.fluids.in_water;
     let fast = speed && (fwd || back || left || right) && (!ground || m.on_ground) && (water || !wet);
@@ -584,7 +733,13 @@ fn entity_control(game: &mut Game<'_>) {
             m.velocity.z = dir.1 * per_tick;
         }
         if fly {
-            m.velocity.y = if up { vertical } else if down { -vertical } else { 0.0 };
+            m.velocity.y = if up {
+                vertical
+            } else if down {
+                -vertical
+            } else {
+                0.0
+            };
         }
     });
 }
@@ -594,13 +749,25 @@ fn target_strafe(game: &mut Game<'_>) {
     use ::mors::core::modules::{kill_aura, target_strafe as ts};
     let (on, radius, speed, range, fight, last) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(ts::ID) && r.is_on(kill_aura::ID), r.float(ts::ID, "radius"), r.float(ts::ID, "speed"), r.float(ts::ID, "range"), rt.modules.kill_aura.fight.on(), rt.modules.kill_aura.striker.last)
+        (
+            r.is_on(ts::ID) && r.is_on(kill_aura::ID),
+            r.float(ts::ID, "radius"),
+            r.float(ts::ID, "speed"),
+            r.float(ts::ID, "range"),
+            rt.modules.kill_aura.fight.on(),
+            rt.modules.kill_aura.striker.last,
+        )
     });
     let playing = game.playing();
     if !on || !fight || !(playing && game.keys.held(Action::Forward)) {
         return;
     }
-    let Some(t) = last.and_then(|id| game.mobs.iter().find(|m| m.id == id && !m.removed && m.alive())).map(|m| [m.position.x, m.position.z]) else { return };
+    let Some(t) = last
+        .and_then(|id| game.mobs.iter().find(|m| m.id == id && !m.removed && m.alive()))
+        .map(|m| [m.position.x, m.position.z])
+    else {
+        return;
+    };
     // Right held turns the circle the other way.
     let clockwise = game.keys.held(Action::Right);
     let Some(p) = game.player.as_mut() else { return };
@@ -632,8 +799,10 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     let jump_held = playing && game.keys.held(Action::Jump);
     let sneak_held = playing && game.keys.held(Action::Sneak);
     let input = [
-        f32::from(u8::from(playing && game.keys.held(Action::Left))) - f32::from(u8::from(playing && game.keys.held(Action::Right))),
-        f32::from(u8::from(playing && game.keys.held(Action::Forward))) - f32::from(u8::from(playing && game.keys.held(Action::Back))),
+        f32::from(u8::from(playing && game.keys.held(Action::Left)))
+            - f32::from(u8::from(playing && game.keys.held(Action::Right))),
+        f32::from(u8::from(playing && game.keys.held(Action::Forward)))
+            - f32::from(u8::from(playing && game.keys.held(Action::Back))),
     ];
     let privileged = game.creative || game.spectator();
     let yaw = game.yaw;
@@ -644,11 +813,18 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     let drop_to = game.player.as_ref().and_then(|p| {
         let foot = Footprint::around(p.position.x, p.position.z, 0.3);
         let top = (p.position.y - 1e-3).floor() as i32;
-        (0..6).find(|d| foot.columns().any(|(x, z)| solid(game, x, top - d, z))).map(|d| p.position.y - f64::from(top - d + 1))
+        (0..6)
+            .find(|d| foot.columns().any(|(x, z)| solid(game, x, top - d, z)))
+            .map(|d| p.position.y - f64::from(top - d + 1))
     });
     let feet_fluid = game.player.as_ref().map_or(String::new(), |p| {
         let at = (p.position.x.floor() as i32, (p.position.y + 0.1).floor() as i32, p.position.z.floor() as i32);
-        game.pack.assets.registry.state(game.world.block(at.0, at.1, at.2)).map(|s| s.name.to_string()).unwrap_or_default()
+        game.pack
+            .assets
+            .registry
+            .state(game.world.block(at.0, at.1, at.2))
+            .map(|s| s.name.to_string())
+            .unwrap_or_default()
     });
     let Some(p) = game.player.as_mut() else { return };
     // Let auto walk and the like count: the move vector the tick used.
@@ -660,7 +836,11 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
             air: (r.is_on(air_jump::ID), r.bool(air_jump::ID, "hold"), r.bool(air_jump::ID, "maintain")),
             high: (r.is_on(high_jump::ID), r.float(high_jump::ID, "multiplier")),
             spider: (r.is_on(spider::ID), r.float(spider::ID, "speed"), r.bool(spider::ID, "sneak_hold")),
-            step: (r.is_on(step::ID) && r.choice(step::ID, "mode") == "vanilla", r.float(step::ID, "height"), r.choice(step::ID, "when")),
+            step: (
+                r.is_on(step::ID) && r.choice(step::ID, "mode") == "vanilla",
+                r.float(step::ID, "height"),
+                r.choice(step::ID, "when"),
+            ),
             speed: (
                 r.is_on(speed::ID),
                 r.choice(speed::ID, "mode"),
@@ -683,7 +863,11 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
             extra: Extra {
                 void: (r.is_on(anti_void::ID), r.choice(anti_void::ID, "mode"), r.int(anti_void::ID, "margin") as f64),
                 long: (r.is_on(long_jump::ID), r.float(long_jump::ID, "boost"), r.bool(long_jump::ID, "once")),
-                reverse: (r.is_on(reverse_step::ID), r.float(reverse_step::ID, "speed"), r.float(reverse_step::ID, "height")),
+                reverse: (
+                    r.is_on(reverse_step::ID),
+                    r.float(reverse_step::ID, "speed"),
+                    r.float(reverse_step::ID, "height"),
+                ),
                 climb: (r.is_on(fast_climb::ID), r.float(fast_climb::ID, "speed")),
                 no_delay: r.is_on(no_jump_delay::ID),
                 levitation: (r.is_on(anti_levitation::ID), r.bool(anti_levitation::ID, "fall")),
@@ -736,7 +920,10 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
                 }
             }
         }
-        if anti_kick && !on_ground && let Some(drop) = flight::kick_drop(m.fly_ticks, every) {
+        if anti_kick
+            && !on_ground
+            && let Some(drop) = flight::kick_drop(m.fly_ticks, every)
+        {
             if mode == "abilities" {
                 p.position.y += drop;
                 p.needs_sync = true;
@@ -760,12 +947,23 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     // Air Jump and High Jump.
     let pressed = jump_held && !m.jump_was_held;
     let (air_on, hold, maintain) = o.air;
-    if air_on && free && !flying_now && !p.flying && !wet && let Some(vy) = air_jump::lift(on_ground, pressed, jump_held, hold, maintain, p.velocity.y) {
+    if air_on
+        && free
+        && !flying_now
+        && !p.flying
+        && !wet
+        && let Some(vy) = air_jump::lift(on_ground, pressed, jump_held, hold, maintain, p.velocity.y)
+    {
         p.velocity.y = vy;
         p.fall_distance = 0.0;
     }
     let (high_on, mult) = o.high;
-    if high_on && free && !flying_now && jump_held && let Some(vy) = high_jump::boosted(m.was_on_ground, on_ground, p.velocity.y, mult) {
+    if high_on
+        && free
+        && !flying_now
+        && jump_held
+        && let Some(vy) = high_jump::boosted(m.was_on_ground, on_ground, p.velocity.y, mult)
+    {
         p.velocity.y = vy;
     }
 
@@ -813,7 +1011,17 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     let (elytra_on, e_speed, e_vertical, e_fall, e_stop) = o.elytra;
     if elytra_on && p.fall_flying {
         let now = [p.velocity.x, p.velocity.y, p.velocity.z];
-        let v = elytra_fly::steer(dir, input != [0.0, 0.0], jump_held, sneak_held, e_speed, e_vertical, e_fall, e_stop, now);
+        let v = elytra_fly::steer(
+            dir,
+            input != [0.0, 0.0],
+            jump_held,
+            sneak_held,
+            e_speed,
+            e_vertical,
+            e_fall,
+            e_stop,
+            now,
+        );
         p.velocity.x = v[0];
         p.velocity.y = v[1];
         p.velocity.z = v[2];
@@ -821,7 +1029,13 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
 
     // No Slow's sneaking: sneaking speed raised to walking speed.
     if o.sneak_fast || m.sneak_modifier {
-        let _ = p.set_modifier("minecraft:sneaking_speed", "mors:no_slow", 1.0 - no_slow::SNEAK_SPEED, "add_value", o.sneak_fast);
+        let _ = p.set_modifier(
+            "minecraft:sneaking_speed",
+            "mors:no_slow",
+            1.0 - no_slow::SNEAK_SPEED,
+            "add_value",
+            o.sneak_fast,
+        );
         m.sneak_modifier = o.sneak_fast;
     }
 
@@ -842,12 +1056,25 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
             runtime::with(|rt| rt.modules.long_jumped = true);
         }
     }
-    if x.reverse.0 && free && !flying_now && !p.flying && !wet && m.was_on_ground && !on_ground && p.velocity.y <= 0.0 && !jump_held
+    if x.reverse.0
+        && free
+        && !flying_now
+        && !p.flying
+        && !wet
+        && m.was_on_ground
+        && !on_ground
+        && p.velocity.y <= 0.0
+        && !jump_held
         && drop_to.is_some_and(|d| d > 0.0 && d <= x.reverse.2)
     {
         p.velocity.y = -x.reverse.1;
     }
-    if x.climb.0 && p.on_climbable && (p.ground.horizontal_collision || jump_held) && p.velocity.y < x.climb.1 && !sneak_held {
+    if x.climb.0
+        && p.on_climbable
+        && (p.ground.horizontal_collision || jump_held)
+        && p.velocity.y < x.climb.1
+        && !sneak_held
+    {
         p.velocity.y = x.climb.1;
     }
     if x.no_delay {
@@ -921,7 +1148,10 @@ pub(in crate::game) fn no_slow(game: &mut Game<'_>) {
         (on && r.bool(no_slow::ID, "items"), on && r.bool(no_slow::ID, "sprint"))
     });
     let (climb_ar, smooth_climb) = runtime::with(|rt| {
-        (rt.registry.is_on(auto_run::ID) && rt.modules.auto_run.take_climb(), rt.registry.bool(auto_run::ID, "smooth_climb"))
+        (
+            rt.registry.is_on(auto_run::ID) && rt.modules.auto_run.take_climb(),
+            rt.registry.bool(auto_run::ID, "smooth_climb"),
+        )
     });
     let Some(p) = game.player.as_mut() else { return };
     if climb_ar && smooth_climb {
@@ -942,12 +1172,17 @@ fn shapes(game: &mut Game<'_>) {
     use ::mors::core::modules::{avoid_hazards as ah, block_walk as bw, collisions as co, phase as ph, shapes as sh};
     let (avoid, walk, collide, magma_full, walls) = runtime::with(|rt| {
         let r = &rt.registry;
-        let avoid: Vec<&'static str> = if r.is_on(ah::ID) { ah::AVOID.iter().copied().filter(|h| r.has(ah::ID, "avoid", h)).collect() } else { Vec::new() };
+        let avoid: Vec<&'static str> = if r.is_on(ah::ID) {
+            ah::AVOID.iter().copied().filter(|h| r.has(ah::ID, "avoid", h)).collect()
+        } else {
+            Vec::new()
+        };
         let walk = if r.is_on(bw::ID) { r.list(bw::ID, "blocks").to_vec() } else { Vec::new() };
         let collide = if r.is_on(co::ID) { r.list(co::ID, "blocks").to_vec() } else { Vec::new() };
         let magma_full = r.is_on(co::ID) && r.bool(co::ID, "magma");
         ::mors::core::live::set_ignore_border(r.is_on(co::ID) && r.bool(co::ID, "ignore_border"));
-        let walls = (r.is_on(ph::ID) && r.choice(ph::ID, "mode") == "walls").then(|| sh::Walls { sink: r.bool(ph::ID, "sink") });
+        let walls = (r.is_on(ph::ID) && r.choice(ph::ID, "mode") == "walls")
+            .then(|| sh::Walls { sink: r.bool(ph::ID, "sink") });
         (avoid, walk, collide, magma_full, walls)
     });
     let me = game.player.as_ref().map(|p| p.entity_id);
@@ -975,14 +1210,17 @@ fn shapes(game: &mut Game<'_>) {
     let avoid_magma = avoid.contains(&"Magma");
     let sneaking = game.player.as_ref().is_some_and(|p| p.shift_key_down);
     let mut cells = std::collections::HashMap::new();
-    if (avoid_magma || (magma_full && !sneaking)) && let Some(p) = game.player.as_ref() {
+    if (avoid_magma || (magma_full && !sneaking))
+        && let Some(p) = game.player.as_ref()
+    {
         let code = if magma_full && !sneaking { sh::Shape::Full.code() } else { sh::Shape::Cap.code() };
         let (fx, fy, fz) = (p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32);
         for x in fx - 3..=fx + 3 {
             for z in fz - 3..=fz + 3 {
                 for y in fy - 2..=fy + 2 {
                     let below = game.world.block(x, y - 1, z);
-                    let is_magma = game.pack.assets.registry.state(below).is_some_and(|s| s.name == "minecraft:magma_block");
+                    let is_magma =
+                        game.pack.assets.registry.state(below).is_some_and(|s| s.name == "minecraft:magma_block");
                     if is_magma && game.res.facts().is_air(game.world.block(x, y, z)) {
                         cells.insert([x, y, z], code);
                     }
@@ -1006,13 +1244,17 @@ fn shapes(game: &mut Game<'_>) {
 /// the keys.
 fn no_clip(game: &mut Game<'_>) {
     use ::mors::core::modules::no_clip as nc;
-    let Some(speed) = runtime::with(|rt| rt.registry.is_on(nc::ID).then(|| rt.registry.float(nc::ID, "speed"))) else { return };
+    let Some(speed) = runtime::with(|rt| rt.registry.is_on(nc::ID).then(|| rt.registry.float(nc::ID, "speed"))) else {
+        return;
+    };
     let playing = game.playing();
     let jump = playing && game.keys.held(Action::Jump);
     let sneak = playing && game.keys.held(Action::Sneak);
     let input = [
-        f32::from(u8::from(playing && game.keys.held(Action::Left))) - f32::from(u8::from(playing && game.keys.held(Action::Right))),
-        f32::from(u8::from(playing && game.keys.held(Action::Forward))) - f32::from(u8::from(playing && game.keys.held(Action::Back))),
+        f32::from(u8::from(playing && game.keys.held(Action::Left)))
+            - f32::from(u8::from(playing && game.keys.held(Action::Right))),
+        f32::from(u8::from(playing && game.keys.held(Action::Forward)))
+            - f32::from(u8::from(playing && game.keys.held(Action::Back))),
     ];
     let dir = moves::heading(game.yaw, input);
     let Some(p) = game.player.as_mut() else { return };

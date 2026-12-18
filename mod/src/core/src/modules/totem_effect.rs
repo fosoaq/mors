@@ -5,7 +5,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Look, Scene, Sprite},
+    scene::{Look, Scene, Sprite, argb},
     setting::Setting,
 };
 use std::f64::consts::TAU;
@@ -86,7 +86,10 @@ pub fn draw(r: &Registry, state: &State, eye: [f64; 3], now_ms: u64, scene: &mut
                 let radius = 2.6 * size * wide * ease_out(w);
                 let a = ((1.0 - w).powf(1.3) * 230.0) as u8;
                 let at = [p.feet[0], p.feet[1] + 0.02, p.feet[2]];
-                scene.sprites.push(Sprite::flat(Look::Ring, at, radius * 1.6, argb(mix(first, second, w * 0.5), Some(a))).reaching(1.6));
+                scene.sprites.push(
+                    Sprite::flat(Look::Ring, at, radius * 1.6, argb(mix(first, second, w * 0.5), Some(a)))
+                        .reaching(1.6),
+                );
             }
         }
         if style != "Shockwave" {
@@ -97,7 +100,11 @@ pub fn draw(r: &Registry, state: &State, eye: [f64; 3], now_ms: u64, scene: &mut
                 let rise = ease_out(t) * (1.2 + k * 1.4) * size;
                 let turn = k * TAU * 1.5 + t * TAU * 0.8;
                 let radius = (0.25 + 0.5 * t) * size * (1.0 - 0.4 * k);
-                let at = [p.feet[0] + turn.cos() * radius, p.feet[1] + p.height * 0.55 + rise, p.feet[2] + turn.sin() * radius];
+                let at = [
+                    p.feet[0] + turn.cos() * radius,
+                    p.feet[1] + p.height * 0.55 + rise,
+                    p.feet[2] + turn.sin() * radius,
+                ];
                 let color = mix(first, second, t * 0.8 + k * 0.2);
                 let a = (fade * (1.0 - 0.5 * k) * 255.0) as u8;
                 let half = 0.16 * size * (1.0 - 0.45 * k);

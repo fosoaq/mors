@@ -23,7 +23,8 @@ impl State {
     /// A chat line came in: queue an answer `delay_ms` (a little more or less) from now.
     /// `salt` makes the wait differ from game to game.
     pub fn heard(&mut self, text: &str, math: bool, retype: bool, delay_ms: i64, salt: u64, prefix: &str) {
-        if self.pending.is_some() || text == self.last || self.cool > 0 || !prefix.is_empty() && !text.contains(prefix) {
+        if self.pending.is_some() || text == self.last || self.cool > 0 || !prefix.is_empty() && !text.contains(prefix)
+        {
             return;
         }
         if let Some(a) = answer(text, math, retype) {
@@ -48,11 +49,22 @@ impl State {
 }
 
 pub fn info() -> Info {
-    Info::new(ID, "Auto Chat Game", Category::Server, "Answers the sums and the type-this-first games the server runs in chat.")
-        .setting(Setting::bool("math", "Sums", true))
-        .setting(Setting::bool("retype", "Type the word", true))
-        .setting(Setting::text("prefix", "Only lines with", "").help("Answers only lines that contain this (the game's tag, as [Quiz]); empty: any line that looks like a game."))
-        .setting(Setting::int("delay", "Delay", 1500, 300, 6000).unit(" ms").help("How long it waits to answer, a little different each time."))
+    Info::new(
+        ID,
+        "Auto Chat Game",
+        Category::Server,
+        "Answers the sums and the type-this-first games the server runs in chat.",
+    )
+    .setting(Setting::bool("math", "Sums", true))
+    .setting(Setting::bool("retype", "Type the word", true))
+    .setting(Setting::text("prefix", "Only lines with", "").help(
+        "Answers only lines that contain this (the game's tag, as [Quiz]); empty: any line that looks like a game.",
+    ))
+    .setting(
+        Setting::int("delay", "Delay", 1500, 300, 6000)
+            .unit(" ms")
+            .help("How long it waits to answer, a little different each time."),
+    )
 }
 
 /// What a chat line asks for, if it is a game this module plays. Never a command: another player's
@@ -75,7 +87,29 @@ pub fn answer(text: &str, math: bool, retype: bool) -> Option<String> {
 }
 
 /// The words a game's own line may start with before a colon.
-const GAME_WORDS: &[&str] = &["type", "solve", "quiz", "math", "calculate", "answer", "first", "write", "say", "game", "chatgame", "trivia", "hint", "retype", "copy", "repeat", "напиши", "введи", "скажи", "повтори", "реши"];
+const GAME_WORDS: &[&str] = &[
+    "type",
+    "solve",
+    "quiz",
+    "math",
+    "calculate",
+    "answer",
+    "first",
+    "write",
+    "say",
+    "game",
+    "chatgame",
+    "trivia",
+    "hint",
+    "retype",
+    "copy",
+    "repeat",
+    "напиши",
+    "введи",
+    "скажи",
+    "повтори",
+    "реши",
+];
 
 /// A line that reads as a player's own: `<name> ...`, `name: ...` or `name » ...`.
 fn from_player(text: &str) -> bool {
@@ -94,7 +128,8 @@ fn from_player(text: &str) -> bool {
         && !GAME_WORDS.contains(&l.as_str())
 }
 
-const SUM_WORDS: &[&str] = &["solve", "calculate", "what is", "what's", "math", "answer", "=", "equals", "посчита", "реши", "сколько", "?"];
+const SUM_WORDS: &[&str] =
+    &["solve", "calculate", "what is", "what's", "math", "answer", "=", "equals", "посчита", "реши", "сколько", "?"];
 
 fn sum(text: &str) -> Option<String> {
     let l = text.to_lowercase();
@@ -206,7 +241,8 @@ fn show(v: f64) -> String {
     }
 }
 
-const TYPE_WORDS: &[&str] = &["type", "write", "say", "retype", "enter", "copy", "repeat", "first to", "напиши", "введи", "скажи", "повтори"];
+const TYPE_WORDS: &[&str] =
+    &["type", "write", "say", "retype", "enter", "copy", "repeat", "first to", "напиши", "введи", "скажи", "повтори"];
 
 fn word(text: &str) -> Option<String> {
     let l = text.to_lowercase();
@@ -219,7 +255,10 @@ fn word(text: &str) -> Option<String> {
             if let Some(b) = rest.find(close) {
                 let w = rest[..b].trim();
                 // `don't` has a quote in it: the word must stand alone.
-                if !w.is_empty() && w.chars().count() <= 40 && (open != '\'' || a == 0 || !text[..a].ends_with(char::is_alphanumeric)) {
+                if !w.is_empty()
+                    && w.chars().count() <= 40
+                    && (open != '\'' || a == 0 || !text[..a].ends_with(char::is_alphanumeric))
+                {
                     return Some(w.to_owned());
                 }
             }

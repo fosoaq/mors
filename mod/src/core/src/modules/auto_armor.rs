@@ -2,7 +2,10 @@
 //! enchantments, blast protection leggings, anti break, ignore elytra, only with the inventory
 //! open).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_armor";
 pub const PROTECTION: &[&str] = &["protection", "blast_protection", "fire_protection", "projectile_protection"];
@@ -11,11 +14,22 @@ pub fn info() -> Info {
     Info::new(ID, "Auto Armor", Category::Combat, "Puts on the best armor you carry.")
         .setting(Setting::choice("prefer", "Preferred protection", PROTECTION, "protection"))
         .setting(Setting::int("delay", "Delay", 2, 0, 20).unit("ticks").help("Between two pieces."))
-        .setting(Setting::bool("blast_leggings", "Blast protection leggings", true).help("Leggings prefer blast protection."))
-        .setting(Setting::bool("avoid_curses", "Avoid binding curse", true).help("Never puts on a piece with Curse of Binding."))
-        .setting(Setting::bool("ignore_elytra", "Keep the elytra", true).help("Never swaps a worn elytra for a chestplate."))
+        .setting(
+            Setting::bool("blast_leggings", "Blast protection leggings", true)
+                .help("Leggings prefer blast protection."),
+        )
+        .setting(
+            Setting::bool("avoid_curses", "Avoid binding curse", true)
+                .help("Never puts on a piece with Curse of Binding."),
+        )
+        .setting(
+            Setting::bool("ignore_elytra", "Keep the elytra", true).help("Never swaps a worn elytra for a chestplate."),
+        )
         .setting(Setting::bool("anti_break", "Anti break", false).help("Takes off pieces about to break."))
-        .setting(Setting::bool("inventory_only", "Only in the inventory", false).help("Only while the inventory screen is open."))
+        .setting(
+            Setting::bool("inventory_only", "Only in the inventory", false)
+                .help("Only while the inventory screen is open."),
+        )
 }
 
 /// The armor slot (0 head … 3 feet) an item goes on.
@@ -70,7 +84,14 @@ fn tier(item: &str) -> u32 {
 }
 
 /// How good a piece is in armor slot `slot`; `None` when it may not be worn by these options.
-pub fn score(p: &Piece, slot: usize, prefer: &str, blast_leggings: bool, avoid_curses: bool, anti_break: bool) -> Option<u32> {
+pub fn score(
+    p: &Piece,
+    slot: usize,
+    prefer: &str,
+    blast_leggings: bool,
+    avoid_curses: bool,
+    anti_break: bool,
+) -> Option<u32> {
     if avoid_curses && p.binding {
         return None;
     }
@@ -93,7 +114,12 @@ mod tests {
     use super::*;
 
     fn piece(item: &str, enchants: &[(&str, u32)]) -> Piece {
-        Piece { item: item.into(), enchants: enchants.iter().map(|(e, l)| ((*e).into(), *l)).collect(), binding: false, left: 1.0 }
+        Piece {
+            item: item.into(),
+            enchants: enchants.iter().map(|(e, l)| ((*e).into(), *l)).collect(),
+            binding: false,
+            left: 1.0,
+        }
     }
 
     #[test]
@@ -103,10 +129,17 @@ mod tests {
         assert_eq!(slot_of("minecraft:iron_boots"), Some(3));
         assert_eq!(slot_of("minecraft:stick"), None);
         let s = |p: &Piece, slot| score(p, slot, "protection", true, true, false).unwrap();
-        assert!(s(&piece("minecraft:diamond_chestplate", &[]), 1) > s(&piece("minecraft:iron_chestplate", &[("protection", 4)]), 1));
-        assert!(s(&piece("minecraft:iron_chestplate", &[("protection", 4)]), 1) > s(&piece("minecraft:iron_chestplate", &[]), 1));
         assert!(
-            s(&piece("minecraft:diamond_leggings", &[("blast_protection", 4)]), 2) > s(&piece("minecraft:diamond_leggings", &[("protection", 4)]), 2)
+            s(&piece("minecraft:diamond_chestplate", &[]), 1)
+                > s(&piece("minecraft:iron_chestplate", &[("protection", 4)]), 1)
+        );
+        assert!(
+            s(&piece("minecraft:iron_chestplate", &[("protection", 4)]), 1)
+                > s(&piece("minecraft:iron_chestplate", &[]), 1)
+        );
+        assert!(
+            s(&piece("minecraft:diamond_leggings", &[("blast_protection", 4)]), 2)
+                > s(&piece("minecraft:diamond_leggings", &[("protection", 4)]), 2)
         );
         let mut cursed = piece("minecraft:netherite_helmet", &[]);
         cursed.binding = true;

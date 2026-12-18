@@ -55,10 +55,8 @@ fn update_sensor_cache(game: &Game<'_>, center: [i32; 2], chunk_range: i32) {
             continue;
         };
         let mut found = Vec::new();
-        let hits = chunk.blocks_where(|sid| {
-            reg.state(sid)
-                .is_some_and(|bs| bs.name == SENSOR || bs.name == CALIBRATED)
-        });
+        let hits =
+            chunk.blocks_where(|sid| reg.state(sid).is_some_and(|bs| bs.name == SENSOR || bs.name == CALIBRATED));
         for p in hits {
             let sid = horizon_world::registry::BlockStateId(chunk.get(p.x & 15, p.y, p.z & 15));
             let Some(bs) = reg.state(sid) else { continue };
@@ -72,17 +70,12 @@ fn update_sensor_cache(game: &Game<'_>, center: [i32; 2], chunk_range: i32) {
 
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
     // 1) Silent Sneak state update
-    let (si_on, visual_pref) = runtime::with(|rt| {
-        (rt.registry.is_on(si::ID), rt.registry.bool(si::ID, "visual_crouch"))
-    });
+    let (si_on, visual_pref) =
+        runtime::with(|rt| (rt.registry.is_on(si::ID), rt.registry.bool(si::ID, "visual_crouch")));
     let alive = game.player.as_ref().is_some_and(|p| p.health.health() > 0.0)
         && !matches!(game.screen, Screen::Dead | Screen::Win);
-    let moment = si::Moment {
-        server: game.remote.is_some(),
-        alive,
-        riding: game.riding.is_some(),
-        spectator: game.spectator(),
-    };
+    let moment =
+        si::Moment { server: game.remote.is_some(), alive, riding: game.riding.is_some(), spectator: game.spectator() };
     let wants = si::wants_shift(si_on, &moment);
     runtime::with(|rt| {
         let st = &mut rt.modules.silent_sneak;
@@ -140,11 +133,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
                 continue;
             }
             let (lo, hi) = (m.bounds().min_position(), m.bounds().max_position());
-            let wp = [
-                ((lo.x + hi.x) * 0.5).floor() as i32,
-                lo.y.floor() as i32,
-                ((lo.z + hi.z) * 0.5).floor() as i32,
-            ];
+            let wp = [((lo.x + hi.x) * 0.5).floor() as i32, lo.y.floor() as i32, ((lo.z + hi.z) * 0.5).floor() as i32];
             if hr::heard(wp, feet, hr::WARDEN_RADIUS) {
                 warden_count += 1;
             }
@@ -227,11 +216,7 @@ pub(in crate::game) fn hearing_shapes(game: &Game<'_>, scene: &mut Scene) {
                     if (is_cal && !calibrated) || (!is_cal && !sensors) {
                         continue;
                     }
-                    let radius = if is_cal {
-                        f64::from(hr::CALIBRATED_RADIUS)
-                    } else {
-                        f64::from(hr::SENSOR_RADIUS)
-                    };
+                    let radius = if is_cal { f64::from(hr::CALIBRATED_RADIUS) } else { f64::from(hr::SENSOR_RADIUS) };
                     let center = [f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 0.5, f64::from(pos[2]) + 0.5];
                     emit(center, player_y, radius, sensor_col);
                     count += 1;

@@ -1,6 +1,9 @@
 //! Reverse Step: steps down blocks at once instead of falling (fall speed, height).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "reverse_step";
 

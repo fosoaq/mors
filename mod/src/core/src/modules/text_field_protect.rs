@@ -10,9 +10,18 @@ use crate::{
 pub const ID: &str = "text_field_protect";
 
 pub fn info() -> Info {
-    Info::new(ID, "Text Field Protect", Category::Client, "Hides a password typed after /login or /register in the chat box.")
-        .safe()
-        .setting(Setting::list("words", "Words", &["/login", "/l", "/register", "/reg", "/email", "/changepassword", "/cp"]))
+    Info::new(
+        ID,
+        "Text Field Protect",
+        Category::Client,
+        "Hides a password typed after /login or /register in the chat box.",
+    )
+    .safe()
+    .setting(Setting::list(
+        "words",
+        "Words",
+        &["/login", "/l", "/register", "/reg", "/email", "/changepassword", "/cp"],
+    ))
 }
 
 /// What a text box shows for `value`: the same text, or, when it starts with one of `words` and has more

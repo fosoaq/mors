@@ -1,7 +1,10 @@
 //! Aim Assist: turns your view toward the nearest target, smoothly: entities, range, ignore walls,
 //! priority, target body part, speed or instant, field of view, only while clicking.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "aim_assist";
 pub const TARGETS: &[&str] = &["players", "hostile", "passive"];
@@ -12,7 +15,10 @@ pub fn info() -> Info {
         .setting(Setting::multi("targets", "Targets", TARGETS, &["players"]))
         .setting(Setting::float("range", "Range", 5.0, 1.0, 8.0, 0.5).unit("blocks"))
         .setting(Setting::int("fov", "FOV", 90, 10, 360).unit("°").help("Only targets this close to where you look."))
-        .setting(Setting::float("speed", "Speed", 0.3, 0.05, 1.0, 0.05).help("Share of the way turned each tick (1 = at once)."))
+        .setting(
+            Setting::float("speed", "Speed", 0.3, 0.05, 1.0, 0.05)
+                .help("Share of the way turned each tick (1 = at once)."),
+        )
         .setting(Setting::choice("part", "Aim at", PARTS, "body"))
         .setting(Setting::bool("walls", "Through walls", false))
         .setting(Setting::bool("only_attack", "Only while attacking", false))

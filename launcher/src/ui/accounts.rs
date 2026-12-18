@@ -3,21 +3,21 @@
 //! through Horizon's program, a token or an offline name through the launcher's broker.
 
 use super::{
+    Launcher, Menu, Page,
     field::Field,
     pages::{self, labelled, note},
     t,
     theme::*,
-    Launcher, Menu, Page,
 };
 use gpui::{
-    div, img, prelude::*, px, rgb, App, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, RenderImage, SharedString, Window,
+    App, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, RenderImage,
+    SharedString, Window, div, img, prelude::*, px, rgb,
 };
 use horizon_cosmetics::preview::Camera;
 use mors_core::share::{Account, AccountKind};
 use mors_launcher::{
     accounts::plain,
-    broker,
-    cosmetics, flow, game,
+    broker, cosmetics, flow, game,
     i18n::{tr, trf},
     net, skins,
 };
@@ -211,7 +211,9 @@ impl Launcher {
                 cx.background_executor()
                     .spawn(async move {
                         let slim = game::skin_slim(&cache, &uuid);
-                        game::skin_kept(&cache, &uuid).and_then(|s| cosmetics::skin_texture(&s)).map(|s| (Arc::new(s), slim))
+                        game::skin_kept(&cache, &uuid)
+                            .and_then(|s| cosmetics::skin_texture(&s))
+                            .map(|s| (Arc::new(s), slim))
                     })
                     .await
             };
@@ -253,7 +255,8 @@ impl Launcher {
         let (skin, slim) = self.acc.skin.clone()?;
         let c = self.acc.camera;
         let scale = window.scale_factor();
-        let key = format!("{}|{:.1},{:.1},{:.2}|{scale}", self.acc.skin_for.as_deref().unwrap_or(""), c.yaw, c.pitch, c.zoom);
+        let key =
+            format!("{}|{:.1},{:.1},{:.2}|{scale}", self.acc.skin_for.as_deref().unwrap_or(""), c.yaw, c.pitch, c.zoom);
         if self.acc.drawn.as_deref() != Some(key.as_str()) || self.acc.picture.is_none() {
             let (w, h) = ((VIEW_W * scale) as u32, (VIEW_H * scale) as u32);
             let bgra = cosmetics::render(&skin, slim, &[], &c, w, h);
@@ -300,32 +303,46 @@ impl Launcher {
         }
         let q = self.acc.search.text.to_lowercase();
         let filter = self.acc.filter;
-        let rows: Vec<Account> = all.list.iter().filter(|a| filter.takes(&a.kind) && a.name.to_lowercase().contains(&q)).cloned().collect();
+        let rows: Vec<Account> =
+            all.list.iter().filter(|a| filter.takes(&a.kind) && a.name.to_lowercase().contains(&q)).cloned().collect();
         let filters = pages::seg().children(Filter::ALL.iter().map(|&f| {
-            pages::seg_item(format!("af-{}", f.label()), t(f.label()), self.acc.filter == f).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.acc.filter = f;
-                cx.notify();
-            }))
+            pages::seg_item(format!("af-{}", f.label()), t(f.label()), self.acc.filter == f).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.acc.filter = f;
+                    cx.notify();
+                },
+            ))
         }));
-        let search = div().w(px(190.)).child(self.input("acc-search", |l| &mut l.acc.search, Some("search"), |_, _| {}, |_, _| {}, window, cx).bg(rgb(S1())));
-        let top = pages::top("Accounts")
-            .child(div().flex_1())
-            .child(filters)
-            .child(search)
-            .child(pages::main_button("acc-add", t("Add account")).child(icon("plus", 15., ON_ACCENT)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.acc.add = Some(AddKind::Microsoft);
-                this.acc.error = None;
-                cx.notify();
-            })));
-        let items = rows.iter().map(|a| self.acc_row(a, current.as_deref() == Some(a.id.as_str()), chosen.as_ref().is_some_and(|c| c.id == a.id), cx).into_any_element());
+        let search = div().w(px(190.)).child(
+            self.input("acc-search", |l| &mut l.acc.search, Some("search"), |_, _| {}, |_, _| {}, window, cx)
+                .bg(rgb(S1())),
+        );
+        let top = pages::top("Accounts").child(div().flex_1()).child(filters).child(search).child(
+            pages::main_button("acc-add", t("Add account")).child(icon("plus", 15., ON_ACCENT)).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.acc.add = Some(AddKind::Microsoft);
+                    this.acc.error = None;
+                    cx.notify();
+                },
+            )),
+        );
+        let items = rows.iter().map(|a| {
+            self.acc_row(
+                a,
+                current.as_deref() == Some(a.id.as_str()),
+                chosen.as_ref().is_some_and(|c| c.id == a.id),
+                cx,
+            )
+            .into_any_element()
+        });
         let list = pages::list("acc-list").children(items).when(rows.is_empty(), |d| {
-            d.child(
-                div().size_full().min_h(px(240.)).flex().items_center().justify_center().child(text(14., DIM).child(if all.list.is_empty() {
+            d.child(div().size_full().min_h(px(240.)).flex().items_center().justify_center().child(
+                text(14., DIM).child(if all.list.is_empty() {
                     t("No accounts yet. Add one to play.")
                 } else {
                     t("No account by that name")
-                })),
-            )
+                }),
+            ))
         });
         let side = match chosen {
             Some(a) => self.acc_side(a, current.as_deref(), window, cx).into_any_element(),
@@ -372,7 +389,13 @@ impl Launcher {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .child(text(15.5, INK).font_weight(FontWeight::MEDIUM).overflow_hidden().whitespace_nowrap().child(a.name.clone()))
+                            .child(
+                                text(15.5, INK)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(a.name.clone()),
+                            )
                             .when(running, |d| d.child(div().size(px(7.)).flex_none().rounded_full().bg(rgb(GOOD)))),
                     )
                     .child(sub_row),
@@ -386,7 +409,13 @@ impl Launcher {
             }))
     }
 
-    fn acc_side(&mut self, a: Account, current: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn acc_side(
+        &mut self,
+        a: Account,
+        current: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let picture = self.acc_picture(window);
         let dragging = self.acc.drag.is_some();
         let view = div()
@@ -409,7 +438,8 @@ impl Launcher {
                     this.acc.drag = None;
                     return;
                 }
-                this.acc.camera = this.acc.camera.dragged(f32::from(ev.position.x - from.x), f32::from(ev.position.y - from.y));
+                this.acc.camera =
+                    this.acc.camera.dragged(f32::from(ev.position.x - from.x), f32::from(ev.position.y - from.y));
                 this.acc.drag = Some(ev.position);
                 cx.notify();
             }))
@@ -422,13 +452,28 @@ impl Launcher {
             )
             .child(match picture {
                 Some(p) => img(p).w(px(VIEW_W)).h(px(VIEW_H)).into_any_element(),
-                None => div().size_full().flex().items_center().justify_center().child(text(12.5, FAINT).child(if self.acc.skin_done { t("No skin to show.") } else { t("Your skin is on its way…") })).into_any_element(),
+                None => div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(text(12.5, FAINT).child(if self.acc.skin_done {
+                        t("No skin to show.")
+                    } else {
+                        t("Your skin is on its way…")
+                    }))
+                    .into_any_element(),
             });
         let (id_play, id_use, id_more) = (a.id.clone(), a.id.clone(), a.id.clone());
         let name = a.name.clone();
         let is_current = current == Some(a.id.as_str());
         let running_pids: Vec<u32> = self.sessions.iter().filter(|s| s.account_id == a.id).map(|s| s.pid).collect();
-        let can_play = self.installed.is_some() && !a.ended && self.has_playable_account() && !self.busy && !self.nb.running && self.starting_account.is_none();
+        let can_play = self.installed.is_some()
+            && !a.ended
+            && self.has_playable_account()
+            && !self.busy
+            && !self.nb.running
+            && self.starting_account.is_none();
         let proxy_row = self.acc_proxy_picker(&a, cx);
         let action = if a.ended {
             // Sign-in over: a Microsoft one signs in again, a token needs a new token.
@@ -448,51 +493,55 @@ impl Launcher {
         } else {
             let mut bar = div().flex_1().flex().items_center().gap(px(8.));
             bar = bar.child(
-                pages::main_button("acc-play", t("Play"))
-                    .flex_1()
-                    .when(!can_play, |d| d.opacity(0.45))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                pages::main_button("acc-play", t("Play")).flex_1().when(!can_play, |d| d.opacity(0.45)).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if can_play {
                             this.launch_account(Some(id_play.clone()), cx);
                         }
-                    })),
+                    }),
+                ),
             );
             if !running_pids.is_empty() {
                 let stop_pids = running_pids.clone();
-                bar = bar.child(
-                    button("acc-stop", t("Stop"))
-                        .h(px(34.))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            for pid in &stop_pids {
-                                this.stop_session(*pid, cx);
-                            }
-                        })),
-                );
+                bar = bar.child(button("acc-stop", t("Stop")).h(px(34.)).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        for pid in &stop_pids {
+                            this.stop_session(*pid, cx);
+                        }
+                    },
+                )));
             } else if !is_current {
-                bar = bar.child(
-                    button("acc-use", t("Use"))
-                        .h(px(34.))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            let name = name.clone();
-                            this.acc_use(id_use.clone(), &name, cx);
-                        })),
-                );
+                bar = bar.child(button("acc-use", t("Use")).h(px(34.)).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        let name = name.clone();
+                        this.acc_use(id_use.clone(), &name, cx);
+                    },
+                )));
             }
             bar.into_any_element()
         };
         let more = div()
             .relative()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(tip(icon_button("acc-more", "more", 34.).bg(rgb(S2())), t("More")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.acc.menu = !this.acc.menu;
-                this.acc.proxy_menu = false;
-                cx.notify();
-            })))
-            .when(self.acc.menu, |d| d.child(gpui::deferred(div().absolute().bottom(px(40.)).right_0().child(self.acc_menu(&a, id_more, cx))).with_priority(1)));
+            .child(tip(icon_button("acc-more", "more", 34.).bg(rgb(S2())), t("More")).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.acc.menu = !this.acc.menu;
+                    this.acc.proxy_menu = false;
+                    cx.notify();
+                },
+            )))
+            .when(self.acc.menu, |d| {
+                d.child(
+                    gpui::deferred(div().absolute().bottom(px(40.)).right_0().child(self.acc_menu(&a, id_more, cx)))
+                        .with_priority(1),
+                )
+            });
         pages::side()
             .items_center()
             .child(view)
-            .child(div().w_full().pt(px(6.)).child(text(20., INK).font_weight(FontWeight::SEMIBOLD).child(a.name.clone())))
+            .child(
+                div().w_full().pt(px(6.)).child(text(20., INK).font_weight(FontWeight::SEMIBOLD).child(a.name.clone())),
+            )
             .child(div().w_full().pt(px(2.)).child(sub(&a)))
             .child(proxy_row)
             .child(div().flex_1())
@@ -547,43 +596,36 @@ impl Launcher {
             }
             m
         };
-        div()
-            .w_full()
-            .pt(px(14.))
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(text(12., DIM).child(t("Proxy")))
-            .child(
-                div()
-                    .relative()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .id("acc-proxy-btn")
-                            .w_full()
-                            .h(px(34.))
-                            .px(px(10.))
-                            .rounded(px(8.))
-                            .bg(rgb(if self.acc.proxy_menu { S3() } else { S2() }))
-                            .hover(|s| s.bg(rgb(S3())))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(icon("network", 14., if color == BAD { BAD } else { DIM }))
-                            .child(text(13., color).flex_1().overflow_hidden().whitespace_nowrap().child(label))
-                            .child(icon("chevron-down", 12., FAINT))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.acc.proxy_menu = !this.acc.proxy_menu;
-                                this.acc.menu = false;
-                                cx.notify();
-                            })),
-                    )
-                    .when(self.acc.proxy_menu, |d| {
-                        d.child(gpui::deferred(div().absolute().top(px(38.)).left_0().child(dropdown(cx))).with_priority(1))
-                    }),
-            )
+        div().w_full().pt(px(14.)).flex().flex_col().gap(px(5.)).child(text(12., DIM).child(t("Proxy"))).child(
+            div()
+                .relative()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .id("acc-proxy-btn")
+                        .w_full()
+                        .h(px(34.))
+                        .px(px(10.))
+                        .rounded(px(8.))
+                        .bg(rgb(if self.acc.proxy_menu { S3() } else { S2() }))
+                        .hover(|s| s.bg(rgb(S3())))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(icon("network", 14., if color == BAD { BAD } else { DIM }))
+                        .child(text(13., color).flex_1().overflow_hidden().whitespace_nowrap().child(label))
+                        .child(icon("chevron-down", 12., FAINT))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.acc.proxy_menu = !this.acc.proxy_menu;
+                            this.acc.menu = false;
+                            cx.notify();
+                        })),
+                )
+                .when(self.acc.proxy_menu, |d| {
+                    d.child(gpui::deferred(div().absolute().top(px(38.)).left_0().child(dropdown(cx))).with_priority(1))
+                }),
+        )
     }
 
     fn acc_menu(&mut self, a: &Account, id: String, cx: &mut Context<Self>) -> impl IntoElement {
@@ -591,43 +633,66 @@ impl Launcher {
         let (name_copy, name_remove) = (a.name.clone(), a.name.clone());
         let uuid = a.uuid.clone();
         menu(220.)
-            .child(menu_item("am-check").child(icon("refresh-cw", 15., DIM)).child(t("Check")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.acc.menu = false;
-                this.acc_check(id_check.clone(), cx);
-            })))
-            .child(menu_item("am-name").child(icon("copy", 15., DIM)).child(t("Copy name")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.acc.menu = false;
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(name_copy.clone()));
-                this.toast(tr("Name copied").into_owned());
-                cx.notify();
-            })))
-            .when_some(uuid, |d, uuid| {
-                d.child(menu_item("am-uuid").child(icon("copy", 15., DIM)).child(t("Copy UUID")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            .child(menu_item("am-check").child(icon("refresh-cw", 15., DIM)).child(t("Check")).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
                     this.acc.menu = false;
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(uuid.clone()));
-                    this.toast(tr("UUID copied").into_owned());
+                    this.acc_check(id_check.clone(), cx);
+                },
+            )))
+            .child(menu_item("am-name").child(icon("copy", 15., DIM)).child(t("Copy name")).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.acc.menu = false;
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(name_copy.clone()));
+                    this.toast(tr("Name copied").into_owned());
                     cx.notify();
-                })))
+                },
+            )))
+            .when_some(uuid, |d, uuid| {
+                d.child(menu_item("am-uuid").child(icon("copy", 15., DIM)).child(t("Copy UUID")).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.acc.menu = false;
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(uuid.clone()));
+                        this.toast(tr("UUID copied").into_owned());
+                        cx.notify();
+                    },
+                )))
             })
-            .child(menu_item("am-remove").text_color(rgb(BAD)).child(icon("trash-2", 15., BAD)).child(t("Remove")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.acc.menu = false;
-                this.ask_sign_out(id_remove.clone(), &name_remove);
-                cx.notify();
-            })))
+            .child(
+                menu_item("am-remove")
+                    .text_color(rgb(BAD))
+                    .child(icon("trash-2", 15., BAD))
+                    .child(t("Remove"))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.acc.menu = false;
+                        this.ask_sign_out(id_remove.clone(), &name_remove);
+                        cx.notify();
+                    })),
+            )
     }
 
     // ---------- adding ----------
 
-    fn add_field(&mut self, id: &'static str, which: fn(&mut Launcher) -> &mut Field, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn add_field(
+        &mut self,
+        id: &'static str,
+        which: fn(&mut Launcher) -> &mut Field,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         self.input(id, which, None, |_, _| {}, |this, cx| this.acc_add(cx), window, cx).bg(rgb(BG())).into_any_element()
     }
 
     pub fn add_account_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let kind = self.acc.add.unwrap_or(AddKind::Microsoft);
         let body = match kind {
-            AddKind::Microsoft => div().child(note(t("Opens Microsoft's page in your browser. The password never passes through Mors."))).into_any_element(),
+            AddKind::Microsoft => div()
+                .child(note(t("Opens Microsoft's page in your browser. The password never passes through Mors.")))
+                .into_any_element(),
             AddKind::Token => div()
-                .child(labelled(t("Token or cookie file"), self.add_field("add-token", |l| &mut l.acc.token, window, cx)))
+                .child(labelled(
+                    t("Token or cookie file"),
+                    self.add_field("add-token", |l| &mut l.acc.token, window, cx),
+                ))
                 .child(note(t("Paste an access or refresh token, or drop a Microsoft cookie .txt file here.")))
                 .into_any_element(),
             AddKind::Offline => div()
@@ -643,41 +708,48 @@ impl Launcher {
             t("Add")
         };
         let seg = pages::seg().w_full().children(AddKind::ALL.iter().map(|&k| {
-            pages::seg_item(format!("ak-{k:?}"), t(k.label()), k == kind).flex_1().flex().justify_center().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if k != AddKind::Token {
-                    this.acc.token.text.clear();
-                }
-                this.acc.add = Some(k);
-                this.acc.error = None;
-                cx.notify();
-            }))
-        }));
-        let sheet = super::sheet(500.)
-            .relative()
-            .occlude()
-            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.acc_cookie_drop(paths.paths().to_vec(), cx)))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(text(20., INK).font_weight(FontWeight::SEMIBOLD).child(t("Add account")))
-                    .child(div().flex_1())
-                    .child(tip(icon_button("add-close", "x", 30.), t("Close · Esc")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.acc.add = None;
+            pages::seg_item(format!("ak-{k:?}"), t(k.label()), k == kind).flex_1().flex().justify_center().on_click(
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if k != AddKind::Token {
                         this.acc.token.text.clear();
-                        cx.notify();
-                    }))),
+                    }
+                    this.acc.add = Some(k);
+                    this.acc.error = None;
+                    cx.notify();
+                }),
             )
-            .child(seg)
-            .child(body)
-            .when_some(self.acc.error.clone(), |d, e| d.child(text(13., BAD).child(e)))
-            .child(
-                pages::main_button("add-ok", word)
-                    .h(px(40.))
-                    .w_full()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.acc_add(cx))),
-            );
+        }));
+        let sheet =
+            super::sheet(500.)
+                .relative()
+                .occlude()
+                .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                    this.acc_cookie_drop(paths.paths().to_vec(), cx)
+                }))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(text(20., INK).font_weight(FontWeight::SEMIBOLD).child(t("Add account")))
+                        .child(div().flex_1())
+                        .child(tip(icon_button("add-close", "x", 30.), t("Close · Esc")).on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                this.acc.add = None;
+                                this.acc.token.text.clear();
+                                cx.notify();
+                            },
+                        ))),
+                )
+                .child(seg)
+                .child(body)
+                .when_some(self.acc.error.clone(), |d, e| d.child(text(13., BAD).child(e)))
+                .child(
+                    pages::main_button("add-ok", word)
+                        .h(px(40.))
+                        .w_full()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.acc_add(cx))),
+                );
         div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(sheet)
     }
 
@@ -696,11 +768,21 @@ impl Launcher {
             }
             AddKind::Offline => {
                 let name = self.acc.name.text.trim().to_owned();
-                if !(3..=16).contains(&name.chars().count()) || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                if !(3..=16).contains(&name.chars().count())
+                    || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
                     self.acc.error = Some(tr("A name is 3 to 16 letters, digits or _.").into_owned());
                     return;
                 }
-                let account = Account { id: format!("offline:{}", name.to_ascii_lowercase()), name, uuid: None, kind: AccountKind::Offline, expires: None, ended: false, proxy: None };
+                let account = Account {
+                    id: format!("offline:{}", name.to_ascii_lowercase()),
+                    name,
+                    uuid: None,
+                    kind: AccountKind::Offline,
+                    expires: None,
+                    ended: false,
+                    proxy: None,
+                };
                 match net::shared().add_account(account.clone(), None) {
                     Ok(()) => self.acc_added(account, cx),
                     Err(e) => self.acc.error = Some(tr(&e).into_owned()),
@@ -714,10 +796,7 @@ impl Launcher {
                 }
                 self.acc.adding = true;
                 cx.spawn(async move |this, cx| {
-                    let r = cx
-                        .background_executor()
-                        .spawn(async move { broker::add_token(&home, &token) })
-                        .await;
+                    let r = cx.background_executor().spawn(async move { broker::add_token(&home, &token) }).await;
                     let _ = this.update(cx, |this, cx| {
                         this.acc.adding = false;
                         match r {
@@ -738,8 +817,10 @@ impl Launcher {
         let token = matches!(&account.kind, AccountKind::Access | AccountKind::Refresh { .. });
         let _ = net::shared().edit_accounts(|all| match token {
             true => all.current = Some(id.clone()),
-            false if all.current.as_ref().is_none_or(|c| !all.list.iter().any(|a| a.id == *c)) => all.current = Some(id.clone()),
-            false => {},
+            false if all.current.as_ref().is_none_or(|c| !all.list.iter().any(|a| a.id == *c)) => {
+                all.current = Some(id.clone())
+            }
+            false => {}
         });
         self.acc.add = None;
         self.acc.token.text.clear();
@@ -756,9 +837,14 @@ impl Launcher {
             cx.notify();
             return;
         }
-        let result = fs::metadata(path)
-            .map_err(|_| tr("The cookie file could not be opened.").into_owned())
-            .and_then(|meta| if meta.len() <= 64 * 1024 { fs::read_to_string(path).map_err(|_| tr("The cookie file is not UTF-8 text.").into_owned()) } else { Err(tr("The cookie file is too large.").into_owned()) });
+        let result =
+            fs::metadata(path).map_err(|_| tr("The cookie file could not be opened.").into_owned()).and_then(|meta| {
+                if meta.len() <= 64 * 1024 {
+                    fs::read_to_string(path).map_err(|_| tr("The cookie file is not UTF-8 text.").into_owned())
+                } else {
+                    Err(tr("The cookie file is too large.").into_owned())
+                }
+            });
         match result {
             Ok(text) => {
                 self.acc.add = Some(AddKind::Token);

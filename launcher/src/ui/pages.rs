@@ -1,7 +1,7 @@
 //! The pieces Accounts, Proxies and Profiles share (the mockups' `.win`, `.it`, `.side`, `.seg`).
 
 use super::{t, theme::*};
-use gpui::{div, prelude::*, px, rgb, FontWeight, SharedString, Stateful, Div};
+use gpui::{Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb};
 
 /// The page: a title row on top, the list and the side below.
 pub fn win(top: Div, list: impl IntoElement, side: impl IntoElement) -> Div {
@@ -93,7 +93,16 @@ pub fn use_button(id: impl Into<SharedString>) -> Stateful<Div> {
 
 /// "Current", with its tick.
 pub fn current() -> Div {
-    div().flex().flex_none().items_center().gap(px(6.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(rgb(ACCENT)).child(icon("check", 14., ACCENT)).child(t("Current"))
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(ACCENT))
+        .child(icon("check", 14., ACCENT))
+        .child(t("Current"))
 }
 
 /// A row of choices on one plate.

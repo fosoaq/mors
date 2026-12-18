@@ -1,7 +1,10 @@
 //! Elytra Recast: a glide that ended in the air starts again by itself (no second jump press),
 //! so a server ending it or a bump doesn't drop you.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "elytra_recast";
 

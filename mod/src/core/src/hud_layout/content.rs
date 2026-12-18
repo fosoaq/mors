@@ -1,9 +1,12 @@
 //! What each element shows: its size and draws from its own top left, in design pixels at the
 //! text size the player gave it.
 
-use super::{Element, Facts, Held, Kind, Motion, Stats, TunnelHud, BORDER, COLOR, DEFAULT_SIZE, FILL, LABELS, LAYOUT, PADDING, SAMPLES};
+use super::{
+    BORDER, COLOR, DEFAULT_SIZE, Element, FILL, Facts, Held, Kind, LABELS, LAYOUT, Motion, PADDING, SAMPLES, Stats,
+    TunnelHud,
+};
 use crate::{
-    kit::{self, bold, fade, medium, Argb, Ctx, Draw, Font, Rect, Spring},
+    kit::{self, Argb, Ctx, Draw, Font, Rect, Spring, bold, fade, medium},
     paint,
     registry::NoticeKind,
 };
@@ -177,7 +180,13 @@ impl Part<'_> {
                     let tone = if !get("ping.colors", "on") {
                         Value
                     } else {
-                        Is(if ms <= 80 { GREEN } else if ms <= 150 { YELLOW } else { RED })
+                        Is(if ms <= 80 {
+                            GREEN
+                        } else if ms <= 150 {
+                            YELLOW
+                        } else {
+                            RED
+                        })
                     };
                     vec![(ms.to_string(), tone), unit("ms")]
                 }
@@ -207,7 +216,9 @@ impl Part<'_> {
                 }
                 segs
             }
-            Kind::Speed if self.e.opt("speed.unit", "bps") == "kmh" => vec![value(format!("{:.1}", f.speed * 3.6)), unit("km/h")],
+            Kind::Speed if self.e.opt("speed.unit", "bps") == "kmh" => {
+                vec![value(format!("{:.1}", f.speed * 3.6)), unit("km/h")]
+            }
             Kind::Speed => vec![value(format!("{:.1}", f.speed)), unit("b/s")],
             Kind::Facing => vec![value(facing(f.yaw).into())],
             Kind::Rotation => {
@@ -237,12 +248,22 @@ impl Part<'_> {
             }
             Kind::Session => {
                 let s = f.session;
-                let time = if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) };
+                let time = if s >= 3600 {
+                    format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+                } else {
+                    format!("{}:{:02}", s / 60, s % 60)
+                };
                 vec![value(time), unit("played")]
             }
             Kind::Tps => match f.tps {
                 Some(t) => {
-                    let tone = if !get("tps.colors", "on") || t >= 18.0 { Value } else if t >= 14.0 { Is(YELLOW) } else { Is(RED) };
+                    let tone = if !get("tps.colors", "on") || t >= 18.0 {
+                        Value
+                    } else if t >= 14.0 {
+                        Is(YELLOW)
+                    } else {
+                        Is(RED)
+                    };
                     vec![(format!("{t:.1}"), tone), unit("tps")]
                 }
                 None => vec![value("–".into()), unit("tps")],
@@ -251,7 +272,9 @@ impl Part<'_> {
             Kind::Brand => vec![value(f.brand.clone()?)],
             Kind::GameMode if f.game_mode.is_empty() => return None,
             Kind::GameMode => vec![value(f.game_mode.into())],
-            Kind::Cps => vec![value(format!("{} | {}", self.stats.clicks[0].len(), self.stats.clicks[1].len())), unit("cps")],
+            Kind::Cps => {
+                vec![value(format!("{} | {}", self.stats.clicks[0].len(), self.stats.clicks[1].len())), unit("cps")]
+            }
             Kind::Durability => {
                 let (item, wears) = match f.held.as_ref() {
                     Some((i, w)) => (i.as_str(), *w),
@@ -310,7 +333,11 @@ impl Part<'_> {
             }
             Kind::Memory => {
                 let mb = f.memory? as f64 / (1024.0 * 1024.0);
-                if mb >= 1024.0 { vec![value(format!("{:.1}", mb / 1024.0)), unit("GB")] } else { vec![value(format!("{mb:.0}")), unit("MB")] }
+                if mb >= 1024.0 {
+                    vec![value(format!("{:.1}", mb / 1024.0)), unit("GB")]
+                } else {
+                    vec![value(format!("{mb:.0}")), unit("MB")]
+                }
             }
             Kind::Music => {
                 let track = match f.music.as_deref() {
@@ -419,7 +446,11 @@ impl Part<'_> {
             } else {
                 if n > 0 {
                     let d = self.px(3.0);
-                    self.rect([x + grip + ((gap - d) / 2.0).round(), ((size[1] - d) / 2.0).round(), d, d], d / 2.0, DOT);
+                    self.rect(
+                        [x + grip + ((gap - d) / 2.0).round(), ((size[1] - d) / 2.0).round(), d, d],
+                        d / 2.0,
+                        DOT,
+                    );
                     x += gap;
                 }
                 let from = (x - gap / 2.0).max(0.0);
@@ -438,10 +469,16 @@ impl Part<'_> {
         for (kind, pieces, w, home) in fields {
             let at = if let Some(h) = carried.filter(|h| h.kind == kind) {
                 let most = [(size[0] - grip - w).max(0.0), (size[1] - line).max(0.0)];
-                let at = [0, 1].map(|i| (h.pointer[i] - h.grab[i] - origin[i] - if i == 0 { grip } else { 0.0 }).clamp(0.0, most[i]));
+                let at = [0, 1].map(|i| {
+                    (h.pointer[i] - h.grab[i] - origin[i] - if i == 0 { grip } else { 0.0 }).clamp(0.0, most[i])
+                });
                 self.motion.fields.insert((self.e.uid, kind), at.map(Spring::still));
                 let lit = fade(self.cx.accent, 0.16);
-                self.rect([at[0] + grip - self.px(5.0), at[1] - self.px(2.0), w + self.px(10.0), line + self.px(4.0)], self.px(5.0), lit);
+                self.rect(
+                    [at[0] + grip - self.px(5.0), at[1] - self.px(2.0), w + self.px(10.0), line + self.px(4.0)],
+                    self.px(5.0),
+                    lit,
+                );
                 at
             } else if several {
                 let dt = self.motion.dt;
@@ -465,7 +502,8 @@ impl Part<'_> {
         let bar = if self.e.opt("modules.bar", "on") == "on" { self.px(2.0) } else { 0.0 };
         let (pad, line) = (self.px(8.0), self.line() + self.px(4.0));
         let strong = self.strong();
-        let mut names: Vec<(&'static str, f32)> = facts.modules.iter().map(|n| (*n, self.known.of(n, strong, self.cx).ceil())).collect();
+        let mut names: Vec<(&'static str, f32)> =
+            facts.modules.iter().map(|n| (*n, self.known.of(n, strong, self.cx).ceil())).collect();
         if self.e.opt("modules.sort", "length") == "name" {
             names.sort_unstable_by(|a, b| a.0.cmp(b.0));
         } else {
@@ -483,7 +521,10 @@ impl Part<'_> {
             .collect();
         let radius = self.px(7.0);
         // The bar is part of the shape: each row reaches to the outer edge.
-        let shape: Vec<Rect> = rows.iter().map(|r| if self.right { [r[0], r[1], widest - r[0], r[3]] } else { [0.0, r[1], r[0] + r[2], r[3]] }).collect();
+        let shape: Vec<Rect> = rows
+            .iter()
+            .map(|r| if self.right { [r[0], r[1], widest - r[0], r[3]] } else { [0.0, r[1], r[0] + r[2], r[3]] })
+            .collect();
         let origin = self.origin([widest, tall]);
         let edge = |p: [f32; 2]| (0..2).any(|i| p[i] + origin[i] <= 0.5 || p[i] + origin[i] >= self.cx.size[i] - 0.5);
         if self.e.background {
@@ -675,7 +716,12 @@ impl Part<'_> {
                 let radius = self.px(8.0);
                 self.backed([x, y, w, row], radius, fade(fill, *a), *a);
                 if self.e.get(&BORDER) == "on" {
-                    self.out.push(Draw::Outline { r: [x, y, w, row], radius, width: self.px(1.0).max(1.0), color: fade(EDGE, *a) });
+                    self.out.push(Draw::Outline {
+                        r: [x, y, w, row],
+                        radius,
+                        width: self.px(1.0).max(1.0),
+                        color: fade(EDGE, *a),
+                    });
                 }
             }
             // A Morse sign: a dash for what is quiet (a module off), a dot for the rest, in the
@@ -685,7 +731,11 @@ impl Part<'_> {
                 NoticeKind::Good => (self.px(4.0), self.px(4.0), accent),
                 _ => (self.px(4.0), self.px(4.0), color),
             };
-            self.rect([x + ((from - w) / 2.0).round(), y + ((row - h) / 2.0).round(), w, h], if w > h { 0.0 } else { h / 2.0 }, fade(ink, *a));
+            self.rect(
+                [x + ((from - w) / 2.0).round(), y + ((row - h) / 2.0).round(), w, h],
+                if w > h { 0.0 } else { h / 2.0 },
+                fade(ink, *a),
+            );
             self.text([x + from, y + top], text.clone(), fade(color, *a));
         }
         [widest, (count as f32 * (row + gap) - gap).max(0.0)]
@@ -714,7 +764,16 @@ impl Part<'_> {
 
     /// The sides of the world sliding past a mark in the middle.
     fn compass(&mut self) -> [f32; 2] {
-        const SIDES: [(&str, f32); 8] = [("S", 0.0), ("SW", 45.0), ("W", 90.0), ("NW", 135.0), ("N", 180.0), ("NE", 225.0), ("E", 270.0), ("SE", 315.0)];
+        const SIDES: [(&str, f32); 8] = [
+            ("S", 0.0),
+            ("SW", 45.0),
+            ("W", 90.0),
+            ("NW", 135.0),
+            ("N", 180.0),
+            ("NE", 225.0),
+            ("E", 270.0),
+            ("SE", 315.0),
+        ];
         /// Degrees seen on each side of the middle.
         const SEEN: f32 = 80.0;
         let (w, h) = (self.px(240.0), self.line() + self.px(10.0));
@@ -788,7 +847,9 @@ impl Part<'_> {
             .iter()
             .map(|(item, wears)| {
                 let (text, color) = match wears {
-                    Some((share, uses)) => (if left { uses.to_string() } else { format!("{:.0}%", share * 100.0) }, wear(*share)),
+                    Some((share, uses)) => {
+                        (if left { uses.to_string() } else { format!("{:.0}%", share * 100.0) }, wear(*share))
+                    }
                     None => ("—".to_owned(), UNIT),
                 };
                 let w = (self.cx.width)(&text, strong).ceil();
@@ -916,7 +977,11 @@ impl Part<'_> {
         for (n, fps) in self.stats.fps.iter().enumerate() {
             let bar = (*fps as f32 / most * tall).max(1.0);
             let x = pad + (empty + n) as f32 * each;
-            self.out.push(Draw::Rect { r: [x, top + tall - bar, (each - 1.0).max(1.0), bar], radius: 0.0, color: fade(self.cx.accent, 0.85) });
+            self.out.push(Draw::Rect {
+                r: [x, top + tall - bar, (each - 1.0).max(1.0), bar],
+                radius: 0.0,
+                color: fade(self.cx.accent, 0.85),
+            });
         }
         [w, h]
     }
@@ -977,10 +1042,32 @@ fn block(v: f64) -> String {
 /// An element's size and its draws; no draws when it has nothing to show now (the size is then
 /// its name's, for the editor to show instead). `items`: the ones of it that are not turned off.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn content(e: &Element, items: &[Kind], facts: &Facts, stats: &Stats, cx: &Ctx, known: &Widths, motion: &mut Motion, held: Option<Held>) -> Made {
+pub(super) fn content(
+    e: &Element,
+    items: &[Kind],
+    facts: &Facts,
+    stats: &Stats,
+    cx: &Ctx,
+    known: &Widths,
+    motion: &mut Motion,
+    held: Option<Held>,
+) -> Made {
     let font = medium(e.size);
     let grip = motion.grip.at.clamp(0.0, 1.0);
-    let mut c = Part { cx, known, e, facts, stats, motion, held, grip, font, k: f32::from(e.size) / f32::from(DEFAULT_SIZE), right: e.right(), out: Vec::new() };
+    let mut c = Part {
+        cx,
+        known,
+        e,
+        facts,
+        stats,
+        motion,
+        held,
+        grip,
+        font,
+        k: f32::from(e.size) / f32::from(DEFAULT_SIZE),
+        right: e.right(),
+        out: Vec::new(),
+    };
     let first = items[0];
     let mut made = if first.field() {
         c.panel(items)

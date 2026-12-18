@@ -9,13 +9,13 @@ use super::books::BOOK_PREFIX;
 use super::loot::chest_item;
 use super::sources::{BookSource, BookSources, ItemSource, ItemSources};
 use super::structures::{
-    book_kinds, is_biome_kind, normalize, shown_entries, structure_kind, structure_label, Entry,
-    Pin, SeedEspState, Tab, CHEST_ONLY_BOOKS, END, HUNTED, ITEM_PREFIX, NETHER, OVERWORLD,
-    PLAYER_PREFIX, RANGES, COUNTS, STRUCTURES,
+    CHEST_ONLY_BOOKS, COUNTS, END, Entry, HUNTED, ITEM_PREFIX, NETHER, OVERWORLD, PLAYER_PREFIX, Pin, RANGES,
+    STRUCTURES, SeedEspState, Tab, book_kinds, is_biome_kind, normalize, shown_entries, structure_kind,
+    structure_label,
 };
 use crate::kit::{
-    self, bold, fade, medium, Align, Argb, Ctx, Draw, Field, Look, Rect, Scroll, Ui, DIM,
-    ENTER, ESCAPE, FAINT, GOOD, INK, ON_ACCENT, S1, S2, S3, S4, SOFT,
+    self, Align, Argb, Ctx, DIM, Draw, ENTER, ESCAPE, FAINT, Field, GOOD, INK, Look, ON_ACCENT, Rect, S1, S2, S3, S4,
+    SOFT, Scroll, Ui, bold, fade, medium,
 };
 
 type H<'a> = Ui<'a, Hit>;
@@ -201,13 +201,22 @@ impl SeedEspPicker {
         let side_rect = [x + PAD + main_w + COL_GAP, body_y, side_w, body_h];
 
         // 5. Left column: toolbar + optional collapsible source filter + scrollable content
-        let mut content_y = self.draw_toolbar(&mut ui, [main_rect[0], main_rect[1], main_rect[2], 36.0], state, &settings);
+        let mut content_y =
+            self.draw_toolbar(&mut ui, [main_rect[0], main_rect[1], main_rect[2], 36.0], state, &settings);
 
         if !self.listing() {
             if self.tab == PickerTab::Esp(Tab::Items) {
-                content_y = self.draw_item_sources_bar(&mut ui, [main_rect[0], content_y + 8.0, main_rect[2]], &settings.item_sources);
+                content_y = self.draw_item_sources_bar(
+                    &mut ui,
+                    [main_rect[0], content_y + 8.0, main_rect[2]],
+                    &settings.item_sources,
+                );
             } else if self.tab == PickerTab::Esp(Tab::Books) {
-                content_y = self.draw_book_sources_bar(&mut ui, [main_rect[0], content_y + 8.0, main_rect[2]], &settings.book_sources);
+                content_y = self.draw_book_sources_bar(
+                    &mut ui,
+                    [main_rect[0], content_y + 8.0, main_rect[2]],
+                    &settings.book_sources,
+                );
             }
         }
 
@@ -236,9 +245,7 @@ impl SeedEspPicker {
                 self.draw_card_grid(&mut ui, area, state, &settings, t)
             }
             PickerTab::Esp(Tab::Mobs) => self.draw_mobs_view(&mut ui, area, state, &settings),
-            PickerTab::Esp(t @ (Tab::Blocks | Tab::Items)) => {
-                self.draw_tile_grid(&mut ui, area, state, &settings, t)
-            }
+            PickerTab::Esp(t @ (Tab::Blocks | Tab::Items)) => self.draw_tile_grid(&mut ui, area, state, &settings, t),
         };
 
         ui.unclip();
@@ -286,7 +293,13 @@ impl SeedEspPicker {
         let hr = [rx, y + 5.0, hunt_w, 26.0];
         ui.rect(hr, 8.0, if hunt_n > 0 { HUNT_BG } else { S2 });
         ui.rect([hr[0] + 9.0, hr[1] + 10.0, 6.0, 6.0], 3.0, if hunt_n > 0 { HUNTED } else { FAINT });
-        ui.line([hr[0] + 19.0, hr[1], hr[2] - 24.0, hr[3]], &hunt_txt, medium(12), if hunt_n > 0 { HUNTED } else { DIM }, Align::Left);
+        ui.line(
+            [hr[0] + 19.0, hr[1], hr[2] - 24.0, hr[3]],
+            &hunt_txt,
+            medium(12),
+            if hunt_n > 0 { HUNTED } else { DIM },
+            Align::Left,
+        );
 
         rx -= 8.0;
         let esp_n = settings.shown.0.len();
@@ -296,7 +309,13 @@ impl SeedEspPicker {
         let er = [rx, y + 5.0, esp_w, 26.0];
         ui.rect(er, 8.0, if esp_n > 0 { ESP_BG } else { S2 });
         ui.rect([er[0] + 9.0, er[1] + 10.0, 6.0, 6.0], 3.0, if esp_n > 0 { ESP_GREEN } else { FAINT });
-        ui.line([er[0] + 19.0, er[1], er[2] - 24.0, er[3]], &esp_txt, medium(12), if esp_n > 0 { ESP_GREEN } else { DIM }, Align::Left);
+        ui.line(
+            [er[0] + 19.0, er[1], er[2] - 24.0, er[3]],
+            &esp_txt,
+            medium(12),
+            if esp_n > 0 { ESP_GREEN } else { DIM },
+            Align::Left,
+        );
 
         rx -= 8.0;
         let copied = self.status_flash.as_ref().is_some_and(|(_, until)| now_ms < *until);
@@ -351,11 +370,7 @@ impl SeedEspPicker {
             }
 
             let count = tab_active_count(*t, settings);
-            let label = if count > 0 {
-                format!("{} ({count})", t.label())
-            } else {
-                t.label().to_owned()
-            };
+            let label = if count > 0 { format!("{} ({count})", t.label()) } else { t.label().to_owned() };
             let font = if active { bold(13) } else { medium(13) };
             let ink = if active {
                 if is_hunt { HUNTED } else { INK }
@@ -471,7 +486,12 @@ impl SeedEspPicker {
         let over = ui.hover(br);
         ui.rect(br, 6.0, if self.sources_open || over { S4 } else { S3 });
         ui.line([br[0] + 8.0, br[1], br[2] - 24.0, br[3]], btn_lbl, medium(12), INK, Align::Left);
-        ui.icon(if self.sources_open { "chevron-down" } else { "chevron-right" }, [br[0] + br[2] - 18.0, br[1] + 6.0], 12.0, DIM);
+        ui.icon(
+            if self.sources_open { "chevron-down" } else { "chevron-right" },
+            [br[0] + br[2] - 18.0, br[1] + 6.0],
+            12.0,
+            DIM,
+        );
         ui.hit(br, Hit::ToggleSources);
 
         ui.line(
@@ -561,7 +581,12 @@ impl SeedEspPicker {
         let over = ui.hover(br);
         ui.rect(br, 6.0, if self.sources_open || over { S4 } else { S3 });
         ui.line([br[0] + 8.0, br[1], br[2] - 24.0, br[3]], btn_lbl, medium(12), INK, Align::Left);
-        ui.icon(if self.sources_open { "chevron-down" } else { "chevron-right" }, [br[0] + br[2] - 18.0, br[1] + 6.0], 12.0, DIM);
+        ui.icon(
+            if self.sources_open { "chevron-down" } else { "chevron-right" },
+            [br[0] + br[2] - 18.0, br[1] + 6.0],
+            12.0,
+            DIM,
+        );
         ui.hit(br, Hit::ToggleSources);
 
         ui.line(
@@ -663,12 +688,7 @@ impl SeedEspPicker {
                 continue;
             }
             // Flush hover rect covers half the gap on each side so moving across cards never flickers
-            let hover_rect = [
-                r[0] - CARD_GAP * 0.5,
-                r[1] - CARD_GAP * 0.5,
-                r[2] + CARD_GAP,
-                r[3] + CARD_GAP,
-            ];
+            let hover_rect = [r[0] - CARD_GAP * 0.5, r[1] - CARD_GAP * 0.5, r[2] + CARD_GAP, r[3] + CARD_GAP];
             let local_i = self.shown_ids.len();
             self.shown_ids.push(e.id.clone());
 
@@ -724,20 +744,12 @@ impl SeedEspPicker {
         let p_cols = if inner_w >= 520.0 { 2 } else { 1 };
         let p_card_w = ((inner_w - CARD_GAP * (p_cols - 1) as f32) / p_cols as f32).floor();
         let p_rows = player_indices.len().div_ceil(p_cols);
-        let players_h = if player_indices.is_empty() {
-            0.0
-        } else {
-            24.0 + p_rows as f32 * (CARD_H + CARD_GAP) + 8.0
-        };
+        let players_h = if player_indices.is_empty() { 0.0 } else { 24.0 + p_rows as f32 * (CARD_H + CARD_GAP) + 8.0 };
 
         let m_step = TILE + TILE_GAP;
         let m_cols = (((inner_w + TILE_GAP) / m_step).floor() as usize).max(4);
         let m_rows = mob_indices.len().div_ceil(m_cols);
-        let mobs_h = if mob_indices.is_empty() {
-            0.0
-        } else {
-            24.0 + m_rows as f32 * m_step
-        };
+        let mobs_h = if mob_indices.is_empty() { 0.0 } else { 24.0 + m_rows as f32 * m_step };
 
         let content_h = pad * 2.0 + players_h + mobs_h;
         let mut y = area[1] + pad + self.scroll.lay(content_h, area[3]);
@@ -745,12 +757,7 @@ impl SeedEspPicker {
 
         if !player_indices.is_empty() {
             if y + 20.0 >= area[1] && y <= area[1] + area[3] {
-                ui.text(
-                    [area[0] + pad, y + 2.0],
-                    &format!("Online players ({})", player_indices.len()),
-                    bold(12),
-                    DIM,
-                );
+                ui.text([area[0] + pad, y + 2.0], &format!("Online players ({})", player_indices.len()), bold(12), DIM);
             }
             y += 24.0;
             for (idx, &cat_idx) in player_indices.iter().enumerate() {
@@ -766,12 +773,7 @@ impl SeedEspPicker {
                 if r[1] + r[3] < area[1] || r[1] > area[1] + area[3] {
                     continue;
                 }
-                let hover_rect = [
-                    r[0] - CARD_GAP * 0.5,
-                    r[1] - CARD_GAP * 0.5,
-                    r[2] + CARD_GAP,
-                    r[3] + CARD_GAP,
-                ];
+                let hover_rect = [r[0] - CARD_GAP * 0.5, r[1] - CARD_GAP * 0.5, r[2] + CARD_GAP, r[3] + CARD_GAP];
                 let local_i = self.shown_ids.len();
                 self.shown_ids.push(e.id.clone());
                 let is_shown = settings.shown.0.contains(&e.id);
@@ -794,12 +796,7 @@ impl SeedEspPicker {
 
         if !mob_indices.is_empty() {
             if y + 20.0 >= area[1] && y <= area[1] + area[3] {
-                ui.text(
-                    [area[0] + pad, y + 2.0],
-                    &format!("Mobs & entities ({})", mob_indices.len()),
-                    bold(12),
-                    DIM,
-                );
+                ui.text([area[0] + pad, y + 2.0], &format!("Mobs & entities ({})", mob_indices.len()), bold(12), DIM);
             }
             y += 24.0;
             // Center the grid horizontally inside inner_w
@@ -814,12 +811,7 @@ impl SeedEspPicker {
                 if r[1] + r[3] < area[1] || r[1] > area[1] + area[3] {
                     continue;
                 }
-                let hover_rect = [
-                    r[0] - TILE_GAP * 0.5,
-                    r[1] - TILE_GAP * 0.5,
-                    r[2] + TILE_GAP,
-                    r[3] + TILE_GAP,
-                ];
+                let hover_rect = [r[0] - TILE_GAP * 0.5, r[1] - TILE_GAP * 0.5, r[2] + TILE_GAP, r[3] + TILE_GAP];
                 let local_i = self.shown_ids.len();
                 self.shown_ids.push(e.id.clone());
                 let is_shown = settings.shown.0.contains(&e.id);
@@ -879,12 +871,7 @@ impl SeedEspPicker {
                 continue;
             }
             // Flush hover cell spans half-gap on every side -> zero dead space between tiles
-            let hover_rect = [
-                r[0] - TILE_GAP * 0.5,
-                r[1] - TILE_GAP * 0.5,
-                r[2] + TILE_GAP,
-                r[3] + TILE_GAP,
-            ];
+            let hover_rect = [r[0] - TILE_GAP * 0.5, r[1] - TILE_GAP * 0.5, r[2] + TILE_GAP, r[3] + TILE_GAP];
             let local_i = self.shown_ids.len();
             self.shown_ids.push(e.id.clone());
 
@@ -914,9 +901,7 @@ impl SeedEspPicker {
         let filtered: Vec<&super::structures::ListRow> = rows
             .iter()
             .filter(|r| {
-                query.is_empty()
-                    || r.text.to_lowercase().contains(&query)
-                    || r.subtitle.to_lowercase().contains(&query)
+                query.is_empty() || r.text.to_lowercase().contains(&query) || r.subtitle.to_lowercase().contains(&query)
             })
             .collect();
 
@@ -944,10 +929,7 @@ impl SeedEspPicker {
             if r[1] + r[3] < area[1] || r[1] > area[1] + area[3] {
                 continue;
             }
-            let is_pinned = row
-                .kind
-                .zip(row.chunk)
-                .is_some_and(|(kind, chunk)| state.pin == Some(Pin { kind, chunk }));
+            let is_pinned = row.kind.zip(row.chunk).is_some_and(|(kind, chunk)| state.pin == Some(Pin { kind, chunk }));
             let over = ui.hover(r);
             let bg = if is_pinned {
                 HUNT_BG
@@ -969,7 +951,17 @@ impl SeedEspPicker {
             let pin_w = 64.0;
             let pr = [r[0] + r[2] - pin_w - 8.0, r[1] + 11.0, pin_w, 26.0];
             if row.kind.is_some() {
-                ui.rect(pr, 6.0, if is_pinned { HUNTED } else if over { S4 } else { S3 });
+                ui.rect(
+                    pr,
+                    6.0,
+                    if is_pinned {
+                        HUNTED
+                    } else if over {
+                        S4
+                    } else {
+                        S3
+                    },
+                );
                 ui.line(pr, pin_lbl, bold(11), if is_pinned { ON_ACCENT } else { INK }, Align::Middle);
             }
 
@@ -1041,7 +1033,13 @@ impl SeedEspPicker {
                 ui.draws.push(Draw::Outline { r, radius: 10.0, width: 1.5, color: HUNTED });
                 ui.icon("compass", [r[0] + 12.0, r[1] + 16.0], 20.0, HUNTED);
                 let title = format!("Pinned: {}", structure_label(STRUCTURES[pin.kind].key));
-                let coords = format!("Chunk ({}, {})  ·  Block ({}, {})", pin.chunk[0], pin.chunk[1], pin.chunk[0] * 16 + 8, pin.chunk[1] * 16 + 8);
+                let coords = format!(
+                    "Chunk ({}, {})  ·  Block ({}, {})",
+                    pin.chunk[0],
+                    pin.chunk[1],
+                    pin.chunk[0] * 16 + 8,
+                    pin.chunk[1] * 16 + 8
+                );
                 ui.line([r[0] + 42.0, r[1] + 7.0, r[2] - 126.0, 18.0], &title, bold(14), HUNTED, Align::Left);
                 ui.line([r[0] + 42.0, r[1] + 27.0, r[2] - 126.0, 16.0], &coords, medium(12), SOFT, Align::Left);
                 let ur = [r[0] + r[2] - 78.0, r[1] + 13.0, 68.0, 26.0];
@@ -1061,7 +1059,13 @@ impl SeedEspPicker {
             if y + row_h >= area[1] && y <= area[1] + area[3] {
                 let r = [area[0] + pad, y, row_w, row_h];
                 ui.rect(r, 8.0, S2);
-                ui.line(r, "Right-click any structure, biome, block, item, book, or mob to hunt it.", medium(13), DIM, Align::Middle);
+                ui.line(
+                    r,
+                    "Right-click any structure, biome, block, item, book, or mob to hunt it.",
+                    medium(13),
+                    DIM,
+                    Align::Middle,
+                );
             }
             y += row_h + 18.0;
         } else {
@@ -1093,7 +1097,12 @@ impl SeedEspPicker {
 
         if nearest_n > 0 {
             if y + 20.0 >= area[1] && y <= area[1] + area[3] {
-                ui.text([area[0] + pad, y + 2.0], &format!("Active nearest targets ({})", state.targets.len()), bold(12), GOOD);
+                ui.text(
+                    [area[0] + pad, y + 2.0],
+                    &format!("Active nearest targets ({})", state.targets.len()),
+                    bold(12),
+                    GOOD,
+                );
             }
             y += 26.0;
             for t in state.targets.iter().take(12) {
@@ -1164,8 +1173,12 @@ impl SeedEspPicker {
             };
             ui.line([x + p, y + p + 26.0, w - 2.0 * p, 22.0], &headline, bold(15), INK, Align::Left);
             let body = match self.tab {
-                PickerTab::Esp(Tab::Books) => "Seed-predicted enchanted books in structure loot chests. For villager books, use Villager Roller.",
-                PickerTab::Esp(Tab::Blocks) => "Hover any block to inspect. Enable Predict by seed to locate blocks beyond loaded chunks.",
+                PickerTab::Esp(Tab::Books) => {
+                    "Seed-predicted enchanted books in structure loot chests. For villager books, use Villager Roller."
+                }
+                PickerTab::Esp(Tab::Blocks) => {
+                    "Hover any block to inspect. Enable Predict by seed to locate blocks beyond loaded chunks."
+                }
                 PickerTab::Hunt => "Pinned and hunted targets guide the Hunt compass, beacon beam, and tracer.",
                 _ => "Hover any entry on the left to inspect its details and toggle ESP or Hunt.",
             };
@@ -1212,20 +1225,52 @@ impl SeedEspPicker {
         let bw = ((w - 2.0 * p - 8.0) / 2.0).floor();
         let er = [x + p, by, bw, 30.0];
         let e_over = ui.hover(er);
-        ui.rect(er, 8.0, if is_shown { if e_over { ESP_BG_HOVER } else { ESP_BG } } else if e_over { S3 } else { S2 });
+        ui.rect(
+            er,
+            8.0,
+            if is_shown {
+                if e_over { ESP_BG_HOVER } else { ESP_BG }
+            } else if e_over {
+                S3
+            } else {
+                S2
+            },
+        );
         if is_shown {
             ui.draws.push(Draw::Outline { r: er, radius: 8.0, width: 1.0, color: ESP_GREEN });
         }
-        ui.line(er, if is_shown { "ESP: ON" } else { "ESP: OFF" }, bold(12), if is_shown { ESP_GREEN } else { DIM }, Align::Middle);
+        ui.line(
+            er,
+            if is_shown { "ESP: ON" } else { "ESP: OFF" },
+            bold(12),
+            if is_shown { ESP_GREEN } else { DIM },
+            Align::Middle,
+        );
         ui.hit(er, Hit::InspectToggleEsp);
 
         let hr = [x + p + bw + 8.0, by, w - 2.0 * p - bw - 8.0, 30.0];
         let h_over = ui.hover(hr);
-        ui.rect(hr, 8.0, if is_hunted { HUNT_BG } else if h_over { S3 } else { S2 });
+        ui.rect(
+            hr,
+            8.0,
+            if is_hunted {
+                HUNT_BG
+            } else if h_over {
+                S3
+            } else {
+                S2
+            },
+        );
         if is_hunted {
             ui.draws.push(Draw::Outline { r: hr, radius: 8.0, width: 1.0, color: HUNTED });
         }
-        ui.line(hr, if is_hunted { "Hunt: ON" } else { "Hunt: OFF" }, bold(12), if is_hunted { HUNTED } else { DIM }, Align::Middle);
+        ui.line(
+            hr,
+            if is_hunted { "Hunt: ON" } else { "Hunt: OFF" },
+            bold(12),
+            if is_hunted { HUNTED } else { DIM },
+            Align::Middle,
+        );
         ui.hit(hr, Hit::InspectToggleHunt);
     }
 
@@ -1271,7 +1316,13 @@ impl SeedEspPicker {
         // Tab-specific settings
         match tab {
             Tab::Blocks => {
-                draw_switch_row(ui, [x + p, cy, row_w, 28.0], "Predict by seed", settings.blocks_by_seed, Hit::BlocksBySeed);
+                draw_switch_row(
+                    ui,
+                    [x + p, cy, row_w, 28.0],
+                    "Predict by seed",
+                    settings.blocks_by_seed,
+                    Hit::BlocksBySeed,
+                );
                 cy += 36.0;
 
                 // Block scan radius stepper with crystal-clear units (blocks + chunks)
@@ -1364,11 +1415,8 @@ impl SeedEspPicker {
         if raw.is_empty() {
             return None;
         }
-        let id = normalize(&format!(
-            "{}{}",
-            super::structures::BLOCK_PREFIX,
-            raw.strip_prefix("block:").unwrap_or(raw)
-        ))?;
+        let id =
+            normalize(&format!("{}{}", super::structures::BLOCK_PREFIX, raw.strip_prefix("block:").unwrap_or(raw)))?;
         if shown.contains(&id) || hunted.contains(&id) {
             return None;
         }
@@ -1746,20 +1794,18 @@ fn draw_named_card(
     let tx = well[0] + well[2] + 10.0;
     let tw = (right - tx).max(60.0);
     ui.line([tx, r[1] + 7.0, tw, 19.0], &e.name, bold(13), INK, Align::Left);
-    ui.line([tx, r[1] + 28.0, tw, 18.0], subtitle, medium(12), if is_shown || is_hunted { SOFT } else { DIM }, Align::Left);
+    ui.line(
+        [tx, r[1] + 28.0, tw, 18.0],
+        subtitle,
+        medium(12),
+        if is_shown || is_hunted { SOFT } else { DIM },
+        Align::Left,
+    );
 
     ui.hit(r, hit);
 }
 
-fn draw_icon_tile(
-    ui: &mut H<'_>,
-    r: Rect,
-    e: &Entry,
-    is_shown: bool,
-    is_hunted: bool,
-    over: bool,
-    hit: Hit,
-) {
+fn draw_icon_tile(ui: &mut H<'_>, r: Rect, e: &Entry, is_shown: bool, is_hunted: bool, over: bool, hit: Hit) {
     let bg = if is_shown {
         if over { ESP_BG_HOVER } else { ESP_BG }
     } else if is_hunted {
@@ -1831,7 +1877,17 @@ fn draw_stepper_row(
     let mid_r = [x + btn_s + 6.0, sy, (w - 2.0 * btn_s - 12.0).max(60.0), btn_s];
 
     let dec_over = can_dec && ui.hover(dec_r);
-    ui.rect(dec_r, 7.0, if !can_dec { S2 } else if dec_over { S4 } else { S3 });
+    ui.rect(
+        dec_r,
+        7.0,
+        if !can_dec {
+            S2
+        } else if dec_over {
+            S4
+        } else {
+            S3
+        },
+    );
     ui.line(dec_r, "−", bold(15), if can_dec { INK } else { FAINT }, Align::Middle);
     if can_dec {
         ui.hit(dec_r, dec_hit);
@@ -1841,7 +1897,17 @@ fn draw_stepper_row(
     ui.line(mid_r, value, bold(13), INK, Align::Middle);
 
     let inc_over = can_inc && ui.hover(inc_r);
-    ui.rect(inc_r, 7.0, if !can_inc { S2 } else if inc_over { S4 } else { S3 });
+    ui.rect(
+        inc_r,
+        7.0,
+        if !can_inc {
+            S2
+        } else if inc_over {
+            S4
+        } else {
+            S3
+        },
+    );
     ui.line(inc_r, "+", bold(15), if can_inc { INK } else { FAINT }, Align::Middle);
     if can_inc {
         ui.hit(inc_r, inc_hit);
@@ -1853,12 +1919,7 @@ fn draw_stepper_row(
 fn tab_active_count(tab: PickerTab, settings: &super::structures::Settings) -> usize {
     match tab {
         PickerTab::Hunt => settings.hunted.0.len(),
-        PickerTab::Esp(t) => settings
-            .shown
-            .0
-            .union(&settings.hunted.0)
-            .filter(|id| Tab::of(id) == t)
-            .count(),
+        PickerTab::Esp(t) => settings.shown.0.union(&settings.hunted.0).filter(|id| Tab::of(id) == t).count(),
     }
 }
 
@@ -1870,11 +1931,7 @@ fn entry_subtitle(e: &Entry, tab: Tab) -> String {
             END => "End",
             d => d,
         };
-        if is_biome_kind(k) {
-            format!("{dim} · Biome")
-        } else {
-            format!("{dim} · Structure")
-        }
+        if is_biome_kind(k) { format!("{dim} · Biome") } else { format!("{dim} · Structure") }
     } else if let Some(book_id) = e.id.strip_prefix(BOOK_PREFIX) {
         let places: Vec<String> = [OVERWORLD, NETHER]
             .into_iter()
@@ -1951,16 +2008,16 @@ fn pretty_entry_id(id: &str) -> String {
 }
 
 fn now_ms_approx() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::kit::tests::ctx;
-    use crate::seed_esp::structures::{mob_catalog, structure_catalog, thing_catalog, BLOCK_PREFIX, ENCHANTED_BOOK, ENCHANTMENTS};
+    use crate::seed_esp::structures::{
+        BLOCK_PREFIX, ENCHANTED_BOOK, ENCHANTMENTS, mob_catalog, structure_catalog, thing_catalog,
+    };
 
     fn sample_state() -> SeedEspState {
         let mut st = SeedEspState::default();
@@ -1984,7 +2041,12 @@ mod tests {
         );
         st.catalogs[Tab::Books.index()] = ENCHANTMENTS
             .iter()
-            .map(|e| Entry { id: format!("{BOOK_PREFIX}{e}"), name: pretty_entry_id(e), icon: ENCHANTED_BOOK.into(), face: None })
+            .map(|e| Entry {
+                id: format!("{BOOK_PREFIX}{e}"),
+                name: pretty_entry_id(e),
+                icon: ENCHANTED_BOOK.into(),
+                face: None,
+            })
             .collect();
         st
     }

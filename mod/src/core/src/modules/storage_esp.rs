@@ -6,7 +6,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Scene, Shape},
+    scene::{Scene, Shape, argb},
     setting::Setting,
     world::View,
 };
@@ -15,20 +15,37 @@ pub const ID: &str = "storage_esp";
 
 /// The default list, without the decorative ones.
 pub const DEFAULT_BLOCKS: &[&str] = &[
-    "chest", "trapped_chest", "barrel", "ender_chest", "shulker_box", "hopper", "dispenser", "dropper", "furnace",
-    "blast_furnace", "smoker", "brewing_stand", "crafter", "decorated_pot",
+    "chest",
+    "trapped_chest",
+    "barrel",
+    "ender_chest",
+    "shulker_box",
+    "hopper",
+    "dispenser",
+    "dropper",
+    "furnace",
+    "blast_furnace",
+    "smoker",
+    "brewing_stand",
+    "crafter",
+    "decorated_pot",
 ];
 
 pub fn info() -> Info {
     Info::new(ID, "Storage ESP", Category::Render, "Boxes chests, barrels, shulkers and other storage through walls.")
         .safe()
-        .setting(Setting::list("blocks", "Storage", DEFAULT_BLOCKS).help("Block ids; every colour of shulker box counts as shulker_box."))
+        .setting(
+            Setting::list("blocks", "Storage", DEFAULT_BLOCKS)
+                .help("Block ids; every colour of shulker box counts as shulker_box."),
+        )
         .setting(Setting::bool("carts", "Minecarts", true).help("Chest and hopper minecarts."))
         .setting(Setting::float("range", "Range", 96.0, 8.0, 256.0, 8.0).unit(" m"))
         .setting(Setting::int("fill", "Fill", 50, 0, 255).help("How opaque the sides are (0 for none)."))
         .setting(Setting::float("width", "Width", 1.5, 0.5, 4.0, 0.5))
         .setting(Setting::bool("tracers", "Tracers", false))
-        .setting(Setting::float("fade", "Fade near", 6.0, 0.0, 16.0, 1.0).unit(" m").help("Closer than this it fades out."))
+        .setting(
+            Setting::float("fade", "Fade near", 6.0, 0.0, 16.0, 1.0).unit(" m").help("Closer than this it fades out."),
+        )
         .setting(Setting::color("chest", "Chest", 0xffa000ff).group("Colours"))
         .setting(Setting::color("trapped", "Trapped chest", 0xff2020ff).group("Colours"))
         .setting(Setting::color("ender", "Ender chest", 0x7800ffff).group("Colours"))
@@ -53,7 +70,11 @@ impl Storage {
     pub fn block(id: &str, pos: [i32; 3]) -> Storage {
         let inset = 1.0 / 16.0;
         let p = pos.map(f64::from);
-        Storage { id: id.to_owned(), min: [p[0] + inset, p[1], p[2] + inset], max: [p[0] + 1.0 - inset, p[1] + 0.875, p[2] + 1.0 - inset] }
+        Storage {
+            id: id.to_owned(),
+            min: [p[0] + inset, p[1], p[2] + inset],
+            max: [p[0] + 1.0 - inset, p[1] + 0.875, p[2] + 1.0 - inset],
+        }
     }
 }
 
@@ -97,7 +118,8 @@ pub fn draw(r: &Registry, storages: &[Storage], view: &View, scene: &mut Scene) 
     let start = [view.camera[0] + f[0], view.camera[1] + f[1], view.camera[2] + f[2]];
     for s in storages {
         let c = std::array::from_fn::<f64, 3, _>(|i| (s.min[i] + s.max[i]) / 2.0);
-        let d = ((c[0] - view.camera[0]).powi(2) + (c[1] - view.camera[1]).powi(2) + (c[2] - view.camera[2]).powi(2)).sqrt();
+        let d = ((c[0] - view.camera[0]).powi(2) + (c[1] - view.camera[1]).powi(2) + (c[2] - view.camera[2]).powi(2))
+            .sqrt();
         if d > range {
             continue;
         }
@@ -124,7 +146,9 @@ mod tests {
         let mut r = Registry::new(vec![info()]);
         r.set_on(0, true);
         assert_eq!(kind("minecraft:red_shulker_box"), "shulker_box");
-        assert!(wanted(&r, "minecraft:lime_shulker_box") && wanted(&r, "minecraft:chest") && !wanted(&r, "minecraft:stone"));
+        assert!(
+            wanted(&r, "minecraft:lime_shulker_box") && wanted(&r, "minecraft:chest") && !wanted(&r, "minecraft:stone")
+        );
         assert_eq!(colour_key("chest_minecart"), "chest");
         let mut scene = Scene::default();
         let far = Storage::block("minecraft:chest", [0, 0, 20]);

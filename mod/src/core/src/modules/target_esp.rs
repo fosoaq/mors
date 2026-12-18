@@ -5,7 +5,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Look, Scene, Sprite},
+    scene::{Look, Scene, Sprite, argb},
     setting::Setting,
 };
 use std::f64::consts::TAU;
@@ -27,7 +27,11 @@ pub fn info() -> Info {
         .setting(Setting::float("size", "Droplet size", 0.12, 0.04, 0.4, 0.01).unit(" m"))
         .setting(Setting::float("tail", "Tail length", 2.0, 0.0, 6.0, 0.1).unit("×"))
         .setting(Setting::float("glow", "Glow", 1.0, 0.0, 3.0, 0.05).unit("×"))
-        .setting(Setting::float("remember", "Last hit for", 3.0, 0.0, 10.0, 0.5).unit(" s").help("Without an aura, what you hit stays the target this long."))
+        .setting(
+            Setting::float("remember", "Last hit for", 3.0, 0.0, 10.0, 0.5)
+                .unit(" s")
+                .help("Without an aura, what you hit stays the target this long."),
+        )
 }
 
 /// The target this frame: its box.
@@ -165,7 +169,13 @@ fn droplets(t: &Target, look: &Style, eye: [f64; 3], seconds: f64, strength: f64
         let at = o.at(i, head);
         if look.glow > 0.0 {
             let a = (0.22 * look.glow).min(0.7) * strength;
-            scene.sprites.push(Sprite::facing(Look::Glow, eye, at, size * 5.0, argb(look.color, Some((a * 255.0) as u8))));
+            scene.sprites.push(Sprite::facing(
+                Look::Glow,
+                eye,
+                at,
+                size * 5.0,
+                argb(look.color, Some((a * 255.0) as u8)),
+            ));
         }
         if arc > 0.0 {
             for j in (1..=TAIL).rev() {
@@ -176,7 +186,13 @@ fn droplets(t: &Target, look: &Style, eye: [f64; 3], seconds: f64, strength: f64
                 scene.sprites.push(Sprite::facing(Look::Glow, eye, p, half, argb(look.color, Some((a * 255.0) as u8))));
             }
         }
-        scene.sprites.push(Sprite::facing(Look::Spark, eye, at, size * 1.8, argb(look.color, Some((strength * 255.0) as u8))));
+        scene.sprites.push(Sprite::facing(
+            Look::Spark,
+            eye,
+            at,
+            size * 1.8,
+            argb(look.color, Some((strength * 255.0) as u8)),
+        ));
     }
 }
 

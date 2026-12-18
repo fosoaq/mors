@@ -1,7 +1,10 @@
 //! Auto Build: builds a structure where you stand (a nether portal frame in front of you, lit when
 //! it is done; a platform under you; blocks per tick). It turns itself off once built.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_build";
 
@@ -10,7 +13,14 @@ pub fn info() -> Info {
         .setting(Setting::choice("mode", "Mode", &["portal", "platform"], "portal"))
         .setting(Setting::bool("light", "Light the portal", true).shown_when("mode", &["portal"]))
         .setting(Setting::int("size", "Platform size", 5, 1, 9).shown_when("mode", &["platform"]))
-        .setting(Setting::list("blocks", "Platform blocks", &["obsidian", "cobblestone", "stone", "netherrack", "dirt", "oak_planks"]).shown_when("mode", &["platform"]))
+        .setting(
+            Setting::list(
+                "blocks",
+                "Platform blocks",
+                &["obsidian", "cobblestone", "stone", "netherrack", "dirt", "oak_planks"],
+            )
+            .shown_when("mode", &["platform"]),
+        )
         .setting(Setting::int("per_tick", "Blocks per tick", 2, 1, 8))
 }
 
@@ -45,7 +55,9 @@ pub fn portal(feet: [i32; 3], dir: [i32; 2]) -> (Vec<[i32; 3]>, [i32; 3]) {
 /// A `size`×`size` square under `feet`, nearest first.
 pub fn platform(feet: [i32; 3], size: i32) -> Vec<[i32; 3]> {
     let r = size / 2;
-    let mut cells: Vec<[i32; 3]> = (-r..=size - 1 - r).flat_map(|dx| (-r..=size - 1 - r).map(move |dz| [feet[0] + dx, feet[1] - 1, feet[2] + dz])).collect();
+    let mut cells: Vec<[i32; 3]> = (-r..=size - 1 - r)
+        .flat_map(|dx| (-r..=size - 1 - r).map(move |dz| [feet[0] + dx, feet[1] - 1, feet[2] + dz]))
+        .collect();
     cells.sort_by_key(|c| (c[0] - feet[0]).abs() + (c[2] - feet[2]).abs());
     cells
 }

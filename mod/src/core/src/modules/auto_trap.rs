@@ -1,7 +1,10 @@
 //! Auto Trap: boxes the nearest player in obsidian (blocks, range, target priority, top / bottom
 //! placement: full, top, face, none; blocks per tick, delay, rotate, swing, self toggle).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_trap";
 pub const TOP: &[&str] = &["full", "top", "none"];
@@ -9,10 +12,19 @@ pub const BOTTOM: &[&str] = &["full", "single", "none"];
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Trap", Category::Combat, "Traps the nearest player in obsidian.")
-        .setting(Setting::list("blocks", "Blocks", &["minecraft:obsidian", "minecraft:crying_obsidian", "minecraft:cobblestone"]))
+        .setting(Setting::list(
+            "blocks",
+            "Blocks",
+            &["minecraft:obsidian", "minecraft:crying_obsidian", "minecraft:cobblestone"],
+        ))
         .setting(Setting::float("range", "Range", 4.5, 1.0, 6.0, 0.5).unit("blocks"))
-        .setting(Setting::choice("top", "Top", TOP, "full").help("Full: the head ring and the roof. Top: only the roof."))
-        .setting(Setting::choice("bottom", "Bottom", BOTTOM, "single").help("Full: the feet ring and below. Single: below only."))
+        .setting(
+            Setting::choice("top", "Top", TOP, "full").help("Full: the head ring and the roof. Top: only the roof."),
+        )
+        .setting(
+            Setting::choice("bottom", "Bottom", BOTTOM, "single")
+                .help("Full: the feet ring and below. Single: below only."),
+        )
         .setting(Setting::int("per_tick", "Blocks per tick", 2, 1, 8))
         .setting(Setting::int("delay", "Delay", 1, 0, 20).unit("ticks"))
         .setting(Setting::bool("friends", "Skip friends", true))

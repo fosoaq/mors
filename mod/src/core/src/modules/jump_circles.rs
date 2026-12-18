@@ -5,7 +5,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Look, Scene, Sprite},
+    scene::{Look, Scene, Sprite, argb},
     setting::Setting,
 };
 use std::collections::HashMap;
@@ -107,7 +107,9 @@ pub fn draw(r: &Registry, state: &State, now_ms: u64, scene: &mut Scene) {
             continue;
         }
         let at = [c.at[0], c.at[1] + LIFT, c.at[2]];
-        scene.sprites.push(Sprite::flat(Look::Ring, at, radius * spread * f64::from(REACH), argb(color, Some(a))).reaching(REACH));
+        scene.sprites.push(
+            Sprite::flat(Look::Ring, at, radius * spread * f64::from(REACH), argb(color, Some(a))).reaching(REACH),
+        );
     }
 }
 

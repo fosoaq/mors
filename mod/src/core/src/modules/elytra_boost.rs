@@ -1,7 +1,10 @@
 //! Elytra Boost: speeds up a glide while forward is held, without fireworks; Elytra Fly takes over
 //! the glide instead.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "elytra_boost";
 

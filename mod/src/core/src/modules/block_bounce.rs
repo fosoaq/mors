@@ -1,6 +1,9 @@
 //! Block Bounce: a jump off slime, a bed or honey goes higher (the motion added).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "block_bounce";
 

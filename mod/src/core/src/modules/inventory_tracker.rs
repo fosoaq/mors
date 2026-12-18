@@ -40,9 +40,14 @@ impl State {
     pub fn report(&self, name: &str) -> Vec<String> {
         let key = self.seen.keys().find(|k| k.eq_ignore_ascii_case(name));
         let Some(key) = key else { return vec![format!("Nothing seen on {name} yet")] };
-        let short = |v: &[String]| v.iter().map(|i| i.strip_prefix("minecraft:").unwrap_or(i).replace('_', " ")).collect::<Vec<_>>().join(", ");
+        let short = |v: &[String]| {
+            v.iter().map(|i| i.strip_prefix("minecraft:").unwrap_or(i).replace('_', " ")).collect::<Vec<_>>().join(", ")
+        };
         let now = self.now.get(key).map(|v| short(v)).unwrap_or_default();
-        vec![format!("{key} now: {}", if now.is_empty() { "nothing".into() } else { now }), format!("{key} seen with: {}", short(&self.seen[key]))]
+        vec![
+            format!("{key} now: {}", if now.is_empty() { "nothing".into() } else { now }),
+            format!("{key} seen with: {}", short(&self.seen[key])),
+        ]
     }
 }
 

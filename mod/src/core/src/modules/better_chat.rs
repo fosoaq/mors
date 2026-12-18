@@ -3,7 +3,10 @@
 //! (timestamps, show seconds, anti spam depth, filter, longer history, extra lines, prefix,
 //! suffix, coords protection).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "better_chat";
 
@@ -12,14 +15,20 @@ pub fn info() -> Info {
         .safe()
         .setting(Setting::bool("timestamps", "Timestamps", true))
         .setting(Setting::bool("seconds", "Seconds", false).shown_when("timestamps", &["on"]))
-        .setting(Setting::bool("anti_spam", "Anti spam", true).help("A line equal to one of the last few is not shown again."))
+        .setting(
+            Setting::bool("anti_spam", "Anti spam", true)
+                .help("A line equal to one of the last few is not shown again."),
+        )
         .setting(Setting::int("depth", "Depth", 4, 1, 20).shown_when("anti_spam", &["on"]))
         .setting(Setting::bool("longer", "Longer history", true))
         .setting(Setting::int("lines", "History lines", 1000, 100, 10000).step(100.0).shown_when("longer", &["on"]))
         .setting(Setting::list("filter", "Filter", &[]).help("Lines holding any of these words are hidden."))
         .setting(Setting::text("prefix", "Prefix", "").help("Put before what you send (not commands)."))
         .setting(Setting::text("suffix", "Suffix", "").help("Put after what you send (not commands)."))
-        .setting(Setting::bool("coords", "Coords protection", true).help("Refuses to send a chat line holding your coordinates (commands pass)."))
+        .setting(
+            Setting::bool("coords", "Coords protection", true)
+                .help("Refuses to send a chat line holding your coordinates (commands pass)."),
+        )
 }
 
 /// The time put before a line: `[12:05]` or `[12:05:09]`.
@@ -40,10 +49,8 @@ pub fn outgoing(text: &str, prefix: &str, suffix: &str) -> String {
 
 /// Whether `text` gives the block position `at`: two of its three numbers, as whole words.
 pub fn gives_coords(text: &str, at: [i32; 3]) -> bool {
-    let numbers: Vec<i64> = text
-        .split(|c: char| !(c.is_ascii_digit() || c == '-'))
-        .filter_map(|w| w.parse().ok())
-        .collect();
+    let numbers: Vec<i64> =
+        text.split(|c: char| !(c.is_ascii_digit() || c == '-')).filter_map(|w| w.parse().ok()).collect();
     let near = |n: i64, c: i32| (n - i64::from(c)).abs() <= 1;
     let x = numbers.iter().any(|&n| near(n, at[0]) && at[0].abs() > 16);
     let z = numbers.iter().any(|&n| near(n, at[2]) && at[2].abs() > 16);

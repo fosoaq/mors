@@ -25,8 +25,12 @@ pub fn info() -> Info {
     .setting(Setting::bool("sensors", "Sculk sensors (8m)", true))
     .setting(Setting::bool("calibrated", "Calibrated sensors (16m)", true))
     .setting(Setting::bool("wardens", "Wardens (16m)", true))
-    .setting(Setting::bool("spheres", "3D spheres", false).help("Draw 3D spherical wireframes instead of ground rings."))
-    .setting(Setting::bool("hud", "HUD alert", true).help("Show how many sensors/wardens can currently hear your position."))
+    .setting(
+        Setting::bool("spheres", "3D spheres", false).help("Draw 3D spherical wireframes instead of ground rings."),
+    )
+    .setting(
+        Setting::bool("hud", "HUD alert", true).help("Show how many sensors/wardens can currently hear your position."),
+    )
     .setting(Setting::int("range", "Scan radius", 4, 2, 8).unit(" ch"))
     .setting(Setting::color("sensor_color", "Sensor colour", 0xb02dd4bf))
     .setting(Setting::color("warden_color", "Warden colour", 0xc0ef4444))
@@ -88,7 +92,13 @@ pub fn ring(center: [f64; 3], radius: f64, seg: usize) -> Vec<([f64; 3], [f64; 3
     out
 }
 
-pub fn sphere(center: [f64; 3], radius: f64, parallels: usize, meridians: usize, seg: usize) -> Vec<([f64; 3], [f64; 3])> {
+pub fn sphere(
+    center: [f64; 3],
+    radius: f64,
+    parallels: usize,
+    meridians: usize,
+    seg: usize,
+) -> Vec<([f64; 3], [f64; 3])> {
     let seg = seg.max(8);
     let at = |lat: f64, lon: f64| {
         [

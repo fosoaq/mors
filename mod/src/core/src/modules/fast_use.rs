@@ -1,7 +1,10 @@
 //! Fast Use: uses and places with less of the game's 4-tick wait while the use key is held
 //! (cooldown, all or some items).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "fast_use";
 

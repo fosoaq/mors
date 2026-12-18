@@ -2,15 +2,27 @@
 //! dropped (spoof brand, brand, block channels and their keywords; the resource pack spoof is
 //! Mors' Packet Canceller's job).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "server_spoof";
 
 pub fn info() -> Info {
     Info::new(ID, "Server Spoof", Category::Server, "Tells the server a client brand of your choice.")
-        .setting(Setting::text("brand", "Brand", "vanilla").help("Sent when joining a server; takes effect on the next join."))
-        .setting(Setting::bool("block_channels", "Block channels", true).help("Plugin messages on a listed channel never go."))
-        .setting(Setting::list("channels", "Channels", &["fabric", "minecraft:register"]).help("Keywords: a channel containing one is blocked."))
+        .setting(
+            Setting::text("brand", "Brand", "vanilla")
+                .help("Sent when joining a server; takes effect on the next join."),
+        )
+        .setting(
+            Setting::bool("block_channels", "Block channels", true)
+                .help("Plugin messages on a listed channel never go."),
+        )
+        .setting(
+            Setting::list("channels", "Channels", &["fabric", "minecraft:register"])
+                .help("Keywords: a channel containing one is blocked."),
+        )
 }
 
 /// Whether a channel is blocked by one of the keywords.

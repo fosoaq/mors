@@ -26,11 +26,7 @@ pub fn typed(line: &str) -> Typed<'_> {
     if let Some(rest) = t.strip_prefix("..") {
         Typed::Send(format!(".{rest}"))
     } else if let Some(rest) = t.strip_prefix('.') {
-        if rest.trim().is_empty() {
-            Typed::Chat
-        } else {
-            Typed::Command(rest.trim())
-        }
+        if rest.trim().is_empty() { Typed::Chat } else { Typed::Command(rest.trim()) }
     } else {
         Typed::Chat
     }
@@ -42,7 +38,10 @@ pub fn come_to_camera(line: &str, camera: Option<[f64; 3]>) -> Option<String> {
     let [x, y, z] = camera?;
     let mut words = line.trim().strip_prefix('/')?.split_whitespace();
     let (name, sub) = (words.next()?, words.next()?);
-    if !(name.eq_ignore_ascii_case("b") || name.eq_ignore_ascii_case("baritone")) || !sub.eq_ignore_ascii_case("come") || words.next().is_some() {
+    if !(name.eq_ignore_ascii_case("b") || name.eq_ignore_ascii_case("baritone"))
+        || !sub.eq_ignore_ascii_case("come")
+        || words.next().is_some()
+    {
         return None;
     }
     Some(format!("/b goto {} {} {}", x.floor() as i64, y.floor() as i64, z.floor() as i64))
@@ -69,7 +68,10 @@ const HELP: &[(&str, &str)] = &[
     (".seed [show|set <seed>|copy|forget|rescan|gui]", "world seed status, manual entry and Seed Cracker window"),
     (".esp [gui|toggle|by_seed|where|add|clear|status]", "Seed ESP picker, seed block search & source filters"),
     (".hunt [toggle|status|add|clear|unpin]", "Hunt compass & nearest target controls"),
-    (".tunnel [wp [name]|goto <x> <y> <z>|straight|seal|resume|list|status|clear|stop]", "Stealth Tunnel target, waypoint picker & status"),
+    (
+        ".tunnel [wp [name]|goto <x> <y> <z>|straight|seal|resume|list|status|clear|stop]",
+        "Stealth Tunnel target, waypoint picker & status",
+    ),
     (".chatlog [status|test|reload]", "Chat Log status, webhook test and rules reload"),
     (".profile save|load|list|delete [name]", "saved states, settings and binds"),
     (".proxy add|use|off|remove|list [address]", "join servers through a SOCKS or HTTP proxy"),
@@ -107,7 +109,11 @@ pub fn run(r: &mut Registry, shared: &Shared, lines: &str, line: &str) -> Vec<St
         }),
         "hide" | "show" => module_arg(r, &rest).map(|i| {
             r.set_hidden(i, verb == "hide");
-            vec![format!("{} {}.", r.info(i).name, if verb == "hide" { "is hidden from the menu" } else { "is in the menu again" })]
+            vec![format!(
+                "{} {}.",
+                r.info(i).name,
+                if verb == "hide" { "is hidden from the menu" } else { "is in the menu again" }
+            )]
         }),
         "friend" | "f" | "friends" => friend(r, &rest),
         "profile" | "p" | "profiles" => profile_cmd(r, shared, lines, &rest),
@@ -141,13 +147,7 @@ fn set(r: &mut Registry, rest: &[&str]) -> Result<Vec<String>, String> {
 fn settings(r: &Registry, i: usize) -> Vec<String> {
     let m = r.info(i);
     let s = r.state(i);
-    let mut out = vec![format!(
-        "{} ({}, {}): {}",
-        m.name,
-        if s.on { "on" } else { "off" },
-        s.bind.show(),
-        m.help
-    )];
+    let mut out = vec![format!("{} ({}, {}): {}", m.name, if s.on { "on" } else { "off" }, s.bind.show(), m.help)];
     for (j, setting) in m.settings.iter().enumerate() {
         if !r.visible(i, j) || matches!(setting.kind, Kind::Action(_)) {
             continue;
@@ -172,7 +172,8 @@ fn bind_cmd(r: &mut Registry, rest: &[&str]) -> Result<Vec<String>, String> {
         "none" | "-" | "clear" => None,
         k => Some(bind::key(k).ok_or_else(|| format!("No key {k}: try r, f6, rshift, mouse4.", k = rest[1]))?),
     };
-    let mode = if rest.get(2).is_some_and(|m| m.eq_ignore_ascii_case("hold")) { BindMode::Hold } else { BindMode::Toggle };
+    let mode =
+        if rest.get(2).is_some_and(|m| m.eq_ignore_ascii_case("hold")) { BindMode::Hold } else { BindMode::Toggle };
     let bind = Bind { key, mode };
     let shown = bind.show();
     r.set_bind(i, bind);
@@ -247,7 +248,10 @@ fn profile_cmd(r: &Registry, shared: &Shared, lines: &str, rest: &[&str]) -> Res
             return Err("Name the profile.".into());
         }
         let all = shared.profiles()?;
-        let found = all.iter().find(|p| p.name == asked).or_else(|| all.iter().find(|p| p.name.to_lowercase() == asked.to_lowercase()));
+        let found = all
+            .iter()
+            .find(|p| p.name == asked)
+            .or_else(|| all.iter().find(|p| p.name.to_lowercase() == asked.to_lowercase()));
         Ok(found.map(|p| p.name.clone()))
     };
     let named = || find()?.ok_or_else(|| format!("No profile {asked}."));
@@ -257,7 +261,10 @@ fn profile_cmd(r: &Registry, shared: &Shared, lines: &str, rest: &[&str]) -> Res
             if !share::valid_name(&name) {
                 return Err("A profile's name can't have / \\ : * ? \" < > | in it, start or end with a dot, or be longer than 64 letters.".into());
             }
-            shared.save_as(&name, &share::Content { lines: profile::save_over(r, lines), secrets: profile::secrets(r) })?;
+            shared.save_as(
+                &name,
+                &share::Content { lines: profile::save_over(r, lines), secrets: profile::secrets(r) },
+            )?;
             Ok(vec![format!("Saved profile {name}; changes now go to it.")])
         }
         Some("load" | "use") => {
@@ -272,7 +279,12 @@ fn profile_cmd(r: &Registry, shared: &Shared, lines: &str, rest: &[&str]) -> Res
         }
         Some("list") | None => {
             let all = shared.profiles()?;
-            Ok(vec![all.iter().map(|p| if p.current { format!("{} (current)", p.name) } else { p.name.clone() }).collect::<Vec<_>>().join(", ")])
+            Ok(vec![
+                all.iter()
+                    .map(|p| if p.current { format!("{} (current)", p.name) } else { p.name.clone() })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ])
         }
         _ => Err("Use .profile save|load|list|delete [name]".into()),
     }
@@ -300,7 +312,15 @@ fn proxy_cmd(shared: &Shared, rest: &[&str]) -> Result<Vec<String>, String> {
                 .list
                 .iter()
                 .enumerate()
-                .map(|(i, p)| format!("{}. {} {}{}", i + 1, p.proxy.address(), p.proxy.kind.name(), if used(p) { " (in use)" } else { "" }))
+                .map(|(i, p)| {
+                    format!(
+                        "{}. {} {}{}",
+                        i + 1,
+                        p.proxy.address(),
+                        p.proxy.kind.name(),
+                        if used(p) { " (in use)" } else { "" }
+                    )
+                })
                 .collect();
             if !all.on {
                 out.push("In use: none, the connection is direct.".into());
@@ -404,7 +424,11 @@ mod tests {
         let mut s = Folder::new("proxies");
         assert!(run(&mut r, &mut s, "proxy add 1.2.3.4:1080:bob:secret")[0].starts_with("Added 1.2.3.4:1080:"));
         assert!(run(&mut r, &mut s, "proxy use 1")[0].contains("through 1.2.3.4:1080"));
-        assert_eq!(run(&mut r, &mut s, "proxy list"), vec!["1. 1.2.3.4:1080 SOCKS5 (in use)"], "the password is never shown");
+        assert_eq!(
+            run(&mut r, &mut s, "proxy list"),
+            vec!["1. 1.2.3.4:1080 SOCKS5 (in use)"],
+            "the password is never shown"
+        );
         assert_eq!(s.0.proxy_in_use().unwrap().unwrap().password, "secret");
         run(&mut r, &mut s, "proxy off");
         assert!(run(&mut r, &mut s, "proxy")[1].contains("direct"));

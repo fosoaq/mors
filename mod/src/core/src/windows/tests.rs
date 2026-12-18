@@ -3,7 +3,7 @@
 use super::accounts::Dialog as AccDialog;
 use super::profiles::{Dialog as ProfDialog, Summary};
 use super::*;
-use crate::kit::{AMBER, Font, ENTER, ESCAPE};
+use crate::kit::{AMBER, ENTER, ESCAPE, Font};
 use crate::proxy::Kind;
 use crate::share::{Account, AccountKind, Accounts, Checked, Profile, Proxies, ProxyEntry};
 
@@ -46,7 +46,11 @@ fn account(name: &str, kind: AccountKind) -> Account {
 
 fn accounts() -> Accounts {
     Accounts {
-        list: vec![account("Alpha", AccountKind::Microsoft), account("Bravo", AccountKind::Access), account("Charlie", AccountKind::Offline)],
+        list: vec![
+            account("Alpha", AccountKind::Microsoft),
+            account("Bravo", AccountKind::Access),
+            account("Charlie", AccountKind::Offline),
+        ],
         current: Some("test:Alpha".into()),
         last_app: Some("app-id-1".into()),
     }
@@ -553,7 +557,13 @@ fn servers_are_kept_on_enter_and_a_wrong_one_stays_in_the_field() {
     press(&mut w, Hit::Field(Slot::Side(0)));
     type_text(&mut w, "Play.Example.net, b.example.net play.example.net");
     let acts = w.key(ENTER, false, false);
-    assert_eq!(acts, vec![Act::SetProfileServers { name: "mine".into(), servers: vec!["play.example.net".into(), "b.example.net".into()] }]);
+    assert_eq!(
+        acts,
+        vec![Act::SetProfileServers {
+            name: "mine".into(),
+            servers: vec!["play.example.net".into(), "b.example.net".into()]
+        }]
+    );
     assert!(!w.typing());
     press(&mut w, Hit::Field(Slot::Side(0)));
     type_text(&mut w, " http://bad/path");

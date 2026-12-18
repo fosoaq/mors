@@ -4,7 +4,7 @@
 use crate::{
     module::{Category, Info},
     registry::Registry,
-    scene::{argb, Label, Scene, Shape},
+    scene::{Label, Scene, Shape, argb},
     setting::Setting,
 };
 use std::collections::HashMap;
@@ -69,7 +69,13 @@ impl Spots {
 
 fn ago(ms: u64) -> String {
     let s = ms / 1000;
-    if s < 60 { format!("{s}s") } else if s < 3600 { format!("{}m", s / 60) } else { format!("{}h", s / 3600) }
+    if s < 60 {
+        format!("{s}s")
+    } else if s < 3600 {
+        format!("{}m", s / 60)
+    } else {
+        format!("{}h", s / 3600)
+    }
 }
 
 pub fn draw(r: &Registry, spots: &Spots, dim: &str, now_ms: u64, scene: &mut Scene) {

@@ -61,10 +61,8 @@ pub fn paths(home: &Home, kind: Kind) -> Vec<PathBuf> {
         Kind::Leftovers => {
             let state = home.load();
             let used = used(&state);
-            let mut v: Vec<PathBuf> = children(&home.versions())
-                .into_iter()
-                .filter(|p| p.is_dir() && !used.contains(named(p)))
-                .collect();
+            let mut v: Vec<PathBuf> =
+                children(&home.versions()).into_iter().filter(|p| p.is_dir() && !used.contains(named(p))).collect();
             v.extend(children(&home.downloads()));
             v.push(launcher.join(".mors-incoming"));
             // A whole download that waits to be installed is no leftover.
@@ -142,11 +140,12 @@ pub fn delete(home: &Home, path: &Path) -> Result<(), String> {
             Err(e) => return Err(failed(e)),
         }
     };
-    erase(&aside).or_else(|_| {
-        unlock(&aside);
-        erase(&aside)
-    })
-    .map_err(|e| format!("{}: {e}", aside.display()))
+    erase(&aside)
+        .or_else(|_| {
+            unlock(&aside);
+            erase(&aside)
+        })
+        .map_err(|e| format!("{}: {e}", aside.display()))
 }
 
 /// Removes a file, a link (never what it names) or a whole folder.
@@ -226,7 +225,8 @@ mod tests {
             build: build.into(),
             sha256: String::new(),
         };
-        home.save(&State { client: Some(one("2", "now")), kept: vec![one("1", "before")], ..State::default() }).unwrap();
+        home.save(&State { client: Some(one("2", "now")), kept: vec![one("1", "before")], ..State::default() })
+            .unwrap();
         clear(&home, Kind::Leftovers).unwrap();
         for (tag, there) in [("base", true), ("now", true), ("before", true), ("orphan", false)] {
             assert_eq!(home.versions().join(tag).exists(), there, "{tag}");

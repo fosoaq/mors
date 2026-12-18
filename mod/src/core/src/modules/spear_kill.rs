@@ -14,8 +14,16 @@ pub const ID: &str = "spear_kill";
 pub fn info() -> Info {
     Info::new(ID, "Spear Kill", Category::Combat, "Lunges at what you look at with a charged spear, from far away.")
         .setting(Setting::float("distance", "Distance", 50.0, 3.0, 200.0, 1.0).unit(" m"))
-        .setting(Setting::float("speed", "Speed", 7.0, 2.0, 10.0, 0.5).unit(" m/t").help("The most blocks a tick the lunge moves."))
-        .setting(Setting::float("reach", "Reach", 3.0, 1.0, 6.0, 0.25).unit(" m").help("How far from the mob the lunge ends: inside the spear's damage window."))
+        .setting(
+            Setting::float("speed", "Speed", 7.0, 2.0, 10.0, 0.5)
+                .unit(" m/t")
+                .help("The most blocks a tick the lunge moves."),
+        )
+        .setting(
+            Setting::float("reach", "Reach", 3.0, 1.0, 6.0, 0.25)
+                .unit(" m")
+                .help("How far from the mob the lunge ends: inside the spear's damage window."),
+        )
 }
 
 #[derive(Clone, Debug, Default)]

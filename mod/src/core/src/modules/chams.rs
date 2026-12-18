@@ -36,7 +36,8 @@ pub fn see_through(r: &Registry, e: &Entity, eye: [f64; 3]) -> Option<u32> {
         Class::Passive => ("Passive", "passive"),
         Class::Other => ("Other", "other"),
     };
-    (r.has(ID, "targets", wanted) && e.distance(eye) <= r.float(ID, "range")).then(|| vertex_color(r.color(ID, setting)))
+    (r.has(ID, "targets", wanted) && e.distance(eye) <= r.float(ID, "range"))
+        .then(|| vertex_color(r.color(ID, setting)))
 }
 
 /// A Mors RGBA colour as a vertex's (ABGR, little end red).

@@ -2,7 +2,9 @@
 // `game::remote::mors_hands`, inside the server client's module, so the clicks are the mouse
 // buttons' own (`remote_start_attack`, `remote_use`) and the dig's private state is in reach.
 use crate::game::Game;
-use ::mors::core::modules::{auto_bow, auto_clicker as ac, auto_weapon as aw, fast_break as fb, fast_use as fu, trigger_bot as tb};
+use ::mors::core::modules::{
+    auto_bow, auto_clicker as ac, auto_weapon as aw, fast_break as fb, fast_use as fu, trigger_bot as tb,
+};
 use ::mors::core::runtime;
 
 const PLAYER: &str = "minecraft:player";
@@ -75,7 +77,8 @@ fn fast_break(game: &mut Game<'_>) {
 
 /// Auto Bow: a drawn bow let go at the set draw.
 fn bow(game: &mut Game<'_>) {
-    let charge = runtime::with(|rt| rt.registry.is_on(auto_bow::ID).then(|| rt.registry.int(auto_bow::ID, "charge") as u32));
+    let charge =
+        runtime::with(|rt| rt.registry.is_on(auto_bow::ID).then(|| rt.registry.int(auto_bow::ID, "charge") as u32));
     let Some(charge) = charge else { return };
     let Some((slot, ticks)) = game.using else { return };
     let bow = game.stack_in(slot).is_some_and(|s| s.item.to_string() == "minecraft:bow");
@@ -139,10 +142,12 @@ fn trigger(game: &mut Game<'_>) {
     if !on || game.hands_busy() || game.using.is_some() {
         return;
     }
-    if weapon_only && !game.held().is_some_and(|st| {
-        let i = st.item.to_string();
-        i.ends_with("_sword") || i.ends_with("_axe") || i == "minecraft:mace" || i == "minecraft:trident"
-    }) {
+    if weapon_only
+        && !game.held().is_some_and(|st| {
+            let i = st.item.to_string();
+            i.ends_with("_sword") || i.ends_with("_axe") || i == "minecraft:mace" || i == "minecraft:trident"
+        })
+    {
         return;
     }
     let Some(pick) = game.crosshair_entity(true) else { return };
@@ -192,7 +197,10 @@ fn clicker(game: &mut Game<'_>) {
     let (held_left, held_right) = (attack_held(game), game.right);
     let (click_left, click_right) = runtime::with(|rt| {
         let c = &mut rt.modules.clicker;
-        (ac::due(&mut c.left, left, held_left, left_delay, ready), ac::due(&mut c.right, right, held_right, right_delay, true))
+        (
+            ac::due(&mut c.left, left, held_left, left_delay, ready),
+            ac::due(&mut c.right, right, held_right, right_delay, true),
+        )
     });
     if click_left && !game.hands_busy() {
         game.remote_start_attack();
@@ -208,7 +216,16 @@ fn rod(game: &mut Game<'_>) {
     use horizon_protocol::packets::play::{self, Serverbound as S};
     let (on, min, max, angle, pull, cooldown, skip_friends, step) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(ar::ID) && !r.panicked(), r.float(ar::ID, "min_range"), r.float(ar::ID, "max_range"), r.float(ar::ID, "angle"), r.int(ar::ID, "pull") as u32, r.int(ar::ID, "cooldown") as u32, r.bool(ar::ID, "friends"), rt.modules.auto_rod)
+        (
+            r.is_on(ar::ID) && !r.panicked(),
+            r.float(ar::ID, "min_range"),
+            r.float(ar::ID, "max_range"),
+            r.float(ar::ID, "angle"),
+            r.int(ar::ID, "pull") as u32,
+            r.int(ar::ID, "cooldown") as u32,
+            r.bool(ar::ID, "friends"),
+            rt.modules.auto_rod,
+        )
     });
     let set = |s: Step| runtime::with(|rt| rt.modules.auto_rod = s);
     let use_rod = |game: &mut Game<'_>| {
@@ -261,7 +278,9 @@ fn rod(game: &mut Game<'_>) {
             return;
         }
     }
-    let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:fishing_rod")) else { return };
+    let Some(slot) = (0..9).find(|&i| game.stack_in(i).is_some_and(|s| &*s.item == "minecraft:fishing_rod")) else {
+        return;
+    };
     let before = game.selected;
     game.selected = slot;
     game.remote_send_carried();
@@ -276,7 +295,13 @@ fn quiver(game: &mut Game<'_>) {
     let (on, effects, missing, charge, step) = runtime::with(|rt| {
         let r = &rt.registry;
         let effects: Vec<&'static str> = qv::EFFECTS.iter().copied().filter(|e| r.has(qv::ID, "effects", e)).collect();
-        (r.is_on(qv::ID) && !r.panicked(), effects, r.bool(qv::ID, "missing"), r.int(qv::ID, "charge") as u32, rt.modules.quiver)
+        (
+            r.is_on(qv::ID) && !r.panicked(),
+            effects,
+            r.bool(qv::ID, "missing"),
+            r.int(qv::ID, "charge") as u32,
+            rt.modules.quiver,
+        )
     });
     let set = |s: Step| runtime::with(|rt| rt.modules.quiver = s);
     let off = |why: &str| {

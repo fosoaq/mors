@@ -97,7 +97,12 @@ pub fn ghost_layers() -> Option<Arc<[u32]>> {
 /// top's and first frame's.
 pub fn ghost_sprites(name: &str) -> [String; 4] {
     let (ns, path) = name.split_once(':').unwrap_or(("minecraft", name));
-    [format!("{ns}:block/{path}"), format!("{ns}:block/{path}_side"), format!("{ns}:block/{path}_top"), format!("{ns}:block/{path}_0")]
+    [
+        format!("{ns}:block/{path}"),
+        format!("{ns}:block/{path}_side"),
+        format!("{ns}:block/{path}_top"),
+        format!("{ns}:block/{path}_0"),
+    ]
 }
 
 /// The faces X-Ray's ghost terrain draws in a padded section (`side`³ cells, x fastest, then
@@ -105,7 +110,13 @@ pub fn ghost_sprites(name: &str) -> [String; 4] {
 /// was a `solid` block and is hidden now (`blocks` 0, `unhidden` not), the directions
 /// (0 down, 1 up, 2 north, 3 south, 4 west, 5 east) where the block before hiding wasn't solid
 /// (air, water, plants). Returned as (x, y, z in the section, direction).
-pub fn ghost_faces(unhidden: &[u32], blocks: &[u32], side: usize, border: usize, solid: impl Fn(u32) -> bool) -> Vec<([u8; 3], u8)> {
+pub fn ghost_faces(
+    unhidden: &[u32],
+    blocks: &[u32],
+    side: usize,
+    border: usize,
+    solid: impl Fn(u32) -> bool,
+) -> Vec<([u8; 3], u8)> {
     let at = |x: usize, y: usize, z: usize| x + side * z + side * side * y;
     let mut out = Vec::new();
     for y in border..border + 16 {
@@ -115,7 +126,14 @@ pub fn ghost_faces(unhidden: &[u32], blocks: &[u32], side: usize, border: usize,
                 if blocks[i] != 0 || unhidden[i] == 0 || !solid(unhidden[i]) {
                     continue;
                 }
-                let around = [at(x, y - 1, z), at(x, y + 1, z), at(x, y, z - 1), at(x, y, z + 1), at(x - 1, y, z), at(x + 1, y, z)];
+                let around = [
+                    at(x, y - 1, z),
+                    at(x, y + 1, z),
+                    at(x, y, z - 1),
+                    at(x, y, z + 1),
+                    at(x - 1, y, z),
+                    at(x + 1, y, z),
+                ];
                 for (d, &n) in around.iter().enumerate() {
                     if !solid(unhidden[n]) {
                         out.push(([(x - border) as u8, (y - border) as u8, (z - border) as u8], d as u8));
@@ -138,7 +156,13 @@ pub fn exposed() -> Option<Arc<[bool]>> {
 /// The cells of a padded section (`side`³ cells, x fastest, then z, then y; `border` cells
 /// around the 16³ section) to hide: those whose state `exposed` lists and whose six
 /// neighbours are all `solid`. Only the section's own cells are looked at.
-pub fn unexposed(blocks: &[u32], side: usize, border: usize, exposed: &[bool], solid: impl Fn(u32) -> bool) -> Vec<usize> {
+pub fn unexposed(
+    blocks: &[u32],
+    side: usize,
+    border: usize,
+    exposed: &[bool],
+    solid: impl Fn(u32) -> bool,
+) -> Vec<usize> {
     let at = |x: usize, y: usize, z: usize| x + side * z + side * side * y;
     let mut out = Vec::new();
     for y in border..border + 16 {
@@ -149,7 +173,14 @@ pub fn unexposed(blocks: &[u32], side: usize, border: usize, exposed: &[bool], s
                 if id == 0 || !exposed.get(id as usize).copied().unwrap_or(false) {
                     continue;
                 }
-                let around = [at(x - 1, y, z), at(x + 1, y, z), at(x, y - 1, z), at(x, y + 1, z), at(x, y, z - 1), at(x, y, z + 1)];
+                let around = [
+                    at(x - 1, y, z),
+                    at(x + 1, y, z),
+                    at(x, y - 1, z),
+                    at(x, y + 1, z),
+                    at(x, y, z - 1),
+                    at(x, y, z + 1),
+                ];
                 if around.iter().all(|&n| solid(blocks[n])) {
                     out.push(i);
                 }

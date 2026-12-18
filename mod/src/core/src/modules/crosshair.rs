@@ -1,7 +1,10 @@
 //! Crosshair: the game's crosshair replaced by a drawn one (width, height, offset, color,
 //! background).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "crosshair";
 

@@ -50,7 +50,13 @@ impl Shared {
 }
 
 fn take(path: &Path, alone: bool, wait: Duration) -> Result<Lock, String> {
-    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).map_err(|e| said(path, &e))?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|e| said(path, &e))?;
     let until = Instant::now() + wait;
     loop {
         match if alone { file.try_lock() } else { file.try_lock_shared() } {
@@ -255,7 +261,9 @@ pub fn read_list(path: &Path, kind: &str) -> Result<Vec<String>, Fault> {
         Err(e) => return Err(said(path, &e).into()),
     };
     let mut lines = text.lines();
-    let version = lines.next().and_then(|l| l.trim().strip_prefix("# mors ")?.strip_prefix(kind)?.strip_prefix(' ')?.parse::<u32>().ok());
+    let version = lines
+        .next()
+        .and_then(|l| l.trim().strip_prefix("# mors ")?.strip_prefix(kind)?.strip_prefix(' ')?.parse::<u32>().ok());
     match version {
         Some(1) => Ok(lines.filter(|l| !l.trim().is_empty()).map(String::from).collect()),
         None | Some(0) => Err(damaged(path)),
@@ -271,7 +279,10 @@ pub fn read_secrets(path: &Path, names: usize) -> Result<Secrets, Fault> {
         .iter()
         .map(|line| {
             let mut words = line.split(' ').filter(|w| !w.is_empty());
-            let mut all: Vec<String> = (words.next() == Some("secret")).then(|| words.map(unword).collect()).flatten().ok_or_else(|| damaged(path))?;
+            let mut all: Vec<String> = (words.next() == Some("secret"))
+                .then(|| words.map(unword).collect())
+                .flatten()
+                .ok_or_else(|| damaged(path))?;
             let value = all.pop().filter(|_| all.len() == names).ok_or_else(|| damaged(path))?;
             Ok((all, value))
         })

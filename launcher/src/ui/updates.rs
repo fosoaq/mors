@@ -3,8 +3,8 @@
 //! the whole says how far, and the only press ever needed is "Restart to update". The chip in the
 //! window's bar says it on every page; its panel names the parts.
 
-use super::{launcher_update::Act, play, t, theme::*, Launcher, Menu, Page};
-use gpui::{div, prelude::*, px, rgb, ClickEvent, Context, FontWeight, MouseButton, SharedString};
+use super::{Launcher, Menu, Page, launcher_update::Act, play, t, theme::*};
+use gpui::{ClickEvent, Context, FontWeight, MouseButton, SharedString, div, prelude::*, px, rgb};
 use mors_launcher::{
     i18n::trf,
     selfupdate::{Phase, VERSION},
@@ -51,11 +51,7 @@ fn chip(game: Game, launcher: Phase<'_>, restart_now: bool, share: Option<f32>, 
     } else if game == Game::Offered || matches!(launcher, Phase::Offered(_)) {
         Chip::Offered
     } else if matches!(launcher, Phase::Ready(_)) {
-        if restart_now {
-            Chip::Restart
-        } else {
-            Chip::Waits
-        }
+        if restart_now { Chip::Restart } else { Chip::Waits }
     } else if game == Game::Waits {
         Chip::Waits
     } else if news {
@@ -161,7 +157,9 @@ impl Launcher {
         // The panel stays while it is read, also when its news just went.
         let chip = self.update_chip().or(open.then_some(Chip::Done))?;
         let (name, color, label): (&'static str, u32, SharedString) = match chip {
-            Chip::Moving(Some(share)) => ("download", ACCENT, trf("Updating · {n}%", &[("n", &format!("{:.0}", (share * 100.).floor()))]).into()),
+            Chip::Moving(Some(share)) => {
+                ("download", ACCENT, trf("Updating · {n}%", &[("n", &format!("{:.0}", (share * 100.).floor()))]).into())
+            }
             Chip::Moving(None) => ("download", ACCENT, t("Updating…")),
             Chip::Failed => ("info", BAD, t("Update failed")),
             Chip::Stuck => ("info", WARN, t("Update needs your help")),
@@ -214,20 +212,18 @@ impl Launcher {
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.launcher_act(Act::Restart, cx))),
                 )
                 .child(div().w(px(1.)).h(px(16.)).bg(dim_rgba(ON_ACCENT, 0x40)))
-                .child(
-                    tip(
-                        div()
-                            .id("update-chip-more")
-                            .h_full()
-                            .px(px(8.))
-                            .flex()
-                            .items_center()
-                            .hover(|s| s.bg(rgb(ACCENT_HI)))
-                            .child(icon("chevron-down", 12., ON_ACCENT))
-                            .on_click(toggle),
-                        t("What this update brings"),
-                    ),
-                )
+                .child(tip(
+                    div()
+                        .id("update-chip-more")
+                        .h_full()
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .hover(|s| s.bg(rgb(ACCENT_HI)))
+                        .child(icon("chevron-down", 12., ON_ACCENT))
+                        .on_click(toggle),
+                    t("What this update brings"),
+                ))
         } else {
             let share = match chip {
                 Chip::Moving(share) => share,
@@ -237,7 +233,9 @@ impl Launcher {
                 .hover(|s| s.bg(rgb(S3())))
                 .child(words)
                 // How far, along the chip's foot: its width never changes with the number.
-                .children(share.map(|s| div().absolute().left_0().bottom_0().h(px(2.)).w(gpui::relative(s)).bg(rgb(ACCENT))))
+                .children(
+                    share.map(|s| div().absolute().left_0().bottom_0().h(px(2.)).w(gpui::relative(s)).bg(rgb(ACCENT))),
+                )
                 .on_click(toggle)
         };
         Some(
@@ -246,7 +244,10 @@ impl Launcher {
                 .flex_none()
                 .child(body)
                 .when(open, |d| {
-                    d.child(gpui::deferred(div().absolute().top(px(38.)).right_0().child(self.update_panel(chip, cx))).with_priority(1))
+                    d.child(
+                        gpui::deferred(div().absolute().top(px(38.)).right_0().child(self.update_panel(chip, cx)))
+                            .with_priority(1),
+                    )
                 })
                 .into_any_element(),
         )
@@ -266,7 +267,17 @@ impl Launcher {
         div()
             .flex()
             .gap(px(12.))
-            .child(div().size(px(34.)).flex_none().rounded(px(9.)).bg(rgb(S2())).flex().items_center().justify_center().child(icon(name, 16., DIM)))
+            .child(
+                div()
+                    .size(px(34.))
+                    .flex_none()
+                    .rounded(px(9.))
+                    .bg(rgb(S2()))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(name, 16., DIM)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -302,7 +313,14 @@ impl Launcher {
                     Some(u) if u.unpacking => (DIM, t("Unpacking…")),
                     Some(u) if u.total > 0 => {
                         share = Some(u.done as f32 / u.total as f32);
-                        (DIM, trf("Downloading · {done} of {total} MB", &[("done", &play::mb(u.done)), ("total", &play::mb(u.total))]).into())
+                        (
+                            DIM,
+                            trf(
+                                "Downloading · {done} of {total} MB",
+                                &[("done", &play::mb(u.done)), ("total", &play::mb(u.total))],
+                            )
+                            .into(),
+                        )
                     }
                     Some(_) => (DIM, t("Downloading…")),
                     None => (DIM, t("Next, right after the launcher.")),
@@ -350,7 +368,10 @@ impl Launcher {
         let failed_game = self.game_part() == Game::Failed;
         let wide = |id: &'static str, label: SharedString| primary(id, label).h(px(38.)).w_full().text_size(px(13.5));
         let button = if chip == Chip::Offered {
-            Some(wide("update-go", t("Update")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.update_everything(cx))))
+            Some(
+                wide("update-go", t("Update"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.update_everything(cx))),
+            )
         } else if failed_game || matches!(act, Some(Act::Retry)) {
             Some(wide("update-go", t("Try again")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if matches!(act, Some(Act::Retry)) {
@@ -361,7 +382,10 @@ impl Launcher {
                 }
             })))
         } else if matches!(act, Some(Act::Restart)) && wait.is_none() && self.applying.is_none() {
-            Some(wide("update-go", t("Restart to update")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.launcher_act(Act::Restart, cx))))
+            Some(
+                wide("update-go", t("Restart to update"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.launcher_act(Act::Restart, cx))),
+            )
         } else {
             None
         };

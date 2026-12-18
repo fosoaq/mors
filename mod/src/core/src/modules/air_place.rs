@@ -1,6 +1,9 @@
 //! Air Place: places the held block in mid-air where you look (range, a ghost block shown).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "air_place";
 

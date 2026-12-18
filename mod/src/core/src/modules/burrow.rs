@@ -3,7 +3,10 @@
 //! in holes, centre; no packet-jump "instant" mode or timer: Horizon's server takes one move a
 //! tick).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "burrow";
 pub const BLOCKS: &[&str] = &["obsidian", "ender_chest", "anvil", "held"];
@@ -12,7 +15,11 @@ pub fn info() -> Info {
     Info::new(ID, "Burrow", Category::Combat, "Puts a block into your own cell as you jump, clipping you into it.")
         .setting(Setting::choice("block", "Block", BLOCKS, "obsidian"))
         .setting(Setting::bool("automatic", "Automatic", true).help("Jumps by itself; off waits for your jump."))
-        .setting(Setting::float("trigger", "Trigger height", 1.15, 0.5, 1.25, 0.05).unit(" blocks").help("How high you must be before the block goes in."))
+        .setting(
+            Setting::float("trigger", "Trigger height", 1.15, 0.5, 1.25, 0.05)
+                .unit(" blocks")
+                .help("How high you must be before the block goes in."),
+        )
         .setting(Setting::float("rubberband", "Rubberband height", 12.0, 1.0, 20.0, 0.5).unit(" blocks"))
         .setting(Setting::bool("only_in_holes", "Only in holes", false))
         .setting(Setting::bool("center", "Centre", true).help("Moves you to the middle of the block first."))

@@ -4,13 +4,16 @@
 //! come from GitHub (signed); a profile the player changed is never overwritten.
 
 use super::{
+    Ask, Launcher, Page,
     field::Field,
     pages::{self, section},
     t,
     theme::*,
-    Ask, Launcher, Page,
 };
-use gpui::{div, prelude::*, px, rgb, App, ClickEvent, Context, ExternalPaths, FontWeight, MouseButton, PathPromptOptions, SharedString, Window};
+use gpui::{
+    App, ClickEvent, Context, ExternalPaths, FontWeight, MouseButton, PathPromptOptions, SharedString, Window, div,
+    prelude::*, px, rgb,
+};
 use mors_core::share::Profile;
 use mors_launcher::{
     i18n::{tr, trf},
@@ -73,7 +76,8 @@ fn summary(p: &Profile) -> Summary {
         .filter_map(|(i, s)| s.bind.as_ref().map(|(k, hold)| (mods[i].name.clone(), key_words(k), *hold)))
         .collect();
     keys.sort();
-    let mut always: Vec<String> = states.iter().enumerate().filter(|(i, s)| s.on && shown(*i)).map(|(i, _)| mods[i].name.clone()).collect();
+    let mut always: Vec<String> =
+        states.iter().enumerate().filter(|(i, s)| s.on && shown(*i)).map(|(i, _)| mods[i].name.clone()).collect();
     always.sort();
     Summary { always, keys }
 }
@@ -89,7 +93,10 @@ fn origin(p: &Profile) -> SharedString {
 }
 
 fn desktop(fallback: &std::path::Path) -> PathBuf {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|h| PathBuf::from(h).join("Desktop")).filter(|d| d.is_dir()).unwrap_or_else(|| fallback.to_owned())
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(|h| PathBuf::from(h).join("Desktop"))
+        .filter(|d| d.is_dir())
+        .unwrap_or_else(|| fallback.to_owned())
 }
 
 impl Launcher {
@@ -132,7 +139,13 @@ impl Launcher {
     /// The chosen profile: the one clicked, else the one in use.
     fn prof_selected(&self) -> Option<Profile> {
         let all = &self.profiles.list;
-        self.profiles.sel.as_ref().and_then(|n| all.iter().find(|p| p.name == *n)).or_else(|| all.iter().find(|p| p.current)).or(all.first()).cloned()
+        self.profiles
+            .sel
+            .as_ref()
+            .and_then(|n| all.iter().find(|p| p.name == *n))
+            .or_else(|| all.iter().find(|p| p.current))
+            .or(all.first())
+            .cloned()
     }
 
     fn prof_use(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -181,7 +194,8 @@ impl Launcher {
     }
 
     fn profiles_import(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        let rx =
+            cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 let _ = this.update(cx, |this, cx| {
@@ -201,10 +215,16 @@ impl Launcher {
         let rx = cx.prompt_for_new_path(&desktop(&self.home.root), Some(&format!("{name}.mors")));
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(path))) = rx.await {
-                let r = cx.background_executor().spawn(async move { std::fs::write(&path, text).map(|_| path).map_err(|e| e.to_string()) }).await;
+                let r = cx
+                    .background_executor()
+                    .spawn(async move { std::fs::write(&path, text).map(|_| path).map_err(|e| e.to_string()) })
+                    .await;
                 let _ = this.update(cx, |this, cx| {
                     match r {
-                        Ok(path) => this.toast(trf("{file} saved. Passwords, keys and friends stay out of it", &[("file", &path.file_name().unwrap_or_default().to_string_lossy())])),
+                        Ok(path) => this.toast(trf(
+                            "{file} saved. Passwords, keys and friends stay out of it",
+                            &[("file", &path.file_name().unwrap_or_default().to_string_lossy())],
+                        )),
                         Err(e) => this.toast(e),
                     }
                     cx.notify();
@@ -228,7 +248,15 @@ impl Launcher {
     }
 
     fn prof_servers(&mut self, name: &str, cx: &mut Context<Self>) {
-        let list: Vec<String> = self.profiles.server.text.split([',', ' ']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
+        let list: Vec<String> = self
+            .profiles
+            .server
+            .text
+            .split([',', ' '])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
         if let Err(e) = net::shared().set_profile_servers(name, &list) {
             self.prof_error(e);
         }
@@ -248,19 +276,38 @@ impl Launcher {
                 self.profiles.renaming = false;
             }
         }
-        let top = pages::top("Profiles")
-            .child(div().flex_1())
-            .child(icon_text_button("prof-folder", "folder-open", t("Open folder")).on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.open_with_system(&net::shared().profiles_dir()))))
-            .child(icon_text_button("prof-import", "download", t("Import")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.profiles_import(cx))))
-            .child(pages::main_button("prof-new", t("New|profile")).child(icon("plus", 15., ON_ACCENT)).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.prof_new(cx);
-                cx.notify();
-            })));
-        let items = self.profiles.list.clone().into_iter().map(|p| self.prof_row(&p, chosen.as_ref().is_some_and(|c| c.name == p.name), cx).into_any_element());
-        let list = pages::list("prof-list").w(px(330.)).flex_none().children(items).when(self.profiles.list.is_empty(), |d| {
-            let why = self.profiles.error.clone().map(|e| tr(&e).into_owned()).unwrap_or_else(|| tr("None yet.").into_owned());
-            d.child(div().p(px(16.)).child(text(13., DIM).child(why)))
-        });
+        let top =
+            pages::top("Profiles")
+                .child(div().flex_1())
+                .child(icon_text_button("prof-folder", "folder-open", t("Open folder")).on_click(
+                    cx.listener(|_, _: &ClickEvent, _, cx| cx.open_with_system(&net::shared().profiles_dir())),
+                ))
+                .child(
+                    icon_text_button("prof-import", "download", t("Import"))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.profiles_import(cx))),
+                )
+                .child(pages::main_button("prof-new", t("New|profile")).child(icon("plus", 15., ON_ACCENT)).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.prof_new(cx);
+                        cx.notify();
+                    }),
+                ));
+        let items = self
+            .profiles
+            .list
+            .clone()
+            .into_iter()
+            .map(|p| self.prof_row(&p, chosen.as_ref().is_some_and(|c| c.name == p.name), cx).into_any_element());
+        let list =
+            pages::list("prof-list").w(px(330.)).flex_none().children(items).when(self.profiles.list.is_empty(), |d| {
+                let why = self
+                    .profiles
+                    .error
+                    .clone()
+                    .map(|e| tr(&e).into_owned())
+                    .unwrap_or_else(|| tr("None yet.").into_owned());
+                d.child(div().p(px(16.)).child(text(13., DIM).child(why)))
+            });
         let side = match chosen {
             Some(p) => self.prof_side(p, window, cx).into_any_element(),
             None => div().flex_1().into_any_element(),
@@ -293,7 +340,13 @@ impl Launcher {
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
-                    .child(text(15.5, INK).font_weight(FontWeight::MEDIUM).overflow_hidden().whitespace_nowrap().child(p.name.clone()))
+                    .child(
+                        text(15.5, INK)
+                            .font_weight(FontWeight::MEDIUM)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(p.name.clone()),
+                    )
                     .child(text(13.5, DIM).child(origin(p))),
             )
             .child(tail)
@@ -310,7 +363,9 @@ impl Launcher {
         let (n_use, n_export, n_rename, n_server) = (p.name.clone(), p.name.clone(), p.name.clone(), p.name.clone());
         let title = if self.profiles.renaming {
             let from = n_rename.clone();
-            let f = self.input("prof-rename", |l| &mut l.profiles.rename, None, |_, _| {}, |_, _| {}, window, cx).bg(rgb(BG()));
+            let f = self
+                .input("prof-rename", |l| &mut l.profiles.rename, None, |_, _| {}, |_, _| {}, window, cx)
+                .bg(rgb(BG()));
             div()
                 .flex_1()
                 .child(f.on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
@@ -322,16 +377,30 @@ impl Launcher {
                 })))
                 .into_any_element()
         } else {
-            text(24., INK).font_weight(FontWeight::SEMIBOLD).flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(p.name.clone()).into_any_element()
+            text(24., INK)
+                .font_weight(FontWeight::SEMIBOLD)
+                .flex_1()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(p.name.clone())
+                .into_any_element()
         };
         let more = div()
             .relative()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(tip(icon_button("prof-more", "more", 34.).bg(rgb(S2())), t("More")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.profiles.menu = !this.profiles.menu;
-                cx.notify();
-            })))
-            .when(self.profiles.menu, |d| d.child(gpui::deferred(div().absolute().top(px(38.)).right_0().child(self.prof_menu(&p, cx))).with_priority(1)));
+            .child(tip(icon_button("prof-more", "more", 34.).bg(rgb(S2())), t("More")).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.profiles.menu = !this.profiles.menu;
+                    cx.notify();
+                },
+            )))
+            .when(self.profiles.menu, |d| {
+                d.child(
+                    gpui::deferred(div().absolute().top(px(38.)).right_0().child(self.prof_menu(&p, cx)))
+                        .with_priority(1),
+                )
+            });
         let head = div()
             .flex()
             .items_center()
@@ -340,20 +409,30 @@ impl Launcher {
             .child(if p.current {
                 pages::current().mr(px(6.)).into_any_element()
             } else {
-                pages::main_button("prof-use", t("Use")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.prof_use(&n_use, cx))).into_any_element()
+                pages::main_button("prof-use", t("Use"))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.prof_use(&n_use, cx)))
+                    .into_any_element()
             })
-            .child(icon_text_button("prof-export", "upload", t("Export")).bg(rgb(S2())).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.prof_export(n_export.clone(), cx))))
+            .child(
+                icon_text_button("prof-export", "upload", t("Export"))
+                    .bg(rgb(S2()))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.prof_export(n_export.clone(), cx))),
+            )
             .child(more);
-        let keys = div().flex().flex_wrap().gap_x(px(22.)).gap_y(px(10.)).children(s.keys.iter().map(|(name, key, hold)| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(9.))
-                .child(keycap(t(key)))
-                .child(text(14., INK).child(name.clone()))
-                .when(*hold, |d| d.child(text(12., FAINT).child(t("hold"))))
-        }));
-        let chips = div().flex().flex_wrap().gap(px(7.)).children(s.always.iter().map(|n| div().px(px(10.)).py(px(4.)).rounded(px(7.)).bg(rgb(S2())).text_size(px(14.)).child(n.clone())));
+        let keys =
+            div().flex().flex_wrap().gap_x(px(22.)).gap_y(px(10.)).children(s.keys.iter().map(|(name, key, hold)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .child(keycap(t(key)))
+                    .child(text(14., INK).child(name.clone()))
+                    .when(*hold, |d| d.child(text(12., FAINT).child(t("hold"))))
+            }));
+        let chips =
+            div().flex().flex_wrap().gap(px(7.)).children(s.always.iter().map(|n| {
+                div().px(px(10.)).py(px(4.)).rounded(px(7.)).bg(rgb(S2())).text_size(px(14.)).child(n.clone())
+            }));
         let server = self
             .input("prof-server", |l| &mut l.profiles.server, None, |_, _| {}, |_, _| {}, window, cx)
             .bg(rgb(BG()))
@@ -372,7 +451,14 @@ impl Launcher {
                 .items_center()
                 .gap(px(16.))
                 .py(px(10.))
-                .child(div().flex_1().flex().flex_col().child(text(14., INK).child(t(title))).child(text(13., DIM).child(t(sub))))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .child(text(14., INK).child(t(title)))
+                        .child(text(13., DIM).child(t(sub))),
+                )
                 .child(control)
         };
         let panel = div()
@@ -388,11 +474,23 @@ impl Launcher {
             .child(head)
             .when(!about.is_empty(), |d| d.child(div().pt(px(6.)).child(text(14., DIM).child(about))))
             .child(section("On keys"))
-            .child(if s.keys.is_empty() { text(14., FAINT).child(t("Nothing.")).into_any_element() } else { keys.into_any_element() })
+            .child(if s.keys.is_empty() {
+                text(14., FAINT).child(t("Nothing.")).into_any_element()
+            } else {
+                keys.into_any_element()
+            })
             .child(section("Always on"))
-            .child(if s.always.is_empty() { text(14., FAINT).child(t("Nothing.")).into_any_element() } else { chips.into_any_element() })
+            .child(if s.always.is_empty() {
+                text(14., FAINT).child(t("Nothing.")).into_any_element()
+            } else {
+                chips.into_any_element()
+            })
             .child(div().h(px(16.)))
-            .child(option("Turns on by itself on a server", "Back to the previous one when you leave", div().w(px(230.)).child(server).into_any_element()))
+            .child(option(
+                "Turns on by itself on a server",
+                "Back to the previous one when you leave",
+                div().w(px(230.)).child(server).into_any_element(),
+            ))
             .child(option(
                 "Own HUD layout",
                 "Off: the HUD is the same in every profile",
@@ -412,25 +510,31 @@ impl Launcher {
         let (n_rename, n_copy, n_versions, n_last) = (p.name.clone(), p.name.clone(), p.name.clone(), p.name.clone());
         let from_mors = p.from_mors;
         menu(250.)
-            .child(menu_item("pm-rename").child(icon("pencil", 15., DIM)).child(t("Rename")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.profiles.menu = false;
-                this.profiles.rename.text = n_rename.clone();
-                this.profiles.renaming = true;
-                cx.notify();
-            })))
-            .child(menu_item("pm-copy").child(icon("copy", 15., DIM)).child(t("Make a copy")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.profiles.menu = false;
-                match net::shared().copy_profile(&n_copy, &format!("{n_copy} copy")) {
-                    Ok(name) => this.profiles.sel = Some(name),
-                    Err(e) => this.prof_error(e),
-                }
-                this.reload_shared(cx);
-            })))
-            .child(menu_item("pm-versions").child(icon("history", 15., DIM)).child(t("Earlier versions")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.profiles.menu = false;
-                this.profiles.versions = Some(n_versions.clone());
-                cx.notify();
-            })))
+            .child(menu_item("pm-rename").child(icon("pencil", 15., DIM)).child(t("Rename")).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.profiles.menu = false;
+                    this.profiles.rename.text = n_rename.clone();
+                    this.profiles.renaming = true;
+                    cx.notify();
+                },
+            )))
+            .child(menu_item("pm-copy").child(icon("copy", 15., DIM)).child(t("Make a copy")).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.profiles.menu = false;
+                    match net::shared().copy_profile(&n_copy, &format!("{n_copy} copy")) {
+                        Ok(name) => this.profiles.sel = Some(name),
+                        Err(e) => this.prof_error(e),
+                    }
+                    this.reload_shared(cx);
+                },
+            )))
+            .child(menu_item("pm-versions").child(icon("history", 15., DIM)).child(t("Earlier versions")).on_click(
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.profiles.menu = false;
+                    this.profiles.versions = Some(n_versions.clone());
+                    cx.notify();
+                }),
+            ))
             .child(if from_mors {
                 menu_item("pm-back")
                     .child(icon("undo-2", 15., DIM))
@@ -487,21 +591,25 @@ impl Launcher {
         let versions = net::shared().profile_versions(&name);
         let rows = versions.iter().map(|&at| {
             let when = SystemTime::UNIX_EPOCH + Duration::from_secs(at);
-            let (n, ) = (name.clone(),);
+            let (n,) = (name.clone(),);
             div()
                 .flex()
                 .items_center()
                 .gap(px(12.))
                 .py(px(8.))
                 .child(text(14., INK).flex_1().child(super::play::ago(when)))
-                .child(button(format!("pv-{at}"), t("Bring back")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    match net::shared().restore_profile(&n, at) {
-                        Ok(()) => this.toast(tr("Brought back. The present one is an earlier version now.").into_owned()),
-                        Err(e) => this.prof_error(e),
-                    }
-                    this.profiles.versions = None;
-                    this.reload_shared(cx);
-                })))
+                .child(button(format!("pv-{at}"), t("Bring back")).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        match net::shared().restore_profile(&n, at) {
+                            Ok(()) => {
+                                this.toast(tr("Brought back. The present one is an earlier version now.").into_owned())
+                            }
+                            Err(e) => this.prof_error(e),
+                        }
+                        this.profiles.versions = None;
+                        this.reload_shared(cx);
+                    },
+                )))
         });
         let _ = UNIX_EPOCH;
         let sheet = super::sheet(460.)
@@ -514,21 +622,21 @@ impl Launcher {
                     .items_center()
                     .child(text(20., INK).font_weight(FontWeight::SEMIBOLD).child(t("Earlier versions")))
                     .child(div().flex_1())
-                    .child(tip(icon_button("pv-close", "x", 30.), t("Close · Esc")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.profiles.versions = None;
-                        cx.notify();
-                    }))),
+                    .child(tip(icon_button("pv-close", "x", 30.), t("Close · Esc")).on_click(cx.listener(
+                        |this, _: &ClickEvent, _, cx| {
+                            this.profiles.versions = None;
+                            cx.notify();
+                        },
+                    ))),
             )
-            .child(
-                div()
-                    .id("pv-list")
-                    .max_h(px(380.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .children(rows)
-                    .when(versions.is_empty(), |d| d.child(text(14., DIM).child(t("None yet. The profile keeps its earlier versions as you change it.")))),
-            );
+            .child(div().id("pv-list").max_h(px(380.)).overflow_y_scroll().flex().flex_col().children(rows).when(
+                versions.is_empty(),
+                |d| {
+                    d.child(
+                        text(14., DIM).child(t("None yet. The profile keeps its earlier versions as you change it.")),
+                    )
+                },
+            ));
         div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(sheet)
     }
 }

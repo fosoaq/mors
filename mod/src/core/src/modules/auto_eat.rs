@@ -3,7 +3,11 @@
 //! hunger and health thresholds (any of them, both, or one), saturation or hunger first, a
 //! blacklist.
 
-use crate::{module::{Category, Info}, registry::Registry, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    registry::Registry,
+    setting::Setting,
+};
 
 pub const ID: &str = "auto_eat";
 pub const WHEN: &[&str] = &["smart", "any", "both", "hunger", "health"];
@@ -25,10 +29,23 @@ pub fn info() -> Info {
     Info::new(ID, "Auto Eat", Category::Player, "Eats when hungry: the off hand's food, else the best of the hotbar.")
         .setting(Setting::bool("hotbar", "Hotbar", true).help("Also the hotbar's foods, not only the off hand's."))
         .setting(Setting::bool("peace", "Not in fights", true).help("Waits while Kill Aura fights."))
-        .setting(Setting::choice("when", "When", WHEN, "smart").help("Smart: once as much hunger is gone as the food gives. Any / both / hunger / health: by the thresholds."))
-        .setting(Setting::int("hunger", "Hunger at", 16, 1, 19).help("Eat at or below this hunger (20 = full).").shown_when("when", &["any", "both", "hunger"]))
-        .setting(Setting::int("health", "Health at", 10, 1, 19).help("Eat at or below this health.").shown_when("when", &["any", "both", "health"]))
-        .setting(Setting::choice("priority", "Priority", PRIORITY, "worth").help("Worth: nutrition + saturation. Best fit: minimizes hunger waste. Saturation / hunger."))
+        .setting(Setting::choice("when", "When", WHEN, "smart").help(
+            "Smart: once as much hunger is gone as the food gives. Any / both / hunger / health: by the thresholds.",
+        ))
+        .setting(
+            Setting::int("hunger", "Hunger at", 16, 1, 19)
+                .help("Eat at or below this hunger (20 = full).")
+                .shown_when("when", &["any", "both", "hunger"]),
+        )
+        .setting(
+            Setting::int("health", "Health at", 10, 1, 19)
+                .help("Eat at or below this health.")
+                .shown_when("when", &["any", "both", "health"]),
+        )
+        .setting(
+            Setting::choice("priority", "Priority", PRIORITY, "worth")
+                .help("Worth: nutrition + saturation. Best fit: minimizes hunger waste. Saturation / hunger."),
+        )
         .setting(Setting::list("blacklist", "Never eat", BLACKLIST))
 }
 
@@ -47,8 +64,6 @@ impl Settings {
         }
     }
 }
-
-
 
 /// The off hand's slot, as the game numbers it.
 pub const OFFHAND: usize = 40;
@@ -138,7 +153,8 @@ pub struct Food {
 /// if it is wanted (no slot changes for it), else the most filling wanted one
 /// of the hotbar, the held slot first on a tie.
 pub fn pick(s: &Settings, food: i32, health: f32, held: usize, foods: &[Food]) -> Option<usize> {
-    let wanted = |f: &&Food| s.allows(&f.item) && s.hungry(food, health, f.nutrition) && (f.slot == OFFHAND || s.hotbar);
+    let wanted =
+        |f: &&Food| s.allows(&f.item) && s.hungry(food, health, f.nutrition) && (f.slot == OFFHAND || s.hotbar);
     if foods.iter().filter(wanted).any(|f| f.slot == OFFHAND) {
         return Some(OFFHAND);
     }
@@ -154,9 +170,9 @@ pub fn pick(s: &Settings, food: i32, health: f32, held: usize, foods: &[Food]) -
                     } else {
                         let a_waste = a.nutrition.saturating_sub(missing);
                         let b_waste = b.nutrition.saturating_sub(missing);
-                        b_waste
-                            .cmp(&a_waste)
-                            .then_with(|| (a.nutrition as f32 + a.saturation).total_cmp(&(b.nutrition as f32 + b.saturation)))
+                        b_waste.cmp(&a_waste).then_with(|| {
+                            (a.nutrition as f32 + a.saturation).total_cmp(&(b.nutrition as f32 + b.saturation))
+                        })
                     }
                 })
             }
@@ -192,7 +208,14 @@ impl Eater {
     /// the hands could start a use now; `using`: the slot in use and for how
     /// many ticks; `limit`: how long a bite may last. The slot a bite should
     /// start from now.
-    pub fn step(&mut self, on: bool, food: Option<usize>, free: bool, using: Option<(usize, u32)>, limit: u32) -> Option<usize> {
+    pub fn step(
+        &mut self,
+        on: bool,
+        food: Option<usize>,
+        free: bool,
+        using: Option<(usize, u32)>,
+        limit: u32,
+    ) -> Option<usize> {
         self.retry = self.retry.saturating_sub(1);
         if let Some(slot) = self.holding {
             if on && using.is_some_and(|(s, t)| s == slot && t <= limit) {
@@ -336,5 +359,4 @@ mod tests {
         assert_eq!(e.back(7, false), None, "the player's own choice stays");
         assert_eq!(e.back(4, false), None);
     }
-
 }

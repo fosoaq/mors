@@ -1,16 +1,25 @@
 //! Arrow Dodge: an arrow on its way to you is side-stepped (move speed, distance check, ground
 //! check, all projectiles, simulation steps).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "arrow_dodge";
 
 pub fn info() -> Info {
     Info::new(ID, "Arrow Dodge", Category::Combat, "Side-steps arrows flying at you.")
         .setting(Setting::float("speed", "Move speed", 0.5, 0.1, 2.0, 0.05).unit(" b/t"))
-        .setting(Setting::float("distance", "Distance check", 0.5, 0.0, 3.0, 0.1).unit(" m").help("How near the box an arrow may pass and still count as a hit."))
+        .setting(
+            Setting::float("distance", "Distance check", 0.5, 0.0, 3.0, 0.1)
+                .unit(" m")
+                .help("How near the box an arrow may pass and still count as a hit."),
+        )
         .setting(Setting::bool("ground", "Ground check", true).help("Never steps where no ground is."))
-        .setting(Setting::bool("all", "All projectiles", false).help("Snowballs, tridents, fireballs… not only arrows."))
+        .setting(
+            Setting::bool("all", "All projectiles", false).help("Snowballs, tridents, fireballs… not only arrows."),
+        )
         .setting(Setting::int("steps", "Simulation steps", 40, 5, 200).unit(" ticks"))
 }
 

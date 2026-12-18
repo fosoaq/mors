@@ -26,20 +26,41 @@ pub const BACKS: &[&str] = &["instant", "fast", "smooth"];
 pub const PERSPECTIVES: &[&str] = &["unchanged", "first", "back", "front"];
 
 pub fn info() -> Info {
-    Info::new(ID, "Free Look", Category::Render, "The mouse turns either the camera or the player underneath a locked camera while held.")
-        .bind("lalt")
-        .hold()
-        .safe()
-        .setting(Setting::choice("turn_mode", "Turn mode", TURN_MODES, "camera").help("Camera: orbits the camera around you. Player: rotates your player under the locked camera."))
-        .setting(Setting::choice("perspective", "Perspective", PERSPECTIVES, "back").help("The view while looking around; it comes back after."))
-        .setting(Setting::float("sensitivity", "Sensitivity", 1.0, 0.1, 2.0, 0.05).help("How fast the view turns."))
-        .setting(Setting::choice("limit", "Turn limit", LIMITS, "180").help("How far the view turns left or right of the body, in degrees."))
-        .setting(Setting::choice("axes", "Axes", AXES, "both").help("Which axes Free Look turns."))
-        .setting(Setting::bool("invert_x", "Invert X", false))
-        .setting(Setting::bool("invert_y", "Invert Y", false))
-        .setting(Setting::bool("arrows", "Arrow keys", false).help("Orbit the view with arrow keys while held."))
-        .setting(Setting::float("arrow_speed", "Arrow speed", 120.0, 20.0, 360.0, 5.0).unit(" °/s").shown_when("arrows", &["on"]))
-        .setting(Setting::choice("back", "Return", BACKS, "fast").help("How the view comes back in front when the key is let go."))
+    Info::new(
+        ID,
+        "Free Look",
+        Category::Render,
+        "The mouse turns either the camera or the player underneath a locked camera while held.",
+    )
+    .bind("lalt")
+    .hold()
+    .safe()
+    .setting(
+        Setting::choice("turn_mode", "Turn mode", TURN_MODES, "camera")
+            .help("Camera: orbits the camera around you. Player: rotates your player under the locked camera."),
+    )
+    .setting(
+        Setting::choice("perspective", "Perspective", PERSPECTIVES, "back")
+            .help("The view while looking around; it comes back after."),
+    )
+    .setting(Setting::float("sensitivity", "Sensitivity", 1.0, 0.1, 2.0, 0.05).help("How fast the view turns."))
+    .setting(
+        Setting::choice("limit", "Turn limit", LIMITS, "180")
+            .help("How far the view turns left or right of the body, in degrees."),
+    )
+    .setting(Setting::choice("axes", "Axes", AXES, "both").help("Which axes Free Look turns."))
+    .setting(Setting::bool("invert_x", "Invert X", false))
+    .setting(Setting::bool("invert_y", "Invert Y", false))
+    .setting(Setting::bool("arrows", "Arrow keys", false).help("Orbit the view with arrow keys while held."))
+    .setting(
+        Setting::float("arrow_speed", "Arrow speed", 120.0, 20.0, 360.0, 5.0)
+            .unit(" °/s")
+            .shown_when("arrows", &["on"]),
+    )
+    .setting(
+        Setting::choice("back", "Return", BACKS, "fast")
+            .help("How the view comes back in front when the key is let go."),
+    )
 }
 
 /// The share of the turn left after one second (exponential) for a `back` choice.
@@ -117,12 +138,7 @@ impl Look {
     /// `body_pitch`, the head turning at most `limit` degrees either way: true when the head
     /// took it, so the body does not.
     pub fn turn(&mut self, x: f64, y: f64, body_pitch: f32, limit: f32) -> bool {
-        self.turn_opts(
-            x,
-            y,
-            body_pitch,
-            TurnOpts { limit: Some(limit), ..TurnOpts::default() },
-        )
+        self.turn_opts(x, y, body_pitch, TurnOpts { limit: Some(limit), ..TurnOpts::default() })
     }
 
     /// Extended Free Look turn supporting `turn_mode` (camera orbit vs player turn under locked camera),
@@ -160,8 +176,20 @@ impl Look {
         if !self.held {
             return;
         }
-        let dx = if opts.axes == Axes::Pitch { 0.0 } else if opts.invert_x { -dyaw } else { dyaw };
-        let dy = if opts.axes == Axes::Yaw { 0.0 } else if opts.invert_y { -dpitch } else { dpitch };
+        let dx = if opts.axes == Axes::Pitch {
+            0.0
+        } else if opts.invert_x {
+            -dyaw
+        } else {
+            dyaw
+        };
+        let dy = if opts.axes == Axes::Yaw {
+            0.0
+        } else if opts.invert_y {
+            -dpitch
+        } else {
+            dpitch
+        };
         let nyaw = self.yaw + dx;
         self.yaw = match opts.limit {
             Some(lim) => nyaw.clamp(-lim, lim),

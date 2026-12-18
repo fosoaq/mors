@@ -22,8 +22,13 @@ pub fn info() -> Info {
         .on()
         .safe()
         .setting(Setting::float("delay", "Delay", 3.5, 1.0, 120.0, 0.5).unit(" s"))
-        .setting(Setting::int("attempts", "Attempts", 0, 0, 100).help("Attempts in a row before it stops (0: no limit)."))
-        .setting(Setting::bool("after_kick", "After a kick", false).help("Also after a kick (an operator's, an anticheat's, an idle kick)."))
+        .setting(
+            Setting::int("attempts", "Attempts", 0, 0, 100).help("Attempts in a row before it stops (0: no limit)."),
+        )
+        .setting(
+            Setting::bool("after_kick", "After a kick", false)
+                .help("Also after a kick (an operator's, an anticheat's, an idle kick)."),
+        )
 }
 
 /// Staying connected this long counts the next drop as a fresh one.
@@ -180,7 +185,14 @@ impl Tracker {
     }
     /// The connection to `address` ended: the next attempt, or None (not for
     /// this reason, or out of attempts).
-    pub fn ended(&mut self, s: &Settings, address: &str, reason: &str, key: Option<&str>, now: Instant) -> Option<Plan> {
+    pub fn ended(
+        &mut self,
+        s: &Settings,
+        address: &str,
+        reason: &str,
+        key: Option<&str>,
+        now: Instant,
+    ) -> Option<Plan> {
         let lasted = self.joined.take().is_some_and(|t| now.saturating_duration_since(t) >= STABLE);
         if lasted || self.address.as_deref() != Some(address) {
             self.address = Some(address.to_owned());
@@ -295,8 +307,7 @@ mod tests {
         let mut t = Tracker::default();
         let now = Instant::now();
         let refused = "Failed to log in: Status: 429";
-        let delays: Vec<u64> =
-            (0..7).map(|_| t.ended(&s, "a", refused, None, now).unwrap().delay.as_secs()).collect();
+        let delays: Vec<u64> = (0..7).map(|_| t.ended(&s, "a", refused, None, now).unwrap().delay.as_secs()).collect();
         assert_eq!(delays, [60, 120, 240, 480, 600, 600, 600]);
         assert_eq!(t.ended(&s, "a", "Timed out", None, now).unwrap().delay.as_secs(), 5);
     }

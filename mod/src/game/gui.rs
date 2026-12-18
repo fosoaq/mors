@@ -4,8 +4,8 @@
 use crate::game::Game;
 use ::mors::core::gui::{Draw, Outcome};
 use ::mors::core::hud_layout::{Layout, Mode};
-use ::mors::core::paint;
 use ::mors::core::modules::{click_gui, hud, title_screen};
+use ::mors::core::paint;
 use ::mors::core::runtime;
 use horizon_client::hud::HudBatch;
 
@@ -79,7 +79,9 @@ fn open(game: &mut Game<'_>, editing: bool) {
 /// The menu, the editor or a window hosted by the title screen (the game opens no mod screen
 /// over the title).
 pub(in crate::game) fn title_overlay(game: &Game<'_>) -> bool {
-    game.title.is_some() && game.mod_screen().is_none() && runtime::try_with(|rt| rt.modules.title.overlay.is_some()) == Some(true)
+    game.title.is_some()
+        && game.mod_screen().is_none()
+        && runtime::try_with(|rt| rt.modules.title.overlay.is_some()) == Some(true)
 }
 
 /// Whether the Accounts, Proxies or Profiles window is open.
@@ -324,7 +326,15 @@ fn face_scale(size: f32, px: f32, scale: f32) -> f32 {
 
 /// A line of it, `size` GUI pixels high, from its line's top left.
 #[allow(clippy::too_many_arguments)]
-fn type_line(game: &Game<'_>, batch: &mut HudBatch, text: &str, at: [f32; 2], size: f32, weight: ::mors::core::kit::Weight, color: u32) {
+fn type_line(
+    game: &Game<'_>,
+    batch: &mut HudBatch,
+    text: &str,
+    at: [f32; 2],
+    size: f32,
+    weight: ::mors::core::kit::Weight,
+    color: u32,
+) {
     if color >> 24 == 0 || text.is_empty() {
         return;
     }
@@ -342,13 +352,24 @@ fn type_line(game: &Game<'_>, batch: &mut HudBatch, text: &str, at: [f32; 2], si
 }
 
 /// Lays a screen out in the kit's design pixels (`f` gets the outside of the frame) and draws it.
-pub(in crate::game) fn with_kit(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2], f: impl FnOnce(&::mors::core::kit::Ctx<'_>, f32) -> Vec<Draw>) {
+pub(in crate::game) fn with_kit(
+    game: &Game<'_>,
+    batch: &mut HudBatch,
+    mouse: [f32; 2],
+    f: impl FnOnce(&::mors::core::kit::Ctx<'_>, f32) -> Vec<Draw>,
+) {
     with_kit_sized(game, batch, mouse, false, f);
 }
 
 /// `with_kit`; `by_gui`: the screen follows the game's GUI scale, as the game's own screens do
 /// (the main menu), not the 1080 lines.
-pub(in crate::game) fn with_kit_sized(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2], by_gui: bool, f: impl FnOnce(&::mors::core::kit::Ctx<'_>, f32) -> Vec<Draw>) {
+pub(in crate::game) fn with_kit_sized(
+    game: &Game<'_>,
+    batch: &mut HudBatch,
+    mouse: [f32; 2],
+    by_gui: bool,
+    f: impl FnOnce(&::mors::core::kit::Ctx<'_>, f32) -> Vec<Draw>,
+) {
     use ::mors::core::kit::{Ctx, Font};
     let scale = batch.scale.max(1.0);
     let fit = kit_fit([batch.width, batch.height], scale, by_gui);
@@ -358,7 +379,8 @@ pub(in crate::game) fn with_kit_sized(game: &Game<'_>, batch: &mut HudBatch, mou
         let (t, px) = face(text, size * fit.k * scale, font.weight);
         game.gui.atlas.font.width_text(&t) * face_scale(size * fit.k, px, scale) / fit.k
     };
-    let (accent, font) = runtime::with(|rt| (::mors::core::kit::argb(rt.registry.color(hud::ID, "accent")), ::mors::font(&rt.registry)));
+    let (accent, font) =
+        runtime::with(|rt| (::mors::core::kit::argb(rt.registry.color(hud::ID, "accent")), ::mors::font(&rt.registry)));
     let accent = accent | 0xFF00_0000;
     FONT.set(font);
     let cx = Ctx { size: fit.size, mouse: mouse.map(|v| v / fit.k), now_ms: now_ms(), accent, width: &width };
@@ -380,10 +402,16 @@ pub(in crate::game) fn kit_k() -> f32 {
 pub(in crate::game) fn kit_fit(gui: [f32; 2], scale: f32, by_gui: bool) -> ::mors::core::kit::Fit {
     let percent = runtime::with(|rt| {
         let r = &rt.registry;
-        r.index(click_gui::ID).and_then(|i| r.info(i).index_of("size")).map_or(100.0, |_| r.float(click_gui::ID, "size") as f32)
+        r.index(click_gui::ID)
+            .and_then(|i| r.info(i).index_of("size"))
+            .map_or(100.0, |_| r.float(click_gui::ID, "size") as f32)
     });
     let percent = if percent > 0.0 { percent } else { 100.0 };
-    if by_gui { ::mors::core::kit::fit_by_gui(gui, scale, percent) } else { ::mors::core::kit::fit(gui, scale, percent) }
+    if by_gui {
+        ::mors::core::kit::fit_by_gui(gui, scale, percent)
+    } else {
+        ::mors::core::kit::fit(gui, scale, percent)
+    }
 }
 
 /// The core's draws, in order.
@@ -418,14 +446,23 @@ pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Ve
             Draw::Type { at, text, size, weight, color } => type_line(game, batch, &text, at, size, weight, color),
             Draw::Icon { name, at: [x, y], size, color } => {
                 let quad = [[x, y], [x + size, y], [x + size, y + size], [x, y + size]];
-                picture(&game.gui.atlas, batch, &format!("mors:gui/icon/{name}"), quad, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], color);
+                picture(
+                    &game.gui.atlas,
+                    batch,
+                    &format!("mors:gui/icon/{name}"),
+                    quad,
+                    [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                    color,
+                );
             }
             Draw::Item { at, slot, scale } => {
                 if let Some(stack) = game.stack_in(slot) {
                     item(game, batch, stack, at, scale);
                 }
             }
-            Draw::Stack { id, at, size } => item(game, batch, &horizon_client::items::ItemStack::new(&id, 1), at, size / 16.0),
+            Draw::Stack { id, at, size } => {
+                item(game, batch, &horizon_client::items::ItemStack::new(&id, 1), at, size / 16.0)
+            }
             Draw::Head { who, at, size } => crate::game::mors_windows::head(game, batch, &who, at, size),
             Draw::Skin { who, r, yaw, pitch } => crate::game::mors_windows::figure(game, batch, &who, r, yaw, pitch),
             Draw::Picture { name, quad, uv, tint } => picture(&game.gui.atlas, batch, name, quad, uv, tint),
@@ -437,7 +474,9 @@ pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Ve
                 // `fill_triangle` writes a, b, c, a, c, c in one colour; each corner gets its own.
                 let start = batch.vertices.len();
                 batch.fill_triangle(&game.gui.atlas, points, abgr[0]);
-                for (v, c) in batch.vertices[start..].iter_mut().zip([abgr[0], abgr[1], abgr[2], abgr[0], abgr[2], abgr[2]]) {
+                for (v, c) in
+                    batch.vertices[start..].iter_mut().zip([abgr[0], abgr[1], abgr[2], abgr[0], abgr[2], abgr[2]])
+                {
                     v.color = c;
                 }
             }
@@ -453,7 +492,14 @@ pub(in crate::game) fn draw_all(game: &Game<'_>, batch: &mut HudBatch, draws: Ve
 
 /// Part of a picture on a quad. `HudBatch::picture` draws a whole one in a rect and binds its
 /// texture to that run; an empty rect of it starts the run, and the quad joins the same run.
-pub(in crate::game) fn picture(atlas: &horizon_client::hud::HudAtlas, batch: &mut HudBatch, name: &str, quad: [[f32; 2]; 4], uv: [[f32; 2]; 4], tint: u32) {
+pub(in crate::game) fn picture(
+    atlas: &horizon_client::hud::HudAtlas,
+    batch: &mut HudBatch,
+    name: &str,
+    quad: [[f32; 2]; 4],
+    uv: [[f32; 2]; 4],
+    tint: u32,
+) {
     let [a, red, green, blue] = tint.to_be_bytes();
     let abgr = horizon_client::hud::rgba(red, green, blue, a);
     let start = batch.vertices.len();
@@ -514,16 +560,12 @@ pub(in crate::game) fn menu(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 
     } else if ours(game) && runtime::with(|rt| rt.modules.seed_esp_picker.is_some()) {
         with_kit(game, batch, mouse, |cx, _| {
             ::mors::core::seed_esp::state(|st| {
-                runtime::with(|rt| {
-                    rt.modules.seed_esp_picker.as_mut().map(|w| w.frame(cx, st)).unwrap_or_default()
-                })
+                runtime::with(|rt| rt.modules.seed_esp_picker.as_mut().map(|w| w.frame(cx, st)).unwrap_or_default())
             })
         });
     } else if ours(game) && runtime::with(|rt| rt.modules.tunnel_picker.is_some()) {
         with_kit(game, batch, mouse, |cx, _| {
-            runtime::with(|rt| {
-                rt.modules.tunnel_picker.as_mut().map(|w| w.frame(cx)).unwrap_or_default()
-            })
+            runtime::with(|rt| rt.modules.tunnel_picker.as_mut().map(|w| w.frame(cx)).unwrap_or_default())
         });
     } else if runtime::with(|rt| rt.modules.gui.editing) {
         crate::game::mors_hud::edit(game, batch, mouse, Mode::Full);
@@ -582,7 +624,10 @@ fn act(game: &Game<'_>, canceled: &mut bool, f: impl FnOnce(&mut runtime::Runtim
 }
 
 /// Runs an input on the open window; what it asks for waits for the next frame.
-fn in_window(canceled: &mut bool, f: impl FnOnce(&mut ::mors::core::windows::Window) -> Vec<::mors::core::windows::Act>) {
+fn in_window(
+    canceled: &mut bool,
+    f: impl FnOnce(&mut ::mors::core::windows::Window) -> Vec<::mors::core::windows::Act>,
+) {
     *canceled = true;
     let acts = runtime::with(|rt| rt.modules.window.as_mut().map(f).unwrap_or_default());
     ACTS.with_borrow_mut(|a| a.extend(acts));
@@ -620,18 +665,15 @@ pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>
     if ours(game) && runtime::with(|rt| rt.modules.seed_esp_picker.is_some()) {
         *canceled = true;
         let acts = ::mors::core::seed_esp::state(|st| {
-            runtime::with(|rt| {
-                rt.modules.seed_esp_picker.as_mut().map(|w| w.press(at, which, st)).unwrap_or_default()
-            })
+            runtime::with(|rt| rt.modules.seed_esp_picker.as_mut().map(|w| w.press(at, which, st)).unwrap_or_default())
         });
         ESP_ACTS.with_borrow_mut(|a| a.extend(acts));
         return;
     }
     if ours(game) && runtime::with(|rt| rt.modules.tunnel_picker.is_some()) {
         *canceled = true;
-        let acts = runtime::with(|rt| {
-            rt.modules.tunnel_picker.as_mut().map(|w| w.press(at, which)).unwrap_or_default()
-        });
+        let acts =
+            runtime::with(|rt| rt.modules.tunnel_picker.as_mut().map(|w| w.press(at, which)).unwrap_or_default());
         TUNNEL_ACTS.with_borrow_mut(|a| a.extend(acts));
         return;
     }
@@ -641,12 +683,17 @@ pub(in crate::game) fn pressed(game: &Game<'_>, screen: &mod_api::ScreenView<'_>
             return;
         }
         if game.title.is_some() {
-            let asked = (screen.id == SERVERS && button == 0).then(|| runtime::with(|rt| rt.modules.status.press(at))).flatten();
+            let asked = (screen.id == SERVERS && button == 0)
+                .then(|| runtime::with(|rt| rt.modules.status.press(at)))
+                .flatten();
             if let Some(choice) = asked {
-                use ::mors::core::status::Choice;
                 use crate::game::mors_windows::Kind;
+                use ::mors::core::status::Choice;
                 *canceled = true;
-                crate::game::mors_windows::open(game, if choice == Choice::Accounts { Kind::Accounts } else { Kind::Proxies });
+                crate::game::mors_windows::open(
+                    game,
+                    if choice == Choice::Accounts { Kind::Accounts } else { Kind::Proxies },
+                );
             }
             return;
         }
@@ -723,7 +770,12 @@ pub(in crate::game) fn dragged(game: &Game<'_>, screen: &mod_api::ScreenView<'_>
     });
 }
 
-pub(in crate::game) fn scrolled(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, scroll: [f64; 2], canceled: &mut bool) {
+pub(in crate::game) fn scrolled(
+    game: &Game<'_>,
+    screen: &mod_api::ScreenView<'_>,
+    scroll: [f64; 2],
+    canceled: &mut bool,
+) {
     let (at, notches) = (kit_mouse(screen), scroll[1] as f32);
     if window_open(game) {
         in_window(canceled, |w| {
@@ -764,7 +816,13 @@ pub(in crate::game) fn scrolled(game: &Game<'_>, screen: &mod_api::ScreenView<'_
     });
 }
 
-pub(in crate::game) fn key(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, key: &str, repeat: bool, canceled: &mut bool) {
+pub(in crate::game) fn key(
+    game: &Game<'_>,
+    screen: &mod_api::ScreenView<'_>,
+    key: &str,
+    repeat: bool,
+    canceled: &mut bool,
+) {
     if !title_overlay(game) {
         if crate::game::mors_title::is_title(screen.id) {
             crate::game::mors_title::key(key, canceled);
@@ -778,7 +836,8 @@ pub(in crate::game) fn key(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, ke
     let command = game.modifiers.control_key() || game.modifiers.super_key();
     let paste = command && key == "key.keyboard.v";
     // Held Backspace and arrows repeat; other keys act once.
-    let repeats = ["backspace", "left", "right", "up", "down"].iter().any(|k| key.strip_prefix("key.keyboard.") == Some(*k));
+    let repeats =
+        ["backspace", "left", "right", "up", "down"].iter().any(|k| key.strip_prefix("key.keyboard.") == Some(*k));
     if window_open(game) {
         if paste {
             let text = game.clipboard.text();
@@ -833,9 +892,8 @@ pub(in crate::game) fn key(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, ke
                 }
             });
         } else if !repeat || repeats {
-            let acts = runtime::with(|rt| {
-                rt.modules.tunnel_picker.as_mut().map(|w| w.key(key, command)).unwrap_or_default()
-            });
+            let acts =
+                runtime::with(|rt| rt.modules.tunnel_picker.as_mut().map(|w| w.key(key, command)).unwrap_or_default());
             TUNNEL_ACTS.with_borrow_mut(|a| a.extend(acts));
         }
         return;
@@ -853,7 +911,9 @@ pub(in crate::game) fn key(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, ke
     }
     if paste && active(game) {
         let text = game.clipboard.text();
-        act(game, canceled, |rt| if rt.modules.gui.editing { Outcome { used: true, close: false } } else { rt.modules.gui.paste(&text) });
+        act(game, canceled, |rt| {
+            if rt.modules.gui.editing { Outcome { used: true, close: false } } else { rt.modules.gui.paste(&text) }
+        });
         return;
     }
     act(game, canceled, |rt| {
@@ -919,7 +979,9 @@ pub(in crate::game) fn typed(game: &Game<'_>, c: char, canceled: &mut bool) {
         }
         return;
     }
-    act(game, canceled, |rt| if rt.modules.gui.editing || shortcut { Outcome { used: true, close: false } } else { rt.modules.gui.char(c) });
+    act(game, canceled, |rt| {
+        if rt.modules.gui.editing || shortcut { Outcome { used: true, close: false } } else { rt.modules.gui.char(c) }
+    });
 }
 
 /// The game's menu blur behind the menu (not behind the HUD editor, which shows the game as it is).
@@ -945,7 +1007,10 @@ fn screens_blur(game: &Game<'_>, radius: &mut Option<f32>) {
     if game.player.is_none() || game.title.is_some() || game.screen == crate::game::Screen::Playing {
         return;
     }
-    let kind = if matches!(game.screen, crate::game::Screen::Inventory | crate::game::Screen::Creative) || game.station.is_some() || game.container.is_some() {
+    let kind = if matches!(game.screen, crate::game::Screen::Inventory | crate::game::Screen::Creative)
+        || game.station.is_some()
+        || game.container.is_some()
+    {
         bl::Kind::Inventory
     } else if game.screen == crate::game::Screen::Chat {
         bl::Kind::Chat

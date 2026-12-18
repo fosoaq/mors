@@ -2,7 +2,10 @@
 //! head dug out (string over the head, in the upper body, at the feet; only in a hole; breaking a
 //! bed at the head).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "anti_bed";
 

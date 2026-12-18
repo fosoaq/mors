@@ -1,12 +1,18 @@
 //! Strafe: full control in the air: the speed you have turns at once to where the keys point.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "strafe";
 
 pub fn info() -> Info {
-    Info::new(ID, "Strafe", Category::Movement, "Lets you change direction in mid air.")
-        .setting(Setting::bool("ground", "On the ground too", false))
+    Info::new(ID, "Strafe", Category::Movement, "Lets you change direction in mid air.").setting(Setting::bool(
+        "ground",
+        "On the ground too",
+        false,
+    ))
 }
 
 /// The horizontal speed turned toward `dir` (a unit heading), keeping its size.

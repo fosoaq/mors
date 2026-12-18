@@ -2,7 +2,10 @@
 //! click takes one away (right click places, left click removes, sneak keeps it real, clear when
 //! off).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "ghost_block";
 

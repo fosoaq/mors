@@ -1,16 +1,29 @@
 //! Vein Miner: breaking a block digs the connected blocks of its kind too (blocks list, depth /
 //! max, range).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "vein_miner";
 
 pub fn info() -> Info {
     Info::new(ID, "Vein Miner", Category::World, "Breaking a block also digs the connected blocks of its kind.")
-        .setting(Setting::list("blocks", "Blocks", &["_ore", "_log", "minecraft:ancient_debris", "minecraft:glowstone", "minecraft:amethyst_cluster"]).help("Block ids or endings (_ore, _log); empty: every block."))
+        .setting(
+            Setting::list(
+                "blocks",
+                "Blocks",
+                &["_ore", "_log", "minecraft:ancient_debris", "minecraft:glowstone", "minecraft:amethyst_cluster"],
+            )
+            .help("Block ids or endings (_ore, _log); empty: every block."),
+        )
         .setting(Setting::int("max", "Max blocks", 32, 1, 128))
         .setting(Setting::float("range", "Range", 4.5, 1.0, 6.0, 0.5).unit("blocks"))
-        .setting(Setting::bool("diagonal", "Diagonals", true).help("Blocks touching at an edge or corner count as connected."))
+        .setting(
+            Setting::bool("diagonal", "Diagonals", true)
+                .help("Blocks touching at an edge or corner count as connected."),
+        )
 }
 
 /// Whether the list takes `block` (an entry is an id, or an ending such as `_ore`).

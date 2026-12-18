@@ -2,7 +2,10 @@
 //! and the fire put out after (distance, anti break, put out fire, babies, tick interval,
 //! entities).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "flamethrower";
 

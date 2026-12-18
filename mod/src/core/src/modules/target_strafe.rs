@@ -1,7 +1,10 @@
 //! Target Strafe: while Kill Aura fights, walking forward circles its target at a set distance,
 //! the way round flipped with left and right (range, only while jumping / holding a key, speed).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "target_strafe";
 
@@ -9,7 +12,11 @@ pub fn info() -> Info {
     Info::new(ID, "Target Strafe", Category::Movement, "Circles Kill Aura's target as you walk forward.")
         .setting(Setting::float("radius", "Radius", 2.5, 0.5, 6.0, 0.25).unit("blocks"))
         .setting(Setting::float("speed", "Speed", 0.28, 0.05, 1.0, 0.01).unit("b/t"))
-        .setting(Setting::float("range", "Range", 6.0, 2.0, 12.0, 0.5).unit("blocks").help("Only with the target this near."))
+        .setting(
+            Setting::float("range", "Range", 6.0, 2.0, 12.0, 0.5)
+                .unit("blocks")
+                .help("Only with the target this near."),
+        )
 }
 
 /// The horizontal speed that moves a player at `me` round `target` at `radius`, a step of `speed`

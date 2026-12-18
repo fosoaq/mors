@@ -23,13 +23,8 @@ struct Live {
 /// How many play Horizon right now, if the service answers.
 pub fn playing_now() -> Option<u64> {
     let agent = net::agent(ureq::AgentBuilder::new().timeout(Duration::from_secs(5))).ok()?;
-    let live: Live = agent
-        .get(&format!("{TELEMETRY}/v1/live"))
-        .set("User-Agent", "mors-launcher")
-        .call()
-        .ok()?
-        .into_json()
-        .ok()?;
+    let live: Live =
+        agent.get(&format!("{TELEMETRY}/v1/live")).set("User-Agent", "mors-launcher").call().ok()?.into_json().ok()?;
     Some(live.playing)
 }
 

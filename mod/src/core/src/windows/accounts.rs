@@ -1,8 +1,8 @@
 //! Accounts: the list, the chosen one's turning skin, and adding one in four ways.
 
 use super::{
-    Act, Hit, H, Part, ROW, Shell, Slot, Window, button_left_of, choices_width, confirm, current, dialog, empty, heading, keep_selected,
-    plate, row_plate, time_left,
+    Act, H, Hit, Part, ROW, Shell, Slot, Window, button_left_of, choices_width, confirm, current, dialog, empty,
+    heading, keep_selected, plate, row_plate, time_left,
 };
 use crate::kit::{self, Align, BAD, Ctx, DIM, Draw, Field, INK, Look, Rect, S1, Ui, bold, medium};
 use crate::share::{Account, AccountKind, Accounts};
@@ -18,7 +18,8 @@ pub(super) enum Way {
     Offline,
 }
 
-const WAYS: [(Way, &str); 3] = [(Way::Microsoft, "Microsoft"), (Way::Token, "Token or cookie"), (Way::Offline, "Offline")];
+const WAYS: [(Way, &str); 3] =
+    [(Way::Microsoft, "Microsoft"), (Way::Token, "Token or cookie"), (Way::Offline, "Offline")];
 
 /// The fields of the dialog, by their `Slot::Dialog`.
 const TOKEN: usize = 0;
@@ -205,7 +206,8 @@ impl AccountsWindow {
     /// "Access token, 14 h left". Only an access token has a time: the others renew themselves.
     fn about(&self, ui: &mut Ui<Hit>, r: Rect, a: &Account, font: kit::Font) {
         let kind = kind_name(&a.kind);
-        let left = a.expires.filter(|_| a.kind == AccountKind::Access).map(|t| time_left(t.saturating_sub(self.shell.now)));
+        let left =
+            a.expires.filter(|_| a.kind == AccountKind::Access).map(|t| time_left(t.saturating_sub(self.shell.now)));
         if self.over(a) {
             let w = ui.line(r, &format!("{kind}, "), font, DIM, Align::Left);
             ui.line([r[0] + w, r[1], r[2] - w, r[3]], "expired", font, BAD, Align::Left);
@@ -296,7 +298,12 @@ impl AccountsWindow {
                 let name = a.name.text.trim();
                 if !valid_name(name) {
                     Err("A name is 3 to 16 letters, digits or _.".into())
-                } else if self.data.list.iter().any(|x| x.kind == AccountKind::Offline && x.name.eq_ignore_ascii_case(name)) {
+                } else if self
+                    .data
+                    .list
+                    .iter()
+                    .any(|x| x.kind == AccountKind::Offline && x.name.eq_ignore_ascii_case(name))
+                {
                     Err(format!("{name} is in the list already."))
                 } else {
                     Ok(Act::AddOffline { name: name.to_owned() })
@@ -331,7 +338,14 @@ impl AccountsWindow {
             (picks, inner[2] - picks - 10.0)
         };
         ui.choices([right - search - 10.0 - picks, y, picks, H], &FILTERS, self.filter, true, Hit::Pick);
-        self.shell.draw_field(ui, [right - search, y, search, H], Some("search"), &self.shell.search, "Search", Slot::Search);
+        self.shell.draw_field(
+            ui,
+            [right - search, y, search, H],
+            Some("search"),
+            &self.shell.search,
+            "Search",
+            Slot::Search,
+        );
         y + H + 18.0
     }
 
@@ -395,31 +409,81 @@ impl AccountsWindow {
                 Way::Microsoft => match &self.code {
                     Some((_, code)) => {
                         y += note(ui, y, "Finish in the browser. This window closes by itself.");
-                        let words = ui.line([x, y, w - H - 12.0, H], "If the page asks for a code: ", medium(15), DIM, Align::Left);
+                        let words = ui.line(
+                            [x, y, w - H - 12.0, H],
+                            "If the page asks for a code: ",
+                            medium(15),
+                            DIM,
+                            Align::Left,
+                        );
                         ui.line([x + words, y, w - H - 12.0 - words, H], code, bold(15), INK, Align::Left);
                         ui.button([x + w - H, y, H, H], "", Some("copy"), Look::Quiet, Hit::CopyCode);
                         y += H + 16.0;
                         label = "Open the page again";
                     }
                     None => {
-                        y += note(ui, y, "Opens Microsoft's page in your browser. The password never passes through Mors.");
+                        y += note(
+                            ui,
+                            y,
+                            "Opens Microsoft's page in your browser. The password never passes through Mors.",
+                        );
                         label = "Sign in with Microsoft";
                     }
                 },
                 Way::Token => {
-                    y += self.shell.labelled(ui, [x, y], w, "Token or cookie", &a.token, "Paste a token or cookie header", Slot::Dialog(TOKEN), None) + 12.0;
-                    y += note(ui, y, "Paste a Minecraft access token or Microsoft refresh token. Cookie .txt files can be dropped into the launcher.");
+                    y += self.shell.labelled(
+                        ui,
+                        [x, y],
+                        w,
+                        "Token or cookie",
+                        &a.token,
+                        "Paste a token or cookie header",
+                        Slot::Dialog(TOKEN),
+                        None,
+                    ) + 12.0;
+                    y += note(
+                        ui,
+                        y,
+                        "Paste a Minecraft access token or Microsoft refresh token. Cookie .txt files can be dropped into the launcher.",
+                    );
                 }
                 Way::Access => {
-                    y += self.shell.labelled(ui, [x, y], w, "Token or cookie", &a.access, "Paste a token or cookie header", Slot::Dialog(TOKEN), None) + 12.0;
+                    y += self.shell.labelled(
+                        ui,
+                        [x, y],
+                        w,
+                        "Token or cookie",
+                        &a.access,
+                        "Paste a token or cookie header",
+                        Slot::Dialog(TOKEN),
+                        None,
+                    ) + 12.0;
                     y += note(ui, y, "Paste an access or refresh token; Mors detects its type.");
                 }
                 Way::Refresh => {
-                    y += self.shell.labelled(ui, [x, y], w, "Token or cookie", &a.refresh, "Paste a token or cookie header", Slot::Dialog(TOKEN), None) + 12.0;
+                    y += self.shell.labelled(
+                        ui,
+                        [x, y],
+                        w,
+                        "Token or cookie",
+                        &a.refresh,
+                        "Paste a token or cookie header",
+                        Slot::Dialog(TOKEN),
+                        None,
+                    ) + 12.0;
                     y += note(ui, y, "Paste an access or refresh token; Mors detects its type.");
                 }
                 Way::Offline => {
-                    y += self.shell.labelled(ui, [x, y], w, "Name", &a.name, "3 to 16 letters, digits or _", Slot::Dialog(TOKEN), None) + 12.0;
+                    y += self.shell.labelled(
+                        ui,
+                        [x, y],
+                        w,
+                        "Name",
+                        &a.name,
+                        "3 to 16 letters, digits or _",
+                        Slot::Dialog(TOKEN),
+                        None,
+                    ) + 12.0;
                     y += note(ui, y, "For servers that do not check accounts.");
                 }
             }
@@ -434,7 +498,9 @@ impl AccountsWindow {
                 Some(_) => Some("Checking the token"),
             };
             match waits {
-                Some(words) => ui.button([x, y, w, H], self.shell.busy.as_deref().unwrap_or(words), None, Look::Off, Hit::DialogOk),
+                Some(words) => {
+                    ui.button([x, y, w, H], self.shell.busy.as_deref().unwrap_or(words), None, Look::Off, Hit::DialogOk)
+                }
                 None => ui.button([x, y, w, H], label, None, Look::Main, Hit::DialogOk),
             }
             y + H - at[1]
@@ -464,7 +530,11 @@ impl Part for AccountsWindow {
             let view = [inner[0], top, inner[2] - side - gap, tall];
             let shown: Vec<Account> = self.shown().into_iter().cloned().collect();
             if shown.is_empty() {
-                let text = if self.shell.search.text.trim().is_empty() { "No accounts of this kind" } else { "No account by that name" };
+                let text = if self.shell.search.text.trim().is_empty() {
+                    "No accounts of this kind"
+                } else {
+                    "No account by that name"
+                };
                 empty(&mut ui, view, text, None);
             }
             for (i, r) in self.shell.rows(&mut ui, view, shown.len()) {
@@ -480,7 +550,9 @@ impl Part for AccountsWindow {
             Some(Dialog::Remove(id)) => {
                 if let Some(a) = self.account(id) {
                     let text = match a.kind {
-                        AccountKind::Microsoft => "Its sign-in is forgotten, in the launcher too. To use it again you sign in again.",
+                        AccountKind::Microsoft => {
+                            "Its sign-in is forgotten, in the launcher too. To use it again you sign in again."
+                        }
                         AccountKind::Offline => "It goes from the launcher too.",
                         _ => "Its token is deleted, in the launcher too. To use it again you need a token.",
                     };
@@ -490,7 +562,8 @@ impl Part for AccountsWindow {
             None => {}
         }
         if let (true, Some(by)) = (self.shell.menu, more) {
-            let rows: Vec<_> = self.more().into_iter().map(|(icon, words, what)| (icon, words, what == More::Remove)).collect();
+            let rows: Vec<_> =
+                self.more().into_iter().map(|(icon, words, what)| (icon, words, what == More::Remove)).collect();
             self.shell.draw_menu(&mut ui, by, &rows);
         }
         // The dialog's button tells what is being done.

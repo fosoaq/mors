@@ -230,7 +230,8 @@ pub(in crate::game) fn pose(game: &Game<'_>, position: &mut [f64; 3], yaw: &mut 
     let eye = game.view.eye;
     runtime::with(|rt| {
         let r = &rt.registry;
-        let (speed, vspeed, fast) = (r.float(freecam::ID, "speed"), r.float(freecam::ID, "vspeed"), r.float(freecam::ID, "fast"));
+        let (speed, vspeed, fast) =
+            (r.float(freecam::ID, "speed"), r.float(freecam::ID, "vspeed"), r.float(freecam::ID, "fast"));
         let look_on = playing && r.is_on(free_look::ID);
         let back = r.choice(free_look::ID, "back");
         let f = &mut rt.modules.freecam;
@@ -273,7 +274,12 @@ pub(in crate::game) fn pose(game: &Game<'_>, position: &mut [f64; 3], yaw: &mut 
 
 /// Attack, use and pick block while the camera flies: with Interact they go on (the player
 /// faces what the camera looks at); on Use, Seed ESP's Freecam peek may preview chest loot.
-pub(in crate::game) fn interaction(game: &mut Game<'_>, key: mod_api::InteractionKey, swing_hand: &mut bool, canceled: &mut bool) {
+pub(in crate::game) fn interaction(
+    game: &mut Game<'_>,
+    key: mod_api::InteractionKey,
+    swing_hand: &mut bool,
+    canceled: &mut bool,
+) {
     if !flying() {
         return;
     }
@@ -329,7 +335,11 @@ pub(in crate::game) fn wheel(scroll: [f64; 2], canceled: &mut bool) {
 /// who sneaked before stays sneaking with Keep sneaking.
 pub(in crate::game) fn keys(keys: &mut horizon_client::sprint::Keys) -> bool {
     let Some(sneak) = runtime::with(|rt| {
-        rt.modules.freecam.cam.is_some().then(|| rt.modules.freecam.sneaking && rt.registry.bool(freecam::ID, "keep_sneak"))
+        rt.modules
+            .freecam
+            .cam
+            .is_some()
+            .then(|| rt.modules.freecam.sneaking && rt.registry.bool(freecam::ID, "keep_sneak"))
     }) else {
         return false;
     };
@@ -373,7 +383,13 @@ fn smooth_and_f5(game: &mut Game<'_>) {
     use ::mors::core::modules::{auto_f5, smooth_camera};
     let (smooth, f5, elytra, riding, front) = runtime::with(|rt| {
         let r = &rt.registry;
-        (r.is_on(smooth_camera::ID), r.is_on(auto_f5::ID), r.bool(auto_f5::ID, "elytra"), r.bool(auto_f5::ID, "riding"), r.choice(auto_f5::ID, "view") == "front")
+        (
+            r.is_on(smooth_camera::ID),
+            r.is_on(auto_f5::ID),
+            r.bool(auto_f5::ID, "elytra"),
+            r.bool(auto_f5::ID, "riding"),
+            r.choice(auto_f5::ID, "view") == "front",
+        )
     });
     let (mut smoothed, mut switched) = VIEW_STATE.get();
     if smooth != smoothed {

@@ -2,7 +2,10 @@
 //! glowstone and set off (place range, target range, min damage, max self damage, anti suicide,
 //! delays).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "anchor_aura";
 
@@ -13,7 +16,9 @@ pub fn info() -> Info {
         .setting(Setting::float("min_damage", "Minimum damage", 6.0, 0.0, 36.0, 0.5))
         .setting(Setting::float("max_self", "Maximum self damage", 8.0, 0.0, 36.0, 0.5))
         .setting(Setting::bool("anti_suicide", "Anti suicide", true))
-        .setting(Setting::int("delay", "Delay", 2, 0, 20).unit(" ticks").help("Between each step: place, charge, blow."))
+        .setting(
+            Setting::int("delay", "Delay", 2, 0, 20).unit(" ticks").help("Between each step: place, charge, blow."),
+        )
         .setting(Setting::bool("players", "Players", true).group("Targets"))
         .setting(Setting::bool("mobs", "Hostile mobs", false).group("Targets"))
 }

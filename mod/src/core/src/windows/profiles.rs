@@ -2,8 +2,8 @@
 //! belong to it. Changes are kept at once by the game side; there is no Save.
 
 use super::{
-    Act, Hit, H, Pane, Part, ROW, Shell, Slide, Slot, Window, button_left_of, confirm, current, dialog, empty, heading, keep_selected, plate,
-    row_plate, time_ago,
+    Act, H, Hit, Pane, Part, ROW, Shell, Slide, Slot, Window, button_left_of, confirm, current, dialog, empty, heading,
+    keep_selected, plate, row_plate, time_ago,
 };
 use crate::kit::{Align, BAD, Ctx, DIM, Draw, Field, INK, Look, Rect, S1, S2, S3, SOFT, Ui, bold, medium};
 use crate::profile;
@@ -47,7 +47,11 @@ impl Summary {
 
 pub(super) enum Dialog {
     /// A new profile (`from` none) or a new name for one.
-    Name { from: Option<String>, field: Field, error: Option<String> },
+    Name {
+        from: Option<String>,
+        field: Field,
+        error: Option<String>,
+    },
     Delete(String),
     Reset(String),
     Versions(String),
@@ -139,14 +143,16 @@ impl ProfilesWindow {
         let was = self.selected.clone();
         let current = data.iter().find(|p| p.current).map(|p| p.name.as_str());
         keep_selected(&mut self.selected, &before, &now, current);
-        if matches!(&self.dialog, Some(Dialog::Delete(n) | Dialog::Reset(n) | Dialog::Versions(n)) if !now.contains(&n.as_str())) {
+        if matches!(&self.dialog, Some(Dialog::Delete(n) | Dialog::Reset(n) | Dialog::Versions(n)) if !now.contains(&n.as_str()))
+        {
             self.dialog = None;
         }
         if matches!(&self.dialog, Some(Dialog::Name { from: Some(n), .. }) if !now.contains(&n.as_str())) {
             self.dialog = None;
         }
         // Only what changed is read again.
-        let old: HashMap<&str, (&Profile, &Summary)> = self.data.iter().zip(&self.sums).map(|(p, s)| (p.name.as_str(), (p, s))).collect();
+        let old: HashMap<&str, (&Profile, &Summary)> =
+            self.data.iter().zip(&self.sums).map(|(p, s)| (p.name.as_str(), (p, s))).collect();
         let sums = data
             .iter()
             .map(|p| match old.get(p.name.as_str()) {
@@ -159,7 +165,9 @@ impl ProfilesWindow {
         self.data = data;
         if was == self.selected {
             let fresh = self.chosen().map(|p| joined(&p.servers));
-            if let Some(fresh) = fresh && self.servers.text == self.servers_base {
+            if let Some(fresh) = fresh
+                && self.servers.text == self.servers_base
+            {
                 self.servers.text = fresh.clone();
                 self.servers_base = fresh;
             }
@@ -255,7 +263,8 @@ impl ProfilesWindow {
     }
 
     fn free_name(&self, base: &str) -> String {
-        let base: String = base.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(24).collect();
+        let base: String =
+            base.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(24).collect();
         let base = if base.is_empty() { "profile".to_owned() } else { base };
         (1..)
             .map(|n| if n == 1 { format!("{base}-copy") } else { format!("{base}-copy{n}") })
@@ -299,11 +308,26 @@ impl ProfilesWindow {
     fn draw_bar(&self, ui: &mut Ui<Hit>, inner: Rect) -> f32 {
         let right = inner[0] + inner[2];
         let title = heading(ui, inner, "Profiles");
-        let wide = inner[2] > title + 40.0 + ui.button_width("Open folder", Some("folder-open")) + ui.button_width("Import", Some("download")) + ui.button_width("New", Some("plus")) + 20.0;
+        let wide = inner[2]
+            > title
+                + 40.0
+                + ui.button_width("Open folder", Some("folder-open"))
+                + ui.button_width("Import", Some("download"))
+                + ui.button_width("New", Some("plus"))
+                + 20.0;
         let label = |s: &'static str| if wide { s } else { "" };
         let add = button_left_of(ui, right, inner[1], label("New"), Some("plus"), Look::Main, Hit::Add);
-        let import = button_left_of(ui, add[0] - 10.0, inner[1], label("Import"), Some("download"), Look::Plain, Hit::Import);
-        button_left_of(ui, import[0] - 10.0, inner[1], label("Open folder"), Some("folder-open"), Look::Quiet, Hit::Folder);
+        let import =
+            button_left_of(ui, add[0] - 10.0, inner[1], label("Import"), Some("download"), Look::Plain, Hit::Import);
+        button_left_of(
+            ui,
+            import[0] - 10.0,
+            inner[1],
+            label("Open folder"),
+            Some("folder-open"),
+            Look::Quiet,
+            Hit::Folder,
+        );
         inner[1] + H + 18.0
     }
 
@@ -479,7 +503,13 @@ impl ProfilesWindow {
         let now = self.shell.now;
         dialog(ui, 420.0, "Earlier versions", &|ui, at, w| {
             if list.is_empty() {
-                return ui.paragraph(at, w, "There are none yet. Each time you change this profile, the one before is kept.", medium(15), DIM);
+                return ui.paragraph(
+                    at,
+                    w,
+                    "There are none yet. Each time you change this profile, the one before is kept.",
+                    medium(15),
+                    DIM,
+                );
             }
             for (n, v) in list.iter().take(VERSIONS).enumerate() {
                 let r = [at[0], at[1] + n as f32 * 40.0, w, 38.0];
@@ -487,7 +517,13 @@ impl ProfilesWindow {
                     ui.rect(r, 9.0, S2);
                 }
                 ui.hit(r, Hit::Version(*v));
-                ui.line([r[0] + 12.0, r[1], w - 100.0, r[3]], &time_ago(now.saturating_sub(*v)), medium(15), INK, Align::Left);
+                ui.line(
+                    [r[0] + 12.0, r[1], w - 100.0, r[3]],
+                    &time_ago(now.saturating_sub(*v)),
+                    medium(15),
+                    INK,
+                    Align::Left,
+                );
                 ui.line([r[0], r[1], w - 12.0, r[3]], "Restore", medium(14), DIM, Align::Right);
             }
             list.len().min(VERSIONS) as f32 * 40.0
@@ -524,15 +560,25 @@ impl Part for ProfilesWindow {
         }
         match &self.dialog {
             Some(Dialog::Name { from, field, error }) => self.draw_name(&mut ui, from, field, error),
-            Some(Dialog::Delete(n)) => confirm(&mut ui, &format!("Delete {n}?"), "The file goes, and its earlier versions with it.", "Delete"),
-            Some(Dialog::Reset(n)) => {
-                confirm(&mut ui, &format!("Back to Mors\u{2019} version of {n}?"), "Your changes to it are undone. They stay among its earlier versions.", "Go back")
+            Some(Dialog::Delete(n)) => {
+                confirm(&mut ui, &format!("Delete {n}?"), "The file goes, and its earlier versions with it.", "Delete")
             }
+            Some(Dialog::Reset(n)) => confirm(
+                &mut ui,
+                &format!("Back to Mors\u{2019} version of {n}?"),
+                "Your changes to it are undone. They stay among its earlier versions.",
+                "Go back",
+            ),
             Some(Dialog::Versions(n)) => self.draw_versions(&mut ui, n),
             None => {}
         }
-        if self.shell.menu && let Some(p) = self.chosen() {
-            let rows: Vec<_> = Self::more_rows(p).into_iter().map(|(icon, words, what)| (icon, words, matches!(what, More::Delete))).collect();
+        if self.shell.menu
+            && let Some(p) = self.chosen()
+        {
+            let rows: Vec<_> = Self::more_rows(p)
+                .into_iter()
+                .map(|(icon, words, what)| (icon, words, matches!(what, More::Delete)))
+                .collect();
             self.shell.draw_menu(&mut ui, self.more, &rows);
         }
         self.shell.draw_toast(&mut ui, win);

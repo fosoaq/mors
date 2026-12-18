@@ -22,9 +22,18 @@ pub fn info() -> Info {
     .setting(Setting::bool("per_server", "Separate per server", true))
     .setting(Setting::bool("system", "Log system messages", true))
     .setting(Setting::bool("overlay", "Log actionbar/overlay", false))
-    .setting(Setting::bool("auction_csv", "Parse auction CSV", true).help("Extracts buy/sell/listed auction deals into auction.csv safely quoted."))
-    .setting(Setting::bool("rules_file", "Use rules.txt", true).help("Routes matching lines from chatlog/rules.txt (`name = *pattern*`)."))
-    .setting(Setting::text("webhook", "Discord webhook", "").help("Optional Discord webhook URL (.chatlog test sends 'Mors: chat log test.')."))
+    .setting(
+        Setting::bool("auction_csv", "Parse auction CSV", true)
+            .help("Extracts buy/sell/listed auction deals into auction.csv safely quoted."),
+    )
+    .setting(
+        Setting::bool("rules_file", "Use rules.txt", true)
+            .help("Routes matching lines from chatlog/rules.txt (`name = *pattern*`)."),
+    )
+    .setting(
+        Setting::text("webhook", "Discord webhook", "")
+            .help("Optional Discord webhook URL (.chatlog test sends 'Mors: chat log test.')."),
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,7 +97,8 @@ impl Deal {
 
     fn paid(mut self, text: &str) -> Option<Self> {
         let number: String = text.trim().split(' ').next()?.chars().filter(|c| *c != ',').collect();
-        let ok = number.starts_with(|c: char| c.is_ascii_digit()) && number.chars().all(|c| c.is_ascii_digit() || c == '.');
+        let ok =
+            number.starts_with(|c: char| c.is_ascii_digit()) && number.chars().all(|c| c.is_ascii_digit() || c == '.');
         self.price = number.trim_end_matches('.').to_owned();
         ok.then_some(self)
     }
@@ -144,7 +154,18 @@ impl Deal {
 
     /// Escapes formula injection (`=`, `+`, `-`, `@`) and spreadsheet delimiters cleanly.
     pub fn row(&self, date: &str, time: &str, line: &str) -> String {
-        let fields = [date, time, self.event.word(), &self.id, &self.count, &self.item, &self.price, &self.player, &self.duration, line];
+        let fields = [
+            date,
+            time,
+            self.event.word(),
+            &self.id,
+            &self.count,
+            &self.item,
+            &self.price,
+            &self.player,
+            &self.duration,
+            line,
+        ];
         let cell = |f: &str| {
             let plain = |c: char| match c {
                 ';' => ',',
@@ -174,7 +195,8 @@ pub fn read_rules(text: &str) -> Vec<Rule> {
         .filter(|l| !l.starts_with('#'))
         .filter_map(|l| {
             let (name, pattern) = l.split_once('=')?;
-            let name: String = name.trim().chars().filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_')).take(40).collect();
+            let name: String =
+                name.trim().chars().filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_')).take(40).collect();
             let pattern = pattern.trim();
             let fine = !name.is_empty() && !pattern.is_empty() && !name.eq_ignore_ascii_case("auction");
             fine.then(|| Rule { name, pattern: pattern.to_owned() })

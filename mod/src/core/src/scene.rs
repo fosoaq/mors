@@ -6,13 +6,34 @@ pub type Argb = u32;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
-    Line { from: [f64; 3], to: [f64; 3], color: Argb, width: f32 },
-    Outline { min: [f64; 3], max: [f64; 3], color: Argb, width: f32 },
-    Fill { min: [f64; 3], max: [f64; 3], color: Argb },
+    Line {
+        from: [f64; 3],
+        to: [f64; 3],
+        color: Argb,
+        width: f32,
+    },
+    Outline {
+        min: [f64; 3],
+        max: [f64; 3],
+        color: Argb,
+        width: f32,
+    },
+    Fill {
+        min: [f64; 3],
+        max: [f64; 3],
+        color: Argb,
+    },
     /// One quad, any way turned.
-    Quad { corners: [[f64; 3]; 4], color: Argb },
+    Quad {
+        corners: [[f64; 3]; 4],
+        color: Argb,
+    },
     /// A beam up from `base`, `height` blocks.
-    Beam { base: [f64; 3], height: f64, color: Argb },
+    Beam {
+        base: [f64; 3],
+        height: f64,
+        color: Argb,
+    },
 }
 
 /// A shape and whether walls hide it.
@@ -81,7 +102,17 @@ impl Sprite {
     /// Lying flat, centred on `at`, `half` blocks from the centre to a side.
     pub fn flat(look: Look, at: [f64; 3], half: f64, color: Argb) -> Sprite {
         let [x, y, z] = at;
-        Sprite { look, corners: [[x - half, y, z - half], [x - half, y, z + half], [x + half, y, z + half], [x + half, y, z - half]], color, reach: 1.0 }
+        Sprite {
+            look,
+            corners: [
+                [x - half, y, z - half],
+                [x - half, y, z + half],
+                [x + half, y, z + half],
+                [x + half, y, z - half],
+            ],
+            color,
+            reach: 1.0,
+        }
     }
 
     /// Facing `eye`, centred on `at`, `half` blocks from the centre to a side.
@@ -91,7 +122,12 @@ impl Sprite {
         let right = norm(cross(f, [0.0, 1.0, 0.0])).unwrap_or([1.0, 0.0, 0.0]);
         let up = cross(right, f);
         let corner = |sx: f64, sy: f64| [0, 1, 2].map(|i| at[i] + (right[i] * sx + up[i] * sy) * half);
-        Sprite { look, corners: [corner(-1.0, 1.0), corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0)], color, reach: 1.0 }
+        Sprite {
+            look,
+            corners: [corner(-1.0, 1.0), corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0)],
+            color,
+            reach: 1.0,
+        }
     }
 }
 
@@ -145,9 +181,18 @@ pub fn box_edges(min: [f64; 3], max: [f64; 3]) -> [([f64; 3], [f64; 3]); 12] {
         ]
     };
     [
-        (c(0), c(1)), (c(2), c(3)), (c(4), c(5)), (c(6), c(7)),
-        (c(0), c(2)), (c(1), c(3)), (c(4), c(6)), (c(5), c(7)),
-        (c(0), c(4)), (c(1), c(5)), (c(2), c(6)), (c(3), c(7)),
+        (c(0), c(1)),
+        (c(2), c(3)),
+        (c(4), c(5)),
+        (c(6), c(7)),
+        (c(0), c(2)),
+        (c(1), c(3)),
+        (c(4), c(6)),
+        (c(5), c(7)),
+        (c(0), c(4)),
+        (c(1), c(5)),
+        (c(2), c(6)),
+        (c(3), c(7)),
     ]
 }
 

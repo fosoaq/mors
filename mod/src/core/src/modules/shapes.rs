@@ -59,12 +59,21 @@ pub struct State {
 impl State {
     /// Whether the player `entity` moves through changed shapes now.
     pub fn active_for(&self, entity: i32) -> bool {
-        self.me == Some(entity) && (self.walls.is_some() || !self.cells.is_empty() || self.states.iter().any(|&s| s != 0))
+        self.me == Some(entity)
+            && (self.walls.is_some() || !self.cells.is_empty() || self.states.iter().any(|&s| s != 0))
     }
 
     /// The shape of block `state` at `cell` for the player at height `feet`; None keeps the
     /// game's.
-    pub fn shape(&self, entity: i32, state: u32, cell: [i32; 3], feet: f64, on_ground: bool, sneaking: bool) -> Option<Shape> {
+    pub fn shape(
+        &self,
+        entity: i32,
+        state: u32,
+        cell: [i32; 3],
+        feet: f64,
+        on_ground: bool,
+        sneaking: bool,
+    ) -> Option<Shape> {
         if self.me != Some(entity) {
             return None;
         }

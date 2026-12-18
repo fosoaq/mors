@@ -6,7 +6,7 @@
 use crate::game::Game;
 use ::mors::core::modules::seed_cracker;
 use ::mors::core::runtime;
-use ::mors::core::seed::{self, crack, Kind, SeedAct, SeedState, SeedsFile, Source};
+use ::mors::core::seed::{self, Kind, SeedAct, SeedState, SeedsFile, Source, crack};
 use horizon_client::clipboard::Clipboard as _;
 use horizon_client::extras::Corner;
 use horizon_client::extras_hud::Corners;
@@ -168,7 +168,9 @@ fn flush_crack_events() {
         && let Some((hashed, p)) = prog.take()
     {
         runtime::with(|rt| {
-            if rt.modules.seed.current == Some(hashed) && matches!(rt.modules.seed.crack, Some(seed::CrackStatus::Running(_))) {
+            if rt.modules.seed.current == Some(hashed)
+                && matches!(rt.modules.seed.crack, Some(seed::CrackStatus::Running(_)))
+            {
                 rt.modules.seed.crack = Some(seed::CrackStatus::Running(p));
             }
         });
@@ -178,9 +180,13 @@ fn flush_crack_events() {
     {
         runtime::with(|rt| {
             let s = &mut rt.modules.seed;
-            if s.current != Some(match &ev {
-                CrackDone::Seed { hashed, .. } | CrackDone::NoSeed { hashed } | CrackDone::TooMany { hashed } => *hashed,
-            }) {
+            if s.current
+                != Some(match &ev {
+                    CrackDone::Seed { hashed, .. } | CrackDone::NoSeed { hashed } | CrackDone::TooMany { hashed } => {
+                        *hashed
+                    }
+                })
+            {
                 return;
             }
             match ev {
@@ -267,8 +273,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         return;
     };
 
-    let save_seed = (game.integrated.is_some() && SAVE_SEED_SET.load(Ordering::Relaxed))
-        .then(|| SAVE_SEED.load(Ordering::Relaxed));
+    let save_seed =
+        (game.integrated.is_some() && SAVE_SEED_SET.load(Ordering::Relaxed)).then(|| SAVE_SEED.load(Ordering::Relaxed));
     let hashed = match (save_seed, game.remote.as_ref()) {
         (Some(seed), _) => Some(horizon_core::biome::obfuscate_seed(seed)),
         (None, Some(remote)) => Some(remote.hashed_seed),
@@ -350,9 +356,7 @@ fn from_files(game: &Game<'_>, hashed: i64, import_scx: bool) {
         return;
     }
     let read = |path: std::path::PathBuf| std::fs::read_to_string(path).unwrap_or_default();
-    let shared = SeedsFile::read(&read(data_file(game, SeedsFile::NAME)))
-        .into_iter()
-        .find(|(h, _, _)| *h == hashed);
+    let shared = SeedsFile::read(&read(data_file(game, SeedsFile::NAME))).into_iter().find(|(h, _, _)| *h == hashed);
     let found = shared.map(|(_, seed, source)| (seed, source)).or_else(|| {
         if !import_scx {
             return None;
@@ -392,10 +396,7 @@ fn track_eyes(game: &Game<'_>) {
                 continue;
             }
             s.eyes.insert(id);
-            s.eye_lines.push(seed::Line {
-                from: [at[0], at[2]],
-                dir: [vx / speed, vz / speed],
-            });
+            s.eye_lines.push(seed::Line { from: [at[0], at[2]], dir: [vx / speed, vz / speed] });
             let keep = s.eye_lines.len().saturating_sub(4);
             s.eye_lines.drain(..keep);
         }
@@ -447,10 +448,7 @@ fn scan_end(game: &Game<'_>, at: [f64; 3]) {
     let mut found = Vec::new();
     let mut empty = Vec::new();
     let (known, checked) = runtime::with(|rt| {
-        (
-            rt.modules.seed.current_world().map(|w| w.cities.clone()).unwrap_or_default(),
-            rt.modules.seed.checked.clone(),
-        )
+        (rt.modules.seed.current_world().map(|w| w.cities.clone()).unwrap_or_default(), rt.modules.seed.checked.clone())
     });
     for dx in -16..=16 {
         for dz in -16..=16 {
@@ -503,12 +501,8 @@ fn scan_temples(game: &Game<'_>, at: [f64; 3]) {
     let kind = |x, y, z| block_kind(game, &kinds, x, y, z);
     let (pcx, pcz) = ((at[0].floor() as i32) >> 4, (at[2].floor() as i32) >> 4);
     let (known, checked) = runtime::with(|rt| {
-        let known: BTreeSet<[i32; 2]> = rt
-            .modules
-            .seed
-            .current_world()
-            .map(|w| w.temples.iter().map(|t| t.1).collect())
-            .unwrap_or_default();
+        let known: BTreeSet<[i32; 2]> =
+            rt.modules.seed.current_world().map(|w| w.temples.iter().map(|t| t.1).collect()).unwrap_or_default();
         (known, rt.modules.seed.checked.clone())
     });
     let (mut found, mut empty) = (Vec::new(), Vec::new());
@@ -763,7 +757,8 @@ fn start_crack(hashed: Option<i64>) {
 /// Top-left HUD progress indicator while the world seed is unknown.
 pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut Corners) {
     let line = runtime::try_with(|rt| {
-        if !rt.registry.is_on(seed_cracker::ID) || rt.registry.panicked() || !rt.registry.bool(seed_cracker::ID, "hud") {
+        if !rt.registry.is_on(seed_cracker::ID) || rt.registry.panicked() || !rt.registry.bool(seed_cracker::ID, "hud")
+        {
             return String::new();
         }
         rt.modules.seed.status_line()
@@ -795,7 +790,17 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                 let sum = w.summary();
                 return vec![
                     format!("Seed unknown ({pct}, {clues} clues, {bits:.1} bits, ready={ready})"),
-                    format!("End: {}/10 pillars, {} cities, {} gateways | OW: {} temples, {} monuments, {} mineshafts | Nether: {} fortresses, {} bastions", sum.pillars, sum.cities, sum.gateways, sum.temples, sum.monuments, sum.mineshafts, sum.fortresses, sum.bastions),
+                    format!(
+                        "End: {}/10 pillars, {} cities, {} gateways | OW: {} temples, {} monuments, {} mineshafts | Nether: {} fortresses, {} bastions",
+                        sum.pillars,
+                        sum.cities,
+                        sum.gateways,
+                        sum.temples,
+                        sum.monuments,
+                        sum.mineshafts,
+                        sum.fortresses,
+                        sum.bastions
+                    ),
                 ];
             }
             vec!["Not in a world.".to_owned()]
@@ -822,12 +827,18 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
         }
         Some("rescan") => {
             let ok = runtime::with(|rt| rt.modules.seed.rescan_current());
-            vec![if ok { "Cleared clues and queued a fresh area scan.".to_owned() } else { "No active world.".to_owned() }]
+            vec![if ok {
+                "Cleared clues and queued a fresh area scan.".to_owned()
+            } else {
+                "No active world.".to_owned()
+            }]
         }
         Some("gui" | "open") => {
             ask_window();
             Vec::new()
         }
-        Some(other) => vec![format!("Unknown .seed subcommand '{other}'. Use: .seed [show|set <seed>|copy|forget|rescan|gui]")],
+        Some(other) => {
+            vec![format!("Unknown .seed subcommand '{other}'. Use: .seed [show|set <seed>|copy|forget|rescan|gui]")]
+        }
     }
 }

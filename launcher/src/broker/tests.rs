@@ -37,7 +37,10 @@ fn serve(mut s: TcpStream, known: &Known) {
         head.push(b[0]);
     }
     let head = String::from_utf8(head).unwrap();
-    let value = |name: &str| head.lines().find_map(|l| l.split_once(": ").filter(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.to_owned()));
+    let value = |name: &str| {
+        head.lines()
+            .find_map(|l| l.split_once(": ").filter(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.to_owned()))
+    };
     let mut body = vec![0; value("content-length").map_or(0, |v| v.parse().unwrap())];
     s.read_exact(&mut body).unwrap();
     let body = String::from_utf8(body).unwrap();
@@ -46,7 +49,9 @@ fn serve(mut s: TcpStream, known: &Known) {
     k.paths.push(path.clone());
     let (status, answer) = match path.as_str() {
         "/token" => {
-            let form = |name: &str| body.split('&').find_map(|p| p.strip_prefix(&format!("{name}=")).map(str::to_owned)).unwrap();
+            let form = |name: &str| {
+                body.split('&').find_map(|p| p.strip_prefix(&format!("{name}=")).map(str::to_owned)).unwrap()
+            };
             if form("client_id") == "nobody" {
                 (400, json!({ "error": "unauthorized_client" }))
             } else if (form("client_id"), form("refresh_token")) == (k.refresh.0.clone(), k.refresh.1.clone()) {
@@ -91,14 +96,24 @@ impl Here {
         let _ = fs::remove_dir_all(&dir);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = format!("http://{}", listener.local_addr().unwrap());
-        let known: Known = Arc::new(Mutex::new(Services { refresh: ("app-1".into(), "first".into()), name: "Steve".into(), ..Default::default() }));
+        let known: Known = Arc::new(Mutex::new(Services {
+            refresh: ("app-1".into(), "first".into()),
+            name: "Steve".into(),
+            ..Default::default()
+        }));
         let k = known.clone();
         std::thread::spawn(move || {
             for s in listener.incoming().flatten() {
                 serve(s, &k);
             }
         });
-        let to = Endpoints { microsoft: format!("{at}/token"), microsoft_legacy: format!("{at}/token"), xbox: format!("{at}/xbox"), xsts: format!("{at}/xsts"), minecraft: at };
+        let to = Endpoints {
+            microsoft: format!("{at}/token"),
+            microsoft_legacy: format!("{at}/token"),
+            xbox: format!("{at}/xbox"),
+            xsts: format!("{at}/xsts"),
+            minecraft: at,
+        };
         Here { shared: Shared::at(&dir), dir, to, known }
     }
 
@@ -141,9 +156,15 @@ fn jwt(t: u64) -> String {
 #[test]
 fn pasted_account_exports_are_detected_without_an_app_id() {
     let refresh = "M.C512_BAY.0.U.MsaArtifacts.sample";
-    assert!(matches!(credential(&format!("Player:{refresh}")).unwrap(), Credential::Refresh(token) if token == refresh));
-    assert!(matches!(credential("Bearer eyJheader.payload.signature").unwrap(), Credential::Access(token) if token == "eyJheader.payload.signature"));
-    assert!(matches!(credential(r#"{"refresh_token":"M.C512_BAY.sample"}"#).unwrap(), Credential::Refresh(token) if token == "M.C512_BAY.sample"));
+    assert!(
+        matches!(credential(&format!("Player:{refresh}")).unwrap(), Credential::Refresh(token) if token == refresh)
+    );
+    assert!(
+        matches!(credential("Bearer eyJheader.payload.signature").unwrap(), Credential::Access(token) if token == "eyJheader.payload.signature")
+    );
+    assert!(
+        matches!(credential(r#"{"refresh_token":"M.C512_BAY.sample"}"#).unwrap(), Credential::Refresh(token) if token == "M.C512_BAY.sample")
+    );
 }
 
 #[test]
@@ -263,16 +284,37 @@ fn sign_in_never_goes_through_the_proxy() {
 }
 
 fn ms(name: &str, uuid: &str, selected: bool, state: &str) -> cli::Account {
-    cli::Account { name: name.into(), uuid: uuid.into(), selected, authentication: cli::Authentication { state: state.into(), message: String::new() } }
+    cli::Account {
+        name: name.into(),
+        uuid: uuid.into(),
+        selected,
+        authentication: cli::Authentication { state: state.into(), message: String::new() },
+    }
 }
 
 #[test]
 fn the_programs_accounts_are_in_the_list() {
     let h = Here::new("merge");
-    h.shared.add_account(Account { id: "offline:Me".into(), name: "Me".into(), uuid: None, kind: AccountKind::Offline, expires: None, ended: false, proxy: None }, None).unwrap();
+    h.shared
+        .add_account(
+            Account {
+                id: "offline:Me".into(),
+                name: "Me".into(),
+                uuid: None,
+                kind: AccountKind::Offline,
+                expires: None,
+                ended: false,
+                proxy: None,
+            },
+            None,
+        )
+        .unwrap();
     merge_microsoft(&h.shared, &[ms("A", "0A-0b", false, "ready"), ms("B", "0c", true, "expired")]).unwrap();
     let all = h.shared.accounts().unwrap();
-    assert_eq!(all.list.iter().map(|a| (a.id.as_str(), a.ended)).collect::<Vec<_>>(), [("offline:Me", false), ("ms:0a0b", false), ("ms:0c", true)]);
+    assert_eq!(
+        all.list.iter().map(|a| (a.id.as_str(), a.ended)).collect::<Vec<_>>(),
+        [("offline:Me", false), ("ms:0a0b", false), ("ms:0c", true)]
+    );
     assert_eq!(all.current.as_deref(), Some("ms:0c"));
     merge_microsoft(&h.shared, &[ms("A2", "0A-0b", true, "ready")]).unwrap();
     let all = h.shared.accounts().unwrap();
@@ -339,7 +381,11 @@ esac
     )
     .unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-    fs::write(dir.join("state.json"), json!({ "cli": { "version": "x", "sha256": "x", "program": script }, "client": null }).to_string()).unwrap();
+    fs::write(
+        dir.join("state.json"),
+        json!({ "cli": { "version": "x", "sha256": "x", "program": script }, "client": null }).to_string(),
+    )
+    .unwrap();
     dir
 }
 

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     gui::Outcome,
-    kit::{self, tests::ctx, Argb},
+    kit::{self, Argb, tests::ctx},
 };
 use std::cell::Cell;
 
@@ -16,7 +16,14 @@ fn at(kind: Kind, x: f32, y: f32) -> Layout {
 }
 
 fn facts() -> Facts {
-    Facts { modules: vec!["ESP", "Inventory Move", "Sprint"], fps: 240, ping: Some(40), name: "RedFern".into(), clock: "15:42".into(), ..Facts::default() }
+    Facts {
+        modules: vec!["ESP", "Inventory Move", "Sprint"],
+        fps: 240,
+        ping: Some(40),
+        name: "RedFern".into(),
+        clock: "15:42".into(),
+        ..Facts::default()
+    }
 }
 
 fn one(e: Element, facts: &Facts) -> Drawn {
@@ -99,13 +106,18 @@ fn saved_and_loaded_with_panels_and_settings() {
     layout.placed[2].background = false;
     let text = layout.save();
     assert!(text.starts_with("# mors-hud 5\n"), "{text}");
-    assert!(text.contains("fps,ping,name,server 0 0 10 46 22 on layout=column color=rainbow ping.colors=off\n"), "{text}");
+    assert!(
+        text.contains("fps,ping,name,server 0 0 10 46 22 on layout=column color=rainbow ping.colors=off\n"),
+        "{text}"
+    );
     assert_eq!(Layout::load(&text), layout);
     assert_eq!(Layout::load(""), Layout::default());
     assert!(Layout::load(&Layout::new(vec![]).save()).placed.is_empty(), "everything removed stays removed");
 
     // Each component once; only fields share a panel; what makes no sense is left out.
-    let odd = Layout::load("# mors-hud 3\nfps,modules,ping 0 0 8 8 99 off color=plaid junk=1 labels=off\nping 1 1 0 0 16 on\nname NaN 0 0 0\nnothing 0 0 0 0\nmodules 0.4 2 3 4\n");
+    let odd = Layout::load(
+        "# mors-hud 3\nfps,modules,ping 0 0 8 8 99 off color=plaid junk=1 labels=off\nping 1 1 0 0 16 on\nname NaN 0 0 0\nnothing 0 0 0 0\nmodules 0.4 2 3 4\n",
+    );
     // (The vanished & stealth tunnel cards move onto an older file's screen.)
     assert_eq!(odd.placed.len(), 4, "{odd:?}");
     assert_eq!(odd.placed[2].items, [Kind::Vanished]);
@@ -121,14 +133,22 @@ fn old_files_keep_their_places_and_get_the_plates() {
     let first = "# mors-hud 1\nwatermark 0 0 4 4\nmodules 1 0 -4 4\nkeystrokes 0.5 1 -60 -30\n";
     for text in [first, first.split_once('\n').unwrap().1] {
         let layout = Layout::load(text);
-        let mut kept = only(&[(&[Kind::Watermark], [0.0, 0.0], [8.0, 8.0]), (&[Kind::ModuleList], [1.0, 0.0], [-8.0, 8.0]), (&[Kind::Keystrokes], [0.5, 1.0], [-120.0, -60.0])]);
+        let mut kept = only(&[
+            (&[Kind::Watermark], [0.0, 0.0], [8.0, 8.0]),
+            (&[Kind::ModuleList], [1.0, 0.0], [-8.0, 8.0]),
+            (&[Kind::Keystrokes], [0.5, 1.0], [-120.0, -60.0]),
+        ]);
         kept.add(vanished_home());
         kept.add(stealth_tunnel_home());
         assert_eq!(layout, kept);
         assert_eq!(Layout::load(&layout.save()), layout, "moved over once only");
     }
     let second = Layout::load("# mors-hud 2\nfps 0 0 8 8 14 off\nping 0 0 8 40 20 off\n");
-    assert_eq!((second.placed[0].size, second.placed[0].background), (DEFAULT_SIZE, true), "the old default size and plate");
+    assert_eq!(
+        (second.placed[0].size, second.placed[0].background),
+        (DEFAULT_SIZE, true),
+        "the old default size and plate"
+    );
     assert_eq!(second.placed[1].size, 20, "a chosen size stays");
     assert!(Layout::load("# mors-hud 1\n# empty\n").placed.is_empty());
 }
@@ -140,8 +160,15 @@ fn a_panel_holds_its_fields_side_by_side_or_in_a_column() {
     assert_eq!(texts(&row.draws), ["240", "fps", "40", "ms", "RedFern", "Singleplayer"]);
     assert_eq!(row.chips.iter().map(|c| c.0).collect::<Vec<_>>(), Kind::INFO);
     assert_eq!(row.r[3], 30.0);
-    assert!(row.chips.windows(2).all(|w| w[0].1[0] + w[0].1[2] <= w[1].1[0] + 0.5), "one after another: {:?}", row.chips);
-    assert!(matches!(row.draws[..3], [Draw::Frost { .. }, Draw::Rect { .. }, Draw::Outline { .. }]), "a blurred, tinted plate with its rim first");
+    assert!(
+        row.chips.windows(2).all(|w| w[0].1[0] + w[0].1[2] <= w[1].1[0] + 0.5),
+        "one after another: {:?}",
+        row.chips
+    );
+    assert!(
+        matches!(row.draws[..3], [Draw::Frost { .. }, Draw::Rect { .. }, Draw::Outline { .. }]),
+        "a blurred, tinted plate with its rim first"
+    );
 
     e.set(&LAYOUT, "column");
     let column = one(e.clone(), &facts());
@@ -191,14 +218,19 @@ fn the_ping_has_the_colour_of_how_good_it_is() {
         d.draws.iter().find_map(|d| if let Draw::Type { color, .. } = d { Some(*color) } else { None }).unwrap()
     };
     let mut e = Element::new([Kind::Ping], [0.0; 2], [0.0; 2]);
-    assert_eq!([color(30, e.clone()), color(120, e.clone()), color(400, e.clone())], [0xFF3D_DC84, 0xFFFF_C940, 0xFFFF_5252]);
+    assert_eq!(
+        [color(30, e.clone()), color(120, e.clone()), color(400, e.clone())],
+        [0xFF3D_DC84, 0xFFFF_C940, 0xFFFF_5252]
+    );
     e.set(&Kind::Ping.choices()[0], "off");
     assert_eq!(color(400, e), 0xFFFF_FFFF);
 }
 
 #[test]
 fn a_changing_number_does_not_move_what_is_after_it() {
-    let uneven = |s: &str, f: kit::Font| s.chars().map(|c| if c == '1' { 3.0 } else { 9.0 }).sum::<f32>() * f32::from(f.size) / 16.0;
+    let uneven = |s: &str, f: kit::Font| {
+        s.chars().map(|c| if c == '1' { 3.0 } else { 9.0 }).sum::<f32>() * f32::from(f.size) / 16.0
+    };
     let cx = Ctx { width: &uneven, ..ctx([0.0; 2]) };
     let width = |fps| only(&[(&Kind::INFO, [0.0; 2], [0.0; 2])]).frame(&Facts { fps, ..facts() }, &cx)[0].r[2];
     assert_eq!(width(111), width(240));
@@ -213,7 +245,11 @@ fn the_module_list_is_longest_first_and_keeps_to_its_side() {
     for (ax, right) in [(0.0, false), (1.0, true)] {
         let d = only(&[(&[Kind::ModuleList], [ax, 0.0], [0.0, 0.0])]).frame(&facts, &cx).remove(0);
         assert_eq!(texts(&d.draws), ["WW", "Wi", "iiii"]);
-        let plates: Vec<&Vec<[f32; 2]>> = d.draws.iter().filter_map(|d| if let Draw::Shape { points, color: 0x9E11_1112 } = d { Some(points) } else { None }).collect();
+        let plates: Vec<&Vec<[f32; 2]>> = d
+            .draws
+            .iter()
+            .filter_map(|d| if let Draw::Shape { points, color: 0x9E11_1112 } = d { Some(points) } else { None })
+            .collect();
         assert_eq!(plates.len(), 1, "one plate for all the rows");
         assert_eq!(d.draws.iter().filter(|d| matches!(d, Draw::Frost { .. })).count(), 3);
         assert_eq!(d.r[2..], [58.0, 72.0]);
@@ -221,7 +257,11 @@ fn the_module_list_is_longest_first_and_keeps_to_its_side() {
         let (edge, inner) = if right { (d.r[0] + d.r[2], d.r[0]) } else { (d.r[0], d.r[0] + d.r[2]) };
         assert!(plates[0].contains(&[edge, 0.0]) && plates[0].contains(&[inner, 0.0]), "{:?}", plates[0]);
         assert!(!plates[0].contains(&[inner, 24.0]), "{:?}", plates[0]);
-        let bar = d.draws.iter().find_map(|d| if let Draw::Rect { r, color: kit::AMBER, .. } = d { Some(*r) } else { None }).unwrap();
+        let bar = d
+            .draws
+            .iter()
+            .find_map(|d| if let Draw::Rect { r, color: kit::AMBER, .. } = d { Some(*r) } else { None })
+            .unwrap();
         assert_eq!(bar, [if right { edge - 2.0 } else { edge }, 0.0, 2.0, 24.0]);
     }
 }
@@ -261,9 +301,16 @@ fn an_element_grows_with_its_text_from_its_corner() {
 fn held_keys_and_mouse_buttons_are_lit_and_clicks_counted() {
     let lit = |keys| {
         let d = one(Element::new([Kind::Keystrokes], [0.0; 2], [0.0; 2]), &Facts { keys, ..Facts::default() });
-        let labels: Vec<(String, Argb)> = d.draws.iter().filter_map(|d| if let Draw::Type { text, color, .. } = d { Some((text.clone(), *color)) } else { None }).collect();
+        let labels: Vec<(String, Argb)> = d
+            .draws
+            .iter()
+            .filter_map(|d| if let Draw::Type { text, color, .. } = d { Some((text.clone(), *color)) } else { None })
+            .collect();
         assert_eq!(labels.len(), 7);
-        assert_eq!(d.draws.iter().filter(|d| matches!(d, Draw::Rect { color: kit::AMBER, .. })).count(), keys.iter().filter(|k| **k).count());
+        assert_eq!(
+            d.draws.iter().filter(|d| matches!(d, Draw::Rect { color: kit::AMBER, .. })).count(),
+            keys.iter().filter(|k| **k).count()
+        );
         labels.into_iter().filter(|(_, c)| *c == kit::ON_ACCENT).map(|(t, _)| t).collect::<Vec<_>>()
     };
     assert_eq!(lit([true, false, false, false, false, true, false]), ["W", "LMB"]);
@@ -286,8 +333,19 @@ fn held_keys_and_mouse_buttons_are_lit_and_clicks_counted() {
 
 #[test]
 fn content_reads_the_facts() {
-    let say = |kind, facts: &Facts| texts(&one(Element::new([kind], [0.0; 2], [0.0; 2]), facts).draws).into_iter().map(str::to_owned).collect::<Vec<_>>();
-    let mut f = Facts { pos: Some([800.4, 64.0, -16.2]), dim: "minecraft:overworld".into(), day_time: Some(0), biome: "minecraft:dark_forest".into(), ..facts() };
+    let say = |kind, facts: &Facts| {
+        texts(&one(Element::new([kind], [0.0; 2], [0.0; 2]), facts).draws)
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let mut f = Facts {
+        pos: Some([800.4, 64.0, -16.2]),
+        dim: "minecraft:overworld".into(),
+        day_time: Some(0),
+        biome: "minecraft:dark_forest".into(),
+        ..facts()
+    };
     assert_eq!(say(Kind::Coords, &f), ["XYZ", "800, 64, −17", "100, −3"]);
     f.dim = "minecraft:the_end".into();
     assert_eq!(say(Kind::Coords, &f), ["XYZ", "800, 64, −17"]);
@@ -307,13 +365,23 @@ fn content_reads_the_facts() {
     (bag[0], bag[26]) = (Some(12), Some(1));
     f.bag = bag;
     let d = one(Element::new([Kind::Inventory], [0.0; 2], [0.0; 2]), &f);
-    assert_eq!(d.draws.iter().filter_map(|d| if let Draw::Item { slot, .. } = d { Some(*slot) } else { None }).collect::<Vec<_>>(), [9, 35]);
+    assert_eq!(
+        d.draws
+            .iter()
+            .filter_map(|d| if let Draw::Item { slot, .. } = d { Some(*slot) } else { None })
+            .collect::<Vec<_>>(),
+        [9, 35]
+    );
     assert_eq!(texts(&d.draws), ["12"], "a count is written for stacks only");
 
     f.target = Some(Target { name: "RedFern".into(), health: 10.0, face: Some("RedFern".into()) });
     let d = one(Element::new([Kind::Target], [0.0; 2], [0.0; 2]), &f);
     assert!(d.draws.iter().any(|d| matches!(d, Draw::Head { size: 38.0, .. })));
-    let bar: Vec<f32> = d.draws.iter().filter_map(|d| if let Draw::Rect { r, .. } = d { (r[3] == 4.0).then_some(r[2]) } else { None }).collect();
+    let bar: Vec<f32> = d
+        .draws
+        .iter()
+        .filter_map(|d| if let Draw::Rect { r, .. } = d { (r[3] == 4.0).then_some(r[2]) } else { None })
+        .collect();
     assert_eq!(bar, [128.0, 64.0], "half of its health");
 }
 
@@ -344,7 +412,8 @@ fn dragged_to_the_middle_it_is_held_there_and_freely_with_shift() {
     ed.drag(&mut layout, to, false);
     assert!(ed.dragging() && ed.dirty);
     assert!((middle(rect(&layout, Kind::Watermark))[0] - 960.0).abs() <= 0.5);
-    let guides = |d: &[Draw]| d.iter().filter(|d| matches!(d, Draw::Rect { r, .. } if *r == [960.0, 0.0, 1.0, 1080.0])).count();
+    let guides =
+        |d: &[Draw]| d.iter().filter(|d| matches!(d, Draw::Rect { r, .. } if *r == [960.0, 0.0, 1.0, 1080.0])).count();
     let draws = show(&mut ed, &layout, Mode::Full, to);
     assert_eq!(guides(&draws), 1);
     assert!(!texts(&draws).iter().any(|t| *t == "Add element"), "the hint makes way");
@@ -364,14 +433,21 @@ fn dragged_to_the_middle_it_is_held_there_and_freely_with_shift() {
 
 #[test]
 fn a_field_dropped_on_another_joins_it() {
-    let mut layout = only(&[(&[Kind::Fps], [0.0, 0.0], [300.0, 300.0]), (&[Kind::Ping], [0.0, 0.0], [600.0, 500.0]), (&[Kind::Keystrokes], [0.0, 0.0], [900.0, 500.0])]);
+    let mut layout = only(&[
+        (&[Kind::Fps], [0.0, 0.0], [300.0, 300.0]),
+        (&[Kind::Ping], [0.0, 0.0], [600.0, 500.0]),
+        (&[Kind::Keystrokes], [0.0, 0.0], [900.0, 500.0]),
+    ]);
     let mut ed = Editor::default();
     let (from, fps) = (middle(rect(&layout, Kind::Ping)), rect(&layout, Kind::Fps));
     show(&mut ed, &layout, Mode::Full, from);
     ed.press(&mut layout, from, 0);
     ed.drag(&mut layout, [fps[0] + fps[2] - 3.0, fps[1] + 15.0], false);
     let draws = show(&mut ed, &layout, Mode::Full, [fps[0] + fps[2] - 3.0, fps[1] + 15.0]);
-    assert!(draws.iter().any(|d| matches!(d, Draw::Rect { r, color: kit::AMBER, .. } if r[2] == 2.0)), "where it will go in");
+    assert!(
+        draws.iter().any(|d| matches!(d, Draw::Rect { r, color: kit::AMBER, .. } if r[2] == 2.0)),
+        "where it will go in"
+    );
     ed.release(&mut layout);
     assert_eq!(layout.placed.len(), 2);
     assert_eq!(layout.placed[0].items, [Kind::Fps, Kind::Ping], "after what was left of the pointer");
@@ -435,7 +511,12 @@ fn a_carried_field_follows_the_pointer_and_the_others_glide() {
         ed.look(layout, &drawn);
         drawn[0].clone()
     };
-    let at = |d: &Drawn, what: &str| d.draws.iter().find_map(|d| if let Draw::Type { at, text, .. } = d { (text == what).then_some(at[0]) } else { None }).unwrap();
+    let at = |d: &Drawn, what: &str| {
+        d.draws
+            .iter()
+            .find_map(|d| if let Draw::Type { at, text, .. } = d { (text == what).then_some(at[0]) } else { None })
+            .unwrap()
+    };
     let was = look(&mut ed, &layout, 1000);
     let name = was.chips.iter().find(|c| c.0 == Kind::Name).unwrap().1;
     ed.press(&mut layout, middle(name), 0);
@@ -479,7 +560,11 @@ fn the_logo_stands_without_a_plate_and_the_list_in_the_corner() {
 
 #[test]
 fn a_frame_selects_several_and_they_move_together() {
-    let mut layout = only(&[(&[Kind::Fps], [0.0, 0.0], [300.0, 300.0]), (&[Kind::Clock], [0.0, 0.0], [340.0, 350.0]), (&[Kind::Ping], [1.0, 1.0], [-100.0, -300.0])]);
+    let mut layout = only(&[
+        (&[Kind::Fps], [0.0, 0.0], [300.0, 300.0]),
+        (&[Kind::Clock], [0.0, 0.0], [340.0, 350.0]),
+        (&[Kind::Ping], [1.0, 1.0], [-100.0, -300.0]),
+    ]);
     let mut ed = Editor::default();
     show(&mut ed, &layout, Mode::Full, [0.0; 2]);
     let was = [Kind::Fps, Kind::Clock, Kind::Ping].map(|k| rect(&layout, k));
@@ -524,11 +609,19 @@ fn a_right_click_opens_the_settings() {
     assert_eq!(layout.placed[0].options.len(), 3);
     let draws = open(&mut ed, &mut layout);
     ed.press(&mut layout, word(&draws, "Reset"), 0);
-    assert_eq!((layout.placed[0].size, layout.placed[0].options.len(), layout.placed[0].dx), (DEFAULT_SIZE, 0, MARGIN), "back to the info panel's place");
+    assert_eq!(
+        (layout.placed[0].size, layout.placed[0].options.len(), layout.placed[0].dx),
+        (DEFAULT_SIZE, 0, MARGIN),
+        "back to the info panel's place"
+    );
     let draws = open(&mut ed, &mut layout);
     ed.press(&mut layout, word(&draws, "Add a field"), 0);
     let draws = show(&mut ed, &layout, Mode::Chat, [0.0; 2]);
-    assert!(!texts(&draws).iter().any(|t| *t == "Module list" || *t == "FPS"), "fields that are not there: {:?}", texts(&draws));
+    assert!(
+        !texts(&draws).iter().any(|t| *t == "Module list" || *t == "FPS"),
+        "fields that are not there: {:?}",
+        texts(&draws)
+    );
     ed.press(&mut layout, word(&draws, "Clock"), 0);
     assert_eq!(layout.placed[0].items, [Kind::Fps, Kind::Ping, Kind::Clock]);
     let draws = open(&mut ed, &mut layout);

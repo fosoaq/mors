@@ -2,7 +2,10 @@
 //! interaction range attributes; a vanilla server allows about 3 blocks over its own range before
 //! it refuses.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "reach";
 

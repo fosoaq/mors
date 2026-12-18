@@ -2,7 +2,10 @@
 //! items are drawn (percentage, ticks or seconds, scale, colour). The container view is Better
 //! Tooltips' and the game's own bundle/shulker tooltip.
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "better_inventory";
 

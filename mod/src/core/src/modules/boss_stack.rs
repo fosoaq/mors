@@ -2,14 +2,19 @@
 //! drawn closer together (stack, bar spacing; hiding the name has no hook here: the game draws a
 //! bar's title with the bar).
 
-use crate::{module::{Category, Info}, setting::Setting};
+use crate::{
+    module::{Category, Info},
+    setting::Setting,
+};
 
 pub const ID: &str = "boss_stack";
 
 pub fn info() -> Info {
     Info::new(ID, "Boss Stack", Category::Render, "Stacks boss bars with the same title and shows how many.")
         .setting(Setting::bool("stack", "Stack", true).help("Bars with the same title drawn once, with a count."))
-        .setting(Setting::int("spacing", "Spacing reduction", 0, 0, 10).unit(" px").help("Bars drawn this much closer."))
+        .setting(
+            Setting::int("spacing", "Spacing reduction", 0, 0, 10).unit(" px").help("Bars drawn this much closer."),
+        )
 }
 
 /// The game's spacing between two bars (`BossHealthOverlay`: 10 + font height).
@@ -86,7 +91,9 @@ mod tests {
         f.bar(1, "Wither".into(), [10, 12], true, 0);
         assert_eq!(f.labels(), vec![([10, 12], 3)]);
         // No bars asked about for a few HUD frames: nothing drawn.
-        (0..4).for_each(|_| { f.labels(); });
+        (0..4).for_each(|_| {
+            f.labels();
+        });
         assert!(f.labels().is_empty());
     }
 
