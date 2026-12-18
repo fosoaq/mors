@@ -13,7 +13,7 @@ capabilities = ["registries"]
 # commit (fosoaq/mors-horizon, branch mors-hooks/ae632ed).
 [native]
 game = "26.3"
-horizon = "db06e0b7f382bc8945a16927a5dd60206ea82dc5"
+horizon = "2caa52863c3891d15d26ad11c6062d179968d893"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
 # ---- The event bus: one row per game hook; the core dispatches inside the crate.
