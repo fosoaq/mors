@@ -5,10 +5,16 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
-## 0.20.3
-
 ### Fixed
 - **Inventory Sweep**: did nothing when you held Shift and dragged the mouse over slots. It now quick-moves every stack you sweep over.
+
+## 0.20.3
+
+### Improved
+- **Claim ESP**: lines get thinner as you step away, and the grid fades with distance, so a claim no longer turns into a solid sheet of colour.
+
+### Fixed
+- **Claim ESP**: the grid of some walls could show only its level lines, as stripes instead of squares.
 
 ## 0.20.2
 
