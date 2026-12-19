@@ -1354,6 +1354,13 @@ helper = "src/mixins/sort_press.rs"
 bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
 
 [[native.mixin]]
+id = "sweep_move"
+kind = "HEAD"
+target = "horizon_client::game::inventory_input::Game<'_>::inventory_drag_move"
+helper = "src/mixins/sweep_move.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+
+[[native.mixin]]
 id = "sort_key"
 kind = "HEAD"
 cancellable = true

@@ -5,6 +5,9 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+### Fixed
+- **Inventory Sweep**: did nothing when you held Shift and dragged the mouse over slots. It now quick-moves every stack you sweep over.
+
 ## 0.20.1
 
 ### Fixed
