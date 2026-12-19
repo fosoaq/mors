@@ -11,7 +11,7 @@ use crate::{
 };
 use std::sync::Mutex;
 
-pub const VERSION: &str = "0.20.1";
+pub const VERSION: &str = "0.20.2";
 
 /// Ticks after the last change before the profile is written (a second).
 const SAVE_AFTER: u32 = 20;
@@ -440,6 +440,22 @@ mod tests {
         let mut again = Runtime::new();
         again.tick(&f.0, 0);
         assert!(!again.registry.bool("hud", "watermark"));
+    }
+
+    #[test]
+    fn its_own_save_is_not_taken_for_a_change() {
+        let f = Folder::new("own");
+        f.put("Default", "set stealth_tunnel per_tick 2\n");
+        let mut rt = Runtime::new();
+        rt.tick(&f.0, 0);
+        rt.notices.clear();
+        // An empty value's line ends in a space, which the file is read without.
+        set(&mut rt, "villager_roller", "enchantments", "");
+        for _ in 0..SAVE_AFTER + LOOK_EVERY * 2 {
+            rt.tick(&f.0, 0);
+        }
+        assert_eq!(rt.on.as_ref().unwrap().content, f.0.state(None, None).unwrap().content);
+        assert_eq!(rt.notices, [], "read again");
     }
 
     #[test]
