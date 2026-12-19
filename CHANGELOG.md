@@ -5,6 +5,12 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+### Fixed
+- **Auto Tool**: did nothing when you dug with the mouse; it now takes the fastest tool.
+- **Auto Clicker, Multitask, Auto Weapon, Spear Kill, Sword Block**: saw a gamepad's buttons but not the mouse's; they now work with the mouse.
+- **Kill Aura** and **Aim Assist**: their "only while attacking" settings now see the mouse button.
+- **Baritone**: could not break many plants and other thin blocks, such as vines, mushrooms, kelp and carpets.
+
 ## 0.20.0
 
 Claim ESP now shows your own land however far away it is.

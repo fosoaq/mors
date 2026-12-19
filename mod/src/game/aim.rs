@@ -296,7 +296,7 @@ fn aim(game: &mut Game<'_>) {
             r.bool(aa::ID, "only_attack"),
         )
     });
-    if !on || (only_attack && !(game.agent_mouse_holds[0] || game.input_holds("key.attack"))) {
+    if !on || (only_attack && !crate::game::mors_bus::attack_held(game)) {
         return;
     }
     let Some(eye) = game.eye_position() else { return };

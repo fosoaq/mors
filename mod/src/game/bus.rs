@@ -50,6 +50,21 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     runtime::with(|rt| rt.modules.silent_hotbar.modules_end(selected));
 }
 
+/// Whether the attack button is held. A mouse button, or the key bound to it, is in the key mapping;
+/// a pad's and an agent's holds are apart.
+pub(in crate::game) fn attack_held(game: &Game<'_>) -> bool {
+    game.agent_mouse_holds[0] || game.input_holds("key.attack") || mapping_down(game, "key.attack")
+}
+
+/// Whether the use button is held, as `attack_held`.
+pub(in crate::game) fn use_held(game: &Game<'_>) -> bool {
+    game.agent_mouse_holds[1] || game.input_holds("key.use") || mapping_down(game, "key.use")
+}
+
+fn mapping_down(game: &Game<'_>, name: &str) -> bool {
+    game.mapping(name).ok().flatten().is_some_and(|m| m.down)
+}
+
 /// A server joined or left: a profile that names its address comes on there.
 fn server_profile(game: &Game<'_>) {
     thread_local!(static AT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) });

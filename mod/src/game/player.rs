@@ -164,7 +164,7 @@ pub(in crate::game) fn auto_tool(game: &mut Game<'_>) {
         && game.player.is_some()
         && game.playing()
         && !game.creative
-        && (game.agent_mouse_holds[0] || game.input_holds("key.attack"))
+        && crate::game::mors_bus::attack_held(game)
         && (!sneak_only || game.keys.held(horizon_client::actions::Action::Sneak));
     let target = if digging { game.pick() } else { None };
     let Some(hit) = target else {

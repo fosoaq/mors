@@ -212,18 +212,14 @@ fn looking(game: &Game<'_>) -> Option<(String, f64)> {
 fn keys(game: &Game<'_>) -> [bool; 7] {
     use horizon_client::actions::Action;
     let held = |a| game.keys.held(a);
-    // A real mouse button is in its key mapping, not in `keys`; a pad's and an agent's are apart.
-    let mouse = |n: usize, name: &str| {
-        game.agent_mouse_holds[n] || game.input_holds(name) || game.mapping(name).ok().flatten().is_some_and(|m| m.down)
-    };
     [
         held(Action::Forward),
         held(Action::Left),
         held(Action::Back),
         held(Action::Right),
         held(Action::Jump),
-        mouse(0, "key.attack"),
-        mouse(1, "key.use"),
+        crate::game::mors_bus::attack_held(game),
+        crate::game::mors_bus::use_held(game),
     ]
 }
 

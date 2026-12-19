@@ -1,17 +1,13 @@
 // Hand modules, the game side: Fast Use, Fast Break, Auto Clicker, Trigger Bot. Added as
 // `game::remote::mors_hands`, inside the server client's module, so the clicks are the mouse
 // buttons' own (`remote_start_attack`, `remote_use`) and the dig's private state is in reach.
-use crate::game::Game;
+use crate::game::{Game, mors_bus::attack_held};
 use ::mors::core::modules::{
     auto_bow, auto_clicker as ac, auto_weapon as aw, fast_break as fb, fast_use as fu, trigger_bot as tb,
 };
 use ::mors::core::runtime;
 
 const PLAYER: &str = "minecraft:player";
-
-fn attack_held(game: &Game<'_>) -> bool {
-    game.agent_mouse_holds[0] || game.input_holds("key.attack")
-}
 
 fn charged(game: &Game<'_>) -> bool {
     game.hand_strength.scale(0.0, game.main_hand_attack_speed()) >= 1.0
@@ -20,7 +16,7 @@ fn charged(game: &Game<'_>) -> bool {
 /// Multitask: an attack press while an item is in use strikes (the game drops it).
 fn multitask(game: &mut Game<'_>) {
     let on = runtime::with(|rt| rt.registry.is_on(::mors::core::modules::multitask::ID) && !rt.registry.panicked());
-    let down = game.agent_mouse_holds[0] || game.input_holds("key.attack");
+    let down = attack_held(game);
     let was = runtime::with(|rt| std::mem::replace(&mut rt.modules.multitask_down, down));
     if on && down && !was && game.using.is_some() {
         game.remote_start_attack();

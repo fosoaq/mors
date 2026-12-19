@@ -65,7 +65,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         }
         return;
     }
-    if phase != sk::Phase::Active || !(game.agent_mouse_holds[0] || game.input_holds("key.attack")) {
+    if phase != sk::Phase::Active || !crate::game::mors_bus::attack_held(game) {
         return;
     }
     if let Some((dir, d)) = target(game, max, reach) {

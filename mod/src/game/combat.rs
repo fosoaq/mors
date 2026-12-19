@@ -273,7 +273,7 @@ fn aura(game: &mut Game<'_>) {
         || (s.pause_mining && game.mining.is_some())
         || (s.pause_inventory
             && (game.station.is_some() || matches!(game.screen, Screen::Inventory | Screen::Creative)))
-        || (s.only_click && !game.keys.held(horizon_client::actions::Action::Attack));
+        || (s.only_click && !(game.playing() && crate::game::mors_bus::attack_held(game)));
     let active = s.enabled && !paused && in_world(game, s.afk) && game.player.is_some();
     let eye = game.eye_position().filter(|_| active);
     let targets = eye.map_or_else(Vec::new, |eye| around(game, eye, &s));
