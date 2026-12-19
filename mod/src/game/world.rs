@@ -1082,7 +1082,8 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
                 r,
                 &rt.modules.claim_esp,
                 &dim,
-                [p.position.x, p.position.y, p.position.z],
+                view.camera,
+                p.position.y,
                 &mut scene,
             );
         }

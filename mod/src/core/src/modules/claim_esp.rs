@@ -1,14 +1,18 @@
 //! Claim ESP: draws the borders of the land claims on HorizonSMP, which the server never sends to the
-//! client: the module asks `/claims map` now and then, reads the 11 by 11 chunks the answer shows
-//! (`O` where you stand, `#` yours, `+` an owner who trusts you, `X` someone else's, `-` free) and draws
-//! a wall where the land changes hands. The server's mod is native/smp (horizon-rust/horizon-mods).
+//! client. The module asks `/claims` (the player's areas, however far) and `/claims map` (the 11 by 11
+//! chunks around: `O` where you stand, `#` yours, `+` an owner who trusts you, `X` someone else's, `-`
+//! free) now and then, keeps what it learns of the player's own land (`claim_book`), and draws a
+//! frame with a grid where the land changes hands. The server's mod is native/smp
+//! (horizon-rust/horizon-mods).
 
 use crate::{
     module::{Category, Info},
+    modules::claim_book::{Area, Book, Chunk},
     registry::Registry,
     scene::{Scene, Shape, argb},
     setting::Setting,
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const ID: &str = "claim_esp";
 /// The map reaches this many chunks each way, so it has `2 * RADIUS + 1` rows of as many chunks.
@@ -18,13 +22,22 @@ const SIDE: usize = 2 * RADIUS as usize + 1;
 const WAIT: u32 = 200;
 /// How the line over the map starts; the chunk in its middle follows.
 const TITLE: &str = "Claims around chunk ";
+/// Ticks between two questions for the list of the player's areas.
+const LIST_EVERY: u32 = 1200;
+/// Lines farther from the camera than this are drawn nearer to it, in the same place on the screen:
+/// the far plane would cut them off.
+const PULL: f64 = 100.0;
+/// The grid is drawn on walls this near; farther there is only the frame.
+const GRID: f64 = 160.0;
+/// Blocks between the lines of the grid.
+const STEP: i32 = 4;
 
 pub fn info() -> Info {
     Info::new(
         ID,
         "Claim ESP",
         Category::Render,
-        "Draws the borders of the land claims around you (HorizonSMP's /claims map).",
+        "Draws the borders of the land claims around you and of your own however far (HorizonSMP's /claims).",
     )
     .safe()
     .setting(
@@ -38,7 +51,7 @@ pub fn info() -> Info {
     .setting(
         Setting::int("height", "Height", 24, 4, 96).unit(" m").help("The walls reach this far above and below you."),
     )
-    .setting(Setting::bool("fill", "Fill the walls", true))
+    .setting(Setting::bool("fill", "Fill the walls", false))
 }
 
 /// Whose a chunk of the map is.
@@ -61,17 +74,61 @@ pub struct Grid {
     pub cells: Vec<Vec<Cell>>,
 }
 
+/// A question to the server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    List,
+    Map,
+}
+
+impl Ask {
+    pub fn command(self) -> &'static str {
+        match self {
+            Ask::List => "/claims",
+            Ask::Map => "/claims map",
+        }
+    }
+}
+
+/// The answer of `/claims` as far as it has come.
+#[derive(Clone, Debug, Default)]
+struct Listing {
+    /// How many areas the title promised.
+    count: usize,
+    /// The dimension under whose heading the lines are.
+    dim: String,
+    areas: Vec<Area>,
+}
+
+/// A straight stretch of border, in chunks: along x (at `z = line`) or along z (at `x = line`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wall {
+    pub whose: Cell,
+    pub along_x: bool,
+    pub line: i32,
+    pub from: i32,
+    pub to: i32,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct State {
     pub grid: Option<Grid>,
+    /// The player's own land, remembered; the game side loads and saves it.
+    pub book: Book,
+    /// The borders in the dimension last built, and the areas whose shape is not known.
+    walls: Vec<Wall>,
+    unsure: Vec<Area>,
+    built: Option<String>,
     /// The chunk in the middle of the answer being read, once its title has come.
-    centre: Option<(i32, i32)>,
+    centre: Option<Chunk>,
     rows: Vec<Vec<Cell>>,
-    /// Ticks the answer is still waited for; 0: not asking.
-    waiting: u32,
-    /// Ticks to the next question.
+    listing: Option<Listing>,
+    /// The question waited for and the ticks it is still waited for.
+    waiting: Option<(Ask, u32)>,
+    /// Ticks to the next question for the map and for the list.
     wait: u32,
-    asked: Option<(String, (i32, i32))>,
+    list_wait: u32,
+    asked: Option<(String, Chunk)>,
 }
 
 /// A line of the map as its cells, or none when it is not one.
@@ -93,9 +150,64 @@ pub fn row(text: &str) -> Option<Vec<Cell>> {
 }
 
 /// The chunk in the middle of the map, when the line is its title.
-fn title(text: &str) -> Option<(i32, i32)> {
+fn title(text: &str) -> Option<Chunk> {
     let mut words = text.strip_prefix(TITLE)?.split([' ', ',']);
     Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?))
+}
+
+/// How many areas `/claims` is about to list, when the line is its title.
+fn list_title(text: &str) -> Option<usize> {
+    text.strip_prefix("Your claims: ")?.split_whitespace().nth(3)?.parse().ok()
+}
+
+/// `The Nether:` as `minecraft:the_nether`.
+fn heading(text: &str) -> Option<String> {
+    let name = text.strip_suffix(':').filter(|n| !n.is_empty() && !n.starts_with(' '))?;
+    let id = name.to_lowercase().replace(' ', "_");
+    Some(if id.contains(':') { id } else { format!("minecraft:{id}") })
+}
+
+/// `  x 0 to 31, z 0 to 15 (2 chunks)`, under the heading of `dim`.
+fn area(text: &str, dim: &str) -> Option<Area> {
+    let words: Vec<&str> = text.split([' ', ',', '(']).filter(|w| !w.is_empty()).collect();
+    let ["x", x0, "to", x1, "z", z0, "to", z1, chunks, "chunk)" | "chunks)"] = words.as_slice() else {
+        return None;
+    };
+    let chunk = |block: &str| block.parse::<i32>().ok().map(|b| b >> 4);
+    Some(Area {
+        dim: dim.to_owned(),
+        min: (chunk(x0)?, chunk(z0)?),
+        max: (chunk(x1)?, chunk(z1)?),
+        chunks: chunks.parse().ok()?,
+    })
+}
+
+/// The borders of `cells`: a side is drawn when the chunk beyond it is surely of another kind.
+fn walls(whose: Cell, cells: &BTreeSet<Chunk>, differs: impl Fn(Chunk) -> bool) -> Vec<Wall> {
+    // (along x, the line) -> where along it there is a side.
+    let mut sides: BTreeMap<(bool, i32), BTreeSet<i32>> = BTreeMap::new();
+    for &(x, z) in cells {
+        for (n, along_x, line, at) in [
+            ((x, z - 1), true, z, x),
+            ((x, z + 1), true, z + 1, x),
+            ((x - 1, z), false, x, z),
+            ((x + 1, z), false, x + 1, z),
+        ] {
+            if differs(n) {
+                sides.entry((along_x, line)).or_default().insert(at);
+            }
+        }
+    }
+    let mut out: Vec<Wall> = Vec::new();
+    for ((along_x, line), at) in sides {
+        for i in at {
+            match out.last_mut() {
+                Some(w) if w.along_x == along_x && w.line == line && w.to == i => w.to += 1,
+                _ => out.push(Wall { whose, along_x, line, from: i, to: i + 1 }),
+            }
+        }
+    }
+    out
 }
 
 impl State {
@@ -103,34 +215,86 @@ impl State {
         *self = State::default();
     }
 
-    /// Once a tick while in a world: whether to ask for the map now, standing in chunk `at` of `dim`.
-    pub fn due(&mut self, dim: &str, at: (i32, i32), refresh_s: i64) -> bool {
-        if self.waiting > 0 {
-            self.waiting -= 1;
-            return false;
+    /// The book of another server or account: what was asked and drawn for the last one is dropped.
+    pub fn open(&mut self, book: Book) {
+        self.reset();
+        self.book = book;
+    }
+
+    /// Once a tick while in a world: what to ask now, standing in chunk `at` of `dim`.
+    pub fn due(&mut self, dim: &str, at: Chunk, refresh_s: i64) -> Option<Ask> {
+        if self.built.as_deref() != Some(dim) {
+            self.build(dim);
+        }
+        if let Some((_, left)) = &mut self.waiting {
+            *left -= 1;
+            if *left == 0 {
+                self.waiting = None;
+            }
+            return None;
         }
         self.wait = self.wait.saturating_sub(1);
+        self.list_wait = self.list_wait.saturating_sub(1);
+        if self.list_wait == 0 {
+            self.list_wait = LIST_EVERY;
+            self.listing = None;
+            self.waiting = Some((Ask::List, WAIT));
+            return Some(Ask::List);
+        }
         let moved = self.asked.as_ref().is_none_or(|(d, c)| d != dim || *c != at);
         if self.wait > 0 && !moved {
-            return false;
+            return None;
         }
         // A new chunk asks at once, but not faster than every two seconds.
         if moved && self.wait > (refresh_s.max(1) * 20 - 40) as u32 && self.asked.is_some() {
-            return false;
+            return None;
         }
         self.wait = (refresh_s.max(1) * 20) as u32;
-        self.waiting = WAIT;
+        self.waiting = Some((Ask::Map, WAIT));
         self.centre = None;
         self.rows.clear();
         self.asked = Some((dim.to_owned(), at));
+        Some(Ask::Map)
+    }
+
+    /// A system message while an answer is waited for: true when it belongs to it and is not shown.
+    pub fn feed(&mut self, text: &str) -> bool {
+        match self.waiting {
+            Some((Ask::List, _)) => self.feed_list(text),
+            Some((Ask::Map, _)) => self.feed_map(text),
+            None => false,
+        }
+    }
+
+    fn feed_list(&mut self, text: &str) -> bool {
+        // The title first: the other lines are read only under it.
+        let Some(listing) = &mut self.listing else {
+            self.listing = list_title(text).map(|count| Listing { count, ..Listing::default() });
+            return self.listing.is_some();
+        };
+        if text.starts_with("Trusted: ") {
+            if let Some(l) = self.listing.take()
+                && l.areas.len() == l.count
+            {
+                self.book.list(l.areas);
+                self.rebuild();
+            }
+            self.waiting = None;
+            return true;
+        }
+        if listing.areas.len() >= listing.count {
+            return false;
+        }
+        if let Some(dim) = heading(text) {
+            listing.dim = dim;
+            return true;
+        }
+        let Some(a) = area(text, &listing.dim) else { return false };
+        listing.areas.push(a);
         true
     }
 
-    /// A system message while the answer is waited for: true when it belongs to it and is not shown.
-    pub fn feed(&mut self, text: &str) -> bool {
-        if self.waiting == 0 {
-            return false;
-        }
+    fn feed_map(&mut self, text: &str) -> bool {
         // The title first: rows are read only under it.
         let Some(centre) = self.centre else {
             self.centre = title(text);
@@ -140,9 +304,19 @@ impl State {
         self.rows.push(r);
         if self.rows.len() == SIDE {
             if let Some((dim, _)) = self.asked.clone() {
-                self.grid = Some(Grid { dim, centre, cells: std::mem::take(&mut self.rows) });
+                let cells = std::mem::take(&mut self.rows);
+                for (j, row) in cells.iter().enumerate() {
+                    for (i, &cell) in row.iter().enumerate() {
+                        if cell != Cell::Here {
+                            let c = (centre.0 - RADIUS + i as i32, centre.1 - RADIUS + j as i32);
+                            self.book.see(&dim, c, cell == Cell::Yours);
+                        }
+                    }
+                }
+                self.grid = Some(Grid { dim, centre, cells });
+                self.rebuild();
             }
-            self.waiting = 0;
+            self.waiting = None;
         }
         true
     }
@@ -150,86 +324,146 @@ impl State {
     /// The server has no such command.
     pub fn unknown(&mut self, text: &str, key: Option<&str>) -> bool {
         let l = text.to_lowercase();
-        self.waiting > 0
-            && self.centre.is_none()
+        let nothing_yet = match self.waiting {
+            Some((Ask::List, _)) => self.listing.is_none(),
+            Some((Ask::Map, _)) => self.centre.is_none(),
+            None => false,
+        };
+        nothing_yet
             && (key == Some("command.unknown.command")
                 || l.contains("unknown or incomplete")
                 || l.contains("unknown command"))
     }
+
+    fn rebuild(&mut self) {
+        if let Some(dim) = self.built.clone() {
+            self.build(&dim);
+        }
+    }
+
+    /// The borders in `dim`: the player's own from the book, the others' from the last map.
+    fn build(&mut self, dim: &str) {
+        self.built = Some(dim.to_owned());
+        let land = self.book.land(dim);
+        let mut out = Vec::new();
+        if let Some(g) = self.grid.as_ref().filter(|g| g.dim == dim) {
+            // A chunk of the map as far as it is told: not where the player stood, unless it is theirs.
+            let cell = |(x, z): Chunk| {
+                let i = usize::try_from(x - g.centre.0 + RADIUS).ok()?;
+                let j = usize::try_from(z - g.centre.1 + RADIUS).ok()?;
+                match *g.cells.get(j)?.get(i)? {
+                    Cell::Here => land.own.contains(&(x, z)).then_some(Cell::Yours),
+                    c => Some(c),
+                }
+            };
+            for whose in [Cell::Others, Cell::Trusted] {
+                let cells: BTreeSet<Chunk> = (-RADIUS..=RADIUS)
+                    .flat_map(|i| (-RADIUS..=RADIUS).map(move |j| (g.centre.0 + i, g.centre.1 + j)))
+                    .filter(|&c| cell(c) == Some(whose))
+                    .collect();
+                out.extend(walls(whose, &cells, |n| cell(n).is_some_and(|c| c != whose)));
+            }
+        }
+        // The player's last, over the others' where they touch.
+        out.extend(walls(Cell::Yours, &land.own, |n| land.is_not_own(n)));
+        self.walls = out;
+        self.unsure = land.unsure;
+    }
 }
 
-pub fn draw(r: &Registry, s: &State, dim: &str, player: [f64; 3], scene: &mut Scene) {
-    if !r.is_on(ID) {
+/// How far a point is from the camera, on the ground.
+fn flat(camera: [f64; 3], p: [f64; 2]) -> f64 {
+    (p[0] - camera[0]).hypot(p[1] - camera[2])
+}
+
+/// Far points moved toward the camera together, which keeps them where they are on the screen.
+fn pull<const N: usize>(camera: [f64; 3], points: [[f64; 3]; N]) -> [[f64; 3]; N] {
+    let far = points.iter().map(|p| (0..3).map(|i| (p[i] - camera[i]).powi(2)).sum::<f64>().sqrt()).fold(0.0, f64::max);
+    if far <= PULL {
+        return points;
+    }
+    points.map(|p| std::array::from_fn(|i| camera[i] + (p[i] - camera[i]) * PULL / far))
+}
+
+struct Pen<'a> {
+    camera: [f64; 3],
+    scene: &'a mut Scene,
+}
+
+impl Pen<'_> {
+    fn line(&mut self, from: [f64; 3], to: [f64; 3], color: u32, width: f32) {
+        let [from, to] = pull(self.camera, [from, to]);
+        self.scene.add(Shape::Line { from, to, color, width }, true);
+    }
+
+    fn dashes(&mut self, from: [f64; 3], to: [f64; 3], color: u32) {
+        let length = (0..3).map(|i| (to[i] - from[i]).powi(2)).sum::<f64>().sqrt();
+        let count = (length / 8.0).ceil().clamp(1.0, 24.0);
+        let at = |t: f64| std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t / count);
+        for k in 0..count as u32 {
+            self.line(at(f64::from(k)), at(f64::from(k) + 0.5), color, 1.5);
+        }
+    }
+}
+
+pub fn draw(r: &Registry, s: &State, dim: &str, camera: [f64; 3], feet: f64, scene: &mut Scene) {
+    if !r.is_on(ID) || s.built.as_deref() != Some(dim) {
         return;
     }
-    let Some(g) = s.grid.as_ref().filter(|g| g.dim == dim) else { return };
-    let colour = |c: Cell| match c {
-        Cell::Yours => Some(r.color(ID, "yours")),
-        Cell::Trusted => Some(r.color(ID, "trusted")),
-        Cell::Others => Some(r.color(ID, "others")),
-        Cell::Here | Cell::Free => None,
-    };
     let h = f64::from(r.int(ID, "height") as i32);
-    let (y0, y1) = ((player[1] - h).floor(), (player[1] + h).ceil());
+    let (y0, y1) = ((feet - h).floor(), (feet + h).ceil());
     let fill = r.bool(ID, "fill");
-    let at = |i: usize, j: usize| g.cells.get(j).and_then(|row| row.get(i)).copied();
-    // Where the land changes hands: the chunk on one side is claimed and the other is not the same
-    // (the chunk the player stood in, and what lies past the map, are not told).
-    let differs = |a: Cell, b: Option<Cell>| match b {
-        None | Some(Cell::Here) => false,
-        Some(b) => a != b,
-    };
-    for j in 0..SIDE {
-        for i in 0..SIDE {
-            let Some(cell) = at(i, j) else { continue };
-            let Some(c) = colour(cell) else { continue };
-            let (x, z) =
-                (f64::from((g.centre.0 - RADIUS + i as i32) * 16), f64::from((g.centre.1 - RADIUS + j as i32) * 16));
-            // (neighbour, the wall's ends)
-            let sides = [
-                (i.checked_sub(1).and_then(|k| at(k, j)), [x, z], [x, z + 16.0]),
-                (at(i + 1, j), [x + 16.0, z], [x + 16.0, z + 16.0]),
-                (j.checked_sub(1).and_then(|k| at(i, k)), [x, z], [x + 16.0, z]),
-                (at(i, j + 1), [x, z + 16.0], [x + 16.0, z + 16.0]),
-            ];
-            for (neighbour, a, b) in sides {
-                if !differs(cell, neighbour) {
-                    continue;
-                }
-                if fill {
-                    scene.add(
-                        Shape::Quad {
-                            corners: [[a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]]],
-                            color: argb(c, Some(40)),
-                        },
-                        true,
-                    );
-                }
-                let mut y = y0;
-                while y <= y1 {
-                    scene.add(
-                        Shape::Line {
-                            from: [a[0], y, a[1]],
-                            to: [b[0], y, b[1]],
-                            color: argb(c, Some(140)),
-                            width: 1.0,
-                        },
-                        true,
-                    );
-                    y += 4.0;
-                }
-                for p in [a, b] {
-                    scene.add(
-                        Shape::Line {
-                            from: [p[0], y0, p[1]],
-                            to: [p[0], y1, p[1]],
-                            color: argb(c, Some(200)),
-                            width: 1.5,
-                        },
-                        true,
-                    );
-                }
+    let mut pen = Pen { camera, scene };
+    for w in &s.walls {
+        let c = r.color(
+            ID,
+            match w.whose {
+                Cell::Trusted => "trusted",
+                Cell::Others => "others",
+                _ => "yours",
+            },
+        );
+        let line = f64::from(w.line) * 16.0;
+        let (from, to) = (f64::from(w.from) * 16.0, f64::from(w.to) * 16.0);
+        let at = |t: f64, y: f64| if w.along_x { [t, y, line] } else { [line, y, t] };
+        for y in [y0, y1] {
+            pen.line(at(from, y), at(to, y), argb(c, Some(230)), 2.0);
+        }
+        for t in [from, to] {
+            pen.line(at(t, y0), at(t, y1), argb(c, Some(230)), 2.0);
+        }
+        if fill {
+            let corners = pull(camera, [at(from, y0), at(to, y0), at(to, y1), at(from, y1)]);
+            pen.scene.add(Shape::Quad { corners, color: argb(c, Some(40)) }, true);
+        }
+        // The distance to the nearest point of the wall.
+        let along = if w.along_x { camera[0] } else { camera[2] };
+        let nearest = at(along.clamp(from, to), 0.0);
+        if flat(camera, [nearest[0], nearest[2]]) > GRID {
+            continue;
+        }
+        let grid = argb(c, Some(90));
+        let mut y = (y0 / f64::from(STEP)).floor() * f64::from(STEP) + f64::from(STEP);
+        while y < y1 {
+            pen.line(at(from, y), at(to, y), grid, 1.0);
+            y += f64::from(STEP);
+        }
+        for step in (w.from * 16 + STEP..w.to * 16).step_by(STEP as usize) {
+            pen.line(at(f64::from(step), y0), at(f64::from(step), y1), grid, 1.0);
+        }
+    }
+    // Areas whose shape is not known yet: their bounds, dashed and dim.
+    let color = argb(r.color(ID, "yours"), Some(120));
+    for a in &s.unsure {
+        let (x0, z0) = (f64::from(a.min.0) * 16.0, f64::from(a.min.1) * 16.0);
+        let (x1, z1) = (f64::from(a.max.0 + 1) * 16.0, f64::from(a.max.1 + 1) * 16.0);
+        let corners = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+        for (k, &[x, z]) in corners.iter().enumerate() {
+            let [nx, nz] = corners[(k + 1) % 4];
+            for y in [y0, y1] {
+                pen.dashes([x, y, z], [nx, y, nz], color);
             }
+            pen.dashes([x, y0, z], [x, y1, z], color);
         }
     }
 }
@@ -247,35 +481,118 @@ mod tests {
         assert!(row("-----O#+X-a").is_none());
     }
 
-    #[test]
-    fn the_answer_is_collected_and_hidden() {
+    const D: &str = "minecraft:overworld";
+
+    /// A state that has had its list answered with `lines` and asks for the map next.
+    fn listed(lines: &[&str]) -> State {
         let mut s = State::default();
-        assert!(s.due("minecraft:overworld", (3, -2), 20));
-        assert!(!s.feed("-----------"), "not the map without its title");
-        assert!(!s.feed("Your claims: 37 chunks in 2 areas (may hold 45)."));
-        assert!(s.feed("Claims around chunk 4 -2, north up (O you, # yours, + trusts you, X someone else's, - free):"));
-        for _ in 0..SIDE {
-            assert!(s.feed("-----O#+X--"));
+        assert_eq!(s.due(D, (3, -2), 20), Some(Ask::List));
+        for line in lines {
+            assert!(s.feed(line), "{line}");
         }
-        let g = s.grid.as_ref().unwrap();
-        assert_eq!(g.centre, (4, -2), "the server's chunk, not the one asked from");
-        assert_eq!(g.cells.len(), SIDE);
-        assert!(!s.feed("-----O#+X--"), "no longer asking");
-        assert!(!s.feed("hello"));
+        s
+    }
+
+    const NONE: [&str; 2] =
+        ["Your claims: 0 chunks in 0 areas (may hold 45): none, /claim where you stand.", "Trusted: nobody"];
+
+    fn answer_map(s: &mut State, centre: Chunk, row: &str) {
+        assert_eq!(s.due(D, centre, 20), Some(Ask::Map));
+        assert!(!s.feed("-----------"), "not the map without its title");
+        assert!(s.feed(&format!(
+            "Claims around chunk {} {}, north up (O you, # yours, + trusts you, X someone else's, - free):",
+            centre.0, centre.1
+        )));
+        for _ in 0..SIDE {
+            assert!(s.feed(row));
+        }
     }
 
     #[test]
-    fn it_asks_again_after_a_while_or_in_a_new_chunk() {
-        let mut s = State::default();
-        assert!(s.due("d", (0, 0), 20));
+    fn the_map_is_collected_and_hidden() {
+        let mut s = listed(&NONE);
+        answer_map(&mut s, (4, -2), "-----O#+X--");
+        let g = s.grid.as_ref().unwrap();
+        assert_eq!(g.centre, (4, -2));
+        assert_eq!(g.cells.len(), SIDE);
+        assert!(!s.feed("-----O#+X--"), "no longer asking");
+        assert!(!s.feed("hello"));
+        for whose in [Cell::Yours, Cell::Trusted, Cell::Others] {
+            assert!(s.walls.iter().any(|w| w.whose == whose), "{whose:?}");
+        }
+    }
+
+    #[test]
+    fn the_list_is_collected_and_hidden() {
+        let s = listed(&[
+            "Your claims: 37 chunks in 2 areas (may hold 45).",
+            "Overworld:",
+            "  x -49968 to -49873, z -49440 to -49329 (35 chunks)",
+            "The Nether:",
+            "  x -1632 to -1601, z -7344 to -7329 (2 chunks)",
+            "Trusted: DictatorMira, Ascetic__, wjvc",
+        ]);
+        let land = s.book.land(D);
+        assert_eq!(land.unsure, [Area { dim: D.into(), min: (-3123, -3090), max: (-3118, -3084), chunks: 35 }]);
+        assert_eq!(s.book.land("minecraft:the_nether").own.len(), 2);
+        assert_eq!(s.unsure, land.unsure);
+    }
+
+    #[test]
+    fn a_far_rectangle_is_drawn_from_the_list_within_reach() {
+        let s = listed(&[
+            "Your claims: 4 chunks in 1 area (may hold 45).",
+            "Overworld:",
+            "  x 16000 to 16031, z 0 to 31 (4 chunks)",
+            "Trusted: nobody",
+        ]);
+        // One frame wall a side, two chunks long.
+        assert_eq!(s.walls.len(), 4);
+        assert!(s.walls.iter().all(|w| w.to - w.from == 2));
+        let mut r = Registry::new(vec![info()]);
+        r.set_on(0, true);
+        let camera = [0.0, 65.6, 0.0];
+        let mut scene = Scene::default();
+        draw(&r, &s, D, camera, 64.0, &mut scene);
+        // The frame alone: no grid that far.
+        assert_eq!(scene.shapes.len(), 16);
+        for d in &scene.shapes {
+            let Shape::Line { from, to, .. } = &d.shape else { panic!("{d:?}") };
+            for p in [from, to] {
+                assert!((0..3).map(|i| (p[i] - camera[i]).powi(2)).sum::<f64>().sqrt() <= PULL + 1e-9);
+            }
+        }
+        let mut none = Scene::default();
+        draw(&r, &s, "other", camera, 64.0, &mut none);
+        assert!(none.shapes.is_empty());
+    }
+
+    #[test]
+    fn a_near_wall_has_a_grid() {
+        let s = listed(&[
+            "Your claims: 1 chunk in 1 area (may hold 45).",
+            "Overworld:",
+            "  x 0 to 15, z 0 to 15 (1 chunk)",
+            "Trusted: nobody",
+        ]);
+        let mut r = Registry::new(vec![info()]);
+        r.set_on(0, true);
+        let mut scene = Scene::default();
+        draw(&r, &s, D, [8.0, 65.6, 8.0], 64.0, &mut scene);
+        assert!(scene.shapes.len() > 16);
+    }
+
+    #[test]
+    fn it_asks_for_the_list_then_the_map_and_again_in_a_new_chunk() {
+        let mut s = listed(&NONE);
+        assert_eq!(s.due(D, (0, 0), 20), Some(Ask::Map));
         for _ in 0..WAIT {
-            assert!(!s.due("d", (0, 0), 20));
+            assert_eq!(s.due(D, (0, 0), 20), None);
         }
-        s.waiting = 0;
         for _ in 0..100 {
-            assert!(!s.due("d", (0, 0), 20));
+            assert_eq!(s.due(D, (0, 0), 20), None);
         }
-        assert!(s.due("d", (1, 0), 20), "a new chunk asks once two seconds are past");
+        assert_eq!(s.due(D, (1, 0), 20), Some(Ask::Map), "a new chunk asks once two seconds are past");
     }
 
     #[test]
@@ -284,20 +601,5 @@ mod tests {
         s.due("d", (0, 0), 20);
         assert!(s.unknown("Неизвестная команда", Some("command.unknown.command")));
         assert!(!s.unknown("hello", None));
-    }
-
-    #[test]
-    fn walls_stand_where_the_land_changes_hands() {
-        let mut r = Registry::new(vec![info()]);
-        r.set_on(0, true);
-        let mut cells = vec![vec![Cell::Free; SIDE]; SIDE];
-        cells[0][0] = Cell::Others;
-        let s = State { grid: Some(Grid { dim: "d".into(), centre: (0, 0), cells }), ..State::default() };
-        let mut scene = Scene::default();
-        draw(&r, &s, "d", [0.0, 64.0, 0.0], &mut scene);
-        assert!(!scene.shapes.is_empty());
-        let mut none = Scene::default();
-        draw(&r, &s, "other", [0.0, 64.0, 0.0], &mut none);
-        assert!(none.shapes.is_empty());
     }
 }

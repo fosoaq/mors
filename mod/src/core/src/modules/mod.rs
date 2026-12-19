@@ -97,6 +97,7 @@ pub mod chat_log;
 pub mod chest_stealer;
 pub mod chest_swap;
 pub mod city_esp;
+pub mod claim_book;
 pub mod claim_esp;
 pub mod click_gui;
 pub mod click_tp;
