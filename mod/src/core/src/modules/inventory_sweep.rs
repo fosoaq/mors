@@ -24,26 +24,24 @@ pub fn info() -> Info {
     )
 }
 
-/// A cursor sweep across the open inventory/container grid.
+/// A cursor sweep across the open inventory/container grid: one left press and the drag after it.
 #[derive(Clone, Debug, Default)]
 pub struct Sweep {
-    active: bool,
     last: Option<[f32; 2]>,
     visited: Vec<usize>,
 }
 
 impl Sweep {
-    pub fn set_held(&mut self, held: bool) {
-        if held == self.active {
-            return;
-        }
-        self.active = held;
-        self.last = None;
+    /// The left button went down at `pos`. `slot` under it got the press itself, so the drag leaves it.
+    pub fn press(&mut self, pos: [f32; 2], slot: Option<usize>) {
+        self.last = Some(pos);
         self.visited.clear();
+        self.visited.extend(slot);
     }
 
-    pub fn active(&self) -> bool {
-        self.active
+    /// A move that sweeps nothing: the path goes on from here.
+    pub fn skip(&mut self, pos: [f32; 2]) {
+        self.last = Some(pos);
     }
 
     /// Interpolates points from the previous cursor position to `pos` spaced at most `step_px`.
@@ -81,15 +79,22 @@ mod tests {
     #[test]
     fn sweep_interpolates_4px_and_visits_each_slot_once() {
         let mut s = Sweep::default();
-        s.set_held(true);
-        assert_eq!(s.path([10.0, 10.0], 4.0), vec![[10.0, 10.0]]);
+        s.press([10.0, 10.0], Some(3));
         let p = s.path([50.0, 10.0], 4.0);
         assert_eq!(p.len(), 10);
         assert_eq!(p.last(), Some(&[50.0, 10.0]));
+        assert!(!s.enter(3));
         assert!(s.enter(5));
         assert!(!s.enter(5));
-        s.set_held(false);
-        s.set_held(true);
+        s.press([50.0, 10.0], None);
         assert!(s.enter(5));
+    }
+
+    #[test]
+    fn a_skipped_move_is_not_swept_later() {
+        let mut s = Sweep::default();
+        s.press([0.0, 0.0], None);
+        s.skip([100.0, 0.0]);
+        assert_eq!(s.path([104.0, 0.0], 4.0), vec![[104.0, 0.0]]);
     }
 }

@@ -139,7 +139,6 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 /// once the chat has gone; what windows asked for is done; a profile picked in the menu comes on;
 /// the HUD's layout is saved after an edit; a new font goes to the game's own screens.
 pub(in crate::game) fn frame(game: &mut Game<'_>) {
-    crate::game::mors_sort::sweep_frame(game);
     // Under Mors' look no text of the game's has a shadow: in its own screens and its HUD alike.
     let plain = runtime::with(|rt| !rt.registry.panicked() && rt.registry.bool(title_screen::ID, "screens"));
     horizon_client::hud::set_text_shadows(!plain);

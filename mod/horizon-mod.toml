@@ -1,6 +1,6 @@
 id = "mors"
 name = "Mors"
-version = "0.20.3"
+version = "0.20.4"
 description = "Mors, a utility client for Horizon."
 authors = ["fosoaq"]
 license = "GPL-3.0-or-later"
@@ -1351,6 +1351,13 @@ kind = "HEAD"
 cancellable = true
 target = "horizon_client::game::extras::sorting::Game<'_>::sort_press"
 helper = "src/mixins/sort_press.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+
+[[native.mixin]]
+id = "sweep_move"
+kind = "HEAD"
+target = "horizon_client::game::inventory_input::Game<'_>::inventory_drag_move"
+helper = "src/mixins/sweep_move.rs"
 bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
 
 [[native.mixin]]
