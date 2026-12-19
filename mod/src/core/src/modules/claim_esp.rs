@@ -14,8 +14,10 @@ pub const ID: &str = "claim_esp";
 /// The map reaches this many chunks each way, so it has `2 * RADIUS + 1` rows of as many chunks.
 pub const RADIUS: i32 = 5;
 const SIDE: usize = 2 * RADIUS as usize + 1;
-/// Ticks the answer has to come in.
-const WAIT: u32 = 60;
+/// Ticks the answer has to come in: only its own lines are hidden meanwhile, and a late one would show.
+const WAIT: u32 = 200;
+/// How the line over the map starts; the chunk in its middle follows.
+const TITLE: &str = "Claims around chunk ";
 
 pub fn info() -> Info {
     Info::new(
@@ -62,6 +64,8 @@ pub struct Grid {
 #[derive(Clone, Debug, Default)]
 pub struct State {
     pub grid: Option<Grid>,
+    /// The chunk in the middle of the answer being read, once its title has come.
+    centre: Option<(i32, i32)>,
     rows: Vec<Vec<Cell>>,
     /// Ticks the answer is still waited for; 0: not asking.
     waiting: u32,
@@ -88,6 +92,12 @@ pub fn row(text: &str) -> Option<Vec<Cell>> {
         .collect()
 }
 
+/// The chunk in the middle of the map, when the line is its title.
+fn title(text: &str) -> Option<(i32, i32)> {
+    let mut words = text.strip_prefix(TITLE)?.split([' ', ',']);
+    Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?))
+}
+
 impl State {
     pub fn reset(&mut self) {
         *self = State::default();
@@ -97,9 +107,6 @@ impl State {
     pub fn due(&mut self, dim: &str, at: (i32, i32), refresh_s: i64) -> bool {
         if self.waiting > 0 {
             self.waiting -= 1;
-            if self.waiting == 0 {
-                self.rows.clear();
-            }
             return false;
         }
         self.wait = self.wait.saturating_sub(1);
@@ -113,6 +120,7 @@ impl State {
         }
         self.wait = (refresh_s.max(1) * 20) as u32;
         self.waiting = WAIT;
+        self.centre = None;
         self.rows.clear();
         self.asked = Some((dim.to_owned(), at));
         true
@@ -123,28 +131,27 @@ impl State {
         if self.waiting == 0 {
             return false;
         }
-        if let Some(r) = row(text) {
-            self.rows.push(r);
-            if self.rows.len() == SIDE {
-                if let Some((dim, centre)) = self.asked.clone() {
-                    self.grid = Some(Grid { dim, centre, cells: std::mem::take(&mut self.rows) });
-                }
-                self.waiting = 0;
+        // The title first: rows are read only under it.
+        let Some(centre) = self.centre else {
+            self.centre = title(text);
+            return self.centre.is_some();
+        };
+        let Some(r) = row(text) else { return false };
+        self.rows.push(r);
+        if self.rows.len() == SIDE {
+            if let Some((dim, _)) = self.asked.clone() {
+                self.grid = Some(Grid { dim, centre, cells: std::mem::take(&mut self.rows) });
             }
-            return true;
+            self.waiting = 0;
         }
-        // A title line before the first row.
-        self.rows.is_empty() && {
-            let l = text.to_lowercase();
-            l.contains("claim") && l.contains("map")
-        }
+        true
     }
 
     /// The server has no such command.
     pub fn unknown(&mut self, text: &str, key: Option<&str>) -> bool {
         let l = text.to_lowercase();
         self.waiting > 0
-            && self.rows.is_empty()
+            && self.centre.is_none()
             && (key == Some("command.unknown.command")
                 || l.contains("unknown or incomplete")
                 || l.contains("unknown command"))
@@ -244,12 +251,14 @@ mod tests {
     fn the_answer_is_collected_and_hidden() {
         let mut s = State::default();
         assert!(s.due("minecraft:overworld", (3, -2), 20));
-        assert!(s.feed("Claims map: north is up"));
+        assert!(!s.feed("-----------"), "not the map without its title");
+        assert!(!s.feed("Your claims: 37 chunks in 2 areas (may hold 45)."));
+        assert!(s.feed("Claims around chunk 4 -2, north up (O you, # yours, + trusts you, X someone else's, - free):"));
         for _ in 0..SIDE {
             assert!(s.feed("-----O#+X--"));
         }
         let g = s.grid.as_ref().unwrap();
-        assert_eq!(g.centre, (3, -2));
+        assert_eq!(g.centre, (4, -2), "the server's chunk, not the one asked from");
         assert_eq!(g.cells.len(), SIDE);
         assert!(!s.feed("-----O#+X--"), "no longer asking");
         assert!(!s.feed("hello"));
