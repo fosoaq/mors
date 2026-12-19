@@ -1,6 +1,6 @@
 id = "mors"
 name = "Mors"
-version = "0.19.11"
+version = "0.20.0"
 description = "Mors, a utility client for Horizon."
 authors = ["fosoaq"]
 license = "GPL-3.0-or-later"
@@ -1196,7 +1196,7 @@ file = "crates/horizon-client/src/game.rs"
 name = "mors_swarm"
 source = "src/game/swarm.rs"
 
-# ---- Claim ESP: HorizonSMP's land claims, asked with /claims map.
+# ---- Claim ESP: HorizonSMP's land claims, asked with /claims and /claims map.
 [[native.module]]
 id = "claims"
 file = "crates/horizon-client/src/game.rs"

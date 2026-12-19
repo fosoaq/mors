@@ -1077,15 +1077,14 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         LIGHTS.with_borrow(|(_, l)| ::mors::core::modules::light_overlay::draw(r, l, &mut scene));
         TUNNELS.with_borrow(|(_, t)| ::mors::core::modules::tunnel_esp::draw(r, t, &mut scene));
         block_outline::draw(r, aimed, &mut scene);
-        if let Some(p) = game.player.as_ref() {
-            ::mors::core::modules::claim_esp::draw(
-                r,
-                &rt.modules.claim_esp,
-                &dim,
-                [p.position.x, p.position.y, p.position.z],
-                &mut scene,
-            );
-        }
+        ::mors::core::modules::claim_esp::draw(
+            r,
+            &rt.modules.claim_esp,
+            &dim,
+            view.camera,
+            [f64::from(game.world.layout().min_y()), f64::from(game.world.layout().max_y())],
+            &mut scene,
+        );
         if let Some(p) = game.player.as_ref() {
             new_chunks::draw(r, &rt.modules.new_chunks, &dim, [p.position.x, p.position.y, p.position.z], &mut scene);
         }

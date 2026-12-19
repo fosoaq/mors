@@ -5,6 +5,16 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.20.0
+
+Claim ESP now shows your own land however far away it is.
+
+### New
+- **Claim ESP**: draws all your claims, not only the chunks around you. What the claim map has shown is remembered for each server and account, so a claim you have walked once keeps its exact shape from any distance. A part not seen yet with an uneven shape shows as a dim dashed box.
+
+### Improved
+- **Claim ESP**: claims are drawn like a selection in a world editor: thick frame lines over the full height of the world, a grid with a line every block near you, faint through blocks, and no lines between your own chunks. Filled walls are now off by default, and the Height setting is gone.
+
 ## 0.19.11
 
 ### Fixed
