@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.20.1
+
 ### Fixed
 - **Auto Tool**: did nothing when you dug with the mouse; it now takes the fastest tool.
 - **Auto Clicker, Multitask, Auto Weapon, Spear Kill, Sword Block**: saw a gamepad's buttons but not the mouse's; they now work with the mouse.
