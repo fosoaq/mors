@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.20.5
+
 ### Fixed
 - **No Jump Delay**: no longer gets you set back on servers when you jump onto a higher block or up from a partial one.
 
