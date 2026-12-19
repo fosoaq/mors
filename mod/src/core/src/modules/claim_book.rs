@@ -7,6 +7,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub type Chunk = (i32, i32);
 
+/// How far from 0 the world reaches, in chunks.
+const EDGE: i32 = 1_875_000;
+/// More chunks than any player holds: a longer list is not believed, so that a server cannot fill
+/// the memory with one line.
+const MAX_CHUNKS: usize = 10_000;
+
+/// A chunk the world has.
+pub fn in_world((x, z): Chunk) -> bool {
+    (-EDGE..=EDGE).contains(&x) && (-EDGE..=EDGE).contains(&z)
+}
+
 /// One line of `/claims`: chunks of the player's touching side by side, by their bounds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Area {
@@ -22,10 +33,25 @@ impl Area {
         (self.min.0..=self.max.0).contains(&x) && (self.min.1..=self.max.1).contains(&z)
     }
 
+    /// The bounds' width and depth, in chunks; only for bounds within the world.
+    fn sides(&self) -> (usize, usize) {
+        let side = |a: i32, b: i32| usize::try_from(b - a + 1).unwrap_or(0);
+        (side(self.min.0, self.max.0), side(self.min.1, self.max.1))
+    }
+
+    /// Bounds in the world that so many chunks touching side by side could have.
+    pub fn is_possible(&self) -> bool {
+        if !in_world(self.min) || !in_world(self.max) || self.chunks > MAX_CHUNKS {
+            return false;
+        }
+        let (w, d) = self.sides();
+        w > 0 && d > 0 && w + d - 1 <= self.chunks && self.chunks <= w.saturating_mul(d)
+    }
+
     /// Every chunk of the bounds is the area's: its shape is its bounds.
     fn is_rectangle(&self) -> bool {
-        let side = |a: i32, b: i32| usize::try_from(i64::from(b) - i64::from(a) + 1).unwrap_or(0);
-        side(self.min.0, self.max.0).checked_mul(side(self.min.1, self.max.1)) == Some(self.chunks)
+        let (w, d) = self.sides();
+        w.checked_mul(d) == Some(self.chunks)
     }
 }
 
@@ -93,7 +119,8 @@ impl Book {
 
     /// The answer of `/claims`: all of the player's areas.
     pub fn list(&mut self, areas: Vec<Area>) {
-        if self.listed && areas == self.areas {
+        let total = areas.iter().try_fold(0_usize, |n, a| a.is_possible().then(|| n + a.chunks));
+        if total.is_none_or(|n| n > MAX_CHUNKS) || (self.listed && areas == self.areas) {
             return;
         }
         // Where an area changed, what was free may be claimed now.
@@ -178,10 +205,17 @@ impl Book {
                     else {
                         continue;
                     };
-                    book.areas.push(Area { dim: (*dim).to_owned(), min: (a, b), max: (c, d), chunks });
+                    let area = Area { dim: (*dim).to_owned(), min: (a, b), max: (c, d), chunks };
+                    let held: usize = book.areas.iter().map(|a| a.chunks).sum();
+                    if area.is_possible() && held + area.chunks <= MAX_CHUNKS {
+                        book.areas.push(area);
+                    }
                 }
                 [what @ ("own" | "free"), dim, _, _] => {
                     let (Some(x), Some(z)) = (number(2), number(3)) else { continue };
+                    if !in_world((x, z)) {
+                        continue;
+                    }
                     book.seen.entry((*dim).to_owned()).or_default().insert((x, z), *what == "own");
                 }
                 _ => {}
@@ -241,6 +275,22 @@ mod tests {
         assert_eq!(land.own.len(), 4, "claimed where it was free, and the other area gone");
         assert!(!land.is_not_own((1, 1)));
         assert!(land.is_not_own((10, 10)));
+    }
+
+    #[test]
+    fn a_list_no_server_could_mean_is_not_believed() {
+        let mut b = Book::default();
+        for a in [
+            area((i32::MIN, i32::MIN), (i32::MAX, i32::MAX), 1),
+            area((0, 0), (99_999, 99_999), 10_000_000_000),
+            area((5, 5), (4, 4), 1),
+            area((0, 0), (500, 0), 2),
+        ] {
+            b.list(vec![a]);
+        }
+        assert_eq!(b, Book::default());
+        let text = "area d -2147483648 0 2147483647 0 1\nown d 2147483647 0\n";
+        assert_eq!(Book::parse(text), Book::default());
     }
 
     #[test]

@@ -7,7 +7,7 @@
 
 use crate::{
     module::{Category, Info},
-    modules::claim_book::{Area, Book, Chunk},
+    modules::claim_book::{Area, Book, Chunk, in_world},
     registry::Registry,
     scene::{Scene, Shape, argb},
     setting::Setting,
@@ -152,7 +152,8 @@ pub fn row(text: &str) -> Option<Vec<Cell>> {
 /// The chunk in the middle of the map, when the line is its title.
 fn title(text: &str) -> Option<Chunk> {
     let mut words = text.strip_prefix(TITLE)?.split([' ', ',']);
-    Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?))
+    let centre = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+    in_world(centre).then_some(centre)
 }
 
 /// How many areas `/claims` is about to list, when the line is its title.
@@ -174,12 +175,13 @@ fn area(text: &str, dim: &str) -> Option<Area> {
         return None;
     };
     let chunk = |block: &str| block.parse::<i32>().ok().map(|b| b >> 4);
-    Some(Area {
+    let area = Area {
         dim: dim.to_owned(),
         min: (chunk(x0)?, chunk(z0)?),
         max: (chunk(x1)?, chunk(z1)?),
         chunks: chunks.parse().ok()?,
-    })
+    };
+    area.is_possible().then_some(area)
 }
 
 /// The borders of `cells`: a side is drawn when the chunk beyond it is surely of another kind.
