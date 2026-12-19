@@ -11,6 +11,12 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 ### Fixed
 - **Claim ESP**: the grid of some walls could show only its level lines, as stripes instead of squares.
 
+## 0.20.2
+
+### Fixed
+- **Profiles**: warnings about settings a profile had from another version of Mors (`has no setting ...`) kept coming back while you played; they are no longer shown.
+- **Villager Roller**: the enchantments picked before 0.19.6 were not carried over to the new list; they are now.
+
 ## 0.20.1
 
 ### Fixed
