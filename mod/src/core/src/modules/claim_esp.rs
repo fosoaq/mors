@@ -24,13 +24,19 @@ const WAIT: u32 = 200;
 const TITLE: &str = "Claims around chunk ";
 /// Ticks between two questions for the list of the player's areas.
 const LIST_EVERY: u32 = 1200;
-/// Lines farther from the camera than this are drawn nearer to it, in the same place on the screen:
-/// the far plane would cut them off.
+/// Lines wholly farther from the camera than this are drawn nearer to it, in the same place on the
+/// screen: the far plane would cut them off.
 const PULL: f64 = 100.0;
-/// The grid is drawn on walls this near; farther there is only the frame.
-const GRID: f64 = 160.0;
-/// Blocks between the lines of the grid.
-const STEP: i32 = 4;
+/// Long edges are cut into pieces no longer than this, so that each is near or far as a whole.
+const PIECE: f64 = 64.0;
+/// The grid has a line every block, this far around the camera, the frame shows farther.
+const GRID: f64 = 48.0;
+/// The most grid lines in a frame, the nearest walls first: all of Mors shares one budget of lines.
+const GRID_LINES: usize = 700;
+/// The width of every line, in pixels.
+const WIDTH: f32 = 3.0;
+/// Lines stand this much off the block faces they would fight with.
+const LIFT: f64 = 0.002;
 
 pub fn info() -> Info {
     Info::new(
@@ -48,9 +54,6 @@ pub fn info() -> Info {
     .setting(Setting::color("yours", "Yours", 0x4dff88ff))
     .setting(Setting::color("trusted", "Trusting you", 0xf0d34aff))
     .setting(Setting::color("others", "Someone else's", 0xff4d4dff))
-    .setting(
-        Setting::int("height", "Height", 24, 4, 96).unit(" m").help("The walls reach this far above and below you."),
-    )
     .setting(Setting::bool("fill", "Fill the walls", false))
 }
 
@@ -373,12 +376,12 @@ impl State {
     }
 }
 
-/// How far a point is from the camera, on the ground.
-fn flat(camera: [f64; 3], p: [f64; 2]) -> f64 {
-    (p[0] - camera[0]).hypot(p[1] - camera[2])
+/// How far the camera is from the nearest point of a box.
+fn nearest(camera: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|i| (camera[i] - camera[i].clamp(a[i].min(b[i]), a[i].max(b[i]))).powi(2)).sum::<f64>().sqrt()
 }
 
-/// Far points moved toward the camera together, which keeps them where they are on the screen.
+/// Points moved toward the camera together, which keeps them where they are on the screen.
 fn pull<const N: usize>(camera: [f64; 3], points: [[f64; 3]; N]) -> [[f64; 3]; N] {
     let far = points.iter().map(|p| (0..3).map(|i| (p[i] - camera[i]).powi(2)).sum::<f64>().sqrt()).fold(0.0, f64::max);
     if far <= PULL {
@@ -387,15 +390,49 @@ fn pull<const N: usize>(camera: [f64; 3], points: [[f64; 3]; N]) -> [[f64; 3]; N
     points.map(|p| std::array::from_fn(|i| camera[i] + (p[i] - camera[i]) * PULL / far))
 }
 
+/// The grid's colour: a little paler than the edges.
+fn paler(color: u32) -> u32 {
+    let [_, r, g, b] = color.to_be_bytes();
+    let top = r.max(g).max(b);
+    let [r, g, b] = [r, g, b].map(|c| c + (top - c) / 6);
+    u32::from_be_bytes([0, r, g, b])
+}
+
+/// What shows of a line through the blocks in front of it: darker and faint.
+fn hidden(color: u32) -> u32 {
+    let [_, r, g, b] = color.to_be_bytes();
+    let [r, g, b] = [r, g, b].map(|c| (u16::from(c) * 3 / 4) as u8);
+    u32::from_be_bytes([0x33, r, g, b])
+}
+
+/// Draws the frames as a selection is drawn in an editor: bright where nothing is in front, faint
+/// through blocks.
 struct Pen<'a> {
     camera: [f64; 3],
     scene: &'a mut Scene,
 }
 
 impl Pen<'_> {
-    fn line(&mut self, from: [f64; 3], to: [f64; 3], color: u32, width: f32) {
-        let [from, to] = pull(self.camera, [from, to]);
-        self.scene.add(Shape::Line { from, to, color, width }, true);
+    fn line(&mut self, from: [f64; 3], to: [f64; 3], rgb: u32) {
+        let color = 0xcc00_0000 | (rgb & 0x00ff_ffff);
+        let width = WIDTH;
+        // Nothing stands in front of a line out of reach, and it has to be moved nearer anyway.
+        if nearest(self.camera, from, to) > PULL {
+            let [from, to] = pull(self.camera, [from, to]);
+            self.scene.add(Shape::Line { from, to, color, width }, true);
+            return;
+        }
+        self.scene.add(Shape::Line { from, to, color: hidden(color), width }, true);
+        self.scene.add(Shape::Line { from, to, color, width }, false);
+    }
+
+    fn edge(&mut self, from: [f64; 3], to: [f64; 3], rgb: u32) {
+        let length = (0..3).map(|i| (to[i] - from[i]).powi(2)).sum::<f64>().sqrt();
+        let count = (length / PIECE).ceil().max(1.0);
+        let at = |t: f64| std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t / count);
+        for k in 0..count as u32 {
+            self.line(at(f64::from(k)), at(f64::from(k + 1)), rgb);
+        }
     }
 
     fn dashes(&mut self, from: [f64; 3], to: [f64; 3], color: u32) {
@@ -403,66 +440,91 @@ impl Pen<'_> {
         let count = (length / 8.0).ceil().clamp(1.0, 24.0);
         let at = |t: f64| std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t / count);
         for k in 0..count as u32 {
-            self.line(at(f64::from(k)), at(f64::from(k) + 0.5), color, 1.5);
+            let [a, b] = pull(self.camera, [at(f64::from(k)), at(f64::from(k) + 0.5)]);
+            self.scene.add(Shape::Line { from: a, to: b, color, width: WIDTH }, true);
+        }
+    }
+
+    /// The grid of one wall around the camera: a line every block, level and upright.
+    fn grid(&mut self, w: &Wall, [bottom, top]: [f64; 2], rgb: u32, left: &mut usize) {
+        let line = f64::from(w.line) * 16.0 + LIFT;
+        let along = if w.along_x { self.camera[0] } else { self.camera[2] };
+        let (from, to) = (f64::from(w.from) * 16.0, f64::from(w.to) * 16.0);
+        let (from, to) = (from.max((along - GRID).floor()), to.min((along + GRID).ceil()));
+        let (y0, y1) = (bottom.max((self.camera[1] - GRID).floor()), top.min((self.camera[1] + GRID).ceil()));
+        if from >= to || y0 >= y1 {
+            return;
+        }
+        let at = |t: f64, y: f64| if w.along_x { [t, y, line] } else { [line, y, t] };
+        let mut y = y0;
+        while y <= y1 && *left > 0 {
+            *left -= 1;
+            self.line(at(from, y + LIFT), at(to, y + LIFT), rgb);
+            y += 1.0;
+        }
+        let mut t = from;
+        while t <= to && *left > 0 {
+            *left -= 1;
+            self.line(at(t, y0), at(t, y1), rgb);
+            t += 1.0;
         }
     }
 }
 
-pub fn draw(r: &Registry, s: &State, dim: &str, camera: [f64; 3], feet: f64, scene: &mut Scene) {
+/// `heights` are the bottom and the top of the world: a claim is all of them.
+pub fn draw(r: &Registry, s: &State, dim: &str, camera: [f64; 3], heights: [f64; 2], scene: &mut Scene) {
     if !r.is_on(ID) || s.built.as_deref() != Some(dim) {
         return;
     }
-    let h = f64::from(r.int(ID, "height") as i32);
-    let (y0, y1) = ((feet - h).floor(), (feet + h).ceil());
+    let [y0, y1] = heights;
     let fill = r.bool(ID, "fill");
-    let mut pen = Pen { camera, scene };
-    for w in &s.walls {
-        let c = r.color(
-            ID,
-            match w.whose {
-                Cell::Trusted => "trusted",
-                Cell::Others => "others",
-                _ => "yours",
-            },
-        );
-        let line = f64::from(w.line) * 16.0;
+    let colour = |whose: Cell| {
+        let id = match whose {
+            Cell::Trusted => "trusted",
+            Cell::Others => "others",
+            _ => "yours",
+        };
+        argb(r.color(ID, id), None)
+    };
+    let ends = |w: &Wall| {
+        let line = f64::from(w.line) * 16.0 + LIFT;
         let (from, to) = (f64::from(w.from) * 16.0, f64::from(w.to) * 16.0);
-        let at = |t: f64, y: f64| if w.along_x { [t, y, line] } else { [line, y, t] };
+        if w.along_x { ([from, y0, line], [to, y1, line]) } else { ([line, y0, from], [line, y1, to]) }
+    };
+    let mut pen = Pen { camera, scene };
+    let mut near: Vec<(f64, &Wall)> = Vec::new();
+    for w in &s.walls {
+        let c = colour(w.whose);
+        let (a, b) = ends(w);
         for y in [y0, y1] {
-            pen.line(at(from, y), at(to, y), argb(c, Some(230)), 2.0);
+            pen.edge([a[0], y, a[2]], [b[0], y, b[2]], c);
         }
-        for t in [from, to] {
-            pen.line(at(t, y0), at(t, y1), argb(c, Some(230)), 2.0);
+        for p in [a, b] {
+            pen.edge([p[0], y0, p[2]], [p[0], y1, p[2]], c);
         }
         if fill {
-            let corners = pull(camera, [at(from, y0), at(to, y0), at(to, y1), at(from, y1)]);
-            pen.scene.add(Shape::Quad { corners, color: argb(c, Some(40)) }, true);
+            let corners = pull(camera, [a, [b[0], y0, b[2]], b, [a[0], y1, a[2]]]);
+            pen.scene.add(Shape::Quad { corners, color: (c & 0x00ff_ffff) | 0x2800_0000 }, true);
         }
-        // The distance to the nearest point of the wall.
-        let along = if w.along_x { camera[0] } else { camera[2] };
-        let nearest = at(along.clamp(from, to), 0.0);
-        if flat(camera, [nearest[0], nearest[2]]) > GRID {
-            continue;
-        }
-        let grid = argb(c, Some(90));
-        let mut y = (y0 / f64::from(STEP)).floor() * f64::from(STEP) + f64::from(STEP);
-        while y < y1 {
-            pen.line(at(from, y), at(to, y), grid, 1.0);
-            y += f64::from(STEP);
-        }
-        for step in (w.from * 16 + STEP..w.to * 16).step_by(STEP as usize) {
-            pen.line(at(f64::from(step), y0), at(f64::from(step), y1), grid, 1.0);
+        let distance = nearest(camera, a, b);
+        if distance <= GRID {
+            near.push((distance, w));
         }
     }
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut left = GRID_LINES;
+    for (_, w) in near {
+        pen.grid(w, heights, paler(colour(w.whose)), &mut left);
+    }
     // Areas whose shape is not known yet: their bounds, dashed and dim.
-    let color = argb(r.color(ID, "yours"), Some(120));
+    let color = (colour(Cell::Yours) & 0x00ff_ffff) | 0x7800_0000;
     for a in &s.unsure {
         let (x0, z0) = (f64::from(a.min.0) * 16.0, f64::from(a.min.1) * 16.0);
         let (x1, z1) = (f64::from(a.max.0 + 1) * 16.0, f64::from(a.max.1 + 1) * 16.0);
         let corners = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
         for (k, &[x, z]) in corners.iter().enumerate() {
             let [nx, nz] = corners[(k + 1) % 4];
-            for y in [y0, y1] {
+            for y in [y0, y1, camera[1].clamp(y0, y1)] {
                 pen.dashes([x, y, z], [nx, y, nz], color);
             }
             pen.dashes([x, y0, z], [x, y1, z], color);
@@ -555,9 +617,9 @@ mod tests {
         r.set_on(0, true);
         let camera = [0.0, 65.6, 0.0];
         let mut scene = Scene::default();
-        draw(&r, &s, D, camera, 64.0, &mut scene);
-        // The frame alone: no grid that far.
-        assert_eq!(scene.shapes.len(), 16);
+        draw(&r, &s, D, camera, [-64.0, 320.0], &mut scene);
+        // The frame alone, one line each: no grid that far. Each upright edge is in six pieces.
+        assert_eq!(scene.shapes.len(), 4 * (2 + 2 * 6));
         for d in &scene.shapes {
             let Shape::Line { from, to, .. } = &d.shape else { panic!("{d:?}") };
             for p in [from, to] {
@@ -565,7 +627,7 @@ mod tests {
             }
         }
         let mut none = Scene::default();
-        draw(&r, &s, "other", camera, 64.0, &mut none);
+        draw(&r, &s, "other", camera, [-64.0, 320.0], &mut none);
         assert!(none.shapes.is_empty());
     }
 
@@ -580,8 +642,22 @@ mod tests {
         let mut r = Registry::new(vec![info()]);
         r.set_on(0, true);
         let mut scene = Scene::default();
-        draw(&r, &s, D, [8.0, 65.6, 8.0], 64.0, &mut scene);
-        assert!(scene.shapes.len() > 16);
+        draw(&r, &s, D, [8.0, 65.6, 8.0], [-64.0, 320.0], &mut scene);
+        // Twice each line, bright and through blocks, and a grid line every block of the walls near.
+        let level = |y: f64| {
+            scene.shapes.iter().any(|d| {
+                matches!(&d.shape, Shape::Line { from, to, .. }
+                if (from[1] - y).abs() < 0.01 && (to[1] - y).abs() < 0.01 && !d.through_walls)
+            })
+        };
+        assert!(level(64.0) && level(65.0) && !level(150.0));
+        assert!(scene.shapes.len() <= 2 * (GRID_LINES + 4 * 16));
+    }
+
+    #[test]
+    fn the_editor_s_colours_come_from_the_edge_s() {
+        assert_eq!(paler(0xffcc_3333), 0x00cc_4c4c);
+        assert_eq!(hidden(0xccc0_4040), 0x3390_3030);
     }
 
     #[test]
