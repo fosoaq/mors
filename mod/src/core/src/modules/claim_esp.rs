@@ -29,12 +29,18 @@ const LIST_EVERY: u32 = 1200;
 const PULL: f64 = 100.0;
 /// Long edges are cut into pieces no longer than this, so that each is near or far as a whole.
 const PIECE: f64 = 64.0;
-/// The grid has a line every block, this far around the camera, the frame shows farther.
-const GRID: f64 = 48.0;
-/// The most grid lines in a frame, the nearest walls first: all of Mors shares one budget of lines.
-const GRID_LINES: usize = 700;
-/// The width of every line, in pixels.
+/// The grid around the camera, band by band: out to this far, lines this wide and this opaque. A line's
+/// width is in screen pixels and does not shrink with distance, so far cells would fill up with line.
+const BANDS: [(f64, f32, u32); 3] = [(16.0, 3.0, 0xcc), (28.0, 2.0, 0xa0), (48.0, 1.0, 0x60)];
+/// The grid reaches as far as its last band.
+const GRID: f64 = BANDS[BANDS.len() - 1].0;
+/// At most this many strokes of grid, the nearest ones, each drawn twice: the game takes 4096 lines a frame.
+const GRID_LINES: usize = 1400;
+/// The width of a near line, in pixels.
 const WIDTH: f32 = 3.0;
+/// An edge is that wide out to here, then thinner, down to `THIN`.
+const BOLD: f64 = 24.0;
+const THIN: f32 = 1.5;
 /// Lines stand this much off the block faces they would fight with.
 const LIFT: f64 = 0.002;
 
@@ -400,9 +406,9 @@ fn paler(color: u32) -> u32 {
 
 /// What shows of a line through the blocks in front of it: darker and faint.
 fn hidden(color: u32) -> u32 {
-    let [_, r, g, b] = color.to_be_bytes();
+    let [a, r, g, b] = color.to_be_bytes();
     let [r, g, b] = [r, g, b].map(|c| (u16::from(c) * 3 / 4) as u8);
-    u32::from_be_bytes([0x33, r, g, b])
+    u32::from_be_bytes([a / 4, r, g, b])
 }
 
 /// Draws the frames as a selection is drawn in an editor: bright where nothing is in front, faint
@@ -412,10 +418,46 @@ struct Pen<'a> {
     scene: &'a mut Scene,
 }
 
+/// A piece of a grid line, all in one band.
+struct Stroke {
+    /// From the camera to its nearest point.
+    distance: f64,
+    from: [f64; 3],
+    to: [f64; 3],
+    color: u32,
+    width: f32,
+}
+
+/// An edge's width that far from the camera.
+fn edge_width(distance: f64) -> f32 {
+    (WIDTH * (BOLD / distance.max(BOLD)) as f32).max(THIN)
+}
+
+/// Cuts a straight line where the bands around the camera end, and drops what is past the last. The line
+/// runs from `lo` to `hi`, passes `aside` (squared) from the camera and is nearest it at `near`; `put` gets
+/// each piece's ends, its distance and its band.
+fn cut(near: f64, aside: f64, [lo, hi]: [f64; 2], mut put: impl FnMut([f64; 2], f64, (f64, f32, u32))) {
+    let half = |reach: f64| (reach * reach > aside).then(|| (reach * reach - aside).sqrt());
+    let ends: Vec<f64> = BANDS
+        .iter()
+        .rev()
+        .filter_map(|b| half(b.0).map(|h| near - h))
+        .chain(BANDS.iter().filter_map(|b| half(b.0).map(|h| near + h)))
+        .collect();
+    for pair in ends.windows(2) {
+        let (a, b) = (pair[0].max(lo), pair[1].min(hi));
+        if b - a < 1e-6 {
+            continue;
+        }
+        let middle = (aside + ((pair[0] + pair[1]) / 2.0 - near).powi(2)).sqrt();
+        if let Some(&band) = BANDS.iter().find(|band| middle <= band.0) {
+            put([a, b], (aside + (near.clamp(a, b) - near).powi(2)).sqrt(), band);
+        }
+    }
+}
+
 impl Pen<'_> {
-    fn line(&mut self, from: [f64; 3], to: [f64; 3], rgb: u32) {
-        let color = 0xcc00_0000 | (rgb & 0x00ff_ffff);
-        let width = WIDTH;
+    fn line(&mut self, from: [f64; 3], to: [f64; 3], color: u32, width: f32) {
         // Nothing stands in front of a line out of reach, and it has to be moved nearer anyway.
         if nearest(self.camera, from, to) > PULL {
             let [from, to] = pull(self.camera, [from, to]);
@@ -427,11 +469,13 @@ impl Pen<'_> {
     }
 
     fn edge(&mut self, from: [f64; 3], to: [f64; 3], rgb: u32) {
+        let color = 0xcc00_0000 | (rgb & 0x00ff_ffff);
         let length = (0..3).map(|i| (to[i] - from[i]).powi(2)).sum::<f64>().sqrt();
         let count = (length / PIECE).ceil().max(1.0);
         let at = |t: f64| std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t / count);
         for k in 0..count as u32 {
-            self.line(at(f64::from(k)), at(f64::from(k + 1)), rgb);
+            let (a, b) = (at(f64::from(k)), at(f64::from(k + 1)));
+            self.line(a, b, color, edge_width(nearest(self.camera, a, b)));
         }
     }
 
@@ -440,32 +484,43 @@ impl Pen<'_> {
         let count = (length / 8.0).ceil().clamp(1.0, 24.0);
         let at = |t: f64| std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t / count);
         for k in 0..count as u32 {
-            let [a, b] = pull(self.camera, [at(f64::from(k)), at(f64::from(k) + 0.5)]);
-            self.scene.add(Shape::Line { from: a, to: b, color, width: WIDTH }, true);
+            let (a, b) = (at(f64::from(k)), at(f64::from(k) + 0.5));
+            let width = edge_width(nearest(self.camera, a, b));
+            let [a, b] = pull(self.camera, [a, b]);
+            self.scene.add(Shape::Line { from: a, to: b, color, width }, true);
         }
     }
 
     /// The grid of one wall around the camera: a line every block, level and upright.
-    fn grid(&mut self, w: &Wall, [bottom, top]: [f64; 2], rgb: u32, left: &mut usize) {
+    fn grid(&self, w: &Wall, [bottom, top]: [f64; 2], rgb: u32, out: &mut Vec<Stroke>) {
         let line = f64::from(w.line) * 16.0 + LIFT;
-        let along = if w.along_x { self.camera[0] } else { self.camera[2] };
+        let [along, aside] = if w.along_x { [0, 2] } else { [2, 0] }.map(|i| self.camera[i]);
+        let eye = self.camera[1];
+        let off = (line - aside).powi(2);
         let (from, to) = (f64::from(w.from) * 16.0, f64::from(w.to) * 16.0);
         let (from, to) = (from.max((along - GRID).floor()), to.min((along + GRID).ceil()));
-        let (y0, y1) = (bottom.max((self.camera[1] - GRID).floor()), top.min((self.camera[1] + GRID).ceil()));
+        let (y0, y1) = (bottom.max((eye - GRID).floor()), top.min((eye + GRID).ceil()));
         if from >= to || y0 >= y1 {
             return;
         }
         let at = |t: f64, y: f64| if w.along_x { [t, y, line] } else { [line, y, t] };
+        let mut stroke = |a, b, distance, (_, width, alpha): (f64, f32, u32)| {
+            let color = (alpha << 24) | (rgb & 0x00ff_ffff);
+            out.push(Stroke { distance, from: a, to: b, color, width });
+        };
         let mut y = y0;
-        while y <= y1 && *left > 0 {
-            *left -= 1;
-            self.line(at(from, y + LIFT), at(to, y + LIFT), rgb);
+        while y <= y1 {
+            let level = y + LIFT;
+            cut(along, off + (level - eye).powi(2), [from, to], |[a, b], distance, band| {
+                stroke(at(a, level), at(b, level), distance, band);
+            });
             y += 1.0;
         }
         let mut t = from;
-        while t <= to && *left > 0 {
-            *left -= 1;
-            self.line(at(t, y0), at(t, y1), rgb);
+        while t <= to {
+            cut(eye, off + (t - along).powi(2), [y0, y1], |[a, b], distance, band| {
+                stroke(at(t, a), at(t, b), distance, band);
+            });
             t += 1.0;
         }
     }
@@ -492,7 +547,7 @@ pub fn draw(r: &Registry, s: &State, dim: &str, camera: [f64; 3], heights: [f64;
         if w.along_x { ([from, y0, line], [to, y1, line]) } else { ([line, y0, from], [line, y1, to]) }
     };
     let mut pen = Pen { camera, scene };
-    let mut near: Vec<(f64, &Wall)> = Vec::new();
+    let mut grid = Vec::new();
     for w in &s.walls {
         let c = colour(w.whose);
         let (a, b) = ends(w);
@@ -506,15 +561,14 @@ pub fn draw(r: &Registry, s: &State, dim: &str, camera: [f64; 3], heights: [f64;
             let corners = pull(camera, [a, [b[0], y0, b[2]], b, [a[0], y1, a[2]]]);
             pen.scene.add(Shape::Quad { corners, color: (c & 0x00ff_ffff) | 0x2800_0000 }, true);
         }
-        let distance = nearest(camera, a, b);
-        if distance <= GRID {
-            near.push((distance, w));
+        if nearest(camera, a, b) <= GRID {
+            pen.grid(w, heights, paler(c), &mut grid);
         }
     }
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut left = GRID_LINES;
-    for (_, w) in near {
-        pen.grid(w, heights, paler(colour(w.whose)), &mut left);
+    // The nearest first: what does not fit is the far and faint rim, never one direction of a wall's lines.
+    grid.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    for stroke in grid.into_iter().take(GRID_LINES) {
+        pen.line(stroke.from, stroke.to, stroke.color, stroke.width);
     }
     // Areas whose shape is not known yet: their bounds, dashed and dim.
     let color = (colour(Cell::Yours) & 0x00ff_ffff) | 0x7800_0000;
@@ -652,6 +706,50 @@ mod tests {
         };
         assert!(level(64.0) && level(65.0) && !level(150.0));
         assert!(scene.shapes.len() <= 2 * (GRID_LINES + 4 * 16));
+    }
+
+    #[test]
+    fn a_crowd_of_walls_keeps_both_directions_of_the_grid() {
+        // Nine claims of one chunk, a chunk apart: 36 walls, far more grid than fits.
+        let mut lines = vec!["Your claims: 9 chunks in 9 areas (may hold 45).".to_owned(), "Overworld:".to_owned()];
+        for x in [-32, 0, 32] {
+            for z in [-32, 0, 32] {
+                lines.push(format!("  x {x} to {}, z {z} to {} (1 chunk)", x + 15, z + 15));
+            }
+        }
+        lines.push("Trusted: nobody".to_owned());
+        let s = listed(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut r = Registry::new(vec![info()]);
+        r.set_on(0, true);
+        let mut scene = Scene::default();
+        let camera = [8.0, 65.6, 8.0];
+        draw(&r, &s, D, camera, [-64.0, 320.0], &mut scene);
+        // In each of the four walls around: a level line and an upright one through the point ahead.
+        let through = |p: [f64; 3], axis: usize| {
+            scene.shapes.iter().any(|d| {
+                matches!(&d.shape, Shape::Line { from, to, .. } if !d.through_walls
+                    && (0..3).all(|i| i == axis || (from[i] - p[i]).abs() < 0.01)
+                    && from[axis] <= p[axis] && to[axis] >= p[axis])
+            })
+        };
+        for side in [LIFT, 16.0 + LIFT] {
+            assert!(through([8.0, 65.0 + LIFT, side], 0) && through([8.0, 65.5, side], 1));
+            assert!(through([side, 65.0 + LIFT, 8.0], 2) && through([side, 65.5, 8.0], 1));
+        }
+        assert!(scene.shapes.len() < 4096, "{}", scene.shapes.len());
+    }
+
+    #[test]
+    fn lines_get_thinner_and_fainter_with_distance() {
+        let mut pieces = Vec::new();
+        cut(0.0, 9.0, [-100.0, 100.0], |[a, b], distance, band| pieces.push((a, b, distance, band.1)));
+        let widths: Vec<f32> = pieces.iter().map(|p| p.3).collect();
+        assert_eq!(widths, [1.0, 2.0, 3.0, 2.0, 1.0]);
+        assert!(pieces.windows(2).all(|p| p[0].1 == p[1].0), "no gaps");
+        assert!((pieces[2].2 - 3.0).abs() < 1e-9);
+        let past = 50.0 * 50.0;
+        cut(0.0, past, [-100.0, 100.0], |_, _, _| panic!("past the last band"));
+        assert_eq!([edge_width(3.0), edge_width(36.0), edge_width(500.0)], [3.0, 2.0, 1.5]);
     }
 
     #[test]
