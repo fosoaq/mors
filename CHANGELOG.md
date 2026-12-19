@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.20.3
+
 ### Improved
 - **Claim ESP**: lines get thinner as you step away, and the grid fades with distance, so a claim no longer turns into a solid sheet of colour.
 
