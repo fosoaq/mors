@@ -8,6 +8,7 @@ use horizon_client::hud::{HudBatch, rgba};
 use horizon_client::items::ItemStack;
 use horizon_client::menu::Input;
 use horizon_client::stations::hover_name;
+use winit::event::MouseButton;
 
 const SORT_BUTTON: f32 = 9.0;
 
@@ -65,6 +66,7 @@ pub(in crate::game) fn draw(game: &Game<'_>, batch: &mut HudBatch, ox: f32, oy: 
 }
 
 pub(in crate::game) fn press(game: &mut Game<'_>) -> core::ops::ControlFlow<bool> {
+    sweep_press(game);
     let (on, buttons, include_hotbar) = runtime::with(|rt| {
         let r = &rt.registry;
         (r.is_on(isort::ID), r.bool(isort::ID, "buttons"), r.bool(isort::ID, "include_hotbar"))
@@ -149,33 +151,42 @@ fn sort_slots(game: &mut Game<'_>, slots: &[usize]) {
     }
 }
 
-/// Inventory Sweep: Shift + left drag interpolates every 4px along the cursor path and quick-moves each slot once.
-pub(in crate::game) fn sweep_frame(game: &mut Game<'_>) {
-    let (on, shift_drag, step_px) = runtime::with(|rt| {
+fn sweep_settings() -> (bool, bool, f32) {
+    runtime::with(|rt| {
         let r = &rt.registry;
         (r.is_on(isweep::ID), r.bool(isweep::ID, "shift_drag"), r.int(isweep::ID, "step_px").clamp(2, 16) as f32)
-    });
-    let active = on
-        && game.screen == Screen::Inventory
+    })
+}
+
+/// Inventory Sweep: a left press starts a new sweep at the slot under the cursor.
+fn sweep_press(game: &Game<'_>) {
+    let slot = game.inventory_target().0;
+    let pos = [game.cursor.0, game.cursor.1];
+    runtime::with(|rt| rt.modules.inventory_sweep.press(pos, slot));
+}
+
+/// Inventory Sweep: each cursor move with the left button down quick-moves the slots on its way, once each.
+/// The button is the physical one: in inventory screens the game does not set `left`.
+pub(in crate::game) fn sweep_move(game: &mut Game<'_>) {
+    let (on, shift_drag, step_px) = sweep_settings();
+    if !on {
+        return;
+    }
+    let pos = [game.cursor.0, game.cursor.1];
+    let sweeping = game.screen == Screen::Inventory
         && game.station.is_none()
         && !game.mount_active()
         && game.carried.is_none()
-        && game.left
-        && (!shift_drag || game.modifiers.shift_key());
-
-    if !active {
-        runtime::with(|rt| rt.modules.inventory_sweep.set_held(false));
+        && game.physical_buttons.contains(&MouseButton::Left)
+        && (!shift_drag || game.has_shift_down());
+    if !sweeping {
+        runtime::with(|rt| rt.modules.inventory_sweep.skip(pos));
         return;
     }
 
     let Some(r) = game.renderer.as_ref() else { return };
     let batch = HudBatch::new([r.config.width, r.config.height], game.settings.gui_scale_inputs());
-    let points = runtime::with(|rt| {
-        let sw = &mut rt.modules.inventory_sweep;
-        sw.set_held(true);
-        sw.path([game.cursor.0, game.cursor.1], step_px)
-    });
-
+    let points = runtime::with(|rt| rt.modules.inventory_sweep.path(pos, step_px));
     for [px, py] in points {
         let Some(slot) = game.slot_at(&batch, px, py) else { continue };
         let new_slot = runtime::with(|rt| rt.modules.inventory_sweep.enter(slot));

@@ -5,10 +5,13 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+### Fixed
+- **No Jump Delay**: no longer gets you set back on servers when you jump onto a higher block or up from a partial one.
+
 ## 0.20.4
 
 ### Fixed
-- **No Jump Delay**: no longer gets you set back on servers when you jump onto a higher block or up from a partial one.
+- **Inventory Sweep**: did nothing when you held Shift and dragged the mouse over slots. It now quick-moves every stack you sweep over.
 
 ## 0.20.3
 
