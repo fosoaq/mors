@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.19.11
+
 ### Fixed
 - **Claim ESP**: no longer fills the chat with the claim map's title line.
 
