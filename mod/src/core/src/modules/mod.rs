@@ -742,6 +742,8 @@ pub struct States {
     pub fake_player: fake_player::State,
     /// Burrow: the jump key is held for the tick's input.
     pub burrow_jump: bool,
+    /// No Jump Delay: jump was wanted on the last tick.
+    pub jump_wanted: bool,
     /// Multitask: the attack key was down last tick.
     pub multitask_down: bool,
     pub markers: marker::Marks,

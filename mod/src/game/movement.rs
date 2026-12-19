@@ -174,7 +174,26 @@ pub(in crate::game) fn keys(game: &Game<'_>, mut keys: Keys) -> Keys {
         keys.sprint = false;
         keys.jump = false;
     }
+    // No Jump Delay (last of all: every module's jump goes through it).
+    no_delay(game, &mut keys);
     keys
+}
+
+fn no_delay(game: &Game<'_>, keys: &mut Keys) {
+    let (on, before) = runtime::with(|rt| {
+        (rt.registry.is_on(no_jump_delay::ID), std::mem::replace(&mut rt.modules.jump_wanted, keys.jump))
+    });
+    let Some(p) = game.player.as_ref().filter(|_| on) else { return };
+    // Holding jump still does something off the ground in liquids, on ladders and in powder snow, and a
+    // ridden mount charges with it. Where flight is allowed, pressing twice toggles it.
+    let airborne = !p.ground.on_ground
+        && !p.may_fly
+        && !p.is_passenger
+        && !p.on_climbable
+        && !p.in_powder_snow
+        && !p.fluids.was_touching_water
+        && !p.is_in_lava();
+    keys.jump = no_jump_delay::jump(keys.jump, before, airborne);
 }
 
 /// Inventory Move: a screen it walks behind is open (no text field taking the keys).
@@ -1077,7 +1096,8 @@ pub(in crate::game) fn physics(game: &mut Game<'_>) {
     {
         p.velocity.y = x.climb.1;
     }
-    if x.no_delay {
+    // Where jump can't be let go in the air (see `no_delay`): flight is allowed.
+    if x.no_delay && p.may_fly {
         p.no_jump_delay = 0;
     }
     if x.levitation.0 && levitating && !jump_held {
