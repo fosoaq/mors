@@ -10,7 +10,8 @@
 //! ```
 //!
 //! Passwords and shared keys are never in it ([`secrets`]), nor are friends: they are the same in
-//! every profile (`share` keeps both). Other lines that start with `#` are skipped.
+//! every profile (`share` keeps both). Other lines that start with `#` are skipped, and so are
+//! those about a module or a setting this Mors does not have: an older version's or a newer one's.
 
 use crate::{
     bind::{Bind, BindMode},
@@ -22,9 +23,12 @@ pub const HEADER: &str = "# mors profile 1";
 /// The settings that are nobody else's business, by module and setting.
 const SECRET: &[(&str, &str)] = &[("auto_login", "password"), ("swarm", "key")];
 
-/// Settings that moved to another module: a line for the old one still sets the new one.
-const MOVED: &[((&str, &str), (&str, &str))] =
-    &[(("click_gui", "blur"), ("blur", "menu")), (("click_gui", "blur_radius"), ("blur", "radius"))];
+/// Settings that moved or were renamed: a line for the old one still sets the new one.
+const MOVED: &[((&str, &str), (&str, &str))] = &[
+    (("click_gui", "blur"), ("blur", "menu")),
+    (("click_gui", "blur_radius"), ("blur", "radius")),
+    (("villager_roller", "wanted"), ("villager_roller", "enchantments")),
+];
 
 /// A profile's name as a file takes it.
 pub use crate::share::valid_name;
@@ -148,7 +152,8 @@ pub fn save(r: &Registry) -> String {
         }
         for (j, setting) in m.settings.iter().enumerate() {
             if s.values[j] != setting.default && !is_secret(m.id, setting.id) {
-                out.push(format!("set {} {} {}", m.id, setting.id, setting.show(&s.values[j])));
+                // Trimmed: the file is read so, and an empty value would leave a space.
+                out.push(format!("set {} {} {}", m.id, setting.id, setting.show(&s.values[j])).trim_end().into());
             }
         }
     }
@@ -177,8 +182,7 @@ pub fn load(r: &mut Registry, text: &str) -> Vec<String> {
         let module = to.index(id);
         let warn = |w: &mut Vec<String>, why: &str| w.push(format!("line {}: {why}", n + 2));
         match (verb, module) {
-            ("friend", _) => {}
-            (_, None) => warn(&mut warnings, &format!("no module {id}")),
+            ("friend", _) | ("on" | "off" | "hide" | "show" | "bind" | "set", None) => {}
             ("on", Some(i)) => to.set_on(i, true),
             ("off", Some(i)) => to.set_on(i, false),
             ("hide", Some(i)) => to.set_hidden(i, true),
@@ -193,10 +197,11 @@ pub fn load(r: &mut Registry, text: &str) -> Vec<String> {
                 let setting = words.next().unwrap_or("");
                 let value = words.next().unwrap_or("");
                 match to.info(i).index_of(setting) {
-                    None => match MOVED.iter().find(|(from, _)| *from == (id, setting)) {
-                        Some((_, place)) => moved.push((*place, value)),
-                        None => warn(&mut warnings, &format!("{id} has no setting {setting}")),
-                    },
+                    None => {
+                        if let Some((_, place)) = MOVED.iter().find(|(from, _)| *from == (id, setting)) {
+                            moved.push((*place, value));
+                        }
+                    }
                     Some(j) => match to.info(i).settings[j].parse(value) {
                         Ok(v) => {
                             let _ = to.set_value(i, j, v);
@@ -210,6 +215,8 @@ pub fn load(r: &mut Registry, text: &str) -> Vec<String> {
     }
     for ((module, setting), value) in moved {
         let Some((i, j)) = to.index(module).and_then(|i| Some((i, to.info(i).index_of(setting)?))) else { continue };
+        // A list of choices with nothing chosen was written "none"; a list is written empty.
+        let value = if value == "none" { "" } else { value };
         let Ok(value) = to.info(i).settings[j].parse(value) else { continue };
         if to.state(i).values[j] == to.info(i).settings[j].default {
             let _ = to.set_value(i, j, value);
@@ -258,14 +265,25 @@ mod tests {
     }
 
     #[test]
-    fn unknown_lines_warn_and_the_rest_loads() {
+    fn what_this_mors_does_not_have_is_quiet_and_the_rest_loads() {
         let mut r = sample();
-        let text =
-            format!("{HEADER}\non gone_module\nset kill_aura range 5\nset kill_aura nope 1\nset zoom factor big\n");
-        let warnings = load(&mut r, &text);
-        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        let old = "on gone_module\nset gone_module a 1\nset kill_aura range 5\nset kill_aura nope 1\n";
+        let warnings = load(&mut r, &format!("{HEADER}\n{old}set zoom factor big\nnonsense\n"));
+        assert_eq!(warnings.len(), 2, "a bad value and a bad line: {warnings:?}");
         assert_eq!(r.float("kill_aura", "range"), 5.0);
         assert_eq!(load(&mut r, "garbage"), vec!["Not a Mors profile.".to_string()]);
+    }
+
+    #[test]
+    fn renamed_settings_keep_their_values() {
+        let mut r = Registry::new(crate::modules::all());
+        let old = "set villager_roller wanted efficiency,fortune\n";
+        assert!(load(&mut r, &format!("{HEADER}\n{old}")).is_empty());
+        assert_eq!(r.list("villager_roller", "enchantments"), ["efficiency", "fortune"]);
+        assert_eq!(save_over(&r, old), "set villager_roller enchantments efficiency,fortune\n");
+        load(&mut r, &format!("{HEADER}\nset villager_roller wanted none\n"));
+        assert!(r.list("villager_roller", "enchantments").is_empty());
+        assert_eq!(save_over(&r, ""), "set villager_roller enchantments\n");
     }
 
     #[test]

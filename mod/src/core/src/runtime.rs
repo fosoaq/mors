@@ -443,6 +443,22 @@ mod tests {
     }
 
     #[test]
+    fn its_own_save_is_not_taken_for_a_change() {
+        let f = Folder::new("own");
+        f.put("Default", "set stealth_tunnel per_tick 2\n");
+        let mut rt = Runtime::new();
+        rt.tick(&f.0, 0);
+        rt.notices.clear();
+        // An empty value's line ends in a space, which the file is read without.
+        set(&mut rt, "villager_roller", "enchantments", "");
+        for _ in 0..SAVE_AFTER + LOOK_EVERY * 2 {
+            rt.tick(&f.0, 0);
+        }
+        assert_eq!(rt.on.as_ref().unwrap().content, f.0.state(None, None).unwrap().content);
+        assert_eq!(rt.notices, [], "read again");
+    }
+
+    #[test]
     fn panic_is_never_saved() {
         let f = Folder::new("panic");
         let mut rt = Runtime::new();
