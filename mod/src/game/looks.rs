@@ -76,7 +76,7 @@ fn sword_block(game: &Game<'_>) {
         (sb::wants(&rt.registry, true) || sb::wants(&rt.registry, false), rt.registry.bool(sb::ID, "always"))
     });
     let me = game.player.as_ref().map(|p| p.entity_id as i64);
-    let using = always || game.agent_mouse_holds[1] || game.input_holds("key.use");
+    let using = always || crate::game::mors_bus::use_held(game);
     let blocking = on && using && game.playing() && held.as_deref().is_some_and(sb::applies);
     ::mors::core::live::set_blocking(if blocking { me } else { None });
 }
