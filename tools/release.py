@@ -178,12 +178,15 @@ def check():
         problems.append(f"CHANGELOG.md has no ## {mors} section")
     if not section(CHANGES, launcher):
         problems.append(f"launcher/CHANGES.md has no ## {launcher} section")
-    for path, is_launcher in ((CHANGELOG, False), (CHANGES, True)):
+    for path, is_launcher, version in ((CHANGELOG, False, mors), (CHANGES, True, launcher)):
         heads = [h for h, _ in sections(path)]
         if heads and heads[0] != "Unreleased":
             problems.append(f"{path.name}: the first section is ## Unreleased")
-        body = section(path, "Unreleased") or ""
-        problems += lint(body, f"{path.relative_to(ROOT)} (Unreleased)", launcher=is_launcher)
+        # The version's own section too: a pull request that raises it has nothing under Unreleased, and
+        # its notes would otherwise be read first by the release on main.
+        for heading in ("Unreleased", version):
+            body = section(path, heading) or ""
+            problems += lint(body, f"{path.relative_to(ROOT)} ({heading})", launcher=is_launcher)
     if problems:
         fail("\n  " + "\n  ".join(problems))
     print(f"Mors {mors}, launcher {launcher}: versions agree, changelogs are well formed")
