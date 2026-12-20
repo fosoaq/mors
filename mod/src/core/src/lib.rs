@@ -22,6 +22,7 @@ pub mod runtime;
 pub mod scene;
 pub mod seed;
 pub mod seed_esp;
+pub mod seed_ores;
 pub mod setting;
 pub mod share;
 pub mod snap;

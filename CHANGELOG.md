@@ -5,6 +5,14 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.22.0
+
+X-Ray and Infinity Miner can use the world seed to find ores, even the ones a server hides from you.
+
+### New
+- **X-Ray**: the new "Ores by seed" switch draws boxes where the world seed puts ancient debris, diamonds and emeralds, through any rock. The list of ores and how far it looks are yours to change.
+- **Infinity Miner**: with "Ores by seed" on (the default) it also goes to the ores the seed predicts. It needs the world seed, which Seed Cracker finds or takes from you.
+
 ## 0.21.1
 
 ### Fixed

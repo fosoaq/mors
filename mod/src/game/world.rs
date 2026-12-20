@@ -1094,6 +1094,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
     });
     crate::game::mors_looks::scene(&es, view.camera, &mut scene);
     crate::game::remote::mors_seed_esp::scene(game, &view, &mut scene);
+    crate::game::remote::mors_seed_ores::scene(&mut scene);
     crate::game::remote::mors_stealth::hearing_shapes(game, &mut scene);
     crate::game::remote::mors_tunnel::scene(game, &mut scene);
     sprites(game, &scene.sprites, draw);

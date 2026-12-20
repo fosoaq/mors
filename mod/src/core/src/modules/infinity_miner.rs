@@ -17,6 +17,9 @@ pub fn info() -> Info {
             Setting::list("blocks", "Blocks", &["diamond_ore", "deepslate_diamond_ore"])
                 .help("What to mine (block ids)."),
         )
+        .setting(Setting::bool("by_seed", "Ores by seed", true).help(
+            "Also goes to the ores the world seed predicts, even ones a server hides. Needs the seed (Seed Cracker).",
+        ))
         .setting(Setting::bool("repair", "Repair the tool", true).help(
             "When the pickaxe is worn, mine the repair blocks for experience until it is mended (needs Mending).",
         ))
@@ -47,6 +50,10 @@ pub struct State {
     pub ticks: u32,
     /// The inventory was found full and the plan for it was carried out.
     pub finished: bool,
+    /// The places of the seed last sent to Baritone, sorted.
+    pub hinted: Vec<[i32; 3]>,
+    /// Ticks spent waiting for the seed's ores around the player before setting off.
+    pub waited: u32,
 }
 
 /// The mode after a look at the tool: from Target to Repair when the tool is at or under `below` per cent, back when it

@@ -1,6 +1,6 @@
 id = "mors"
 name = "Mors"
-version = "0.21.1"
+version = "0.22.0"
 description = "Mors, a utility client for Horizon."
 authors = ["fosoaq"]
 license = "GPL-3.0-or-later"
@@ -283,6 +283,12 @@ id = "seed"
 file = "crates/horizon-client/src/game/network/remote/mod.rs"
 name = "mors_seed"
 source = "src/game/seed.rs"
+
+[[native.module]]
+id = "seed_ores"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_seed_ores"
+source = "src/game/seed_ores.rs"
 
 [[native.module]]
 id = "seed_esp"
