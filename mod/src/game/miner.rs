@@ -1,28 +1,34 @@
 // Infinity Miner, the game side: reads the tool and the inventory and tells the Baritone mod what to mine, as a chat
 // command (`/b mine ...`, which that mod answers; nothing reaches the server). Added as `game::mors_miner`.
 use crate::game::Game;
+use crate::game::remote::mors_seed_ores as seed_ores;
 use ::mors::core::modules::infinity_miner as im;
 use ::mors::core::registry::NoticeKind;
 use ::mors::core::runtime;
+use ::mors::core::seed_ores as ores;
 use horizon_items::items::ItemStack;
 
 /// Looks once every this many ticks.
 const EVERY: u32 = 10;
+/// The longest it waits for the seed's ores before setting off without them.
+const WAIT: u32 = 300;
 
 /// The Baritone mod is in the game's mod list.
 pub(in crate::game) fn baritone_installed(game: &Game<'_>) -> bool {
     game.settings.mods.installed.iter().any(|m| m.id == "baritone")
 }
 
-/// Sends a command line to Baritone as typed in chat; `passthrough` keeps Mors' own parser out of it.
+/// Sends a command line to Baritone, without the slash.
 pub(in crate::game) fn baritone_cmd(game: &mut Game<'_>, line: &str) {
     send(game, line);
 }
 
-/// A command line as typed in chat; `passthrough` keeps Mors' own parser out of it.
+/// A command line to the client's mods, without the slash: not as typed in chat, which would join what the up arrow
+/// recalls. `passthrough` keeps Mors' own parser out of it.
 fn send(game: &mut Game<'_>, line: &str) {
     runtime::with(|rt| rt.set_passthrough(true));
-    game.handle_chat_input(&format!("/{line}"));
+    let mut ran = false;
+    game.native_command(line, &mut ran);
     runtime::with(|rt| rt.set_passthrough(false));
 }
 
@@ -56,6 +62,8 @@ fn stop(game: &mut Game<'_>) {
         rt.modules.infinity_miner.home = None;
         rt.modules.infinity_miner.finished = false;
         rt.modules.infinity_miner.ticks = 0;
+        rt.modules.infinity_miner.hinted.clear();
+        rt.modules.infinity_miner.waited = 0;
     });
 }
 
@@ -95,6 +103,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
             f64::from(r.int(im::ID, "repair_below") as i32),
             f64::from(r.int(im::ID, "mine_above") as i32),
             r.choice(im::ID, "when_full").to_owned(),
+            r.bool(im::ID, "by_seed"),
         );
         let s = &rt.modules.infinity_miner;
         (s.finished, s.mode, s.home, o)
@@ -102,7 +111,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     if finished {
         return;
     }
-    let (blocks, repair, repair_blocks, below, above, when_full) = o;
+    let (blocks, repair, repair_blocks, below, above, when_full, by_seed) = o;
     let feet = game
         .player
         .as_ref()
@@ -137,22 +146,43 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         return;
     }
     let want = im::next_mode(mode.unwrap_or(im::Mode::Target), tool_percent(game), repair, below, above);
-    if mode == Some(want) {
+    let list = if want == im::Mode::Target { &blocks } else { &repair_blocks };
+    if mode != Some(want) {
+        // Set off once the seed's ores around are known: with nothing in sight Baritone would wander off instead.
+        if by_seed && seed_ores::pending(game) && runtime::with(|rt| rt.modules.infinity_miner.waited < WAIT) {
+            runtime::with(|rt| rt.modules.infinity_miner.waited += EVERY);
+            return;
+        }
+        let Some(line) = im::command(list) else {
+            runtime::with(|rt| {
+                rt.registry.notify(NoticeKind::Warn, "Infinity Miner: the block list is empty or has an invalid name");
+                rt.modules.infinity_miner.mode = Some(want);
+            });
+            return;
+        };
+        send(game, &line);
+        runtime::with(|rt| {
+            rt.modules.infinity_miner.mode = Some(want);
+            // `mine` starts afresh: Baritone has no places now.
+            rt.modules.infinity_miner.hinted.clear();
+            rt.modules.infinity_miner.waited = 0;
+            if want == im::Mode::Repair {
+                rt.registry.notify(NoticeKind::Info, "Infinity Miner: repairing the tool");
+            }
+        });
+    }
+    hint(game, list, by_seed);
+}
+
+/// Hands Baritone the nearest places the seed predicts for `list`, when they changed.
+fn hint(game: &mut Game<'_>, list: &[String], by_seed: bool) {
+    let places = if by_seed { seed_ores::nearest(game, list, ores::HINTS) } else { Vec::new() };
+    let places: Vec<[i32; 3]> = places.into_iter().map(|(at, _)| at).collect();
+    let mut sorted = places.clone();
+    sorted.sort_unstable();
+    if runtime::with(|rt| rt.modules.infinity_miner.hinted == sorted) {
         return;
     }
-    let list = if want == im::Mode::Target { &blocks } else { &repair_blocks };
-    let Some(line) = im::command(list) else {
-        runtime::with(|rt| {
-            rt.registry.notify(NoticeKind::Warn, "Infinity Miner: the block list is empty or has an invalid name")
-        });
-        runtime::with(|rt| rt.modules.infinity_miner.mode = Some(want));
-        return;
-    };
-    send(game, &line);
-    runtime::with(|rt| {
-        rt.modules.infinity_miner.mode = Some(want);
-        if want == im::Mode::Repair {
-            rt.registry.notify(NoticeKind::Info, "Infinity Miner: repairing the tool");
-        }
-    });
+    send(game, &ores::hint_command(&places));
+    runtime::with(|rt| rt.modules.infinity_miner.hinted = sorted);
 }

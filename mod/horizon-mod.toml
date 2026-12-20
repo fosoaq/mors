@@ -285,6 +285,12 @@ name = "mors_seed"
 source = "src/game/seed.rs"
 
 [[native.module]]
+id = "seed_ores"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "mors_seed_ores"
+source = "src/game/seed_ores.rs"
+
+[[native.module]]
 id = "seed_esp"
 file = "crates/horizon-client/src/game/network/remote/mod.rs"
 name = "mors_seed_esp"

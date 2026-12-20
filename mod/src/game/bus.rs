@@ -94,6 +94,8 @@ fn modules_tick(game: &mut Game<'_>) {
     crate::game::remote::mors_tune::tick(game);
     // Also after Panic: it tells Baritone to stop.
     crate::game::mors_miner::tick(game);
+    // Also after Panic: X-Ray's boxes by seed go.
+    crate::game::remote::mors_seed_ores::tick(game);
     // Also after Panic: the connections close.
     crate::game::mors_swarm::tick(game);
     crate::game::mors_claims::tick(game);

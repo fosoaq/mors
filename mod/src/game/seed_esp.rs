@@ -981,27 +981,7 @@ fn seed_blocks_worker(game: &Game<'_>, seed: Option<i64>, dim: &'static str, at:
     let target_set: BTreeSet<String> = targets.into_iter().collect();
     let reg = game.pack.assets.registry.clone();
     std::thread::spawn(move || {
-        let mut worker = t.worker();
-        worker.set_structures_only(false);
-        let around = |x: i32, z: i32, i: usize| (x + i as i32 % 3 - 1, z + i as i32 / 3 - 1);
-        let mut region: [Proto; 9] = std::array::from_fn(|i| {
-            let (cx, cz) = around(chunk_pos[0], chunk_pos[1], i);
-            t.proto(&mut worker, cx, cz)
-        });
-        t.decorate(&mut worker, &mut region);
-        let [_, _, _, _, middle, ..] = region;
-        let chunk = t.finish(middle);
-        let mut hits: Vec<([i32; 3], String)> = Vec::new();
-        let positions = chunk.blocks_where(|sid| reg.state(sid).is_some_and(|st| target_set.contains(&st.name)));
-        for p in positions {
-            let sid = horizon_world::registry::BlockStateId(chunk.get(p.x & 15, p.y, p.z & 15));
-            if let Some(st) = reg.state(sid) {
-                hits.push(([p.x, p.y, p.z], st.name.clone()));
-                if hits.len() >= blocks::SEED_BLOCKS_PER_CHUNK {
-                    break;
-                }
-            }
-        }
+        let hits = super::mors_seed_ores::predict(&t, &reg, chunk_pos, &target_set, blocks::SEED_BLOCKS_PER_CHUNK);
         st::state(|s| {
             if s.seed_blocks.generation == generation {
                 s.seed_blocks.busy = false;

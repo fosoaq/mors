@@ -50,6 +50,9 @@ pub struct SeedBlocks {
     pub suppressed: BTreeSet<[i32; 3]>,
     pub busy: bool,
     pub generation: u64,
+    /// The most hits kept for one chunk and in all; 0 is Seed ESP's [`SEED_BLOCKS_PER_CHUNK`] and [`SEED_BLOCKS_MAX`].
+    pub per_chunk: usize,
+    pub total: usize,
 }
 
 impl SeedBlocks {
@@ -86,7 +89,7 @@ impl SeedBlocks {
 
     /// Nearest unasked chunk within `radius_chunks` of `center`, spiral outward.
     pub fn next_chunk(&self, center: [i32; 2], radius_chunks: i32) -> Option<[i32; 2]> {
-        if self.targets.is_empty() || self.seed.is_none() || self.total_hits() >= SEED_BLOCKS_MAX {
+        if self.targets.is_empty() || self.seed.is_none() || self.total_hits() >= self.max_total() {
             return None;
         }
         let r = radius_chunks.clamp(1, SEED_BLOCK_RADIUS_MAX);
@@ -106,9 +109,17 @@ impl SeedBlocks {
         best.map(|(_, c)| c)
     }
 
+    pub fn max_per_chunk(&self) -> usize {
+        if self.per_chunk == 0 { SEED_BLOCKS_PER_CHUNK } else { self.per_chunk }
+    }
+
+    fn max_total(&self) -> usize {
+        if self.total == 0 { SEED_BLOCKS_MAX } else { self.total }
+    }
+
     pub fn put_chunk(&mut self, chunk: [i32; 2], mut hits: Vec<([i32; 3], String)>) {
         self.asked.insert(chunk);
-        hits.truncate(SEED_BLOCKS_PER_CHUNK);
+        hits.truncate(self.max_per_chunk());
         if hits.is_empty() {
             self.chunks.remove(&chunk);
         } else {
@@ -146,7 +157,7 @@ impl SeedBlocks {
             }
         }
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
-        out.truncate(SEED_BLOCKS_MAX);
+        out.truncate(self.max_total());
         out.into_iter().map(|(_, hit)| hit).collect()
     }
 }
