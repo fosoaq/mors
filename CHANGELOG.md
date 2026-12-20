@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.21.1
+
 ### Fixed
 - **Claim ESP**: the `/claims` commands it sends on its own no longer show up when you press the up arrow in chat.
 
