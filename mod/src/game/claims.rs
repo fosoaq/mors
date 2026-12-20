@@ -91,9 +91,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     let dim = game.dim.id().to_owned();
     look_at_ground(game, &dim, position, ticks);
     let Some(ask) = runtime::with(|rt| rt.modules.claim_esp.due(&dim, at, refresh)) else { return };
-    runtime::with(|rt| rt.set_passthrough(true));
-    game.handle_chat_input(ask.command());
-    runtime::with(|rt| rt.set_passthrough(false));
+    // Sent as a mod sends it: as a typed line it would join what the up arrow recalls in chat.
+    let _ = game.send_chat(ask.command());
 }
 
 /// A block the ground is made of: one that holds a player or a fluid, leaves and trunks aside.
