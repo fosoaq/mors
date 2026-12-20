@@ -2,8 +2,8 @@
 // its labels on the HUD, and ESP's glow. Added as `game::mors_world`.
 use crate::game::Game;
 use ::mors::core::modules::{
-    anti_bot, block_esp, block_outline, breadcrumbs, esp, hole_esp, item_esp, logout_spots, nametags, new_chunks,
-    notifier, storage_esp, tnt_timer, tracers, trajectories, void_esp, waypoints,
+    anti_bot, block_esp, block_outline, breadcrumbs, claim_draw, esp, hole_esp, item_esp, logout_spots, nametags,
+    new_chunks, notifier, storage_esp, tnt_timer, tracers, trajectories, void_esp, waypoints,
 };
 use ::mors::core::runtime;
 use ::mors::core::scene::{Label, Scene, Shape, box_edges, box_faces};
@@ -1077,14 +1077,17 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
         LIGHTS.with_borrow(|(_, l)| ::mors::core::modules::light_overlay::draw(r, l, &mut scene));
         TUNNELS.with_borrow(|(_, t)| ::mors::core::modules::tunnel_esp::draw(r, t, &mut scene));
         block_outline::draw(r, aimed, &mut scene);
-        ::mors::core::modules::claim_esp::draw(
-            r,
-            &rt.modules.claim_esp,
-            &dim,
-            view.camera,
-            [f64::from(game.world.layout().min_y()), f64::from(game.world.layout().max_y())],
-            &mut scene,
-        );
+        if let Some(p) = game.player.as_ref() {
+            let layout = game.world.layout();
+            let eye = claim_draw::Eye {
+                camera: view.camera,
+                feet: p.position.y,
+                // Past the loaded world, and inside the far plane.
+                reach: f64::from(game.settings.render_distance.max(2)) * 48.0,
+                heights: [f64::from(layout.min_y()), f64::from(layout.max_y())],
+            };
+            claim_draw::draw(r, &rt.modules.claim_esp, &dim, eye, &mut scene);
+        }
         if let Some(p) = game.player.as_ref() {
             new_chunks::draw(r, &rt.modules.new_chunks, &dim, [p.position.x, p.position.y, p.position.z], &mut scene);
         }
@@ -1094,6 +1097,7 @@ pub(in crate::game) fn stage(game: &Game<'_>, stage: mod_api::RenderLevelStage, 
     crate::game::remote::mors_stealth::hearing_shapes(game, &mut scene);
     crate::game::remote::mors_tunnel::scene(game, &mut scene);
     sprites(game, &scene.sprites, draw);
+    panels(game, &scene.panels, draw);
     let mut lines = Vec::new();
     let mut quads = Vec::new();
     for d in &scene.shapes {
@@ -1178,6 +1182,32 @@ fn sprites(game: &Game<'_>, sprites: &[::mors::core::scene::Sprite], draw: &mut 
                 thread_local!(static SAID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
                 if !SAID.replace(true) {
                     eprintln!("Mors: the pipeline {} is not there: {e:?}", look.id());
+                }
+            }
+        }
+    }
+}
+
+/// The grids, through Claim ESP's shader: one pipeline where walls hide them, one through them.
+fn panels(game: &Game<'_>, panels: &[::mors::core::scene::Panel], draw: &mut WorldGeometry) {
+    use ::mors::core::scene::Panel;
+    for (through, name) in [(true, Panel::THROUGH_PIPELINE), (false, Panel::PIPELINE)] {
+        let quads: Vec<mod_api::PipelineQuad> = panels
+            .iter()
+            .filter(|p| p.through_walls == through)
+            .map(|p| mod_api::PipelineQuad::new(p.corners, p.uv, p.color))
+            .collect();
+        if quads.is_empty() {
+            continue;
+        }
+        let Ok(id) = mod_api::Identifier::parse(name) else { continue };
+        let slot = game.pack.render.render_pipeline(&id).and_then(|h| game.pack.render.mod_pipelines.slot(h));
+        match slot {
+            Ok(slot) => submit(&quads, &mut |part| draw.pipeline_quads(slot, part).is_ok()),
+            Err(e) => {
+                thread_local!(static SAID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+                if !SAID.replace(true) {
+                    eprintln!("Mors: the pipeline {name} is not there: {e:?}");
                 }
             }
         }

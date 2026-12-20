@@ -1,15 +1,18 @@
 //! Claim ESP: draws the borders of the land claims on HorizonSMP, which the server never sends to the
 //! client. The module asks `/claims` (the player's areas, however far) and `/claims map` (the 11 by 11
 //! chunks around: `O` where you stand, `#` yours, `+` an owner who trusts you, `X` someone else's, `-`
-//! free) now and then, keeps what it learns of the player's own land (`claim_book`), and draws a
-//! frame with a grid where the land changes hands. The server's mod is native/smp
-//! (horizon-rust/horizon-mods).
+//! free) now and then, keeps what it learns of the player's own land (`claim_book`) and of the
+//! ground under its borders (`claim_ground`); `claim_draw` draws the borders where the land changes
+//! hands. The server's mod is native/smp (horizon-rust/horizon-mods).
 
 use crate::{
     module::{Category, Info},
-    modules::claim_book::{Area, Book, Chunk, in_world},
+    modules::{
+        claim_book::{Area, Book, Chunk, in_world},
+        claim_draw::{Config, Follow},
+        claim_ground::{Edge, Ground, Profile},
+    },
     registry::Registry,
-    scene::{Scene, Shape, argb},
     setting::Setting,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,25 +27,13 @@ const WAIT: u32 = 200;
 const TITLE: &str = "Claims around chunk ";
 /// Ticks between two questions for the list of the player's areas.
 const LIST_EVERY: u32 = 1200;
-/// Lines wholly farther from the camera than this are drawn nearer to it, in the same place on the
-/// screen: the far plane would cut them off.
-const PULL: f64 = 100.0;
-/// Long edges are cut into pieces no longer than this, so that each is near or far as a whole.
-const PIECE: f64 = 64.0;
-/// The grid around the camera, band by band: out to this far, lines this wide and this opaque. A line's
-/// width is in screen pixels and does not shrink with distance, so far cells would fill up with line.
-const BANDS: [(f64, f32, u32); 3] = [(16.0, 3.0, 0xcc), (28.0, 2.0, 0xa0), (48.0, 1.0, 0x60)];
-/// The grid reaches as far as its last band.
-const GRID: f64 = BANDS[BANDS.len() - 1].0;
-/// At most this many strokes of grid, the nearest ones, each drawn twice: the game takes 4096 lines a frame.
-const GRID_LINES: usize = 1400;
-/// The width of a near line, in pixels.
-const WIDTH: f32 = 3.0;
-/// An edge is that wide out to here, then thinner, down to `THIN`.
-const BOLD: f64 = 24.0;
-const THIN: f32 = 1.5;
-/// Lines stand this much off the block faces they would fight with.
-const LIFT: f64 = 0.002;
+/// How far from the player, in blocks, the ground under borders is looked at.
+const GROUND_REACH: f64 = 192.0;
+const STYLES: &[&str] = &["Wall", "Lines", "Fence"];
+const HEIGHTS: &[&str] = &["World", "Around", "Ground"];
+const THROUGH: &[&str] = &["Faint", "Hidden", "Clear"];
+const FOLLOW: &[&str] = &["Auto", "Surface", "Player"];
+const STEPS: &[&str] = &["Off", "2", "4", "8", "16"];
 
 pub fn info() -> Info {
     Info::new(
@@ -52,15 +43,75 @@ pub fn info() -> Info {
         "Draws the borders of the land claims around you and of your own however far (HorizonSMP's /claims).",
     )
     .safe()
+    .setting(Setting::choice("style", "Style", STYLES, "Wall").help(
+        "Wall: see-through walls with a grid. Lines: lines alone, as the chunk borders of F3+G. Fence: a low fence \
+         on the ground.",
+    ))
+    .setting(
+        Setting::choice("through", "Through blocks", THROUGH, "Faint").help("What shows of the borders behind blocks."),
+    )
+    .setting(
+        Setting::int("distance", "Distance", 0, 0, 4096)
+            .step(64.0)
+            .unit(" blocks")
+            .help("Borders farther than this are left out. 0 shows them however far."),
+    )
     .setting(
         Setting::int("refresh", "Refresh", 20, 5, 120)
             .unit(" s")
             .help("How often the map is asked for, and when the chunk you stand in changes."),
     )
-    .setting(Setting::color("yours", "Yours", 0x4dff88ff))
-    .setting(Setting::color("trusted", "Trusting you", 0xf0d34aff))
-    .setting(Setting::color("others", "Someone else's", 0xff4d4dff))
-    .setting(Setting::bool("fill", "Fill the walls", false))
+    .setting(Setting::bool("show_yours", "Show yours", true).group("Land"))
+    .setting(Setting::color("yours", "Yours", 0x4dff88ff).group("Land"))
+    .setting(Setting::bool("show_trusted", "Show trusting you", true).group("Land"))
+    .setting(Setting::color("trusted", "Trusting you", 0xf0d34aff).group("Land"))
+    .setting(Setting::bool("show_others", "Show someone else's", true).group("Land"))
+    .setting(Setting::color("others", "Someone else's", 0xff4d4dff).group("Land"))
+    .setting(
+        Setting::bool("inner", "Between your chunks", false)
+            .group("Land")
+            .help("Dim lines where your own chunks meet."),
+    )
+    .setting(
+        Setting::choice("upright", "Upright lines", STEPS, "4")
+            .group("Lines")
+            .help("Blocks between upright lines. Every 16th block, the chunk's side, is bolder."),
+    )
+    .setting(Setting::choice("level", "Level lines", STEPS, "8").group("Lines").help("Blocks between level lines."))
+    .setting(Setting::int("line_width", "Line width", 1, 1, 4).unit(" px").group("Lines"))
+    .setting(Setting::int("chunk_width", "Chunk line width", 2, 1, 4).unit(" px").group("Lines"))
+    .setting(Setting::int("frame_width", "Frame width", 2, 1, 4).unit(" px").group("Lines"))
+    .setting(Setting::int("opacity", "Opacity", 80, 10, 100).unit("%").group("Lines"))
+    .setting(Setting::int("fill_opacity", "Fill", 8, 0, 50).unit("%").group("Lines"))
+    .setting(
+        Setting::bool("ground_line", "Ground line", true)
+            .group("Lines")
+            .help("A line where walls and lines meet the ground.")
+            .shown_when("style", &["Wall", "Lines"]),
+    )
+    .setting(
+        Setting::choice("height", "Height", HEIGHTS, "World")
+            .group("Height")
+            .help("World: as high as the world, as a claim is. Around: around your height. Ground: up from the ground.")
+            .shown_when("style", &["Wall", "Lines"]),
+    )
+    .setting(
+        Setting::int("blocks", "Blocks", 24, 4, 128)
+            .group("Height")
+            .help("How far up and down from you, or up from the ground.")
+            .shown_when("height", &["Around", "Ground"]),
+    )
+    .setting(Setting::int("fence_height", "Fence height", 3, 1, 16).group("Height").shown_when("style", &["Fence"]))
+    .setting(
+        Setting::bool("posts", "Corner posts", true)
+            .group("Height")
+            .help("A line up to the sky where the fence turns.")
+            .shown_when("style", &["Fence"]),
+    )
+    .setting(Setting::choice("follow", "Ground is", FOLLOW, "Auto").group("Height").help(
+        "Surface: the top of the land, remembered where you have been. Player: the floor at your height. Auto: \
+         the surface, and the floor around you while you are under a roof.",
+    ))
 }
 
 /// Whose a chunk of the map is.
@@ -124,8 +175,16 @@ pub struct State {
     pub grid: Option<Grid>,
     /// The player's own land, remembered; the game side loads and saves it.
     pub book: Book,
-    /// The borders in the dimension last built, and the areas whose shape is not known.
+    /// The ground under borders as last seen; the game side scans it, loads and saves it.
+    pub ground: Ground,
+    /// The floor at the player's height under the sides near them.
+    pub level: BTreeMap<Edge, Profile>,
+    /// The player is under a roof or in a dimension that has one: the surface is over their head.
+    pub underground: bool,
+    /// The borders in the dimension last built, the sides between the player's own chunks and the
+    /// areas whose shape is not known.
     walls: Vec<Wall>,
+    inner: Vec<Wall>,
     unsure: Vec<Area>,
     built: Option<String>,
     /// The chunk in the middle of the answer being read, once its title has come.
@@ -209,13 +268,19 @@ fn walls(whose: Cell, cells: &BTreeSet<Chunk>, differs: impl Fn(Chunk) -> bool) 
             }
         }
     }
+    sides
+        .into_iter()
+        .flat_map(|((along_x, line), at)| runs(whose, along_x, at.into_iter().map(|i| (line, i)).collect()))
+        .collect()
+}
+
+/// Sides as `(line, at)` joined into stretches.
+fn runs(whose: Cell, along_x: bool, sides: BTreeSet<(i32, i32)>) -> Vec<Wall> {
     let mut out: Vec<Wall> = Vec::new();
-    for ((along_x, line), at) in sides {
-        for i in at {
-            match out.last_mut() {
-                Some(w) if w.along_x == along_x && w.line == line && w.to == i => w.to += 1,
-                _ => out.push(Wall { whose, along_x, line, from: i, to: i + 1 }),
-            }
+    for (line, i) in sides {
+        match out.last_mut() {
+            Some(w) if w.line == line && w.to == i => w.to += 1,
+            _ => out.push(Wall { whose, along_x, line, from: i, to: i + 1 }),
         }
     }
     out
@@ -227,9 +292,60 @@ impl State {
     }
 
     /// The book of another server or account: what was asked and drawn for the last one is dropped.
-    pub fn open(&mut self, book: Book) {
+    pub fn open(&mut self, book: Book, ground: Ground) {
         self.reset();
         self.book = book;
+        self.ground = ground;
+    }
+
+    pub fn is_built(&self, dim: &str) -> bool {
+        self.built.as_deref() == Some(dim)
+    }
+
+    pub fn walls(&self) -> &[Wall] {
+        &self.walls
+    }
+
+    /// The sides between the player's own chunks.
+    pub fn inner(&self) -> &[Wall] {
+        &self.inner
+    }
+
+    pub fn unsure(&self) -> &[Area] {
+        &self.unsure
+    }
+
+    /// The ground under a side, as the settings want it. The floor at the player's height is never
+    /// filled in from the surface, which is over their head then.
+    pub fn heights(&self, dim: &str, edge: Edge, follow: Follow) -> Option<Profile> {
+        let floor = match follow {
+            Follow::Surface => false,
+            Follow::Player => true,
+            Follow::Auto => self.underground,
+        };
+        if floor { self.level.get(&edge).copied() } else { self.ground.get(dim, edge) }
+    }
+
+    /// The sides of the shown borders whose ground is worth looking at from `(x, z)`, the nearest
+    /// first; none when nothing stands on the ground.
+    pub fn edges(&self, r: &Registry, x: f64, z: f64) -> Vec<Edge> {
+        let c = Config::read(r);
+        if !c.needs_ground() {
+            return Vec::new();
+        }
+        let inner = self.inner.iter().filter(|_| c.inner);
+        let mut out: Vec<(f64, Edge)> = self
+            .walls
+            .iter()
+            .chain(inner)
+            .filter(|w| c.color(w.whose).is_some())
+            .flat_map(|w| (w.from..w.to).map(|at| Edge { along_x: w.along_x, line: w.line, at }))
+            .map(|e| (e.distance(x, z), e))
+            .filter(|&(d, _)| d <= GROUND_REACH)
+            .collect();
+        out.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        out.dedup_by_key(|&mut (_, e)| e);
+        out.into_iter().map(|(_, e)| e).collect()
     }
 
     /// Once a tick while in a world: what to ask now, standing in chunk `at` of `dim`.
@@ -378,211 +494,17 @@ impl State {
         // The player's last, over the others' where they touch.
         out.extend(walls(Cell::Yours, &land.own, |n| land.is_not_own(n)));
         self.walls = out;
+        // Each side between two of their chunks once: from the chunk north or west of it.
+        let inner = [(true, (0, 1)), (false, (1, 0))].into_iter().flat_map(|(along_x, (dx, dz))| {
+            let sides = land
+                .own
+                .iter()
+                .filter(|&&(x, z)| land.own.contains(&(x + dx, z + dz)))
+                .map(|&(x, z)| if along_x { (z + 1, x) } else { (x + 1, z) });
+            runs(Cell::Yours, along_x, sides.collect())
+        });
+        self.inner = inner.collect();
         self.unsure = land.unsure;
-    }
-}
-
-/// How far the camera is from the nearest point of a box.
-fn nearest(camera: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|i| (camera[i] - camera[i].clamp(a[i].min(b[i]), a[i].max(b[i]))).powi(2)).sum::<f64>().sqrt()
-}
-
-/// Points moved toward the camera together, which keeps them where they are on the screen.
-fn pull<const N: usize>(camera: [f64; 3], points: [[f64; 3]; N]) -> [[f64; 3]; N] {
-    let far = points.iter().map(|p| (0..3).map(|i| (p[i] - camera[i]).powi(2)).sum::<f64>().sqrt()).fold(0.0, f64::max);
-    if far <= PULL {
-        return points;
-    }
-    points.map(|p| std::array::from_fn(|i| camera[i] + (p[i] - camera[i]) * PULL / far))
-}
-
-/// The grid's colour: a little paler than the edges.
-fn paler(color: u32) -> u32 {
-    let [_, r, g, b] = color.to_be_bytes();
-    let top = r.max(g).max(b);
-    let [r, g, b] = [r, g, b].map(|c| c + (top - c) / 6);
-    u32::from_be_bytes([0, r, g, b])
-}
-
-/// What shows of a line through the blocks in front of it: darker and faint.
-fn hidden(color: u32) -> u32 {
-    let [a, r, g, b] = color.to_be_bytes();
-    let [r, g, b] = [r, g, b].map(|c| (u16::from(c) * 3 / 4) as u8);
-    u32::from_be_bytes([a / 4, r, g, b])
-}
-
-/// Draws the frames as a selection is drawn in an editor: bright where nothing is in front, faint
-/// through blocks.
-struct Pen<'a> {
-    camera: [f64; 3],
-    scene: &'a mut Scene,
-}
-
-/// A piece of a grid line, all in one band.
-struct Stroke {
-    /// From the camera to its nearest point.
-    distance: f64,
-    from: [f64; 3],
-    to: [f64; 3],
-    color: u32,
-    width: f32,
-}
-
-/// An edge's width that far from the camera.
-fn edge_width(distance: f64) -> f32 {
-    (WIDTH * (BOLD / distance.max(BOLD)) as f32).max(THIN)
-}
-
-/// Cuts a straight line where the bands around the camera end, and drops what is past the last. The line
-/// runs from `lo` to `hi`, passes `aside` (squared) from the camera and is nearest it at `near`; `put` gets
-/// each piece's ends, its distance and its band.
-fn cut(near: f64, aside: f64, [lo, hi]: [f64; 2], mut put: impl FnMut([f64; 2], f64, (f64, f32, u32))) {
-    let half = |reach: f64| (reach * reach > aside).then(|| (reach * reach - aside).sqrt());
-    let ends: Vec<f64> = BANDS
-        .iter()
-        .rev()
-        .filter_map(|b| half(b.0).map(|h| near - h))
-        .chain(BANDS.iter().filter_map(|b| half(b.0).map(|h| near + h)))
-        .collect();
-    for pair in ends.windows(2) {
-        let (a, b) = (pair[0].max(lo), pair[1].min(hi));
-        if b - a < 1e-6 {
-            continue;
-        }
-        let middle = (aside + ((pair[0] + pair[1]) / 2.0 - near).powi(2)).sqrt();
-        if let Some(&band) = BANDS.iter().find(|band| middle <= band.0) {
-            put([a, b], (aside + (near.clamp(a, b) - near).powi(2)).sqrt(), band);
-        }
-    }
-}
-
-impl Pen<'_> {
-    fn line(&mut self, from: [f64; 3], to: [f64; 3], color: u32, width: f32) {
-        // Nothing stands in front of a line out of reach, and it has to be moved nearer anyway.
-        if nearest(self.camera, from, to) > PULL {
-            let [from, to] = pull(self.camera, [from, to]);
-            self.scene.add(Shape::Line { from, to, color, width }, true);
-            return;
-        }
-        self.scene.add(Shape::Line { from, to, color: hidden(color), width }, true);
-        self.scene.add(Shape::Line { from, to, color, width }, false);
-    }
-
-    fn edge(&mut self, from: [f64; 3], to: [f64; 3], rgb: u32) {
-        let color = 0xcc00_0000 | (rgb & 0x00ff_ffff);
-        let length = (0..3).map(|i| (to[i] - from[i]).powi(2)).sum::<f64>().sqrt();
-        let count = (length / PIECE).ceil().max(1.0);
-        let at = |t: f64| std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t / count);
-        for k in 0..count as u32 {
-            let (a, b) = (at(f64::from(k)), at(f64::from(k + 1)));
-            self.line(a, b, color, edge_width(nearest(self.camera, a, b)));
-        }
-    }
-
-    fn dashes(&mut self, from: [f64; 3], to: [f64; 3], color: u32) {
-        let length = (0..3).map(|i| (to[i] - from[i]).powi(2)).sum::<f64>().sqrt();
-        let count = (length / 8.0).ceil().clamp(1.0, 24.0);
-        let at = |t: f64| std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t / count);
-        for k in 0..count as u32 {
-            let (a, b) = (at(f64::from(k)), at(f64::from(k) + 0.5));
-            let width = edge_width(nearest(self.camera, a, b));
-            let [a, b] = pull(self.camera, [a, b]);
-            self.scene.add(Shape::Line { from: a, to: b, color, width }, true);
-        }
-    }
-
-    /// The grid of one wall around the camera: a line every block, level and upright.
-    fn grid(&self, w: &Wall, [bottom, top]: [f64; 2], rgb: u32, out: &mut Vec<Stroke>) {
-        let line = f64::from(w.line) * 16.0 + LIFT;
-        let [along, aside] = if w.along_x { [0, 2] } else { [2, 0] }.map(|i| self.camera[i]);
-        let eye = self.camera[1];
-        let off = (line - aside).powi(2);
-        let (from, to) = (f64::from(w.from) * 16.0, f64::from(w.to) * 16.0);
-        let (from, to) = (from.max((along - GRID).floor()), to.min((along + GRID).ceil()));
-        let (y0, y1) = (bottom.max((eye - GRID).floor()), top.min((eye + GRID).ceil()));
-        if from >= to || y0 >= y1 {
-            return;
-        }
-        let at = |t: f64, y: f64| if w.along_x { [t, y, line] } else { [line, y, t] };
-        let mut stroke = |a, b, distance, (_, width, alpha): (f64, f32, u32)| {
-            let color = (alpha << 24) | (rgb & 0x00ff_ffff);
-            out.push(Stroke { distance, from: a, to: b, color, width });
-        };
-        let mut y = y0;
-        while y <= y1 {
-            let level = y + LIFT;
-            cut(along, off + (level - eye).powi(2), [from, to], |[a, b], distance, band| {
-                stroke(at(a, level), at(b, level), distance, band);
-            });
-            y += 1.0;
-        }
-        let mut t = from;
-        while t <= to {
-            cut(eye, off + (t - along).powi(2), [y0, y1], |[a, b], distance, band| {
-                stroke(at(t, a), at(t, b), distance, band);
-            });
-            t += 1.0;
-        }
-    }
-}
-
-/// `heights` are the bottom and the top of the world: a claim is all of them.
-pub fn draw(r: &Registry, s: &State, dim: &str, camera: [f64; 3], heights: [f64; 2], scene: &mut Scene) {
-    if !r.is_on(ID) || s.built.as_deref() != Some(dim) {
-        return;
-    }
-    let [y0, y1] = heights;
-    let fill = r.bool(ID, "fill");
-    let colour = |whose: Cell| {
-        let id = match whose {
-            Cell::Trusted => "trusted",
-            Cell::Others => "others",
-            _ => "yours",
-        };
-        argb(r.color(ID, id), None)
-    };
-    let ends = |w: &Wall| {
-        let line = f64::from(w.line) * 16.0 + LIFT;
-        let (from, to) = (f64::from(w.from) * 16.0, f64::from(w.to) * 16.0);
-        if w.along_x { ([from, y0, line], [to, y1, line]) } else { ([line, y0, from], [line, y1, to]) }
-    };
-    let mut pen = Pen { camera, scene };
-    let mut grid = Vec::new();
-    for w in &s.walls {
-        let c = colour(w.whose);
-        let (a, b) = ends(w);
-        for y in [y0, y1] {
-            pen.edge([a[0], y, a[2]], [b[0], y, b[2]], c);
-        }
-        for p in [a, b] {
-            pen.edge([p[0], y0, p[2]], [p[0], y1, p[2]], c);
-        }
-        if fill {
-            let corners = pull(camera, [a, [b[0], y0, b[2]], b, [a[0], y1, a[2]]]);
-            pen.scene.add(Shape::Quad { corners, color: (c & 0x00ff_ffff) | 0x2800_0000 }, true);
-        }
-        if nearest(camera, a, b) <= GRID {
-            pen.grid(w, heights, paler(c), &mut grid);
-        }
-    }
-    // The nearest first: what does not fit is the far and faint rim, never one direction of a wall's lines.
-    grid.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-    for stroke in grid.into_iter().take(GRID_LINES) {
-        pen.line(stroke.from, stroke.to, stroke.color, stroke.width);
-    }
-    // Areas whose shape is not known yet: their bounds, dashed and dim.
-    let color = (colour(Cell::Yours) & 0x00ff_ffff) | 0x7800_0000;
-    for a in &s.unsure {
-        let (x0, z0) = (f64::from(a.min.0) * 16.0, f64::from(a.min.1) * 16.0);
-        let (x1, z1) = (f64::from(a.max.0 + 1) * 16.0, f64::from(a.max.1 + 1) * 16.0);
-        let corners = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
-        for (k, &[x, z]) in corners.iter().enumerate() {
-            let [nx, nz] = corners[(k + 1) % 4];
-            for y in [y0, y1, camera[1].clamp(y0, y1)] {
-                pen.dashes([x, y, z], [nx, y, nz], color);
-            }
-            pen.dashes([x, y0, z], [x, y1, z], color);
-        }
     }
 }
 
@@ -657,36 +579,22 @@ mod tests {
     }
 
     #[test]
-    fn a_far_rectangle_is_drawn_from_the_list_within_reach() {
+    fn a_far_rectangle_has_its_walls_from_the_list_alone() {
         let s = listed(&[
             "Your claims: 4 chunks in 1 area (may hold 45).",
             "Overworld:",
             "  x 16000 to 16031, z 0 to 31 (4 chunks)",
             "Trusted: nobody",
         ]);
-        // One frame wall a side, two chunks long.
-        assert_eq!(s.walls.len(), 4);
-        assert!(s.walls.iter().all(|w| w.to - w.from == 2));
-        let mut r = Registry::new(vec![info()]);
-        r.set_on(0, true);
-        let camera = [0.0, 65.6, 0.0];
-        let mut scene = Scene::default();
-        draw(&r, &s, D, camera, [-64.0, 320.0], &mut scene);
-        // The frame alone, one line each: no grid that far. Each upright edge is in six pieces.
-        assert_eq!(scene.shapes.len(), 4 * (2 + 2 * 6));
-        for d in &scene.shapes {
-            let Shape::Line { from, to, .. } = &d.shape else { panic!("{d:?}") };
-            for p in [from, to] {
-                assert!((0..3).map(|i| (p[i] - camera[i]).powi(2)).sum::<f64>().sqrt() <= PULL + 1e-9);
-            }
-        }
-        let mut none = Scene::default();
-        draw(&r, &s, "other", camera, [-64.0, 320.0], &mut none);
-        assert!(none.shapes.is_empty());
+        // One wall a side, two chunks long, and four sides between its chunks in two lines.
+        assert_eq!(s.walls().len(), 4);
+        assert!(s.walls().iter().all(|w| w.to - w.from == 2));
+        assert_eq!(s.inner().len(), 2);
+        assert!(s.inner().iter().all(|w| w.to - w.from == 2 && w.whose == Cell::Yours));
     }
 
     #[test]
-    fn a_near_wall_has_a_grid() {
+    fn ground_is_looked_for_under_the_near_sides() {
         let s = listed(&[
             "Your claims: 1 chunk in 1 area (may hold 45).",
             "Overworld:",
@@ -695,67 +603,9 @@ mod tests {
         ]);
         let mut r = Registry::new(vec![info()]);
         r.set_on(0, true);
-        let mut scene = Scene::default();
-        draw(&r, &s, D, [8.0, 65.6, 8.0], [-64.0, 320.0], &mut scene);
-        // Twice each line, bright and through blocks, and a grid line every block of the walls near.
-        let level = |y: f64| {
-            scene.shapes.iter().any(|d| {
-                matches!(&d.shape, Shape::Line { from, to, .. }
-                if (from[1] - y).abs() < 0.01 && (to[1] - y).abs() < 0.01 && !d.through_walls)
-            })
-        };
-        assert!(level(64.0) && level(65.0) && !level(150.0));
-        assert!(scene.shapes.len() <= 2 * (GRID_LINES + 4 * 16));
-    }
-
-    #[test]
-    fn a_crowd_of_walls_keeps_both_directions_of_the_grid() {
-        // Nine claims of one chunk, a chunk apart: 36 walls, far more grid than fits.
-        let mut lines = vec!["Your claims: 9 chunks in 9 areas (may hold 45).".to_owned(), "Overworld:".to_owned()];
-        for x in [-32, 0, 32] {
-            for z in [-32, 0, 32] {
-                lines.push(format!("  x {x} to {}, z {z} to {} (1 chunk)", x + 15, z + 15));
-            }
-        }
-        lines.push("Trusted: nobody".to_owned());
-        let s = listed(&lines.iter().map(String::as_str).collect::<Vec<_>>());
-        let mut r = Registry::new(vec![info()]);
-        r.set_on(0, true);
-        let mut scene = Scene::default();
-        let camera = [8.0, 65.6, 8.0];
-        draw(&r, &s, D, camera, [-64.0, 320.0], &mut scene);
-        // In each of the four walls around: a level line and an upright one through the point ahead.
-        let through = |p: [f64; 3], axis: usize| {
-            scene.shapes.iter().any(|d| {
-                matches!(&d.shape, Shape::Line { from, to, .. } if !d.through_walls
-                    && (0..3).all(|i| i == axis || (from[i] - p[i]).abs() < 0.01)
-                    && from[axis] <= p[axis] && to[axis] >= p[axis])
-            })
-        };
-        for side in [LIFT, 16.0 + LIFT] {
-            assert!(through([8.0, 65.0 + LIFT, side], 0) && through([8.0, 65.5, side], 1));
-            assert!(through([side, 65.0 + LIFT, 8.0], 2) && through([side, 65.5, 8.0], 1));
-        }
-        assert!(scene.shapes.len() < 4096, "{}", scene.shapes.len());
-    }
-
-    #[test]
-    fn lines_get_thinner_and_fainter_with_distance() {
-        let mut pieces = Vec::new();
-        cut(0.0, 9.0, [-100.0, 100.0], |[a, b], distance, band| pieces.push((a, b, distance, band.1)));
-        let widths: Vec<f32> = pieces.iter().map(|p| p.3).collect();
-        assert_eq!(widths, [1.0, 2.0, 3.0, 2.0, 1.0]);
-        assert!(pieces.windows(2).all(|p| p[0].1 == p[1].0), "no gaps");
-        assert!((pieces[2].2 - 3.0).abs() < 1e-9);
-        let past = 50.0 * 50.0;
-        cut(0.0, past, [-100.0, 100.0], |_, _, _| panic!("past the last band"));
-        assert_eq!([edge_width(3.0), edge_width(36.0), edge_width(500.0)], [3.0, 2.0, 1.5]);
-    }
-
-    #[test]
-    fn the_editor_s_colours_come_from_the_edge_s() {
-        assert_eq!(paler(0xffcc_3333), 0x00cc_4c4c);
-        assert_eq!(hidden(0xccc0_4040), 0x3390_3030);
+        assert_eq!(s.edges(&r, 8.0, 2.0).len(), 4);
+        assert_eq!(s.edges(&r, 8.0, 2.0)[0], Edge { along_x: true, line: 0, at: 0 });
+        assert!(s.edges(&r, 4000.0, 0.0).is_empty());
     }
 
     #[test]

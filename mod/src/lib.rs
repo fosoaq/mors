@@ -410,7 +410,8 @@ impl mod_api::Hooks for Mod {
             *event.sound = None;
         }
     }
-    // Mors' own shaders (assets/mors/shaders/pipeline/): Jump Circles' ring, Target ESP's light.
+    // Mors' own shaders (assets/mors/shaders/pipeline/): Jump Circles' ring, Target ESP's light,
+    // Claim ESP's grid.
     // Optional: a GPU that refuses one only loses that look, never the game.
     fn register_render_pipelines(
         &self,
@@ -425,6 +426,16 @@ impl mod_api::Hooks for Mod {
             event
                 .pipelines
                 .push(mod_api::RenderPipeline::new(id.clone(), id, blend, mod_api::WorldDepth::Tested).optional());
+        }
+        use mors_core::scene::Panel;
+        let Ok(shader) = mod_api::Identifier::parse(Panel::PIPELINE) else { return };
+        for (name, depth) in [
+            (Panel::PIPELINE, mod_api::WorldDepth::Tested),
+            (Panel::THROUGH_PIPELINE, mod_api::WorldDepth::ThroughWalls),
+        ] {
+            let Ok(id) = mod_api::Identifier::parse(name) else { continue };
+            let blend = mod_api::PipelineBlend::Translucent;
+            event.pipelines.push(mod_api::RenderPipeline::new(id, shader.clone(), blend, depth).optional());
         }
     }
     // Wings: an entity layer on every player (it draws only for those Wings is on for).

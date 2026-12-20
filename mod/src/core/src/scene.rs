@@ -152,11 +152,37 @@ fn norm(a: [f64; 3]) -> Option<[f64; 3]> {
     (l > 1e-9).then(|| a.map(|v| v / l))
 }
 
+/// A flat piece with a grid, drawn by Mors' grid shader: `uv` counts grid steps, a line stands at
+/// every whole number. Corners run as a [`Sprite`]'s.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Panel {
+    pub corners: [[f64; 3]; 4],
+    pub uv: [[f32; 2]; 4],
+    /// ARGB, made by [`Panel::color`]: the alpha holds the lines' width and opacity.
+    pub color: Argb,
+    pub through_walls: bool,
+}
+
+impl Panel {
+    /// The grid's pipeline where walls hide it, and the one seen through them; both draw with the
+    /// shader of the first.
+    pub const PIPELINE: &'static str = "mors:claim_grid";
+    pub const THROUGH_PIPELINE: &'static str = "mors:claim_grid_through";
+
+    /// `rgb` for lines `width` pixels wide (1 to 4) and `opacity` (0 to 1) opaque, as the shader
+    /// reads them.
+    pub fn color(rgb: u32, width: i64, opacity: f64) -> Argb {
+        let alpha = (width.clamp(1, 4) - 1) as u32 * 64 + (opacity.clamp(0.0, 1.0) * 63.0).round() as u32;
+        alpha << 24 | (rgb & 0x00ff_ffff)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scene {
     pub shapes: Vec<Drawn>,
     pub labels: Vec<Label>,
     pub sprites: Vec<Sprite>,
+    pub panels: Vec<Panel>,
 }
 
 impl Scene {
@@ -168,6 +194,7 @@ impl Scene {
         self.shapes.clear();
         self.labels.clear();
         self.sprites.clear();
+        self.panels.clear();
     }
 }
 

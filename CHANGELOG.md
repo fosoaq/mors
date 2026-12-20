@@ -5,6 +5,21 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.21.0
+
+Claim ESP has a new look: see-through walls you can read from anywhere inside your claim, with three styles to choose from and settings for everything you see.
+
+### New
+- **Claim ESP**: three styles in the `Style` setting. `Wall` (the default) is a see-through wall with a grid, `Lines` draws lines alone like chunk borders, `Fence` is a low fence that follows the ground.
+- **Claim ESP**: settings for which land shows, the spacing and width of the lines, fill, height, a line on the ground, what shows through blocks, and how far borders are drawn.
+- **Claim ESP**: the ground under your borders is remembered for each server and account, so the fence keeps its shape after you leave.
+
+### Improved
+- **Claim ESP**: borders of a large claim no longer disappear when you stand in its middle.
+
+### Fixed
+- **Claim ESP**: lines no longer grow thicker in a circle around you as you come closer to a border.
+
 ## 0.20.5
 
 ### Fixed
