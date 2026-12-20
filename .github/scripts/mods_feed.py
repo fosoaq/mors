@@ -5,7 +5,8 @@
                                     (REPO: only that repository, which may be new to the feed)
   mods_feed.py apply PLAN RELEASE   downloads each planned .hmod and runs `mors-release publish-mod` on it
                                     (RELEASE: the mors-release program; it signs with MORS_SIGN_KEY). A mod id
-                                    stays with its repository; a new one needs ALLOW_NEW=1 (a run by hand)
+                                    stays with its repository (and follows it when GitHub says it was renamed);
+                                    a new one needs ALLOW_NEW=1 (a run by hand)
 
 Reads GitHub with `gh` (GH_TOKEN): public repositories need nothing more than the workflow's own token."""
 import json
@@ -23,6 +24,23 @@ INDEX = Path("mods/index.json")
 
 def gh_json(*args):
     return json.loads(subprocess.check_output(["gh", "api", *args]))
+
+
+def current_name(repo):
+    """What `repo` is called now: GitHub answers a renamed repository's old name with the repository itself."""
+    return gh_json(f"repos/{repo}")["full_name"]
+
+
+def renamed(old, new):
+    """Whether `new` is what GitHub now calls `old`, under the same owner."""
+    return old.split("/")[0] == new.split("/")[0] and current_name(old) == new
+
+
+def move(mod_id, repo):
+    """Points the feed's entry at its repository's new name, for `publish-mod` to sign."""
+    index = json.loads(INDEX.read_text())
+    next(m for m in index["mods"] if m["id"] == mod_id)["repo"] = repo
+    INDEX.write_text(json.dumps(index, indent=2, ensure_ascii=False))
 
 
 def changelog(body: str) -> str:
@@ -43,11 +61,13 @@ def changelog(body: str) -> str:
 def plan(only=None):
     feed = json.loads(INDEX.read_text())["mods"]
     repos = [only] if only else [m["repo"] for m in feed]
-    for repo in repos:
+    for name in repos:
         try:
+            # A renamed repository is planned under its new name: the feed still has the old one.
+            repo = current_name(name)
             rel = gh_json(f"repos/{repo}/releases/latest")
         except subprocess.CalledProcessError:
-            print(f"{repo}: no release", file=sys.stderr)
+            print(f"{name}: no release", file=sys.stderr)
             continue
         hmods = [a for a in rel["assets"] if a["name"].endswith(".hmod")]
         if len(hmods) != 1:
@@ -81,7 +101,10 @@ def apply(plan_file, release, allow_new):
             subprocess.check_call(["gh", "release", "download", p["tag"], "-R", p["repo"], "-p", p["file"], "-D", tmp])
             mid = hmod_id(Path(tmp) / p["file"])
             if mid in feed and feed[mid] != p["repo"]:
-                sys.exit(f"{p['repo']} {p['tag']}: its .hmod is '{mid}', which belongs to {feed[mid]} in the feed: refused")
+                if not renamed(feed[mid], p["repo"]):
+                    sys.exit(f"{p['repo']} {p['tag']}: its .hmod is '{mid}', which belongs to {feed[mid]} in the feed: refused")
+                move(mid, p["repo"])
+                feed[mid] = p["repo"]
             if mid not in feed and not allow_new:
                 sys.exit(f"{p['repo']} {p['tag']}: '{mid}' is not in the feed; add it with a run by hand for that repository")
             cmd = [release, "publish-mod", "--hmod", str(Path(tmp) / p["file"]), "--repo", p["repo"], "--tag", p["tag"],
