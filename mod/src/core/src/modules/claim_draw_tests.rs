@@ -56,7 +56,8 @@ const EYE: [f64; 3] = [8.0, 65.62, 8.0];
 
 #[test]
 fn a_wall_is_a_grid_with_a_frame() {
-    let s = state(&[((0, 0), (0, 0))]);
+    let mut s = state(&[((0, 0), (0, 0))]);
+    s.ground.see(D, Edge { along_x: true, line: 0, at: 0 }, [64; 16]);
     let scene = drawn(&registry(&[]), &s, EYE);
     // Each wall: the fine grid, and the chunk's lines bright and faint through blocks.
     assert_eq!(scene.panels.len(), 4 * 3);
@@ -65,8 +66,18 @@ fn a_wall_is_a_grid_with_a_frame() {
     let fine = &scene.panels[0];
     assert_eq!(fine.uv, [[0.0, 40.0], [0.0, -8.0], [4.0, -8.0], [4.0, 40.0]]);
     assert_eq!(scene.shapes.iter().filter(|d| matches!(d.shape, Shape::Quad { .. })).count(), 4);
-    // The top of the world, not its bottom, and a line where the ground is taken to be.
+    // The top of the world, not its bottom, and a line where the ground was seen.
     assert!(has_level(&scene, 320.0) && !has_level(&scene, -64.0) && has_level(&scene, 64.0 + SKIN));
+}
+
+#[test]
+fn ground_never_seen_has_no_line() {
+    let s = state(&[((0, 0), (0, 0))]);
+    let scene = drawn(&registry(&[]), &s, EYE);
+    assert!(!has_level(&scene, 64.0 + SKIN), "not one hanging at your feet");
+    // A fence has to stand somewhere: there.
+    let fence = drawn(&registry(&[("style", "Fence")]), &s, EYE);
+    assert!(has_level(&fence, 64.0 + SKIN));
 }
 
 #[test]
@@ -168,7 +179,8 @@ fn only_the_land_asked_for_is_shown() {
 
 #[test]
 fn the_sides_between_your_chunks_are_drawn_when_asked() {
-    let s = state(&[((0, 0), (1, 0))]);
+    let mut s = state(&[((0, 0), (1, 0))]);
+    s.ground.see(D, Edge { along_x: false, line: 1, at: 0 }, [64; 16]);
     // The side at x = 16 runs along z.
     let at_16 = |scene: &Scene| {
         lines_of(scene).any(|(a, b)| (a[0] - 16.0).abs() < 0.01 && (b[0] - 16.0).abs() < 0.01 && a[2] != b[2])

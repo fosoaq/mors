@@ -293,16 +293,17 @@ fn wall_distance(camera: [f64; 3], w: &Wall) -> f64 {
     line.level_distance(camera, along.clamp(from, to))
 }
 
-/// The ground along a wall, block by block near the camera and in longer steps far away. Where it
-/// is not known, as next to it, else at the player's feet.
-fn runs(s: &State, dim: &str, w: &Wall, follow: Follow, eye: &Eye) -> Vec<Run> {
+/// The ground along a wall, block by block near the camera and in longer steps far away, and
+/// whether any of it is known. Where it is not, as next to it, else at the player's feet.
+fn runs(s: &State, dim: &str, w: &Wall, follow: Follow, eye: &Eye) -> (Vec<Run>, bool) {
     let sides: Vec<(Edge, Option<Profile>)> = (w.from..w.to)
         .map(|at| {
             let edge = Edge { along_x: w.along_x, line: w.line, at };
             (edge, s.heights(dim, edge, follow))
         })
         .collect();
-    let mut last = sides.iter().find_map(|(_, p)| p.map(|p| f64::from(p[0]))).unwrap_or(eye.feet.floor());
+    let first = sides.iter().find_map(|(_, p)| p.map(|p| f64::from(p[0])));
+    let mut last = first.unwrap_or(eye.feet.floor());
     let mut out: Vec<Run> = Vec::new();
     for (edge, profile) in sides {
         let distance = edge.distance(eye.camera[0], eye.camera[2]);
@@ -325,7 +326,7 @@ fn runs(s: &State, dim: &str, w: &Wall, follow: Follow, eye: &Eye) -> Vec<Run> {
             }
         }
     }
-    out
+    (out, first.is_some())
 }
 
 fn strips(c: &Config, eye: &Eye, w: &Wall, runs: &[Run]) -> Vec<Strip> {
@@ -501,9 +502,11 @@ fn fence(pen: &mut Pen<'_>, c: &Config, line: Line, w: &Wall, strips: &[Strip], 
 /// The sides between the player's own chunks, dim: a line on the ground and a post at each chunk.
 fn inner(pen: &mut Pen<'_>, c: &Config, s: &State, dim: &str, w: &Wall, color: u32) {
     let line = Line::of(w);
-    let runs = runs(s, dim, w, c.follow, &pen.eye);
+    let (runs, known) = runs(s, dim, w, c.follow, &pen.eye);
     let color = faded(color, c.opacity * 0.45);
-    stepped(pen, line, &runs, |r| (r.from, r.to, r.ground + SKIN), color, 1.0, false);
+    if known {
+        stepped(pen, line, &runs, |r| (r.from, r.to, r.ground + SKIN), color, 1.0, false);
+    }
     let strips = strips(c, &pen.eye, w, &runs);
     for along in (w.from..=w.to).map(|k| f64::from(k) * 16.0) {
         let Some(s) = strips.iter().find(|s| along <= s.to).or_else(|| strips.last()) else { return };
@@ -544,8 +547,7 @@ pub fn draw(r: &Registry, s: &State, dim: &str, eye: Eye, scene: &mut Scene) {
             continue;
         }
         let line = Line::of(w);
-        let on_ground = c.needs_ground();
-        let runs = if on_ground { runs(s, dim, w, c.follow, &eye) } else { Vec::new() };
+        let (runs, known) = if c.needs_ground() { runs(s, dim, w, c.follow, &eye) } else { (Vec::new(), false) };
         let strips = strips(&c, &eye, w, &runs);
         let [start, _] = ends(w);
         match c.style {
@@ -555,7 +557,7 @@ pub fn draw(r: &Registry, s: &State, dim: &str, eye: Eye, scene: &mut Scene) {
         }
         if c.style != Style::Fence {
             frame(&mut pen, &c, line, &strips, color);
-            if c.ground_line {
+            if c.ground_line && known {
                 let color = faded(color, c.opacity.max(0.5));
                 stepped(&mut pen, line, &runs, |r| (r.from, r.to, r.ground + SKIN), color, c.frame_width, true);
             }

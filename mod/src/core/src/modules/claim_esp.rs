@@ -315,16 +315,15 @@ impl State {
         &self.unsure
     }
 
-    /// The ground under a side, as the settings want it.
+    /// The ground under a side, as the settings want it. The floor at the player's height is never
+    /// filled in from the surface, which is over their head then.
     pub fn heights(&self, dim: &str, edge: Edge, follow: Follow) -> Option<Profile> {
-        let surface = || self.ground.get(dim, edge);
-        let floor = || self.level.get(&edge).copied();
-        match follow {
-            Follow::Surface => surface(),
-            Follow::Player => floor().or_else(surface),
-            Follow::Auto if self.underground => floor().or_else(surface),
-            Follow::Auto => surface(),
-        }
+        let floor = match follow {
+            Follow::Surface => false,
+            Follow::Player => true,
+            Follow::Auto => self.underground,
+        };
+        if floor { self.level.get(&edge).copied() } else { self.ground.get(dim, edge) }
     }
 
     /// The sides of the shown borders whose ground is worth looking at from `(x, z)`, the nearest
