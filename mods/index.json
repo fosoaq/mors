@@ -31,16 +31,16 @@
     {
       "id": "horizonmatica",
       "name": "Horizonmatica",
-      "version": "0.7.4",
+      "version": "0.7.5",
       "repo": "fosoaq/horizonmatica-horizon",
-      "tag": "v0.7.4",
-      "file": "horizonmatica-0.7.4.hmod",
-      "size": 247151,
-      "sha256": "4ed9374f073442a881569b9aff51bdb964df88d2de845cac18635a39ea4a1415",
-      "published": "2026-12-15T16:33:03Z",
+      "tag": "v0.7.5",
+      "file": "horizonmatica-0.7.5.hmod",
+      "size": 248567,
+      "sha256": "0128eca2dc4c6d32f33d175c5fa0dc7772b746c67d8c2e910e8c503b97ad6f22",
+      "published": "2026-12-20T11:16:13Z",
       "summary": "Litematica for Horizon: load .litematic schematics, render ghost blocks, verify builds, list materials and print block by block.",
       "description": "Horizonmatica brings Litematica-style schematic workflows to Mors on Horizon 26.3.\n\n- Load and position .litematic schematics with layer-by-layer ghost-block rendering\n- Live build verifier highlighting missing, wrong-state and extra blocks\n- Complete material list and HUD progress overlay\n- Block-by-block survival printer tuned for Mors' Horizon fork",
-      "changelog": "",
+      "changelog": "Horizonmatica now also installs on plain Horizon, on Nightly 2026-12-13 (7ec3f5b): add it from GitHub, set the instance to that Nightly and press Build. In Mors nothing changes",
       "authors": [
         "fosoaq",
         "keksi2k"
@@ -55,7 +55,7 @@
         "utility",
         "building"
       ],
-      "horizon": "05803432d913ecc4ead1e34253d981c9b0663db6"
+      "horizon": "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
     }
   ]
 }
