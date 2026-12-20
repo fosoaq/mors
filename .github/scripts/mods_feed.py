@@ -100,6 +100,7 @@ def apply(plan_file, release, allow_new):
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.check_call(["gh", "release", "download", p["tag"], "-R", p["repo"], "-p", p["file"], "-D", tmp])
             mid = hmod_id(Path(tmp) / p["file"])
+            signed = INDEX.read_bytes()
             if mid in feed and feed[mid] != p["repo"]:
                 if not renamed(feed[mid], p["repo"]):
                     sys.exit(f"{p['repo']} {p['tag']}: its .hmod is '{mid}', which belongs to {feed[mid]} in the feed: refused")
@@ -113,7 +114,12 @@ def apply(plan_file, release, allow_new):
                 cmd += ["--changelog", p["changelog"]]
             if allow_new:
                 cmd += ["--allow-new", "yes"]
-            subprocess.check_call(cmd)
+            try:
+                subprocess.check_call(cmd)
+            except subprocess.CalledProcessError:
+                # Never leave the feed changed under its old signature (a rename is written before this).
+                INDEX.write_bytes(signed)
+                raise
         done.append(f"{p['repo'].split('/')[-1]} {p['tag']}")
     print(", ".join(done))
 
