@@ -1,5 +1,6 @@
-//! The one way out for what the launcher reaches: game servers (their pings) go through the proxy
-//! in use (`mors_core::share`), or not at all. A proxy that can't be read or reached fails that
+//! The one way out for what the launcher reaches: game servers (their pings) and Horizon's live
+//! count, which the people who run the official SMP serve, go through the proxy in use
+//! (`mors_core::share`), or not at all. A proxy that can't be read or reached fails that
 //! connection, because going out directly would show the server the address the proxy is there to
 //! hide. This computer and its own network are reached directly: a proxy could not get there.
 //!
@@ -39,6 +40,12 @@ fn in_use() -> Result<Option<Proxy>, String> {
 /// `builder` as an agent for the services (not game servers): directly.
 pub fn agent(builder: ureq::AgentBuilder) -> Result<ureq::Agent, String> {
     through(builder, None)
+}
+
+/// `builder` as an agent that shows the proxy's address, not this computer's: through the proxy in
+/// use, or an error when it cannot be read.
+pub fn hidden_agent(builder: ureq::AgentBuilder) -> Result<ureq::Agent, String> {
+    through(builder, in_use()?.as_ref())
 }
 
 /// The name an agent knows its proxy by. ureq reads a proxy from one line of text, where an IPv6
