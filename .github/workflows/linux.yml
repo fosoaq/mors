@@ -117,7 +117,8 @@ jobs:
           # Baritone is compiled into every Mors build (`mods/baritone` submodule -> fosoaq/baritone-mors).
           git -C "$GITHUB_WORKSPACE" submodule update --init --depth 1 mods/baritone
           [ -f "$GITHUB_WORKSPACE/mods/baritone/mod/horizon-mod.toml" ] || { echo "::error::no Baritone source"; exit 1; }
-          if gh release view deps -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "${{ steps.pin.outputs.base_asset }}"; then
+          kept=$(gh release view deps -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' || true)
+          if grep -Fxq "${{ steps.pin.outputs.base_asset }}" <<< "$kept"; then
             echo "cached=true" >> "$GITHUB_OUTPUT"; echo "The base at this pin is kept: no game build."
           else
             echo "cached=false" >> "$GITHUB_OUTPUT"; echo "No base at this pin yet: building it (once)."
@@ -234,7 +235,8 @@ jobs:
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
           echo "asset=$asset" >> "$GITHUB_OUTPUT"
           mkdir -p "$dir"
-          if gh release view deps -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$asset"; then
+          kept=$(gh release view deps -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' || true)
+          if grep -Fxq "$asset" <<< "$kept"; then
             gh release download deps -R "$GITHUB_REPOSITORY" -p "$asset" -D "$W"
             "$GITHUB_WORKSPACE/.github/scripts/kept.sh" "$W/$asset"
             tar -xzf "$W/$asset" -C "$dir" && rm "$W/$asset"

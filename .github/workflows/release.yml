@@ -76,7 +76,8 @@ jobs:
           tag="mors-v$version"
           # The launcher is built when its version is new: the latest release doesn't carry it yet.
           latest=$(gh release list --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName')
-          if gh release view "$latest" --json assets -q '.assets[].name' | grep -Fxq "mors-launcher-$lversion-linux-x64.tar.gz"; then
+          shipped=$(gh release view "$latest" --json assets -q '.assets[].name' || true)
+          if grep -Fxq "mors-launcher-$lversion-linux-x64.tar.gz" <<< "$shipped"; then
             build_launcher=false; launcher_from=$latest
           else
             build_launcher=true; launcher_from=""
