@@ -1837,6 +1837,12 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         }
     }
 
+    state(|t| {
+        eprintln!(
+            "TUNDBG tick={} stage={:?} at={} feet={:?} pos={:?} yaw={} keys={:?} trail={:?}",
+            run.tick, t.stage, t.at, run.feet, run.pos, game.yaw, t.keys, t.trail
+        );
+    });
     match state(|t| t.stage) {
         Stage::Dig => dig_stage(game, &run),
         Stage::Return => return_stage(game, &run),
