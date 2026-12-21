@@ -647,6 +647,11 @@ fn find_repair_workbench_cell(
     candidates.first().map(|(_, p)| *p)
 }
 
+/// Whether the XP ore put down for Mending is still there. It stands in a cell of the tunnel.
+fn repair_ore_standing(game: &Game<'_>) -> bool {
+    runtime::with(|rt| rt.modules.stealth_tunnel.repair_ore_pos).is_some_and(|p| !mors_build::open(game, p))
+}
+
 fn handle_repair(
     game: &mut Game<'_>,
     s: &st::Settings,
@@ -661,6 +666,9 @@ fn handle_repair(
         st.phase = Phase::Repairing;
     });
 
+    // An XP ore still standing is mined first, whatever the pickaxe's durability says by now.
+    let ore_standing = repair_ore_standing(game);
+
     // Ensure the damaged Mending pickaxe is in offhand so it absorbs XP orbs cleanly.
     let off_needs_mend = game.offhand.as_ref().is_some_and(|st_item| {
         if st_item.enchantment_level("minecraft:mending") == 0 {
@@ -670,7 +678,7 @@ fn handle_repair(
         max > 0 && max.saturating_sub(st_item.damage) < s.repair_to
     });
 
-    if !off_needs_mend {
+    if !off_needs_mend && !ore_standing {
         if !own_menu_ready(game) {
             return;
         }
@@ -1612,11 +1620,14 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         state(|t| t.last_health = Some(health));
     }
 
-    // Blocks the world shows as solid again are done (a block being dug is solid until it breaks).
-    let (queued, digging) =
-        state(|t| (t.backfill.entries.iter().map(|e| e.pos).collect::<Vec<_>>(), t.dig_progress.map(|d| d.0)));
+    // Blocks the world shows as solid again are done (a block being dug is solid until it breaks,
+    // and an XP ore put down for Mending only stands in the cell for a while).
+    let (queued, digging, ore) = state(|t| {
+        let queued = t.backfill.entries.iter().map(|e| e.pos).collect::<Vec<_>>();
+        (queued, t.dig_progress.map(|d| d.0), t.repair_ore_pos)
+    });
     for p in queued {
-        if Some(p) != digging && !mors_build::open(game, p) {
+        if Some(p) != digging && Some(p) != ore && !mors_build::open(game, p) {
             state(|t| {
                 // Never sent for: the dig did not take, so it was not dug.
                 let untouched = t
@@ -1793,7 +1804,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         let max = horizon_items::durability::stack_max_damage(game.items(), off);
         let dur = if game.creative || max == 0 { u32::MAX } else { max.saturating_sub(off.damage) };
         state(|t| t.hud_tool_dur = Some((dur, max)));
-        if dur >= run.s.repair_to {
+        if dur >= run.s.repair_to && !repair_ore_standing(game) {
             restore_offhand_pickaxe(game);
             state(|t| {
                 t.repairing = false;
