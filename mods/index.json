@@ -40,7 +40,7 @@
       "published": "2026-12-21T07:02:33Z",
       "summary": "Litematica for Horizon: load .litematic schematics, render ghost blocks, verify builds, list materials and print block by block.",
       "description": "Horizonmatica brings Litematica-style schematic workflows to Mors on Horizon 26.3.\n\n- Load and position .litematic schematics with layer-by-layer ghost-block rendering\n- Live build verifier highlighting missing, wrong-state and extra blocks\n- Complete material list and HUD progress overlay\n- Block-by-block survival printer tuned for Mors' Horizon fork",
-      "changelog": "Horizonmatica has a new home: github.com/fosoaq/horizonmatica. The mod itself is the same as in 0.8.0; Improved; Links**: the mod's home page and bug report links point to the new address. Old addresses still lead there",
+      "changelog": "Horizonmatica has a new home: github.com/fosoaq/horizonmatica. The mod itself is the same as in 0.8.0; Links: the mod's home page and bug report links point to the new address. Old addresses still lead there",
       "authors": [
         "fosoaq",
         "keksi2k"
