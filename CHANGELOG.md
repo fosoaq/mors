@@ -5,6 +5,10 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.22.1
+
+A fix in the launcher; the game is the same as in 0.22.0.
+
 ## 0.22.0
 
 X-Ray and Infinity Miner can use the world seed to find ores, even the ones a server hides from you.
