@@ -2039,7 +2039,8 @@ fn dig_ahead(game: &mut Game<'_>, run: &Run, turned: &mut bool) -> Result<Option
         let Some(next) = state(|t| t.path.first().copied()) else {
             return Ok(Some(End::NoPath));
         };
-        if (next[0] - from[0]).abs() + (next[2] - from[2]).abs() != 1 {
+        if (next[0] - from[0]).abs() + (next[2] - from[2]).abs() != 1 || st::doubles_back(&state(|t| t.walked()), next)
+        {
             state(|t| t.path.clear());
             planned = false;
             continue;

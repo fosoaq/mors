@@ -755,8 +755,7 @@ impl State {
         self.room = None;
     }
 
-    /// The cells the planner may not step onto. A way that doubled back would put one cell on the
-    /// trail twice, and the player would be taken for the earlier one for ever.
+    /// The cells the way has been through; see [`doubles_back`].
     pub fn walked(&self) -> HashSet<[i32; 3]> {
         self.trail.iter().chain(&self.walked_before).copied().collect()
     }
@@ -991,6 +990,13 @@ fn progress_score(pos: [i32; 3], goal: [i32; 3], cfg: &PlanConfig) -> i64 {
     (dx.abs() + dz.abs()) * 100 + dy * 250
 }
 
+/// Whether a step onto `next` leads back into a column of the `walked` cells, at a height where
+/// the two share a block or a floor. Such a way can't be walked: the player is taken for the
+/// earlier cell, or the floor under it is dug out, and the stretch never ends.
+pub fn doubles_back(walked: &HashSet<[i32; 3]>, next: [i32; 3]) -> bool {
+    (-1..=2).any(|dy| walked.contains(&[next[0], next[1] + dy, next[2]]))
+}
+
 /// Plans a safe, stealthy 2x1 corridor from `start` toward `goal` inside a local sliding horizon.
 pub fn plan_corridor(
     start: [i32; 3],
@@ -1082,7 +1088,7 @@ pub fn plan_corridor(
                     continue;
                 }
                 let next = [nx, ny, nz];
-                if walked.contains(&next) {
+                if doubles_back(walked, next) {
                     continue;
                 }
 
@@ -1905,6 +1911,16 @@ mod tests {
         state.trail.extend([[-1, 120, 0], [0, 120, 0]]);
         let res = plan_corridor([0, 120, 0], 0, [8, 120, 0], &own, &state.walked(), &cfg, world);
         assert!(res.steps.is_empty(), "{:?}", res.steps);
+    }
+
+    #[test]
+    fn a_column_walked_through_is_not_entered_again_one_block_lower_or_higher() {
+        let walked = HashSet::from([[0, 90, 0]]);
+        // Head and feet shared, the floor dug out, the old floor as a ceiling to stand under.
+        assert!([88, 89, 90, 91].iter().all(|&y| doubles_back(&walked, [0, y, 0])));
+        assert!(!doubles_back(&walked, [0, 87, 0]));
+        assert!(!doubles_back(&walked, [0, 92, 0]));
+        assert!(!doubles_back(&walked, [1, 90, 0]));
     }
 
     #[test]
