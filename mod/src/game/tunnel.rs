@@ -1937,6 +1937,10 @@ fn dig_stage(game: &mut Game<'_>, run: &Run) {
 
     // Nothing was dug this time: what stopped it is what to do now.
     match end {
+        // The column a repair kept open is sealed before the tunnel ends.
+        End::Goal | End::WrapUp if state(|t| !t.backfill.left_open(0, run.feet).is_empty()) => {
+            state(|t| t.stage = Stage::Seal)
+        }
         End::Goal => finish(game, "reached the destination"),
         End::WrapUp => finish(game, "stopped"),
         End::Room => pause_with_notice(
@@ -2247,7 +2251,9 @@ fn seal_stage(game: &mut Game<'_>, run: &Run) {
     // the tunnel ends here and nothing would come back for it.
     let pocket = (!ending && run.repair.is_some() && run.s.use_inventory_ores).then(|| last.saturating_sub(1));
     let behind: Vec<st::BackfillEntry> = state(|t| {
-        t.backfill.behind(run.at).into_iter().filter(|e| !(run.at == last && Some(e.step) == pocket)).cloned().collect()
+        let open =
+            if ending && run.at == last { t.backfill.left_open(run.at, run.feet) } else { t.backfill.behind(run.at) };
+        open.into_iter().filter(|e| !(run.at == last && Some(e.step) == pocket)).cloned().collect()
     });
     state(|t| {
         t.phase = Phase::Sealing;

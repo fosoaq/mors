@@ -537,6 +537,15 @@ impl BackfillQueue {
         out
     }
 
+    /// What a tunnel ending at trail index `at` still has to seal: the cells behind, and any other
+    /// open cell outside the column the player stands in (a stretch just started has nothing behind).
+    pub fn left_open(&self, at: usize, feet: [i32; 3]) -> Vec<&BackfillEntry> {
+        let mut out: Vec<&BackfillEntry> =
+            self.entries.iter().filter(|e| e.step < at || e.pos[0] != feet[0] || e.pos[2] != feet[2]).collect();
+        out.sort_by_key(|e| (e.step, e.pos[1]));
+        out
+    }
+
     /// How far the farthest cell behind is from the eye.
     pub fn farthest_behind(&self, at: usize, eye: [f64; 3]) -> f64 {
         self.entries.iter().filter(|e| e.step < at).map(|e| dist_sq_block(eye, e.pos)).fold(0.0, f64::max).sqrt()
@@ -1896,6 +1905,17 @@ mod tests {
         assert_eq!(res.steps.len(), 10);
         assert!(res.steps.iter().all(|p| p[1] == 120));
         assert_eq!(res.steps.last(), Some(&[10, 120, 0]));
+    }
+
+    #[test]
+    fn a_tunnel_ending_on_a_new_stretch_still_owes_the_column_beside() {
+        let mut q = BackfillQueue::default();
+        for (x, y) in [(9, 80), (9, 81), (10, 80), (10, 81)] {
+            q.record([x, y, 0], "minecraft:netherrack".into(), None, 0, false, 0);
+        }
+        assert!(q.behind(0).is_empty());
+        let left: Vec<[i32; 3]> = q.left_open(0, [10, 80, 0]).iter().map(|e| e.pos).collect();
+        assert_eq!(left, [[9, 80, 0], [9, 81, 0]]);
     }
 
     #[test]
