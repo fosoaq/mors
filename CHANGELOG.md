@@ -7,6 +7,7 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ### Fixed
 - **Stealth Tunnel**: repairing the pickaxe with carried XP ore no longer leaves a hole in the sealed tunnel where the ore stood.
+- **Stealth Tunnel**: a tunnel that ends while the pickaxe needs repair is sealed to the end.
 
 ## 0.22.2
 

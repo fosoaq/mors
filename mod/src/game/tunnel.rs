@@ -2239,9 +2239,13 @@ fn return_stage(game: &mut Game<'_>, run: &Run) {
 
 /// Walks on through the stretch, looking back and putting each block where it was.
 fn seal_stage(game: &mut Game<'_>, run: &Run) {
-    let last = state(|t| t.trail.len()) - 1;
-    // Repair by XP ore needs an open cell beside the player: the column just behind stays.
-    let pocket = (run.repair.is_some() && run.s.use_inventory_ores).then(|| last.saturating_sub(1));
+    let (last, ending) = state(|t| {
+        let last = t.trail.len() - 1;
+        (last, t.wrap_up || at_goal(&run.s, run.target, t.trail[last]))
+    });
+    // Repair by XP ore needs an open cell beside the player: the column just behind stays, unless
+    // the tunnel ends here and nothing would come back for it.
+    let pocket = (!ending && run.repair.is_some() && run.s.use_inventory_ores).then(|| last.saturating_sub(1));
     let behind: Vec<st::BackfillEntry> = state(|t| {
         t.backfill.behind(run.at).into_iter().filter(|e| !(run.at == last && Some(e.step) == pocket)).cloned().collect()
     });
