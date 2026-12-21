@@ -1837,6 +1837,14 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         }
     }
 
+    state(|t| {
+        let tail: Vec<[i32; 3]> = t.trail.iter().skip(t.trail.len().saturating_sub(5)).copied().collect();
+        eprintln!(
+            "TUNDBG tick={} stage={:?} at={} len={} tail={:?} path={:?} pos={:?} yaw={} keys={:?} first={:?}",
+            run.tick, t.stage, t.at, t.trail.len(), tail, t.path.first(), run.pos, game.yaw, t.keys,
+            t.backfill.first_step()
+        );
+    });
     match state(|t| t.stage) {
         Stage::Dig => dig_stage(game, &run),
         Stage::Return => return_stage(game, &run),
