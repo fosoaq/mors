@@ -20,7 +20,7 @@ one: use it only where it is allowed.
 - **[Baritone](https://github.com/fosoaq/baritone-mors)** built in: `/b goto`, `mine`, `build`, `farm`, `elytra` and the rest.
 - **The launcher**: installs and updates Mors, signs in with Microsoft through Horizon's own program, and finds mods,
   resource packs and shaders. Optional first-party mods in Discover: [EMI](https://github.com/fosoaq/emi-horizon)
-  (items and recipes) and [Horizonmatica](https://github.com/fosoaq/horizonmatica-horizon) (schematics).
+  (items and recipes) and [Horizonmatica](https://github.com/fosoaq/horizonmatica) (schematics).
 
 ## Download
 
@@ -143,7 +143,7 @@ The window's background is drawn by `launcher/packaging/macos/background.py` (ne
 | [`fosoaq/mors-horizon`](https://github.com/fosoaq/mors-horizon) | the Horizon fork with Mors' hooks |
 | [`fosoaq/baritone-mors`](https://github.com/fosoaq/baritone-mors) | Baritone, built into Mors (submodule `mods/baritone`) |
 | [`fosoaq/emi-horizon`](https://github.com/fosoaq/emi-horizon) | EMI, an optional mod |
-| [`fosoaq/horizonmatica-horizon`](https://github.com/fosoaq/horizonmatica-horizon) | Horizonmatica, an optional mod |
+| [`fosoaq/horizonmatica`](https://github.com/fosoaq/horizonmatica) | Horizonmatica, an optional mod |
 
 ## Contributing
 
