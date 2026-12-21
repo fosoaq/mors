@@ -2,7 +2,8 @@
 """Keeps mods/index.json (the signed feed the launcher's Discover reads) at each first-party mod's newest release.
 
   mods_feed.py plan [REPO]          prints, one JSON object a line, the releases newer than the feed
-                                    (REPO: only that repository, which may be new to the feed)
+                                    (REPO: only that repository, which may be new to the feed; its newest
+                                    release is read again even if the feed has it, e.g. after its notes change)
   mods_feed.py apply PLAN RELEASE   downloads each planned .hmod and runs `mors-release publish-mod` on it
                                     (RELEASE: the mors-release program; it signs with MORS_SIGN_KEY). A mod id
                                     stays with its repository (and follows it when GitHub says it was renamed);
@@ -49,8 +50,10 @@ def changelog(body: str) -> str:
     parts = []
     for line in (body or "").splitlines():
         line = line.strip()
-        if not line or line.startswith(("**Full Changelog", "## What's Changed", "## New Contributors")):
+        # Headings only group the notes: in one paragraph they would read as stray words.
+        if not line or line.startswith(("#", "**Full Changelog")):
             continue
+        line = line.replace("**", "")
         line = re.sub(r"\s+by @\S+ in \S+$", "", line)
         line = re.sub(r"https?://\S+", "", line).lstrip("-*# ").strip()
         if line:
@@ -74,7 +77,7 @@ def plan(only=None):
             print(f"{repo} {rel['tag_name']}: expected one .hmod, found {len(hmods)}", file=sys.stderr)
             continue
         have = next((m for m in feed if m["repo"] == repo), None)
-        if have and have["tag"] == rel["tag_name"] and have["file"] == hmods[0]["name"]:
+        if not only and have and have["tag"] == rel["tag_name"] and have["file"] == hmods[0]["name"]:
             print(f"{repo}: {rel['tag_name']} is in the feed", file=sys.stderr)
             continue
         print(json.dumps({"repo": repo, "tag": rel["tag_name"], "file": hmods[0]["name"],
