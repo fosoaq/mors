@@ -194,7 +194,7 @@ pub(in crate::game) fn apply_acts(_game: &mut Game<'_>, acts: Vec<TunnelAct>) ->
                 runtime::with(|rt| {
                     let _ = rt.registry.set(st::ID, "target_mode", ::mors::core::setting::Value::Choice(0));
                     let _ = rt.registry.set(st::ID, "waypoint", ::mors::core::setting::Value::Text(name.clone()));
-                    rt.modules.stealth_tunnel.path.clear();
+                    rt.modules.stealth_tunnel.retarget();
                     rt.registry.notify(NoticeKind::Info, format!("Stealth Tunnel target -> {name}"));
                 });
                 close = true;
@@ -2033,7 +2033,8 @@ fn dig_ahead(game: &mut Game<'_>, run: &Run, turned: &mut bool) -> Result<Option
         let Some(next) = state(|t| t.path.first().copied()) else {
             return Ok(Some(End::NoPath));
         };
-        if (next[0] - from[0]).abs() + (next[2] - from[2]).abs() != 1 {
+        if (next[0] - from[0]).abs() + (next[2] - from[2]).abs() != 1 || st::doubles_back(&state(|t| t.walked()), next)
+        {
             state(|t| t.path.clear());
             planned = false;
             continue;
@@ -2163,7 +2164,8 @@ fn plan(game: &Game<'_>, run: &Run, from: [i32; 3], own: &HashSet<[i32; 3]>, inv
         max_expansions: 3500,
     };
     let start_dir = state(|t| t.last_dir_idx);
-    let planned = plan_corridor(from, start_dir, goal, own, &cfg, |p| {
+    let walked = state(|t| t.walked());
+    let planned = plan_corridor(from, start_dir, goal, own, &walked, &cfg, |p| {
         classify_cell(game, p, run.has_silk, inv, run.s.strict_stealth)
     });
     state(|t| {
@@ -2199,10 +2201,15 @@ fn plug(game: &mut Game<'_>, run: &Run, cells: &[[i32; 3]], turned: &mut bool) -
 
 /// Runs back until the farthest open block is in reach again.
 fn return_stage(game: &mut Game<'_>, run: &Run) {
+    // Cells with a drop still lying in them: the first pass may have been by before it could be
+    // picked up.
+    let lying: HashSet<[i32; 3]> =
+        game.dropped.iter().map(|d| [d.position.x, d.position.y, d.position.z].map(|v| v.floor() as i32)).collect();
     let done = state(|t| {
         let Some(first) = t.backfill.first_step() else { return true };
-        run.at == 0
-            || (first < run.at && run.at - first <= 3 && t.backfill.farthest_behind(run.at, run.eye) <= HOLD_REACH)
+        let drop = t.backfill.entries.iter().filter(|e| lying.contains(&e.pos)).map(|e| e.step).min();
+        let in_reach = t.backfill.farthest_behind(run.at, run.eye) <= HOLD_REACH;
+        run::run_back_done(run.at, first, in_reach, drop)
     });
     if done {
         state(|t| {
@@ -2593,7 +2600,7 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                 if r.is_some() {
                     let _ = rt.registry.set(st::ID, "target_mode", ::mors::core::setting::Value::Choice(0));
                     let _ = rt.registry.set(st::ID, "waypoint", ::mors::core::setting::Value::Text(name.clone()));
-                    rt.modules.stealth_tunnel.path.clear();
+                    rt.modules.stealth_tunnel.retarget();
                     rt.modules.stealth_tunnel.locked_y = None;
                     rt.modules.stealth_tunnel.pause_reason = None;
                     rt.modules.stealth_tunnel.notified_key.clear();
@@ -2645,7 +2652,7 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                                 ::mors::core::setting::Value::Int(y.clamp(-64, 320)),
                             );
                         }
-                        rt.modules.stealth_tunnel.path.clear();
+                        rt.modules.stealth_tunnel.retarget();
                         rt.modules.stealth_tunnel.locked_y = None;
                         rt.modules.stealth_tunnel.pause_reason = None;
                         rt.modules.stealth_tunnel.notified_key.clear();
@@ -2667,7 +2674,7 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
             runtime::with(|rt| {
                 let _ = rt.registry.set(st::ID, "target_mode", ::mors::core::setting::Value::Choice(2));
                 rt.modules.stealth_tunnel.straight_dir = None;
-                rt.modules.stealth_tunnel.path.clear();
+                rt.modules.stealth_tunnel.retarget();
                 rt.modules.stealth_tunnel.locked_y = None;
                 rt.modules.stealth_tunnel.pause_reason = None;
                 rt.modules.stealth_tunnel.notified_key.clear();
@@ -2728,7 +2735,7 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
         Some("clear") => {
             runtime::with(|rt| {
                 rt.modules.stealth_tunnel.backfill.clear();
-                rt.modules.stealth_tunnel.path.clear();
+                rt.modules.stealth_tunnel.retarget();
                 rt.modules.stealth_tunnel.trail.clear();
             });
             vec!["Stealth Tunnel backfill queue cleared.".into()]

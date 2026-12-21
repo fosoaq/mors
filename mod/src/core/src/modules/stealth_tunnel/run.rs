@@ -103,6 +103,18 @@ pub fn waypoint(trail: &[[i32; 3]], at: usize, goal: usize, pos: [f64; 3]) -> [f
     if side > 0.2 { here } else { center(trail[straight(trail, at, goal, 3)]) }
 }
 
+/// Whether the run back is over at trail index `at`: the farthest open block, at index `first`,
+/// is `in_reach` again, and no drop is left farther back. `drop` is the lowest index with an item
+/// lying in an open cell: sealed over, it would be lost in the rock.
+pub fn run_back_done(at: usize, first: usize, in_reach: bool, drop: Option<usize>) -> bool {
+    let close = first < at && at - first <= 3 && in_reach;
+    at == 0
+        || match drop {
+            None => close,
+            Some(drop) => at <= drop && (close || at <= first),
+        }
+}
+
 /// What still fits in the 36 inventory slots.
 #[derive(Clone, Debug, Default)]
 pub struct Room {
@@ -247,6 +259,21 @@ mod tests {
         // A step up ends the run.
         let up = [[0, 70, 0], [1, 71, 0], [2, 71, 0]];
         assert_eq!(straight(&up, 0, 2, 3), 1);
+    }
+
+    #[test]
+    fn the_run_back_goes_as_far_as_the_drops() {
+        // Three blocks short of the farthest open one is near enough to seal it from.
+        assert!(run_back_done(4, 1, true, None));
+        assert!(!run_back_done(5, 1, true, None));
+        // A drop left in that stretch is walked to first, and one nearer the end changes nothing.
+        assert!(!run_back_done(4, 1, true, Some(2)));
+        assert!(run_back_done(2, 1, true, Some(2)));
+        assert!(!run_back_done(9, 1, true, Some(12)));
+        assert!(run_back_done(4, 1, true, Some(12)));
+        assert!(!run_back_done(2, 1, true, Some(1)));
+        assert!(run_back_done(1, 1, true, Some(1)));
+        assert!(run_back_done(0, 1, false, Some(0)));
     }
 
     #[test]

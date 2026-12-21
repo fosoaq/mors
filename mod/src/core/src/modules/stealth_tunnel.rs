@@ -676,6 +676,10 @@ pub struct State {
     pub stage: Stage,
     /// The segment's feet cells: where it started, then every step dug.
     pub trail: Vec<[i32; 3]>,
+    /// The segment before this one: the way on never leads back along it.
+    pub walked_before: Vec<[i32; 3]>,
+    /// The target changed since this segment began, so the next one may go back along it.
+    pub retargeted: bool,
     /// The index on the trail the player is at.
     pub at: usize,
     /// The keys held this tick.
@@ -742,12 +746,25 @@ impl State {
     /// Starts a segment at `feet`, keeping what is still open.
     pub fn new_segment(&mut self, feet: [i32; 3]) {
         self.backfill.restart();
-        self.trail = vec![feet];
+        let walked = std::mem::replace(&mut self.trail, vec![feet]);
+        self.walked_before = if std::mem::take(&mut self.retargeted) { Vec::new() } else { walked };
         self.at = 0;
         self.stage = Stage::Dig;
         self.path.clear();
         self.missing_ticks = 0;
         self.room = None;
+    }
+
+    /// The cells the way has been through; see [`doubles_back`].
+    pub fn walked(&self) -> HashSet<[i32; 3]> {
+        self.trail.iter().chain(&self.walked_before).copied().collect()
+    }
+
+    /// The destination changed: the planned way is dropped and may now lead back.
+    pub fn retarget(&mut self) {
+        self.path.clear();
+        self.walked_before.clear();
+        self.retargeted = true;
     }
 
     /// Everything back to the start, the queue too (the game side says what was left open).
@@ -973,12 +990,20 @@ fn progress_score(pos: [i32; 3], goal: [i32; 3], cfg: &PlanConfig) -> i64 {
     (dx.abs() + dz.abs()) * 100 + dy * 250
 }
 
+/// Whether a step onto `next` leads back into a column of the `walked` cells, at a height where
+/// the two share a block or a floor. Such a way can't be walked: the player is taken for the
+/// earlier cell, or the floor under it is dug out, and the stretch never ends.
+pub fn doubles_back(walked: &HashSet<[i32; 3]>, next: [i32; 3]) -> bool {
+    (-1..=2).any(|dy| walked.contains(&[next[0], next[1] + dy, next[2]]))
+}
+
 /// Plans a safe, stealthy 2x1 corridor from `start` toward `goal` inside a local sliding horizon.
 pub fn plan_corridor(
     start: [i32; 3],
     start_dir: u8,
     goal: [i32; 3],
     own_cells: &HashSet<[i32; 3]>,
+    walked: &HashSet<[i32; 3]>,
     cfg: &PlanConfig,
     world: impl Fn([i32; 3]) -> CellKind,
 ) -> PlanResult {
@@ -1063,6 +1088,9 @@ pub fn plan_corridor(
                     continue;
                 }
                 let next = [nx, ny, nz];
+                if doubles_back(walked, next) {
+                    continue;
+                }
 
                 // Check destination 2x1 column + floor + ceiling.
                 let Some(col_cost) = evaluate_column(next, own_cells, cfg, &world, &mut hazards, &mut seen_haz) else {
@@ -1863,7 +1891,7 @@ mod tests {
     fn planner_holds_locked_y_and_ignores_lower_waypoint_y() {
         let own = HashSet::new();
         let cfg = PlanConfig { locked_y: 120, match_target_y: false, ..PlanConfig::default() };
-        let res = plan_corridor([0, 120, 0], 0, [10, 64, 0], &own, &cfg, |_| solid());
+        let res = plan_corridor([0, 120, 0], 0, [10, 64, 0], &own, &HashSet::new(), &cfg, |_| solid());
         assert!(res.reaches_goal);
         assert_eq!(res.steps.len(), 10);
         assert!(res.steps.iter().all(|p| p[1] == 120));
@@ -1871,21 +1899,52 @@ mod tests {
     }
 
     #[test]
+    fn planner_never_leads_back_along_the_way() {
+        // A corridor that ends at x = 0 with the goal beyond: only the way already walked is left.
+        let world = |p: [i32; 3]| if p[0] > 0 || p[2] != 0 { CellKind::Unbreakable } else { solid() };
+        let own = HashSet::new();
+        let cfg = PlanConfig { locked_y: 120, vertical_detour: false, ..PlanConfig::default() };
+        let back = plan_corridor([0, 120, 0], 0, [8, 120, 0], &own, &HashSet::new(), &cfg, world);
+        assert_eq!(back.steps.first(), Some(&[-1, 120, 0]));
+        let mut state = State::default();
+        state.new_segment([-2, 120, 0]);
+        state.trail.extend([[-1, 120, 0], [0, 120, 0]]);
+        let res = plan_corridor([0, 120, 0], 0, [8, 120, 0], &own, &state.walked(), &cfg, world);
+        assert!(res.steps.is_empty(), "{:?}", res.steps);
+    }
+
+    #[test]
+    fn a_column_walked_through_is_not_entered_again_one_block_lower_or_higher() {
+        let walked = HashSet::from([[0, 90, 0]]);
+        // Head and feet shared, the floor dug out, the old floor as a ceiling to stand under.
+        assert!([88, 89, 90, 91].iter().all(|&y| doubles_back(&walked, [0, y, 0])));
+        assert!(!doubles_back(&walked, [0, 87, 0]));
+        assert!(!doubles_back(&walked, [0, 92, 0]));
+        assert!(!doubles_back(&walked, [1, 90, 0]));
+    }
+
+    #[test]
+    fn the_way_before_stays_closed_until_the_target_changes() {
+        let mut state = State::default();
+        state.new_segment([0, 120, 0]);
+        state.trail.push([1, 120, 0]);
+        state.new_segment([1, 120, 0]);
+        assert!(state.walked().contains(&[0, 120, 0]));
+        state.retarget();
+        assert!(!state.walked().contains(&[0, 120, 0]));
+        state.trail.push([2, 120, 0]);
+        state.new_segment([2, 120, 0]);
+        assert_eq!(state.walked(), HashSet::from([[2, 120, 0]]));
+    }
+
+    #[test]
     fn planner_routes_around_lava_with_one_block_buffer() {
         let own = HashSet::new();
         let cfg = PlanConfig { locked_y: 120, ..PlanConfig::default() };
         let lava = [5, 120, 0];
-        let res =
-            plan_corridor(
-                [0, 120, 0],
-                0,
-                [10, 120, 0],
-                &own,
-                &cfg,
-                |p| {
-                    if p == lava { CellKind::Liquid } else { solid() }
-                },
-            );
+        let res = plan_corridor([0, 120, 0], 0, [10, 120, 0], &own, &HashSet::new(), &cfg, |p| {
+            if p == lava { CellKind::Liquid } else { solid() }
+        });
         assert!(res.reaches_goal);
         assert!(res.steps.iter().all(|p| p[1] == 120), "should route horizontally around lava");
         // No stepped feet or head cell may equal lava OR be orthogonally adjacent to lava!
@@ -1903,14 +1962,14 @@ mod tests {
         let own = HashSet::new();
         let cfg = PlanConfig { locked_y: 122, vertical_detour: true, ..PlanConfig::default() };
         // Single bedrock block at head height (Y=123) -> should sidestep horizontally on Y=122.
-        let res_side = plan_corridor([0, 122, 0], 0, [8, 122, 0], &own, &cfg, |p| {
+        let res_side = plan_corridor([0, 122, 0], 0, [8, 122, 0], &own, &HashSet::new(), &cfg, |p| {
             if p == [4, 123, 0] { CellKind::Unbreakable } else { solid() }
         });
         assert!(res_side.reaches_goal);
         assert!(res_side.steps.iter().all(|p| p[1] == 122));
 
         // Full bedrock wall across all Z at x=4, y=123 -> must dip to y=121 and return to y=122!
-        let res_dip = plan_corridor([0, 122, 0], 0, [8, 122, 0], &own, &cfg, |p| {
+        let res_dip = plan_corridor([0, 122, 0], 0, [8, 122, 0], &own, &HashSet::new(), &cfg, |p| {
             if p[0] == 4 && p[1] >= 123 { CellKind::Unbreakable } else { solid() }
         });
         assert!(res_dip.reaches_goal);
@@ -1922,7 +1981,7 @@ mod tests {
     fn planner_avoids_falling_gravel_ceiling_and_open_caves() {
         let own = HashSet::new();
         let cfg = PlanConfig { locked_y: 120, ..PlanConfig::default() };
-        let res = plan_corridor([0, 120, 0], 0, [8, 120, 0], &own, &cfg, |p| {
+        let res = plan_corridor([0, 120, 0], 0, [8, 120, 0], &own, &HashSet::new(), &cfg, |p| {
             if p == [3, 122, 0] {
                 CellKind::Solid { dig_cost: 15, falling: true, unrestorable: false }
             } else if p == [5, 120, 0] || p == [5, 121, 0] {
@@ -1940,7 +1999,7 @@ mod tests {
     fn planner_avoids_zigzag_with_turn_penalty() {
         let own = HashSet::new();
         let cfg = PlanConfig { locked_y: 120, ..PlanConfig::default() };
-        let res = plan_corridor([0, 120, 0], 0, [8, 120, 8], &own, &cfg, |_| solid());
+        let res = plan_corridor([0, 120, 0], 0, [8, 120, 8], &own, &HashSet::new(), &cfg, |_| solid());
         assert!(res.reaches_goal);
         // Count direction changes: should be just 1 clean 90° turn, not a 15-turn staircase!
         let mut turns = 0usize;
