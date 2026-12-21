@@ -1,5 +1,9 @@
 ## Unreleased
 
+## 0.9.10
+
+- With a proxy on, the count of players in Horizon is now asked through it too, so your own address no longer reaches Horizon's server for it. Server pings already went through the proxy.
+
 ## 0.9.9
 
 - Play works again for token and cookie accounts. It could stop with "isn't registered by the launcher", usually after an update, and nothing short of playing with a Microsoft account got it going.
