@@ -647,6 +647,11 @@ fn find_repair_workbench_cell(
     candidates.first().map(|(_, p)| *p)
 }
 
+/// Whether the XP ore put down for Mending is still there. It stands in a cell of the tunnel.
+fn repair_ore_standing(game: &Game<'_>) -> bool {
+    runtime::with(|rt| rt.modules.stealth_tunnel.repair_ore_pos).is_some_and(|p| !mors_build::open(game, p))
+}
+
 fn handle_repair(
     game: &mut Game<'_>,
     s: &st::Settings,
@@ -661,6 +666,9 @@ fn handle_repair(
         st.phase = Phase::Repairing;
     });
 
+    // An XP ore still standing is mined first, whatever the pickaxe's durability says by now.
+    let ore_standing = repair_ore_standing(game);
+
     // Ensure the damaged Mending pickaxe is in offhand so it absorbs XP orbs cleanly.
     let off_needs_mend = game.offhand.as_ref().is_some_and(|st_item| {
         if st_item.enchantment_level("minecraft:mending") == 0 {
@@ -670,7 +678,7 @@ fn handle_repair(
         max > 0 && max.saturating_sub(st_item.damage) < s.repair_to
     });
 
-    if !off_needs_mend {
+    if !off_needs_mend && !ore_standing {
         if !own_menu_ready(game) {
             return;
         }
@@ -1612,11 +1620,14 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         state(|t| t.last_health = Some(health));
     }
 
-    // Blocks the world shows as solid again are done (a block being dug is solid until it breaks).
-    let (queued, digging) =
-        state(|t| (t.backfill.entries.iter().map(|e| e.pos).collect::<Vec<_>>(), t.dig_progress.map(|d| d.0)));
+    // Blocks the world shows as solid again are done (a block being dug is solid until it breaks,
+    // and an XP ore put down for Mending only stands in the cell for a while).
+    let (queued, digging, ore) = state(|t| {
+        let queued = t.backfill.entries.iter().map(|e| e.pos).collect::<Vec<_>>();
+        (queued, t.dig_progress.map(|d| d.0), t.repair_ore_pos)
+    });
     for p in queued {
-        if Some(p) != digging && !mors_build::open(game, p) {
+        if Some(p) != digging && Some(p) != ore && !mors_build::open(game, p) {
             state(|t| {
                 // Never sent for: the dig did not take, so it was not dug.
                 let untouched = t
@@ -1793,7 +1804,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         let max = horizon_items::durability::stack_max_damage(game.items(), off);
         let dur = if game.creative || max == 0 { u32::MAX } else { max.saturating_sub(off.damage) };
         state(|t| t.hud_tool_dur = Some((dur, max)));
-        if dur >= run.s.repair_to {
+        if dur >= run.s.repair_to && !repair_ore_standing(game) {
             restore_offhand_pickaxe(game);
             state(|t| {
                 t.repairing = false;
@@ -1926,6 +1937,10 @@ fn dig_stage(game: &mut Game<'_>, run: &Run) {
 
     // Nothing was dug this time: what stopped it is what to do now.
     match end {
+        // The column a repair kept open is sealed before the tunnel ends.
+        End::Goal | End::WrapUp if state(|t| !t.backfill.left_open(0, run.feet).is_empty()) => {
+            state(|t| t.stage = Stage::Seal)
+        }
         End::Goal => finish(game, "reached the destination"),
         End::WrapUp => finish(game, "stopped"),
         End::Room => pause_with_notice(
@@ -2228,11 +2243,17 @@ fn return_stage(game: &mut Game<'_>, run: &Run) {
 
 /// Walks on through the stretch, looking back and putting each block where it was.
 fn seal_stage(game: &mut Game<'_>, run: &Run) {
-    let last = state(|t| t.trail.len()) - 1;
-    // Repair by XP ore needs an open cell beside the player: the column just behind stays.
-    let pocket = (run.repair.is_some() && run.s.use_inventory_ores).then(|| last.saturating_sub(1));
+    let (last, ending) = state(|t| {
+        let last = t.trail.len() - 1;
+        (last, t.wrap_up || at_goal(&run.s, run.target, t.trail[last]))
+    });
+    // Repair by XP ore needs an open cell beside the player: the column just behind stays, unless
+    // the tunnel ends here and nothing would come back for it.
+    let pocket = (!ending && run.repair.is_some() && run.s.use_inventory_ores).then(|| last.saturating_sub(1));
     let behind: Vec<st::BackfillEntry> = state(|t| {
-        t.backfill.behind(run.at).into_iter().filter(|e| !(run.at == last && Some(e.step) == pocket)).cloned().collect()
+        let open =
+            if ending && run.at == last { t.backfill.left_open(run.at, run.feet) } else { t.backfill.behind(run.at) };
+        open.into_iter().filter(|e| !(run.at == last && Some(e.step) == pocket)).cloned().collect()
     });
     state(|t| {
         t.phase = Phase::Sealing;
