@@ -5,6 +5,10 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+### Fixed
+- **Stealth Tunnel**: at a cave edge or a step it could walk back and forth for ever and leave the tunnel open. It now ends the stretch there and seals it.
+- **Stealth Tunnel**: goes back for drops it ran past, so they no longer end up sealed inside the rock and missing when the tunnel is closed.
+
 ## 0.22.1
 
 A fix in the launcher; the game is the same as in 0.22.0.
