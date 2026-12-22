@@ -1,7 +1,7 @@
-From 1a9426c8df53aaedda0bcd3707338d83f986bcc9 Mon Sep 17 00:00:00 2001
+From 2a0a69a7ebf4271ac6272cf9afcdfca5b4ab580f Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 21:00:00 +0200
-Subject: [PATCH 10/19] remote: a living entity's interpolation steps come from
+Subject: [PATCH 10/23] remote: a living entity's interpolation steps come from
  their own function
 
 So a native mod can shorten the steps a mob walks to the positions its server sends.
@@ -11,10 +11,10 @@ So a native mod can shorten the steps a mob walks to the positions its server se
  2 files changed, 11 insertions(+), 7 deletions(-)
 
 diff --git a/crates/horizon-client/src/game/network/remote/entities.rs b/crates/horizon-client/src/game/network/remote/entities.rs
-index a29b5630f9..8c7866e84a 100644
+index 90f7efd55d..c82df04ca0 100644
 --- a/crates/horizon-client/src/game/network/remote/entities.rs
 +++ b/crates/horizon-client/src/game/network/remote/entities.rs
-@@ -156,10 +156,10 @@ impl Game<'_> {
+@@ -236,10 +236,10 @@ impl Game<'_> {
                      yaw: m.yaw,
                      pitch: m.head_pitch,
                  };
@@ -29,7 +29,7 @@ index a29b5630f9..8c7866e84a 100644
                  if let Some(at) = stepped_move(handler, packet, entity, position, path, rotation) {
                      // snapTo: setOldPosAndRot too.
                      place_interpolated(m, at);
-@@ -179,9 +179,7 @@ impl Game<'_> {
+@@ -259,9 +259,7 @@ impl Game<'_> {
                      pitch: 0.0,
                  };
                  let handler = r.stepped.entry(id).or_insert_with(|| {
@@ -41,10 +41,10 @@ index a29b5630f9..8c7866e84a 100644
                  if let Some(at) = stepped_move(handler, packet, entity, position, path, rotation) {
                      a.snap(
 diff --git a/crates/horizon-client/src/game/network/remote/mod.rs b/crates/horizon-client/src/game/network/remote/mod.rs
-index ac0cfdb095..9347436f88 100644
+index 81d9de2952..b91b34b723 100644
 --- a/crates/horizon-client/src/game/network/remote/mod.rs
 +++ b/crates/horizon-client/src/game/network/remote/mod.rs
-@@ -401,6 +401,12 @@ impl CartLerp {
+@@ -436,6 +436,12 @@ impl CartLerp {
      }
  }
  
@@ -54,9 +54,9 @@ index ac0cfdb095..9347436f88 100644
 +    horizon_client::lan::tracking::settings(kind).1 as i32
 +}
 +
- /// `SteppedInterpolationHandler.doInterpolate`'s `setPos` and `setRot` on a
- /// mob: its yaw kept continuous (the same turn as vanilla's, without the
- /// wrap that would spin it in the frame between ticks), its pitch clamped.
+ /// `SteppedInterpolationHandler.doInterpolate`: `setPos` and finite `setRot`.
+ fn place_interpolated(m: &mut Mob, at: PosRot) {
+     m.position = Vec3::new(at.position[0], at.position[1], at.position[2]);
 -- 
 2.54.0 (Apple Git-157)
 

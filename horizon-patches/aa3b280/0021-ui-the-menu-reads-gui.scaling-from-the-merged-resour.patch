@@ -1,0 +1,31 @@
+From a4f471781dc2b003ac55dfc8f157363b0a98408e Mon Sep 17 00:00:00 2001
+From: fosoaq <68387943+fosoaq@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 23:18:46 +0000
+Subject: [PATCH 21/23] ui: the menu reads gui.scaling from the merged
+ resources, not the bare prepared root
+
+A pack's nine-slice button stretched whole until the first resource reload, because the menu bundle read its sprite metadata without the packs.
+---
+ crates/horizon-client/src/game/interface/startup_menu.rs | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/crates/horizon-client/src/game/interface/startup_menu.rs b/crates/horizon-client/src/game/interface/startup_menu.rs
+index 21791bad70..2e1075a550 100644
+--- a/crates/horizon-client/src/game/interface/startup_menu.rs
++++ b/crates/horizon-client/src/game/interface/startup_menu.rs
+@@ -142,9 +142,9 @@ impl StartupMenu {
+         additional_data: Arc<[Arc<horizon_client::datapack::DataPack>]>,
+         splashes: &str,
+     ) {
+-        horizon_client::ui::load_metadata(
+-            &horizon_assets::resource_source::ResourceSource::directory(root.to_path_buf()),
+-        );
++        // The GUI sprites' scaling is read from the merged source (a pack's `gui.scaling`), not
++        // the bare prepared root.
++        horizon_client::ui::load_metadata(&source);
+         self.source = Some(source);
+         horizon_client::lang::set(self.load_language(&settings.language));
+         self.root = root;
+-- 
+2.54.0 (Apple Git-157)
+

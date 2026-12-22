@@ -1,7 +1,7 @@
-From 0bc8ef679b6cf44b0022d4e1f369373a566a486e Mon Sep 17 00:00:00 2001
+From 94be127206a6c023ffce3ab867c0c49c0524623f Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:07:00 +0200
-Subject: [PATCH 08/19] client: what the replaceable motion and net functions
+Subject: [PATCH 08/23] client: what the replaceable motion and net functions
  reach is public
 
 `living_attributes::attribute_error` and `QueuedWriter::send` were `pub(crate)`: a mod's copy
@@ -12,10 +12,10 @@ of a motion or net function lives in another crate and could not reach them.
  2 files changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/crates/horizon-client/src/living_attributes.rs b/crates/horizon-client/src/living_attributes.rs
-index c1fb96ee3f..8d20f31812 100644
+index 0e4751ee34..afab703386 100644
 --- a/crates/horizon-client/src/living_attributes.rs
 +++ b/crates/horizon-client/src/living_attributes.rs
-@@ -32,7 +32,7 @@ use {
+@@ -33,7 +33,7 @@ use {
  /// An entity's attribute instances, as a player has them.
  pub type Live = LiveAttributes<Box<dyn Identities>>;
  
@@ -25,10 +25,10 @@ index c1fb96ee3f..8d20f31812 100644
  }
  
 diff --git a/crates/horizon-client/src/net/queued_writer.rs b/crates/horizon-client/src/net/queued_writer.rs
-index b100d9123a..1eace05570 100644
+index 88228df556..a08af80f69 100644
 --- a/crates/horizon-client/src/net/queued_writer.rs
 +++ b/crates/horizon-client/src/net/queued_writer.rs
-@@ -262,7 +262,7 @@ impl QueuedWriter {
+@@ -269,7 +269,7 @@ impl QueuedWriter {
          }
          self.sender.lock().unwrap().take();
      }

@@ -1,7 +1,7 @@
-From 19e271f79a2fce69e91fe1e6207065aa13e99642 Mon Sep 17 00:00:00 2001
+From 4603df941d62f77abb08f3aa01fbcee6dcee12d8 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Fri, 4 Dec 2026 12:00:00 +0200
-Subject: [PATCH 12/19] gfx: the world's aspect ratio is replaceable
+Subject: [PATCH 12/23] gfx: the world's aspect ratio is replaceable
 
 `world_aspect` gets the window's width over height before `View::screen` builds the lens and
 the frustum from it, so a native mod can stretch the world's picture (the HUD and the
@@ -13,10 +13,10 @@ does not compile.
  2 files changed, 9 insertions(+)
 
 diff --git a/crates/horizon-client-render/src/camera.rs b/crates/horizon-client-render/src/camera.rs
-index 783db176af..f71c4b5ba9 100644
+index 6d949fc04f..eadfa25e86 100644
 --- a/crates/horizon-client-render/src/camera.rs
 +++ b/crates/horizon-client-render/src/camera.rs
-@@ -1077,6 +1077,14 @@ pub fn spinning_effect_matrix(intensity: f32, angle_degrees: f32) -> glam::Mat4
+@@ -1093,6 +1093,14 @@ pub fn spinning_effect_matrix(intensity: f32, angle_degrees: f32) -> glam::Mat4
          * glam::Mat4::from_axis_angle(axis, -angle)
  }
  

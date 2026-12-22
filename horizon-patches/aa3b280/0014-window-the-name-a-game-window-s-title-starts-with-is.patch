@@ -1,7 +1,7 @@
-From 9ed1cea9d50cd5e41db49a026419277a52f31efe Mon Sep 17 00:00:00 2001
+From 97d2a49123eb61b1aac40e68884accb993b65fa3 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 01:13:59 +0200
-Subject: [PATCH 14/19] window: the name a game window's title starts with is
+Subject: [PATCH 14/23] window: the name a game window's title starts with is
  replaceable
 
 ---
@@ -9,11 +9,11 @@ Subject: [PATCH 14/19] window: the name a game window's title starts with is
  1 file changed, 9 insertions(+), 2 deletions(-)
 
 diff --git a/crates/horizon-client/src/game/runtime/split/windows.rs b/crates/horizon-client/src/game/runtime/split/windows.rs
-index c3195aebd3..022ed2b578 100644
+index 1e51309654..9d2bbaa246 100644
 --- a/crates/horizon-client/src/game/runtime/split/windows.rs
 +++ b/crates/horizon-client/src/game/runtime/split/windows.rs
-@@ -465,9 +465,9 @@ impl<'a> Split<'a> {
-             n => format!(" - Window {n}"),
+@@ -473,9 +473,9 @@ impl<'a> Split<'a> {
+             n => format!(" - {}", window_name(n)),
          };
          if self.players() > 1 && !who.is_empty() {
 -            format!("Horizon{name} · {}", who.join(", "))
@@ -24,7 +24,7 @@ index c3195aebd3..022ed2b578 100644
          }
      }
  
-@@ -689,6 +689,13 @@ pub(super) fn paced_surface(window1_shown: bool, surfaces: usize) -> usize {
+@@ -697,6 +697,13 @@ pub(super) fn paced_surface(window1_shown: bool, surfaces: usize) -> usize {
      if window1_shown || surfaces < 2 { 0 } else { 1 }
  }
  

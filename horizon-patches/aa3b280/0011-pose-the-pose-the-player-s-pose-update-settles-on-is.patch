@@ -1,7 +1,7 @@
-From 963cb7f374f28bc275c6f93545c95d5d33463483 Mon Sep 17 00:00:00 2001
+From 3f347e62a84f39b455f7d4f545e346519f0f75d3 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 21:01:00 +0200
-Subject: [PATCH 11/19] pose: the pose the player's pose update settles on is
+Subject: [PATCH 11/23] pose: the pose the player's pose update settles on is
  replaceable
 
 `self_pose` gets the pose `updatePlayerPose` chose, so a native mod can keep the client's own
@@ -11,10 +11,10 @@ player out of one (no swimming or crawling pose).
  1 file changed, 16 insertions(+), 1 deletion(-)
 
 diff --git a/crates/horizon-client/src/pose.rs b/crates/horizon-client/src/pose.rs
-index e1ab71012c..1c060e4982 100644
+index 7220f347ae..c0412ebfe8 100644
 --- a/crates/horizon-client/src/pose.rs
 +++ b/crates/horizon-client/src/pose.rs
-@@ -264,6 +264,10 @@ impl MotionWorld<'_, '_, '_> {
+@@ -280,6 +280,10 @@ impl MotionWorld<'_, '_, '_> {
          } else {
              Pose::Standing
          };
@@ -25,7 +25,7 @@ index e1ab71012c..1c060e4982 100644
          if !self.player.spectator {
              let d_dim = self.player.dimensions_for_pose(desired)?;
              let swim_dim = self.player.dimensions_for_pose(Pose::Swimming)?;
-@@ -271,7 +275,8 @@ impl MotionWorld<'_, '_, '_> {
+@@ -287,7 +291,8 @@ impl MotionWorld<'_, '_, '_> {
                  && d_dim.height >= swim_dim.height
                  && self.can_fit_pose(desired)?
              {
@@ -35,15 +35,15 @@ index e1ab71012c..1c060e4982 100644
              }
          }
          if !self.can_fit_pose(Pose::Swimming)? {
-@@ -284,6 +289,7 @@ impl MotionWorld<'_, '_, '_> {
-         } else {
-             Pose::Swimming
-         };
+@@ -305,6 +310,7 @@ impl MotionWorld<'_, '_, '_> {
+             } else {
+                 Pose::Swimming
+             };
 +        let pose = self_pose(client, self.player.pose, pose);
          self.player.set_pose(pose)
      }
      /// The end of a server's copy of a player's tick (`ServerPlayer.doTick`
-@@ -330,6 +336,15 @@ impl MotionWorld<'_, '_, '_> {
+@@ -360,6 +366,15 @@ impl MotionWorld<'_, '_, '_> {
      }
  }
  

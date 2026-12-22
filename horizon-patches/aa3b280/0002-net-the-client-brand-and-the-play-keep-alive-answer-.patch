@@ -1,7 +1,7 @@
-From fcaa2d2a2418744ac1a7bd3247b9dbe741cde5c6 Mon Sep 17 00:00:00 2001
+From e2a4d7b3f73c6461488348c080e2586fb35a875e Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:01:00 +0200
-Subject: [PATCH 02/19] net: the client brand and the play keep-alive answer
+Subject: [PATCH 02/23] net: the client brand and the play keep-alive answer
  are replaceable
 
 `brand()` takes the marker; the play `KeepAlive` is answered by `answer_keep_alive`, also
@@ -11,10 +11,10 @@ replaceable, so a native mod can answer it later.
  1 file changed, 11 insertions(+), 1 deletion(-)
 
 diff --git a/crates/horizon-client/src/net.rs b/crates/horizon-client/src/net.rs
-index 86fab1fda6..c5affcb0de 100644
+index 8f80170560..b1886f8530 100644
 --- a/crates/horizon-client/src/net.rs
 +++ b/crates/horizon-client/src/net.rs
-@@ -1309,6 +1309,15 @@ fn bundle_entry_bytes(payload_capacity: usize, packet: &play::Clientbound) -> us
+@@ -1730,6 +1730,15 @@ fn bundle_entry_bytes(payload_capacity: usize, packet: &play::Clientbound) -> us
  /// Route one game event either straight to the channel or into the open
  /// bundle. A bundle is published once, after its closing delimiter, so the
  /// game can only ever receive it whole.
@@ -30,7 +30,7 @@ index 86fab1fda6..c5affcb0de 100644
  fn emit(send: &ingress::Producer<Event>, batch: &mut Option<Vec<Event>>, event: Event) -> bool {
      match batch {
          Some(events) => {
-@@ -1454,7 +1463,7 @@ fn receive_play(
+@@ -1932,7 +1941,7 @@ fn receive_play(
              }
          };
          match packet {
@@ -39,7 +39,7 @@ index 86fab1fda6..c5affcb0de 100644
              play::Clientbound::ResourcePackPush(p) => {
                  let _ = emit(send, &mut batch, Event::PackPush(p));
              }
-@@ -2055,6 +2064,7 @@ fn receive_brand(payload: &cfg::CustomPayload, send: &ingress::Producer<Event>)
+@@ -2566,6 +2575,7 @@ fn receive_brand(payload: &cfg::CustomPayload, send: &ingress::Producer<Event>)
  }
  
  /// `ClientBrandRetriever.getClientModName`: vanilla's default client brand.
