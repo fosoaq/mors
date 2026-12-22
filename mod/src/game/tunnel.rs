@@ -701,7 +701,7 @@ fn handle_gate(game: &mut Game<'_>, run: &Run) -> bool {
                             pause_with_notice(
                                 game,
                                 "crawl_gate",
-                                format!("Stealth Tunnel paused: liquid beside the head of the cell at {x} {y} {z}"),
+                                format!("Stealth Tunnel paused: the head of the cell at {x} {y} {z} can't be dug out (bedrock or liquid)"),
                                 NoticeKind::Warn,
                             );
                             return true;

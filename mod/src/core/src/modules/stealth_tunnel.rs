@@ -1394,11 +1394,25 @@ pub fn plan_corridor(
 
                 // Check the destination column + floor + ceiling (a crawl cell: feet under a solid roof).
                 let (col_cost, extra_cost) = if cfg.crawl {
-                    let Some(c) =
+                    let Some(mut c) =
                         crawl_step_cost(cur.pos, next, dy, own_cells, cfg, &world, &mut hazards, &mut seen_haz)
                     else {
                         continue;
                     };
+                    // A flat cell after a step is entered from the upright position: its head is
+                    // dug for the trapdoor to go in, with a roof that holds over it.
+                    if dy == 0 && parent.get(&key).is_some_and(|(p, _)| p[1] != cur.pos[1]) {
+                        let head = [nx, ny + 1, nz];
+                        let Some(hc) =
+                            cell_dig_cost(head, own_cells.contains(&head), cfg, &world, &mut hazards, &mut seen_haz)
+                        else {
+                            continue;
+                        };
+                        if !roof_ok([nx, ny + 2, nz], cfg, &world, &mut hazards, &mut seen_haz) {
+                            continue;
+                        }
+                        c += hc;
+                    }
                     (c, 0)
                 } else {
                     let Some(col_cost) = evaluate_column(next, own_cells, cfg, &world, &mut hazards, &mut seen_haz)
@@ -2725,6 +2739,25 @@ mod tests {
             plan_corridor([0, 120, 0], 0, [8, 120, 0], &HashSet::from([[0, 120, 0]]), &HashSet::new(), &cfg, world);
         assert!(plan.reaches_goal, "{:?}", plan.steps);
         assert!(plan.steps.iter().any(|p| p[1] != 120) || plan.steps.iter().any(|p| p[2] != 0));
+    }
+
+    #[test]
+    fn crawl_flat_cell_after_a_step_needs_a_head_to_dig() {
+        // A wall of bedrock from y=120 up across x=4: a step down at x=3 would land the walker
+        // upright before it, with no head to dig for the trapdoor. Nothing goes there.
+        let world = |p: [i32; 3]| {
+            if p[0] == 4 && p[1] >= 120 && p[2].abs() <= 60 {
+                CellKind::Unbreakable
+            } else if p[1] == 0 {
+                CellKind::Air
+            } else {
+                CellKind::Solid { dig_cost: 10, falling: false, unrestorable: false }
+            }
+        };
+        let cfg = PlanConfig { vertical_detour: true, ..crawl_cfg() };
+        let plan =
+            plan_corridor([0, 120, 0], 0, [8, 120, 0], &HashSet::from([[0, 120, 0]]), &HashSet::new(), &cfg, world);
+        assert!(!plan.steps.contains(&[4, 119, 0]), "{:?}", plan.steps);
     }
 
     #[test]
