@@ -848,7 +848,7 @@ pub fn no_clip_dbg(client_side: bool, entity: i32) {
         let seen = mors_core::runtime::try_with(|rt| {
             (rt.registry.is_on(mors_core::modules::no_clip::ID), rt.modules.shapes.me)
         });
-        log::info!("DBG noclip hook client_side={client_side} entity={entity} on/me={seen:?}");
+        eprintln!("DBG noclip hook client_side={client_side} entity={entity} on/me={seen:?}");
     }
 }
 
