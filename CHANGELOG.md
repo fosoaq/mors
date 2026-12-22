@@ -5,6 +5,9 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+### Fixed
+- **Stealth Tunnel**: after a pickaxe repair, or a pause in the middle of one, the off hand is given back as it was: a block no longer ends up there in place of an empty hand or the item that was in it.
+
 ## 0.22.4
 
 ### Fixed
