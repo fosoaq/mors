@@ -5,12 +5,17 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
-## 0.22.7
+## 0.23.1
 
 Mors now runs on the Horizon game build of 19 December, with the game fixes it brings.
 
 ### Improved
 - **Inventory Sort**: the sort key is now the game's own sort key, set in the controls next to the other keys.
+
+## 0.23.0
+
+### New
+- **Stealth Tunnel**: a new `Tunnel size` setting, 1x1. The tunnel is one block high and the player crawls through it under a solid roof: about half as fast as 2x1, nearly as fast with Swift Sneak III on the leggings, and half the wear on the pickaxe. A carried trapdoor lets the player down into the crawl and is picked up again. Steps up and down, shulker boxes and sealing work in it too.
 
 ## 0.22.6
 

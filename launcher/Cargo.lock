@@ -3451,7 +3451,7 @@ dependencies = [
 
 [[package]]
 name = "mors-core"
-version = "0.22.7"
+version = "0.23.1"
 
 [[package]]
 name = "mors-launcher"
