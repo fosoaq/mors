@@ -1389,7 +1389,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     });
 
     // Eye of ender triangulation
-    for (id, origin, vel) in game.end.eyes_tracked() {
+    for (id, origin, vel, _) in game.end.eyes_tracked() {
         if st::state(|s| s.eyes.insert(id)) {
             let dir = [vel[0], vel[2]];
             let from = [origin[0], origin[2]];
