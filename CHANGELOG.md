@@ -5,6 +5,9 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+### New
+- **Baritone**: the new `renderCachedChunks` setting (`/b set renderCachedChunks true`) draws the chunks Baritone remembers from earlier visits where the server sends none, see-through at `cachedChunksOpacity` (0.5 by default). They are replaced by the real chunks as they load.
+
 ## 0.23.1
 
 Mors now runs on the Horizon game build of 19 December, with the game fixes it brings.
