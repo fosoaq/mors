@@ -700,7 +700,8 @@ fn handle_repair(
                     game.stack_in(i).is_some_and(|st_i| st_i.item.as_ref() == "minecraft:experience_bottle")
                 })?;
                 let hb = hotbar_destination(game);
-                let ok = crate::game::mors_sort::tweak_click(game, inv, 0, Input::Pickup) && crate::game::mors_sort::tweak_click(game, hb, 0, Input::Pickup);
+                let ok = crate::game::mors_sort::tweak_click(game, inv, 0, Input::Pickup)
+                    && crate::game::mors_sort::tweak_click(game, hb, 0, Input::Pickup);
                 if game.carried.is_some() {
                     crate::game::mors_sort::tweak_click(game, inv, 0, Input::Pickup);
                 }
@@ -1261,7 +1262,12 @@ fn handle_shulker(game: &mut Game<'_>, s: &st::Settings, eye: [f64; 3], player_p
                         });
 
                         if let Some(cidx) = pull_idx {
-                            did_move = crate::game::mors_sort::tweak_click(game, SHULKER_CONTAINER + cidx, 0, Input::QuickMove);
+                            did_move = crate::game::mors_sort::tweak_click(
+                                game,
+                                SHULKER_CONTAINER + cidx,
+                                0,
+                                Input::QuickMove,
+                            );
                         }
                     }
                 }
@@ -1278,7 +1284,8 @@ fn handle_shulker(game: &mut Game<'_>, s: &st::Settings, eye: [f64; 3], player_p
                                 .is_some_and(|st_i| normalize_drop_to_block(&st_i.item) == want_norm)
                         })
                     {
-                        did_move = crate::game::mors_sort::tweak_click(game, SHULKER_CONTAINER + cidx, 0, Input::QuickMove);
+                        did_move =
+                            crate::game::mors_sort::tweak_click(game, SHULKER_CONTAINER + cidx, 0, Input::QuickMove);
                     }
                 }
             }

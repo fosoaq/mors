@@ -39,12 +39,14 @@ fn listed(list: &[String], item: &str) -> bool {
 
 /// Moves the stack in `from` onto `to` (merging, or swapping what is there back into `from`).
 fn put(game: &mut Game<'_>, from: usize, to: usize) -> bool {
-    crate::game::mors_sort::tweak_click(game, from, 0, Input::Pickup) && crate::game::mors_sort::tweak_click(game, to, 0, Input::Pickup) && {
-        if game.carried.is_some() {
-            crate::game::mors_sort::tweak_click(game, from, 0, Input::Pickup);
+    crate::game::mors_sort::tweak_click(game, from, 0, Input::Pickup)
+        && crate::game::mors_sort::tweak_click(game, to, 0, Input::Pickup)
+        && {
+            if game.carried.is_some() {
+                crate::game::mors_sort::tweak_click(game, from, 0, Input::Pickup);
+            }
+            true
         }
-        true
-    }
 }
 
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
@@ -585,12 +587,14 @@ fn auto_smelter(game: &mut Game<'_>) {
 
 /// Moves one item of the stack in `from` onto `to`, the rest back.
 fn put_one(game: &mut Game<'_>, from: usize, to: usize) -> bool {
-    crate::game::mors_sort::tweak_click(game, from, 0, Input::Pickup) && crate::game::mors_sort::tweak_click(game, to, 1, Input::Pickup) && {
-        if game.carried.is_some() {
-            crate::game::mors_sort::tweak_click(game, from, 0, Input::Pickup);
+    crate::game::mors_sort::tweak_click(game, from, 0, Input::Pickup)
+        && crate::game::mors_sort::tweak_click(game, to, 1, Input::Pickup)
+        && {
+            if game.carried.is_some() {
+                crate::game::mors_sort::tweak_click(game, from, 0, Input::Pickup);
+            }
+            true
         }
-        true
-    }
 }
 
 /// Auto Brewer: with a brewing stand open (bottles 0-2, ingredient 3, fuel 4), one move a settled
