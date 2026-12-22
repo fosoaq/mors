@@ -797,9 +797,10 @@ pub struct Gate {
 }
 
 impl Gate {
-    pub fn new(index: usize, cell: [i32; 3], carried: u32) -> Self {
+    pub fn new(index: usize, from: usize, cell: [i32; 3], carried: u32) -> Self {
         Self {
             index,
+            from,
             cell,
             trap: [cell[0], cell[1] + 1, cell[2]],
             stage: GateStage::Dig,
