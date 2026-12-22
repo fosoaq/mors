@@ -730,6 +730,12 @@ fn handle_gate(game: &mut Game<'_>, run: &Run) -> bool {
                     );
                     return true;
                 };
+                // The body must stand clear of the cell: a block is not set into the player.
+                if (run.pos[0] - center[0]).abs() < 0.8 && (run.pos[2] - center[2]).abs() < 0.8 {
+                    steer(game, run, g.index - 1, false, true, &mut turned);
+                    set_gate(Some(g));
+                    return true;
+                }
                 let neighbor = [x + DIRS6[d][0], y, z + DIRS6[d][2]];
                 let face = (d ^ 1) as i32;
                 let normal = DIRS6[face as usize];
