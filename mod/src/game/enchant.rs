@@ -252,17 +252,17 @@ fn swap_table_with_slot(game: &mut Game<'_>, inv_slot: usize) -> bool {
     if game.carried.is_some() {
         return false;
     }
-    if !game.tweak_click(ENCHANT_INPUT, 0, Input::Pickup) {
+    if !crate::game::mors_sort::tweak_click(game, ENCHANT_INPUT, 0, Input::Pickup) {
         return false;
     }
-    if !game.tweak_click(inv_slot, 0, Input::Pickup) {
+    if !crate::game::mors_sort::tweak_click(game, inv_slot, 0, Input::Pickup) {
         if game.carried.is_some() {
-            game.tweak_click(ENCHANT_INPUT, 0, Input::Pickup);
+            crate::game::mors_sort::tweak_click(game, ENCHANT_INPUT, 0, Input::Pickup);
         }
         return false;
     }
     if game.carried.is_some() {
-        game.tweak_click(ENCHANT_INPUT, 0, Input::Pickup);
+        crate::game::mors_sort::tweak_click(game, ENCHANT_INPUT, 0, Input::Pickup);
     }
     true
 }

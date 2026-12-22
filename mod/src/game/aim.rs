@@ -52,7 +52,7 @@ fn ghost_hand(game: &mut Game<'_>) {
     }
     let Some(eye) = game.eye_position() else { return };
     let look = horizon_client::gizmos::view_vector(game.pitch, game.yaw);
-    let reach = game.block_reach;
+    let reach = game.block_interaction_range();
     let mut last = [i32::MIN; 3];
     let mut found = None;
     let mut t = 0.0;

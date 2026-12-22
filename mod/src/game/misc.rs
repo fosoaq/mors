@@ -439,7 +439,7 @@ fn login(game: &mut Game<'_>) {
         )
     });
     // The password goes only to a server listed exactly, never to any other.
-    let address = game.server_address().unwrap_or_default();
+    let address = game.last_server.address().unwrap_or_default();
     if password.is_empty() || !al::allowed(&only, address) {
         return;
     }
@@ -571,7 +571,7 @@ fn names(game: &Game<'_>) {
         return;
     }
     let Some(r) = game.remote.as_ref() else { return };
-    let address = game.server_address().unwrap_or_default().to_owned();
+    let address = game.last_server.address().unwrap_or_default().to_owned();
     let dir = game.native_data_dir(::mors::ID).join("names");
     let path = dir.join(nc::file_name(&address));
     let fresh: Vec<String> = NAMES.with_borrow_mut(|(server, known)| {
@@ -843,7 +843,7 @@ pub(in crate::game) fn discord(game: &Game<'_>) {
         return;
     }
     let in_world = game.player.is_some();
-    let server = match game.server_address() {
+    let server = match game.last_server.address() {
         _ if !in_world => String::new(),
         Some(address) => address.to_owned(),
         None => "single player".to_owned(),
@@ -910,6 +910,6 @@ thread_local! {
 
 /// Seconds since a multiplayer server last sent a packet (the HUD's lag notifier).
 pub(in crate::game) fn silence(game: &Game<'_>) -> Option<f32> {
-    game.remote.as_ref().filter(|_| game.server_address().is_some())?;
+    game.remote.as_ref().filter(|_| game.last_server.address().is_some())?;
     HEARD.get().map(|t| t.elapsed().as_secs_f32())
 }

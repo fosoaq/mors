@@ -385,7 +385,7 @@ fn bring_and_select(game: &mut Game<'_>, slot: usize) -> bool {
         return false;
     }
     let hb = hotbar_destination(game);
-    let ok = game.tweak_click(slot, hb as i32, Input::Swap);
+    let ok = crate::game::mors_sort::tweak_click(game, slot, hb as i32, Input::Swap);
     if ok {
         game.selected = hb;
         game.remote_send_carried();
@@ -426,7 +426,7 @@ fn find_block_slot(game: &mut Game<'_>, expected: &str, strict_stealth: bool, fa
                 })
             }) {
                 let hb = hotbar_destination(game);
-                if game.tweak_click(inv_slot, hb as i32, Input::Swap) {
+                if crate::game::mors_sort::tweak_click(game, inv_slot, hb as i32, Input::Swap) {
                     return Some(hb);
                 }
             }
@@ -580,7 +580,7 @@ fn restore_offhand_pickaxe(game: &mut Game<'_>) {
         return;
     }
     let dst = origin.filter(|&i| i < 36).unwrap_or_else(|| hotbar_destination(game));
-    if game.tweak_click(dst, 40, Input::Swap) {
+    if crate::game::mors_sort::tweak_click(game, dst, 40, Input::Swap) {
         runtime::with(|rt| rt.modules.stealth_tunnel.repair_origin_slot = None);
     }
 }
@@ -682,7 +682,7 @@ fn handle_repair(
         if !own_menu_ready(game) {
             return;
         }
-        if game.tweak_click(damaged_slot, 40, Input::Swap) {
+        if crate::game::mors_sort::tweak_click(game, damaged_slot, 40, Input::Swap) {
             runtime::with(|rt| rt.modules.stealth_tunnel.repair_origin_slot = Some(damaged_slot));
         }
         return;
@@ -700,9 +700,9 @@ fn handle_repair(
                     game.stack_in(i).is_some_and(|st_i| st_i.item.as_ref() == "minecraft:experience_bottle")
                 })?;
                 let hb = hotbar_destination(game);
-                let ok = game.tweak_click(inv, 0, Input::Pickup) && game.tweak_click(hb, 0, Input::Pickup);
+                let ok = crate::game::mors_sort::tweak_click(game, inv, 0, Input::Pickup) && crate::game::mors_sort::tweak_click(game, hb, 0, Input::Pickup);
                 if game.carried.is_some() {
-                    game.tweak_click(inv, 0, Input::Pickup);
+                    crate::game::mors_sort::tweak_click(game, inv, 0, Input::Pickup);
                 }
                 ok.then_some(hb)
             });
@@ -1196,7 +1196,7 @@ fn handle_shulker(game: &mut Game<'_>, s: &st::Settings, eye: [f64; 3], player_p
                 ShulkerPurpose::StashOverflow => {
                     if shulker_has_space && let Some(pslot) = pick_slot_to_stash(game, &queued_blocks, s.min_free_slots)
                     {
-                        did_move = game.tweak_click(pslot, 0, Input::QuickMove);
+                        did_move = crate::game::mors_sort::tweak_click(game, pslot, 0, Input::QuickMove);
                     }
                 }
                 ShulkerPurpose::RestockRepair => {
@@ -1205,7 +1205,7 @@ fn handle_shulker(game: &mut Game<'_>, s: &st::Settings, eye: [f64; 3], player_p
                         && shulker_has_space
                         && let Some(pslot) = pick_slot_to_stash(game, &queued_blocks, 1)
                     {
-                        did_move = game.tweak_click(pslot, 0, Input::QuickMove);
+                        did_move = crate::game::mors_sort::tweak_click(game, pslot, 0, Input::QuickMove);
                     } else if inv_empty > 0 {
                         let inv_counts = inventory_counts(game);
                         let have_bottles = inv_counts.get("minecraft:experience_bottle").copied().unwrap_or(0);
@@ -1261,7 +1261,7 @@ fn handle_shulker(game: &mut Game<'_>, s: &st::Settings, eye: [f64; 3], player_p
                         });
 
                         if let Some(cidx) = pull_idx {
-                            did_move = game.tweak_click(SHULKER_CONTAINER + cidx, 0, Input::QuickMove);
+                            did_move = crate::game::mors_sort::tweak_click(game, SHULKER_CONTAINER + cidx, 0, Input::QuickMove);
                         }
                     }
                 }
@@ -1271,14 +1271,14 @@ fn handle_shulker(game: &mut Game<'_>, s: &st::Settings, eye: [f64; 3], player_p
                         && shulker_has_space
                         && let Some(pslot) = pick_slot_to_stash(game, &queued_blocks, 0)
                     {
-                        did_move = game.tweak_click(pslot, 0, Input::QuickMove);
+                        did_move = crate::game::mors_sort::tweak_click(game, pslot, 0, Input::QuickMove);
                     } else if inv_empty > 0
                         && let Some(cidx) = (0..SHULKER_SLOTS).find(|&i| {
                             game.slot_view(SHULKER_CONTAINER + i)
                                 .is_some_and(|st_i| normalize_drop_to_block(&st_i.item) == want_norm)
                         })
                     {
-                        did_move = game.tweak_click(SHULKER_CONTAINER + cidx, 0, Input::QuickMove);
+                        did_move = crate::game::mors_sort::tweak_click(game, SHULKER_CONTAINER + cidx, 0, Input::QuickMove);
                     }
                 }
             }
