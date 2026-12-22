@@ -413,13 +413,13 @@ impl State {
 
     /// The motto of this launch, picked by `seed` the first time.
     fn motto(&mut self, seed: u64, russian: bool) -> &'static Motto {
-        *self.motto.get_or_insert_with(|| {
+        self.motto.get_or_insert_with(|| {
             // splitmix64: a spread of the launch's clock.
             let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
             z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
             z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
             z ^= z >> 31;
-            if russian && z % 12 == 0 { &JOKE } else { &MOTTOS[(z >> 8) as usize % MOTTOS.len()] }
+            if russian && z.is_multiple_of(12) { &JOKE } else { &MOTTOS[(z >> 8) as usize % MOTTOS.len()] }
         })
     }
 

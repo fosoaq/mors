@@ -207,7 +207,7 @@ fn parse(index: impl std::io::Read) -> Result<Vec<Entry>, String> {
     if out.is_empty() {
         return Err("Horizon's registry gave no entries.".into());
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     Ok(out)
 }
 

@@ -36,7 +36,7 @@ pub fn screenshots(instance_home: &Path) -> Vec<Shot> {
             })
         })
         .collect();
-    shots.sort_by(|a, b| b.modified.cmp(&a.modified));
+    shots.sort_by_key(|a| std::cmp::Reverse(a.modified));
     shots
 }
 

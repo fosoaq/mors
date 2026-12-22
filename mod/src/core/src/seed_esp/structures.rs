@@ -462,7 +462,7 @@ pub fn worn<'a>(pieces: &[Option<&'a str>]) -> Vec<Worn<'a>> {
             out.push(Worn::Material(m, n as u8));
         }
     }
-    out.extend(pieces.iter().flatten().filter(|id| material(id).is_none()).map(|id| Worn::Item(*id)));
+    out.extend(pieces.iter().flatten().filter(|id| material(id).is_none()).map(|id| Worn::Item(id)));
     out
 }
 
@@ -721,7 +721,7 @@ impl JavaRandom {
     }
 
     pub fn next_int(&mut self, bound: i32) -> i32 {
-        if bound & -bound == bound {
+        if bound.isolate_lowest_one() == bound {
             return ((i64::from(bound) * i64::from(self.next(31))) >> 31) as i32;
         }
         loop {
@@ -971,14 +971,14 @@ pub struct Chest {
 }
 
 impl Chest {
-    pub fn chosen<'a, 'b>(&'a self, chosen: &'a [&'b str]) -> impl Iterator<Item = (&'static str, u32)> + 'a {
+    pub fn chosen<'a>(&'a self, chosen: &'a [&str]) -> impl Iterator<Item = (&'static str, u32)> + 'a {
         self.books
             .iter()
             .copied()
             .filter(move |(e, _)| chosen.iter().any(|s| s == e) && self.holds.contains(&Loot::Book(e)))
     }
 
-    pub fn chosen_items<'a, 'b>(&'a self, chosen: &'a [&'b str]) -> impl Iterator<Item = &'static str> + 'a {
+    pub fn chosen_items<'a>(&'a self, chosen: &'a [&str]) -> impl Iterator<Item = &'static str> + 'a {
         self.holds.iter().filter_map(move |l| match l {
             Loot::Item(i) if chosen.iter().any(|s| s == i) => Some(*i),
             _ => None,
@@ -1772,7 +1772,7 @@ pub fn structure_label(key: &str) -> String {
         "trial_spawner" => "Trial Spawner".to_owned(),
         "bastion" => "Bastion".to_owned(),
         other => {
-            let short = other.split(':').last().unwrap_or(other);
+            let short = other.split(':').next_back().unwrap_or(other);
             short
                 .split('_')
                 .filter(|w| !w.is_empty())
@@ -2384,7 +2384,7 @@ pub fn mob_catalog(
         Some(Entry { id, name: n.clone(), icon: head.clone(), face: Some(n.clone()) })
     }));
     let mut mobs: Vec<_> = mobs.into_iter().filter(|(id, _, _)| id != PLAYER).collect();
-    mobs.sort_by(|a, b| (a.2 != "monster", a.1.to_lowercase()).cmp(&(b.2 != "monster", b.1.to_lowercase())));
+    mobs.sort_by_key(|a| (a.2 != "monster", a.1.to_lowercase()));
     out.extend(mobs.into_iter().map(|(id, name, _)| {
         let icon = format!("{id}_spawn_egg");
         Entry { id, name, icon, face: None }
@@ -2571,15 +2571,13 @@ mod tests {
 
     #[test]
     fn settings_round_trip_with_sources_and_by_seed() {
-        let mut s = Settings::default();
-        s.blocks_by_seed = false;
-        s.range = 16;
+        let mut s = Settings { blocks_by_seed: false, range: 16, ..Settings::default() };
         s.item_sources.toggle(ItemSource::Dropped);
         s.book_sources.toggle(BookSource::Bastion);
         s.shown.toggle("block:minecraft:ancient_debris");
         s.hunted.toggle("structure:end_ship");
         let back = Settings::deserialize(&s.serialize());
-        assert_eq!(back.blocks_by_seed, false);
+        assert!(!back.blocks_by_seed);
         assert_eq!(back.range, 16);
         assert!(!back.item_sources.allows_dropped());
         assert!(!back.book_sources.contains(BookSource::Bastion));
@@ -2589,10 +2587,8 @@ mod tests {
 
     #[test]
     fn arbitrary_seed_blocks_accept_any_block_respect_caps_and_suppression() {
-        let targets = seed_block_targets(
-            ["block:minecraft:diamond_ore", "block:obsidian", "block:minecraft:spawner"].into_iter(),
-            false,
-        );
+        let targets =
+            seed_block_targets(["block:minecraft:diamond_ore", "block:obsidian", "block:minecraft:spawner"], false);
         assert_eq!(targets, vec!["minecraft:diamond_ore", "minecraft:obsidian"]);
 
         let mut sb = SeedBlocks::default();

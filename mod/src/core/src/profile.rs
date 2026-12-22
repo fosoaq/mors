@@ -24,6 +24,7 @@ pub const HEADER: &str = "# mors profile 1";
 const SECRET: &[(&str, &str)] = &[("auto_login", "password"), ("swarm", "key")];
 
 /// Settings that moved or were renamed: a line for the old one still sets the new one.
+#[allow(clippy::type_complexity, reason = "a one-off tuple shape; a named type would not read better")]
 const MOVED: &[((&str, &str), (&str, &str))] = &[
     (("click_gui", "blur"), ("blur", "menu")),
     (("click_gui", "blur_radius"), ("blur", "radius")),

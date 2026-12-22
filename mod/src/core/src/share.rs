@@ -212,7 +212,7 @@ impl Shared {
         if now == before {
             return Ok(out);
         }
-        files::put(&path, &accounts_text(&now, &unknown), How::Safe)?;
+        files::put(&path, accounts_text(&now, &unknown), How::Safe)?;
         let gone: Vec<&String> = before.list.iter().map(|a| &a.id).filter(|id| !seen.contains(*id)).collect();
         if !gone.is_empty() {
             let path = self.private("accounts");
@@ -352,7 +352,7 @@ impl Shared {
             .map(|p| (vec![p.id.clone()], p.proxy.password.clone()))
             .collect();
         files::put_secrets(&private, &secrets)?;
-        files::put(&path, &proxies_text(&now, &lost, &kept.unknown), How::Safe)?;
+        files::put(&path, proxies_text(&now, &lost, &kept.unknown), How::Safe)?;
         Ok(out)
     }
 

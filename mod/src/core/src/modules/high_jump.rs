@@ -15,7 +15,7 @@ pub fn info() -> Info {
 /// The upward speed just after the player jumped off the ground (it was on the ground last tick
 /// and now rises at a jump's speed).
 pub fn boosted(was_on_ground: bool, on_ground: bool, vy: f64, multiplier: f64) -> Option<f64> {
-    (was_on_ground && !on_ground && vy > 0.3).then(|| vy * multiplier)
+    (was_on_ground && !on_ground && vy > 0.3).then_some(vy * multiplier)
 }
 
 #[cfg(test)]

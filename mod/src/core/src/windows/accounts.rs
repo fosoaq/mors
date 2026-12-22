@@ -10,6 +10,7 @@ use crate::share::{Account, AccountKind, Accounts};
 const FILTERS: [&str; 4] = ["All", "Microsoft", "Tokens", "Offline"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code, reason = "Access and Refresh keep their own paste fields for when the dialog offers them")]
 pub(super) enum Way {
     Microsoft,
     Token,

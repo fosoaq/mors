@@ -454,13 +454,12 @@ fn srv_answer(buf: &[u8]) -> Option<Option<(String, u16)>> {
             let prio = u16::from_be_bytes([rdata[0], rdata[1]]);
             let weight = u16::from_be_bytes([rdata[2], rdata[3]]);
             let port = u16::from_be_bytes([rdata[4], rdata[5]]);
-            if let Some((target, _)) = dns_name(buf, pos + 6) {
-                if is_host_name(&target)
-                    && port != 0
-                    && best.as_ref().is_none_or(|b| (prio, std::cmp::Reverse(weight)) < (b.0, std::cmp::Reverse(b.1)))
-                {
-                    best = Some((prio, weight, target, port));
-                }
+            if let Some((target, _)) = dns_name(buf, pos + 6)
+                && is_host_name(&target)
+                && port != 0
+                && best.as_ref().is_none_or(|b| (prio, std::cmp::Reverse(weight)) < (b.0, std::cmp::Reverse(b.1)))
+            {
+                best = Some((prio, weight, target, port));
             }
         }
         pos += rdlen;
@@ -530,7 +529,7 @@ fn check_at(proxy: &Proxy, host: &str, port: u16, timeout: Duration) -> (Checked
         s.set_write_timeout(Some(left()?)).map_err(|e| e.to_string())?;
         send(
             &mut s,
-            format!("GET /cdn-cgi/trace HTTP/1.0\r\nHost: cloudflare.com\r\nConnection: close\r\n\r\n").as_bytes(),
+            "GET /cdn-cgi/trace HTTP/1.0\r\nHost: cloudflare.com\r\nConnection: close\r\n\r\n".to_string().as_bytes(),
         )?;
         let (mut page, mut ms, mut some) = (Vec::new(), None, [0; 1024]);
         loop {

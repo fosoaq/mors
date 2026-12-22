@@ -21,6 +21,10 @@ pub fn info() -> Info {
 
 /// The yaw and pitch to send on tick `t`, the player's own being `yaw`, `pitch`. `None` for both
 /// off. `spun`: Spin's yaw last tick.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a pure function over independent values; a parameter struct would only add noise"
+)]
 pub fn look(
     yaw_mode: &str,
     pitch_mode: &str,
@@ -39,7 +43,7 @@ pub fn look(
     let y = match yaw_mode {
         "spin" => wrap(spun + speed),
         "random" => r1 * 360.0 - 180.0,
-        "jitter" => wrap(yaw + if t % 2 == 0 { jitter } else { -jitter }),
+        "jitter" => wrap(yaw + if t.is_multiple_of(2) { jitter } else { -jitter }),
         "backwards" => wrap(yaw + 180.0),
         _ => yaw,
     };

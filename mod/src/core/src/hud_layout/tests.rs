@@ -416,7 +416,7 @@ fn dragged_to_the_middle_it_is_held_there_and_freely_with_shift() {
         |d: &[Draw]| d.iter().filter(|d| matches!(d, Draw::Rect { r, .. } if *r == [960.0, 0.0, 1.0, 1080.0])).count();
     let draws = show(&mut ed, &layout, Mode::Full, to);
     assert_eq!(guides(&draws), 1);
-    assert!(!texts(&draws).iter().any(|t| *t == "Add element"), "the hint makes way");
+    assert!(!texts(&draws).contains(&"Add element"), "the hint makes way");
     // The same pointer again changes nothing: the game asks every frame.
     let was = rect(&layout, Kind::Watermark);
     ed.drag(&mut layout, to, false);
@@ -668,7 +668,7 @@ fn adds_what_is_missing() {
     }
     let draws = show(&mut ed, &layout, Mode::Full, [0.0; 2]);
     ed.press(&mut layout, word(&draws, "Add element"), 0);
-    assert!(texts(&show(&mut ed, &layout, Mode::Full, [0.0; 2])).iter().any(|t| *t == "Everything is on the screen"));
+    assert!(texts(&show(&mut ed, &layout, Mode::Full, [0.0; 2])).contains(&"Everything is on the screen"));
 }
 
 #[test]
@@ -725,7 +725,7 @@ fn breaking_is_visible_and_editable_when_idle() {
     assert!(live[0].chips.iter().all(|(k, _)| *k != Kind::Breaking));
     let preview = layout.frame(&Facts { editing: true, preview: true, ..facts() }, &cx);
     assert!(preview[0].chips.iter().any(|(k, _)| *k == Kind::Breaking));
-    assert!(texts(&preview[0].draws).iter().any(|t| *t == "65%"));
+    assert!(texts(&preview[0].draws).contains(&"65%"));
 
     // Adding Breaking over the open chat keeps it visible, clickable, and removable right away.
     let mut chat_layout = only(&[(&[Kind::Fps], [0.0, 0.0], [300.0, 300.0])]);
@@ -738,7 +738,7 @@ fn breaking_is_visible_and_editable_when_idle() {
     ed.release(&mut chat_layout);
     assert_eq!(chat_layout.placed.len(), 2);
     let draws = show(&mut ed, &chat_layout, Mode::Chat, [0.0; 2]);
-    assert!(texts(&draws).iter().any(|t| *t == "Breaking"));
+    assert!(texts(&draws).contains(&"Breaking"));
     let at = word(&draws, "Breaking");
     assert!(ed.press(&mut chat_layout, at, 1).used, "right-clicking newly added Breaking opens settings");
     let draws = show(&mut ed, &chat_layout, Mode::Chat, [0.0; 2]);

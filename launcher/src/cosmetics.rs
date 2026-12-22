@@ -300,7 +300,7 @@ pub fn render(
         draws.extend(preview::Draw::item(item, &body, 0.));
     }
     let mut px = preview::render(&draws, w, h, camera).rgba;
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0 {
         p.swap(0, 2);
     }
     px

@@ -170,7 +170,7 @@ impl Probe {
     }
 
     /// The next request to send (id, text).
-    pub fn next(&mut self) -> Option<(i32, String)> {
+    pub fn next_request(&mut self) -> Option<(i32, String)> {
         if self.queue.is_empty() {
             return None;
         }
@@ -327,7 +327,7 @@ mod tests {
     fn the_active_probe_adds_named_plugins_and_hidden_commands() {
         let mut p = Probe::new(0.0);
         let mut sent = Vec::new();
-        while let Some((id, q)) = p.next() {
+        while let Some((id, q)) = p.next_request() {
             sent.push((id, q));
         }
         assert_eq!(sent[0].1, "/version ");

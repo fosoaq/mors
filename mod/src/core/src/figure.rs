@@ -151,7 +151,7 @@ mod tests {
                 for p in figure(R, yaw as f32, pitch, yaw % 30 == 0) {
                     for [x, y] in p.quad {
                         assert!(
-                            x >= R[0] && x <= R[0] + R[2] && y >= R[1] - 12.0 && y <= R[1] + R[3] + 12.0,
+                            (R[0]..=R[0] + R[2]).contains(&x) && (R[1] - 12.0..=R[1] + R[3] + 12.0).contains(&y),
                             "{x} {y} at {yaw}/{pitch}"
                         );
                     }
