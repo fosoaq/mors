@@ -21,6 +21,7 @@ pub const ID: &str = "stealth_tunnel";
 
 pub const TARGET_MODES: &[&str] = &["waypoint", "coords", "straight"];
 pub const ALTITUDE_MODES: &[&str] = &["keep_y", "custom_y", "match_target"];
+pub const TUNNEL_SIZES: &[&str] = &["2x1", "1x1"];
 pub const ROTATION_MODES: &[&str] = &["smooth", "snap"];
 pub const FALLBACKS: &[&str] = &["netherrack", "cobblestone", "cobbled_deepslate", "stone", "any"];
 pub const HAZARD_MARKS: &[&str] = &["lava", "bedrock", "caves", "gravel", "no_silk"];
@@ -67,6 +68,12 @@ pub fn info() -> Info {
         Setting::int("target_y", "Target Y", 120, -64, 320)
             .shown_when("target_mode", &["coords"])
             .help("Only used when Altitude is set to match_target."),
+    )
+    // Size
+    .setting(
+        Setting::choice("tunnel_size", "Tunnel size", TUNNEL_SIZES, "2x1")
+            .group("Tunnel")
+            .help("2x1 walks upright. 1x1 crawls under a solid roof: slower without Swift Sneak, faster with Swift Sneak III, and gentler on the pickaxe. A carried trapdoor lets it down into the crawl."),
     )
     // Altitude
     .setting(
@@ -294,6 +301,8 @@ impl RotationMode {
 
 #[derive(Clone, Debug)]
 pub struct Settings {
+    /// 1x1: one block high, crawling.
+    pub crawl: bool,
     pub target_mode: TargetMode,
     pub waypoint: String,
     pub target_coords: [i32; 3],
@@ -335,6 +344,7 @@ impl Settings {
         let repair_to = (r.int(ID, "repair_to").max(1) as u32).max(repair_below);
         let strict_stealth = r.bool(ID, "strict_stealth");
         Self {
+            crawl: r.choice(ID, "tunnel_size") == "1x1",
             target_mode: TargetMode::from_choice(r.choice(ID, "target_mode")),
             waypoint: r.text(ID, "waypoint").trim().to_owned(),
             target_coords: [r.int(ID, "target_x") as i32, r.int(ID, "target_y") as i32, r.int(ID, "target_z") as i32],
@@ -645,6 +655,20 @@ pub fn player_box(feet: [f64; 3]) -> ([f64; 3], [f64; 3]) {
     ([feet[0] - hw, feet[1] - 0.05, feet[2] - hw], [feet[0] + hw, feet[1] + 1.88, feet[2] + hw])
 }
 
+/// The box of a crawling player, a little over the 0.6 of its height as the server is a tick behind.
+pub fn crawl_box(feet: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let hw = 0.33;
+    ([feet[0] - hw, feet[1] - 0.05, feet[2] - hw], [feet[0] + hw, feet[1] + 0.65, feet[2] + hw])
+}
+
+/// Whether the body, standing or crawling, was in `pos` at any of the positions in `history`.
+pub fn overlaps_any_body(history: &[[f64; 3]], pos: [i32; 3], crawling: bool) -> bool {
+    history.iter().any(|&p| {
+        let (lo, hi) = if crawling { crawl_box(p) } else { player_box(p) };
+        overlaps_block(lo, hi, pos)
+    })
+}
+
 pub fn overlaps_block(box_min: [f64; 3], box_max: [f64; 3], pos: [i32; 3]) -> bool {
     let bx0 = f64::from(pos[0]);
     let by0 = f64::from(pos[1]);
@@ -699,13 +723,27 @@ pub enum ShulkerPurpose {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ShulkerStage {
+    /// 1x1: the cell above the spot is dug out first, so the lid has air to open into.
+    Clear,
     Place,
-    WaitPlaced { sent_tick: u64 },
-    Open { attempts: u8, last_click: u64 },
-    Transfer { cooldown: u8, moved: u32 },
-    Close { wait_ticks: u8 },
+    WaitPlaced {
+        sent_tick: u64,
+    },
+    Open {
+        attempts: u8,
+        last_click: u64,
+    },
+    Transfer {
+        cooldown: u8,
+        moved: u32,
+    },
+    Close {
+        wait_ticks: u8,
+    },
     Break,
-    VerifyPickup { wait_ticks: u8 },
+    VerifyPickup {
+        wait_ticks: u8,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -716,6 +754,70 @@ pub struct ShulkerSession {
     pub shulker_slot: usize,
     pub shulkers_before: usize,
     pub moved_any: bool,
+}
+
+/// Where the way down into the crawl is: the standing player goes into a cell under a solid roof, which
+/// no upright body fits into. A trapdoor lies in the cell's head: set there open, walked under, closed
+/// over the player's head (the pose becomes crawling), and broken and picked up again once the player
+/// has crawled on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GateStage {
+    /// Dig the cell's head out, so the trapdoor has a place.
+    Dig,
+    Place,
+    Open,
+    /// Walk in under it.
+    Enter,
+    Close,
+    /// Crawling on, with the trapdoor still up.
+    Leave,
+    Break,
+    /// Pick it up from the floor.
+    Collect,
+}
+
+#[derive(Clone, Debug)]
+pub struct Gate {
+    /// The trail index of the cell to crawl into.
+    pub index: usize,
+    pub cell: [i32; 3],
+    /// The cell's head, where the trapdoor lies.
+    pub trap: [i32; 3],
+    pub stage: GateStage,
+    /// Ticks spent in this stage.
+    pub waited: u32,
+    /// Trapdoors carried when it began: the way to tell the one set down is back.
+    pub carried: u32,
+}
+
+impl Gate {
+    pub fn new(index: usize, cell: [i32; 3], carried: u32) -> Self {
+        Self { index, cell, trap: [cell[0], cell[1] + 1, cell[2]], stage: GateStage::Dig, waited: 0, carried }
+    }
+
+    pub fn to(&mut self, stage: GateStage) {
+        self.stage = stage;
+        self.waited = 0;
+    }
+}
+
+/// A trapdoor that can be opened by hand (an iron one cannot).
+pub fn is_crawl_trapdoor(item: &str) -> bool {
+    let short = item.strip_prefix("minecraft:").unwrap_or(item);
+    short.ends_with("_trapdoor") && short != "iron_trapdoor"
+}
+
+/// The wall a trapdoor in `trap` is set against: the index in [`DIRS6`] of its solid side
+/// neighbour, the one straight on from `from` through `cell` first, then the sides. Never the side the
+/// player comes from.
+pub fn gate_wall(from: [i32; 3], cell: [i32; 3], solid: impl Fn([i32; 3]) -> bool) -> Option<usize> {
+    let trap = [cell[0], cell[1] + 1, cell[2]];
+    let ahead = [cell[0] - from[0], 0, cell[2] - from[2]];
+    let ahead_i = (2..6).find(|&i| DIRS6[i] == ahead);
+    let order = ahead_i.into_iter().chain((2..6).filter(|&i| Some(i) != ahead_i));
+    order
+        .filter(|&i| DIRS6[i] != [from[0] - cell[0], 0, from[2] - cell[2]])
+        .find(|&i| solid([trap[0] + DIRS6[i][0], trap[1], trap[2] + DIRS6[i][2]]))
 }
 
 /// Where a segment is: digging ahead, running back to its start, or walking through again and
@@ -785,6 +887,8 @@ pub struct State {
     pub repair_ore_pos: Option<[i32; 3]>,
     pub repair_wait: u8,
     pub shulker: Option<ShulkerSession>,
+    /// 1x1: the way down into the crawl being made.
+    pub gate: Option<Gate>,
     pub shulker_cooldown: u32,
     pub xp_throw_cooldown: u32,
     pub aim_settled: bool,
@@ -876,6 +980,8 @@ pub enum CellKind {
 
 #[derive(Clone, Copy, Debug)]
 pub struct PlanConfig {
+    /// 1x1: a corridor of feet cells under a solid roof, crawled through.
+    pub crawl: bool,
     pub locked_y: i32,
     pub match_target_y: bool,
     pub vertical_detour: bool,
@@ -892,6 +998,7 @@ pub struct PlanConfig {
 impl Default for PlanConfig {
     fn default() -> Self {
         Self {
+            crawl: false,
             locked_y: 120,
             match_target_y: false,
             vertical_detour: true,
@@ -1061,6 +1168,112 @@ fn evaluate_column(
     Some(c_feet + c_head)
 }
 
+/// What lies above a crawl cell's feet: the roof that keeps the player prone. It stays untouched
+/// when it is solid; anything that falls, flows or is open would not hold the pose (or would drop
+/// into the tunnel the moment the cell below is dug).
+fn roof_ok(
+    roof: [i32; 3],
+    cfg: &PlanConfig,
+    world: &impl Fn([i32; 3]) -> CellKind,
+    hazards: &mut Vec<Hazard>,
+    seen_haz: &mut HashSet<[i32; 3]>,
+) -> bool {
+    match world(roof) {
+        CellKind::Solid { falling: true, .. } => {
+            push_hazard(hazards, seen_haz, roof, HazardKind::Falling);
+            false
+        }
+        CellKind::Solid { .. } | CellKind::Unbreakable => true,
+        CellKind::Liquid => {
+            push_hazard(hazards, seen_haz, roof, HazardKind::Liquid);
+            false
+        }
+        CellKind::Air => {
+            if cfg.avoid_caves {
+                push_hazard(hazards, seen_haz, roof, HazardKind::Cave);
+            }
+            false
+        }
+        CellKind::Unloaded => false,
+    }
+}
+
+/// The cost of a crawl cell at `feet`: a solid floor, a solid roof, and the cell itself dug. With
+/// `dug_above` cells above the feet dug too (a step: the player stands there) the roof is the cell
+/// above those.
+fn evaluate_crawl_column(
+    feet: [i32; 3],
+    dug_above: i32,
+    own_cells: &HashSet<[i32; 3]>,
+    cfg: &PlanConfig,
+    world: &impl Fn([i32; 3]) -> CellKind,
+    hazards: &mut Vec<Hazard>,
+    seen_haz: &mut HashSet<[i32; 3]>,
+) -> Option<u32> {
+    let floor = [feet[0], feet[1] - 1, feet[2]];
+    match world(floor) {
+        CellKind::Solid { .. } | CellKind::Unbreakable => {}
+        CellKind::Liquid => {
+            push_hazard(hazards, seen_haz, floor, HazardKind::Liquid);
+            return None;
+        }
+        CellKind::Air => {
+            push_hazard(hazards, seen_haz, floor, HazardKind::Cave);
+            return None;
+        }
+        CellKind::Unloaded => return None,
+    }
+    if !roof_ok([feet[0], feet[1] + 1 + dug_above, feet[2]], cfg, world, hazards, seen_haz) {
+        return None;
+    }
+    let mut cost = 0;
+    for k in 0..=dug_above {
+        let c = [feet[0], feet[1] + k, feet[2]];
+        cost += cell_dig_cost(c, own_cells.contains(&c), cfg, world, hazards, seen_haz)?;
+    }
+    Some(cost)
+}
+
+/// The cost of moving from `cur` to `next` (`dy` higher) in crawl mode, or `None` when the step
+/// cannot be dug and walked safely. A step up stands the player up in a cell with two more dug above
+/// it, to jump from, and the cell after it has its head dug; a step down is a doorway of two at the old
+/// height over the new cell. These stand-up cells are put back like all the others.
+#[allow(clippy::too_many_arguments)]
+fn crawl_step_cost(
+    cur: [i32; 3],
+    next: [i32; 3],
+    dy: i32,
+    own_cells: &HashSet<[i32; 3]>,
+    cfg: &PlanConfig,
+    world: &impl Fn([i32; 3]) -> CellKind,
+    hazards: &mut Vec<Hazard>,
+    seen_haz: &mut HashSet<[i32; 3]>,
+) -> Option<u32> {
+    // Up: the new cell's head is dug (the player stands in it); down: two over it (the way back up
+    // is a jump).
+    let dug_above = match dy {
+        1 => 1,
+        -1 => 2,
+        _ => 0,
+    };
+    let mut cost = evaluate_crawl_column(next, dug_above, own_cells, cfg, world, hazards, seen_haz)?;
+    if dy == 1 {
+        // The old cell gets two more dug above its feet (the player stands up there and jumps); the
+        // roof over them must hold.
+        for k in 1..=2 {
+            let c = [cur[0], cur[1] + k, cur[2]];
+            cost += cell_dig_cost(c, own_cells.contains(&c), cfg, world, hazards, seen_haz)?;
+        }
+        if !roof_ok([cur[0], cur[1] + 3, cur[2]], cfg, world, hazards, seen_haz) {
+            return None;
+        }
+        cost += 40;
+    } else if dy == -1 {
+        cost += 20;
+    }
+    Some(cost)
+}
+
 fn heuristic(pos: [i32; 3], goal: [i32; 3], cfg: &PlanConfig) -> u32 {
     let horiz = ((goal[0] - pos[0]).abs() + (goal[2] - pos[2]).abs()) as u32;
     let target_y = if cfg.match_target_y { goal[1] } else { cfg.locked_y };
@@ -1179,48 +1392,59 @@ pub fn plan_corridor(
                     continue;
                 }
 
-                // Check destination 2x1 column + floor + ceiling.
-                let Some(col_cost) = evaluate_column(next, own_cells, cfg, &world, &mut hazards, &mut seen_haz) else {
-                    continue;
-                };
+                // Check the destination column + floor + ceiling (a crawl cell: feet under a solid roof).
+                let (col_cost, extra_cost) = if cfg.crawl {
+                    let Some(c) =
+                        crawl_step_cost(cur.pos, next, dy, own_cells, cfg, &world, &mut hazards, &mut seen_haz)
+                    else {
+                        continue;
+                    };
+                    (c, 0)
+                } else {
+                    let Some(col_cost) = evaluate_column(next, own_cells, cfg, &world, &mut hazards, &mut seen_haz)
+                    else {
+                        continue;
+                    };
 
-                // Extra headroom checks for vertical transitions.
-                let mut extra_cost = 0u32;
-                if dy == 1 {
-                    let headroom = [cur.pos[0], cur.pos[1] + 2, cur.pos[2]];
-                    let ceil_above = [cur.pos[0], cur.pos[1] + 3, cur.pos[2]];
-                    if cfg.avoid_falling && matches!(world(ceil_above), CellKind::Solid { falling: true, .. }) {
-                        continue;
+                    // Extra headroom checks for vertical transitions.
+                    let mut extra_cost = 0u32;
+                    if dy == 1 {
+                        let headroom = [cur.pos[0], cur.pos[1] + 2, cur.pos[2]];
+                        let ceil_above = [cur.pos[0], cur.pos[1] + 3, cur.pos[2]];
+                        if cfg.avoid_falling && matches!(world(ceil_above), CellKind::Solid { falling: true, .. }) {
+                            continue;
+                        }
+                        let Some(hc) = cell_dig_cost(
+                            headroom,
+                            own_cells.contains(&headroom),
+                            cfg,
+                            &world,
+                            &mut hazards,
+                            &mut seen_haz,
+                        ) else {
+                            continue;
+                        };
+                        extra_cost += hc;
+                    } else if dy == -1 {
+                        let headroom = [nx, cur.pos[1] + 1, nz];
+                        let ceil_above = [nx, cur.pos[1] + 2, nz];
+                        if cfg.avoid_falling && matches!(world(ceil_above), CellKind::Solid { falling: true, .. }) {
+                            continue;
+                        }
+                        let Some(hc) = cell_dig_cost(
+                            headroom,
+                            own_cells.contains(&headroom),
+                            cfg,
+                            &world,
+                            &mut hazards,
+                            &mut seen_haz,
+                        ) else {
+                            continue;
+                        };
+                        extra_cost += hc;
                     }
-                    let Some(hc) = cell_dig_cost(
-                        headroom,
-                        own_cells.contains(&headroom),
-                        cfg,
-                        &world,
-                        &mut hazards,
-                        &mut seen_haz,
-                    ) else {
-                        continue;
-                    };
-                    extra_cost += hc;
-                } else if dy == -1 {
-                    let headroom = [nx, cur.pos[1] + 1, nz];
-                    let ceil_above = [nx, cur.pos[1] + 2, nz];
-                    if cfg.avoid_falling && matches!(world(ceil_above), CellKind::Solid { falling: true, .. }) {
-                        continue;
-                    }
-                    let Some(hc) = cell_dig_cost(
-                        headroom,
-                        own_cells.contains(&headroom),
-                        cfg,
-                        &world,
-                        &mut hazards,
-                        &mut seen_haz,
-                    ) else {
-                        continue;
-                    };
-                    extra_cost += hc;
-                }
+                    (col_cost, extra_cost)
+                };
 
                 // Turn penalty keeps corridors long and straight instead of zig-zagging.
                 let turn_cost = if cur.pos == start {
@@ -1296,6 +1520,27 @@ pub fn dig_cells_for_step(from: [i32; 3], to: [i32; 3]) -> Vec<[i32; 3]> {
         -1 => vec![[to[0], from[1] + 1, to[2]], [to[0], from[1], to[2]], [to[0], to[1], to[2]]],
         _ => vec![[to[0], to[1] + 1, to[2]], [to[0], to[1], to[2]]],
     }
+}
+
+/// Ordered cells to dig when crawling from `from` to adjacent `to`: just the cell for a level step.
+/// A step up digs two more over the old cell (the player stands up and jumps) and the new cell's head;
+/// a step down digs two over the new cell, from the old height up. Top first, so the head clears.
+pub fn crawl_cells_for_step(from: [i32; 3], to: [i32; 3]) -> Vec<[i32; 3]> {
+    match to[1] - from[1] {
+        1 => vec![
+            [from[0], from[1] + 2, from[2]],
+            [to[0], to[1] + 1, to[2]],
+            [from[0], from[1] + 1, from[2]],
+            [to[0], to[1], to[2]],
+        ],
+        -1 => vec![[to[0], from[1] + 1, to[2]], [to[0], from[1], to[2]], [to[0], to[1], to[2]]],
+        _ => vec![[to[0], to[1], to[2]]],
+    }
+}
+
+/// The cells a crawl or upright step digs, by the module's size.
+pub fn step_cells(crawl: bool, from: [i32; 3], to: [i32; 3]) -> Vec<[i32; 3]> {
+    if crawl { crawl_cells_for_step(from, to) } else { dig_cells_for_step(from, to) }
 }
 
 // -----------------------------------------------------------------------------
@@ -2340,5 +2585,176 @@ mod tests {
             },
         ];
         assert_eq!(evaluate_tools(&healed, true, 15, true, 40, 250, true), ToolAction::UseTool { slot: 0 });
+    }
+
+    fn crawl_world(stone: impl Fn([i32; 3]) -> bool) -> impl Fn([i32; 3]) -> CellKind {
+        move |p| {
+            if stone(p) { CellKind::Solid { dig_cost: 10, falling: false, unrestorable: false } } else { CellKind::Air }
+        }
+    }
+
+    fn crawl_cfg() -> PlanConfig {
+        PlanConfig { crawl: true, locked_y: 120, vertical_detour: false, ..PlanConfig::default() }
+    }
+
+    #[test]
+    fn crawl_plans_a_straight_corridor_of_single_cells() {
+        let world = crawl_world(|_| true);
+        let plan = plan_corridor(
+            [0, 120, 0],
+            0,
+            [10, 120, 0],
+            &HashSet::from([[0, 120, 0]]),
+            &HashSet::new(),
+            &crawl_cfg(),
+            &world,
+        );
+        assert!(plan.reaches_goal);
+        assert_eq!(plan.steps.len(), 10);
+        assert!(plan.steps.iter().all(|p| p[1] == 120));
+    }
+
+    #[test]
+    fn crawl_needs_a_solid_roof_that_stays_up() {
+        // Open air one above the corridor's line: it cannot be crawled (no roof to hold the pose).
+        let world = crawl_world(|p| !(p[1] == 121 && p[0] >= 3));
+        let plan = plan_corridor(
+            [0, 120, 0],
+            0,
+            [10, 120, 0],
+            &HashSet::from([[0, 120, 0]]),
+            &HashSet::new(),
+            &crawl_cfg(),
+            &world,
+        );
+        assert!(plan.steps.iter().all(|p| p[0] < 3 || p[2] != 0), "{:?}", plan.steps);
+        // Gravel as the roof would fall in as soon as the cell under it is dug.
+        let gravel = |p: [i32; 3]| {
+            if p[1] == 121 && p[0] >= 3 {
+                CellKind::Solid { dig_cost: 10, falling: true, unrestorable: false }
+            } else {
+                CellKind::Solid { dig_cost: 10, falling: false, unrestorable: false }
+            }
+        };
+        let plan = plan_corridor(
+            [0, 120, 0],
+            0,
+            [10, 120, 0],
+            &HashSet::from([[0, 120, 0]]),
+            &HashSet::new(),
+            &crawl_cfg(),
+            gravel,
+        );
+        assert!(plan.hazards.iter().any(|h| h.kind == HazardKind::Falling));
+        assert!(plan.steps.iter().all(|p| p[0] < 3 || p[2] != 0));
+        // Lava beside the feet cell is kept a block away like in the upright mode.
+        let lava = |p: [i32; 3]| {
+            if p == [5, 120, 1] {
+                CellKind::Liquid
+            } else {
+                CellKind::Solid { dig_cost: 10, falling: false, unrestorable: false }
+            }
+        };
+        let plan = plan_corridor(
+            [0, 120, 0],
+            0,
+            [10, 120, 0],
+            &HashSet::from([[0, 120, 0]]),
+            &HashSet::new(),
+            &crawl_cfg(),
+            lava,
+        );
+        assert!(
+            plan.steps.iter().all(|p| (p[0] - 5).abs() + (p[1] - 120).abs() + (p[2] - 1).abs() > 1),
+            "{:?}",
+            plan.steps
+        );
+    }
+
+    #[test]
+    fn crawl_bedrock_roof_is_the_goal_not_a_hazard() {
+        let world = |p: [i32; 3]| {
+            if p[1] >= 121 {
+                CellKind::Unbreakable
+            } else {
+                CellKind::Solid { dig_cost: 5, falling: false, unrestorable: false }
+            }
+        };
+        let plan = plan_corridor(
+            [0, 120, 0],
+            0,
+            [8, 120, 0],
+            &HashSet::from([[0, 120, 0]]),
+            &HashSet::new(),
+            &crawl_cfg(),
+            world,
+        );
+        assert!(plan.reaches_goal);
+    }
+
+    #[test]
+    fn crawl_steps_dig_what_the_walker_needs() {
+        let a = [0, 80, 0];
+        assert_eq!(crawl_cells_for_step(a, [1, 80, 0]), vec![[1, 80, 0]]);
+        // Down: two over the new cell (the way back is a jump), then the cell.
+        assert_eq!(crawl_cells_for_step(a, [1, 79, 0]), vec![[1, 81, 0], [1, 80, 0], [1, 79, 0]]);
+        // Up: two over the old cell for the jump, the new cell and its head.
+        let up = crawl_cells_for_step(a, [1, 81, 0]);
+        assert_eq!(up.len(), 4);
+        for c in [[0, 81, 0], [0, 82, 0], [1, 81, 0], [1, 82, 0]] {
+            assert!(up.contains(&c), "{c:?} in {up:?}");
+        }
+        assert_eq!(step_cells(false, a, [1, 80, 0]).len(), 2);
+        assert_eq!(step_cells(true, a, [1, 80, 0]).len(), 1);
+    }
+
+    #[test]
+    fn crawl_detours_by_a_step_when_the_level_is_walled() {
+        // Bedrock across the level's way at y=120 from x=3: the way goes up a block and on.
+        let world = |p: [i32; 3]| {
+            if p[0] == 3 && p[1] == 120 {
+                CellKind::Unbreakable
+            } else if p[1] == 0 {
+                CellKind::Air
+            } else {
+                CellKind::Solid { dig_cost: 10, falling: false, unrestorable: false }
+            }
+        };
+        let cfg = PlanConfig { vertical_detour: true, ..crawl_cfg() };
+        let plan =
+            plan_corridor([0, 120, 0], 0, [8, 120, 0], &HashSet::from([[0, 120, 0]]), &HashSet::new(), &cfg, world);
+        assert!(plan.reaches_goal, "{:?}", plan.steps);
+        assert!(plan.steps.iter().any(|p| p[1] != 120) || plan.steps.iter().any(|p| p[2] != 0));
+    }
+
+    #[test]
+    fn gate_trapdoor_goes_against_the_wall_ahead_not_the_way_back() {
+        let from = [0, 80, 0];
+        let cell = [1, 80, 0];
+        // Everything around the cell's head is rock except the cell the player comes from.
+        let solid = |p: [i32; 3]| p != [0, 81, 0];
+        assert_eq!(gate_wall(from, cell, solid), Some(5));
+        // Rock ahead is open: the side wall is used.
+        let solid = |p: [i32; 3]| p != [0, 81, 0] && p != [2, 81, 0];
+        let i = gate_wall(from, cell, solid).unwrap();
+        assert!(i == 2 || i == 3, "{i}");
+        // Nothing to set it against.
+        assert_eq!(gate_wall(from, cell, |_| false), None);
+    }
+
+    #[test]
+    fn only_a_wooden_trapdoor_is_one_to_crawl_by() {
+        assert!(is_crawl_trapdoor("minecraft:oak_trapdoor"));
+        assert!(is_crawl_trapdoor("minecraft:crimson_trapdoor"));
+        assert!(!is_crawl_trapdoor("minecraft:iron_trapdoor"));
+        assert!(!is_crawl_trapdoor("minecraft:oak_door"));
+    }
+
+    #[test]
+    fn a_crawling_body_does_not_reach_the_cell_above_its_feet() {
+        let history = [[0.5, 80.0, 0.5]];
+        assert!(overlaps_any_body(&history, [0, 80, 0], true));
+        assert!(!overlaps_any_body(&history, [0, 81, 0], true));
+        assert!(overlaps_any_body(&history, [0, 81, 0], false));
     }
 }

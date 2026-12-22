@@ -5,6 +5,9 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+### New
+- **Stealth Tunnel**: a new `Tunnel size` setting, 1x1. The tunnel is one block high and the player crawls through it under a solid roof: slower than 2x1 without Swift Sneak, about a fifth faster with Swift Sneak III, and half the wear on the pickaxe. A carried trapdoor lets the player down into the crawl and is picked up again. Steps up and down, shulker boxes and sealing work in it too.
+
 ## 0.22.4
 
 ### Fixed
