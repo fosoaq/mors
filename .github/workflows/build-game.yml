@@ -294,7 +294,7 @@ jobs:
           esac
           beat=$!
           cargo build --locked --release -p horizon-official --bin horizon-official \
-            -p horizon-client-lib --bin horizon-ctl -p horizon-prepare --bin horizon-prepare -p horizon-server --bin horizon-server
+            -p horizon-ctl --bin horizon-ctl -p horizon-prepare --bin horizon-prepare -p horizon-server --bin horizon-server
           mkdir -p "$W/bin"
           cp "$W/target/release/horizon-official$EXE" "$W/bin/horizon-client$EXE"
           for p in horizon-ctl horizon-prepare horizon-server; do cp "$W/target/release/$p$EXE" "$W/bin/"; done
