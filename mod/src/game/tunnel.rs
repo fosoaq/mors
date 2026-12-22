@@ -736,6 +736,7 @@ fn handle_gate(game: &mut Game<'_>, run: &Run) -> bool {
                     set_gate(Some(g));
                     return true;
                 }
+                g.wall = Some(d);
                 let neighbor = [x + DIRS6[d][0], y, z + DIRS6[d][2]];
                 let face = (d ^ 1) as i32;
                 let normal = DIRS6[face as usize];
@@ -1889,6 +1890,14 @@ fn steer(game: &mut Game<'_>, run: &Run, goal: usize, look: bool, stop: bool, tu
     let goal = goal.min(trail.len().saturating_sub(1));
     let Some(&here) = trail.get(at) else { return true };
     let mut to = run::waypoint(&trail, at, goal, run.pos);
+    // Under a trapdoor set open against a wall the body keeps a little off that side: the panel is a
+    // sixth of a block thick and the body has hardly any room to spare.
+    if let Some(d) =
+        state(|t| t.gate.as_ref().filter(|g| g.index == goal && g.stage == GateStage::Enter).and_then(|g| g.wall))
+    {
+        to[0] -= 0.1 * f64::from(DIRS6[d][0]);
+        to[2] -= 0.1 * f64::from(DIRS6[d][2]);
+    }
     if at == goal {
         // A block behind that the body still touches: a step further from it.
         let behind = state(|t| t.backfill.behind(at).iter().find(|e| run.body_in(e.pos)).map(|e| e.pos));

@@ -788,11 +788,22 @@ pub struct Gate {
     pub waited: u32,
     /// Trapdoors carried when it began: the way to tell the one set down is back.
     pub carried: u32,
+    /// The index in [`DIRS6`] of the wall the trapdoor is set against, once it is chosen: the open
+    /// panel lies along it, so the body keeps clear of that side.
+    pub wall: Option<usize>,
 }
 
 impl Gate {
     pub fn new(index: usize, cell: [i32; 3], carried: u32) -> Self {
-        Self { index, cell, trap: [cell[0], cell[1] + 1, cell[2]], stage: GateStage::Dig, waited: 0, carried }
+        Self {
+            index,
+            cell,
+            trap: [cell[0], cell[1] + 1, cell[2]],
+            stage: GateStage::Dig,
+            waited: 0,
+            carried,
+            wall: None,
+        }
     }
 
     pub fn to(&mut self, stage: GateStage) {
