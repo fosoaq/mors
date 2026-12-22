@@ -8,6 +8,12 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 ### New
 - **Stealth Tunnel**: a new `Tunnel size` setting, 1x1. The tunnel is one block high and the player crawls through it under a solid roof: about half as fast as 2x1, nearly as fast with Swift Sneak III on the leggings, and half the wear on the pickaxe. A carried trapdoor lets the player down into the crawl and is picked up again. Steps up and down, shulker boxes and sealing work in it too.
 
+## 0.22.6
+
+### Fixed
+- **Baritone**: paths are walked at sprinting speed again, about a quarter faster than the walking pace they had dropped to.
+- **Baritone**: after a long fall landed with a water bucket, the water is picked up even when the game is slow to show the emptied bucket, and the path goes on instead of stopping with "No path to the goal was found".
+
 ## 0.22.5
 
 ### Fixed
