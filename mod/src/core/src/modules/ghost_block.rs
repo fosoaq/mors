@@ -22,5 +22,6 @@ pub struct State {
     pub ghosts: Vec<([i32; 3], u32)>,
     /// To write on the next tick: where, and the new state with the one there before it (none:
     /// back to what was there).
+    #[allow(clippy::type_complexity, reason = "a one-off tuple shape; a named type would not read better")]
     pub pending: Vec<([i32; 3], Option<(u32, u32)>)>,
 }

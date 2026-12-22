@@ -506,10 +506,10 @@ impl ClickGui {
         for ((label, icon, hit), w) in buttons.into_iter().zip(widths) {
             let b = [x, g[1] + 6.0, w, 36.0];
             ui.button(b, label, Some(icon), Look::Quiet, hit.clone());
-            if hit == Hit::Profile {
-                if let Some(Popup::Profiles(by)) = &mut self.popup {
-                    *by = b;
-                }
+            if hit == Hit::Profile
+                && let Some(Popup::Profiles(by)) = &mut self.popup
+            {
+                *by = b;
             }
             x += w + 6.0;
         }
@@ -973,10 +973,8 @@ impl ClickGui {
                 match hit {
                     Hit::EditHud => self.editing = true,
                     Hit::ResetLayout => self.reset_layout(),
-                    Hit::Profile => {
-                        if !self.profiles.is_empty() {
-                            self.popup = Some(Popup::Profiles([0.0; 4]));
-                        }
+                    Hit::Profile if !self.profiles.is_empty() => {
+                        self.popup = Some(Popup::Profiles([0.0; 4]));
                     }
                     _ => {}
                 }
@@ -1104,10 +1102,10 @@ impl ClickGui {
 
     /// The open text field, written into its setting.
     fn commit(&mut self, r: &mut Registry) {
-        if let Some(Typing::Text { i, j, field }) = self.typing.take() {
-            if let Ok(v) = r.info(i).settings[j].parse(&field.text) {
-                let _ = r.set_value(i, j, v);
-            }
+        if let Some(Typing::Text { i, j, field }) = self.typing.take()
+            && let Ok(v) = r.info(i).settings[j].parse(&field.text)
+        {
+            let _ = r.set_value(i, j, v);
         }
     }
 }

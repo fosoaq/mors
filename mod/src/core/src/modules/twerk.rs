@@ -14,5 +14,5 @@ pub fn info() -> Info {
 
 /// Whether to sneak on tick `t`.
 pub fn down(t: u64, every: u64) -> bool {
-    (t / every.max(1)) % 2 == 0
+    (t / every.max(1)).is_multiple_of(2)
 }

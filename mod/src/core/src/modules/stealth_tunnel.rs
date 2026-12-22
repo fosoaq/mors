@@ -393,11 +393,50 @@ pub struct BackfillEntry {
     /// The index on the segment's trail up to which this cell is walked through: it may be
     /// sealed once the player is past it.
     pub step: usize,
+    /// Ticks spent waiting because a mob stood in the cell (the server never puts a block into one).
+    pub mob_wait: u32,
 }
 
 pub const DEFAULT_MAX_ENTRIES: usize = 1024;
 pub const CONFIRM_TIMEOUT_TICKS: u64 = 12;
 pub const MAX_BACKFILL_ATTEMPTS: u8 = 8;
+/// How long a block waits for a mob to leave its cell before the tunnel pauses (15 seconds).
+pub const MOB_WAIT_TICKS: u32 = 300;
+/// How far past a mob's box it still counts as standing in the cell: the position the client knows
+/// is a tick or two behind the server's.
+pub const MOB_MARGIN: f64 = 0.15;
+
+/// Why a block cannot be put back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub pos: [i32; 3],
+    /// A mob stands in the cell (or did until just now): that is what the server refuses over.
+    pub by_mob: bool,
+}
+
+impl Refusal {
+    /// The pause text: says what is in the way, not only that the server said no.
+    pub fn text(&self) -> String {
+        let [x, y, z] = self.pos;
+        if self.by_mob {
+            format!("Stealth Tunnel paused: a mob stands in the way of sealing {x} {y} {z}")
+        } else {
+            format!("Stealth Tunnel paused: server refused backfill at {x} {y} {z} after retries")
+        }
+    }
+}
+
+/// The box of a mob standing at `feet`, widened by [`MOB_MARGIN`].
+pub fn mob_box(feet: [f64; 3], width: f64, height: f64) -> ([f64; 3], [f64; 3]) {
+    let hw = width * 0.5 + MOB_MARGIN;
+    ([feet[0] - hw, feet[1] - MOB_MARGIN, feet[2] - hw], [feet[0] + hw, feet[1] + height + MOB_MARGIN, feet[2] + hw])
+}
+
+/// Whether a mob of this size standing at `feet` is in the block cell `pos`.
+pub fn mob_in_cell(feet: [f64; 3], width: f64, height: f64, pos: [i32; 3]) -> bool {
+    let (lo, hi) = mob_box(feet, width, height);
+    overlaps_block(lo, hi, pos)
+}
 /// Maximum reach for placing backfill blocks.
 pub const BACKFILL_REACH: f64 = 4.45;
 /// While an unsealed block behind is farther than this, the walk on waits.
@@ -478,6 +517,7 @@ impl BackfillQueue {
             status: BackfillStatus::Pending,
             attempts: 0,
             step,
+            mob_wait: 0,
         });
         true
     }
@@ -521,8 +561,29 @@ impl BackfillQueue {
         }
     }
 
-    pub fn max_attempts_exceeded(&self) -> Option<[i32; 3]> {
-        self.entries.iter().find(|e| e.attempts >= MAX_BACKFILL_ATTEMPTS).map(|e| e.pos)
+    /// A mob stands in `pos`: its block is held back this tick instead of being sent to a server that
+    /// would refuse it (and a refusal would count as an attempt).
+    pub fn wait_for_mob(&mut self, pos: [i32; 3]) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.pos == pos) {
+            e.mob_wait = e.mob_wait.saturating_add(1);
+        }
+    }
+
+    /// The cell is clear: a mob that comes later gets a fresh wait.
+    pub fn mob_left(&mut self, pos: [i32; 3]) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.pos == pos) {
+            e.mob_wait = 0;
+        }
+    }
+
+    /// The first block that cannot be put back: it waited out a mob, or the server refused it too
+    /// often (`mob_near` tells whether a mob stands by the cell, which is the likely reason).
+    pub fn refused(&self, mob_near: impl Fn([i32; 3]) -> bool) -> Option<Refusal> {
+        self.entries.iter().find_map(|e| {
+            let waited = e.mob_wait > MOB_WAIT_TICKS;
+            (waited || e.attempts >= MAX_BACKFILL_ATTEMPTS)
+                .then(|| Refusal { pos: e.pos, by_mob: waited || mob_near(e.pos) })
+        })
     }
 
     /// The lowest trail index with a cell still open.
@@ -559,6 +620,23 @@ impl BackfillQueue {
             .filter(|e| dist_sq_block(eye, e.pos) <= max_sq && !overlaps_any_player_pos(history, e.pos))
             .collect()
     }
+}
+
+/// The cells beside `feet` that can be dug out to make room for an XP ore when none is open (a
+/// tunnel's start): best first. Never the one straight `ahead` (that is the tunnel's own way), feet
+/// height before head height, the sides before the cell behind.
+pub fn pocket_candidates(feet: [i32; 3], ahead: [i32; 3]) -> Vec<[i32; 3]> {
+    let side = [-ahead[2], 0, ahead[0]];
+    let dirs = [side, [-side[0], 0, -side[2]], [-ahead[0], 0, -ahead[2]]];
+    let mut out = Vec::new();
+    for dy in [0, 1] {
+        for d in dirs {
+            if d != [0, 0, 0] {
+                out.push([feet[0] + d[0], feet[1] + dy, feet[2] + d[2]]);
+            }
+        }
+    }
+    out
 }
 
 pub fn player_box(feet: [f64; 3]) -> ([f64; 3], [f64; 3]) {
@@ -704,6 +782,8 @@ pub struct State {
     pub goal: Option<[i32; 3]>,
     pub repairing: bool,
     pub repair_origin_slot: Option<usize>,
+    /// What the off hand held before the pickaxe went in for Mending (`None`: it was empty).
+    pub repair_prev_offhand: Option<String>,
     pub repair_ore_pos: Option<[i32; 3]>,
     pub repair_wait: u8,
     pub shulker: Option<ShulkerSession>,
@@ -781,6 +861,28 @@ impl State {
         let tick_counter = self.tick_counter;
         *self = Self { tick_counter, ..Self::default() };
     }
+}
+
+/// The inventory slot (0..36, hotbar first) the pickaxe in the off hand goes back to, so the off hand
+/// ends as it was before the repair: holding `prev` again, or empty when it was empty. `origin` is the
+/// slot the pickaxe came from. A swap with a slot that holds something else would put that into the off
+/// hand (the first free hotbar slot is where a block to seal with ends up while the pickaxe is away), so
+/// the slot must hold `prev`, or be empty when `prev` is gone or never was. `None`: no such slot.
+pub fn offhand_return_slot(origin: Option<usize>, prev: Option<&str>, slots: &[Option<&str>]) -> Option<usize> {
+    let origin = origin.filter(|&i| i < slots.len());
+    if let Some(prev) = prev {
+        let holds = |i: usize| slots[i] == Some(prev);
+        if let Some(o) = origin.filter(|&o| holds(o)) {
+            return Some(o);
+        }
+        if let Some(i) = (0..slots.len()).find(|&i| holds(i)) {
+            return Some(i);
+        }
+    }
+    if let Some(o) = origin.filter(|&o| slots[o].is_none()) {
+        return Some(o);
+    }
+    (0..slots.len()).find(|&i| slots[i].is_none())
 }
 
 // -----------------------------------------------------------------------------
@@ -986,7 +1088,7 @@ fn evaluate_column(
 fn heuristic(pos: [i32; 3], goal: [i32; 3], cfg: &PlanConfig) -> u32 {
     let horiz = ((goal[0] - pos[0]).abs() + (goal[2] - pos[2]).abs()) as u32;
     let target_y = if cfg.match_target_y { goal[1] } else { cfg.locked_y };
-    let vert = (target_y - pos[1]).abs() as u32;
+    let vert = (target_y - pos[1]).unsigned_abs();
     horiz * 20 + vert * 50
 }
 
@@ -1636,10 +1738,8 @@ pub fn evaluate_tools(
     };
 
     if auto_repair {
-        if was_repairing {
-            if let Some(m) = tools.iter().find(|t| t.mending && t.durability < repair_to) {
-                return ToolAction::ContinueRepair { damaged_slot: m.slot };
-            }
+        if was_repairing && let Some(m) = tools.iter().find(|t| t.mending && t.durability < repair_to) {
+            return ToolAction::ContinueRepair { damaged_slot: m.slot };
         }
         let primary = best_dig(false);
         if let Some(p) = primary
@@ -2072,6 +2172,75 @@ mod tests {
     }
 
     #[test]
+    fn a_mob_in_the_cell_is_waited_for_then_named() {
+        let mut q = BackfillQueue::new(32);
+        q.record([256, 80, 250], "minecraft:netherrack".into(), None, 1, false, 1);
+        // Two piglins (0.6 x 1.95) stand in the cell: held back, never sent, no attempt counted.
+        assert!(mob_in_cell([256.5, 80.0, 250.5], 0.6, 1.95, [256, 80, 250]));
+        for _ in 0..MOB_WAIT_TICKS {
+            q.wait_for_mob([256, 80, 250]);
+        }
+        assert_eq!(q.refused(|_| true), None);
+        assert_eq!(q.entries[0].attempts, 0);
+        // The wait is over: the pause says a mob is in the way.
+        q.wait_for_mob([256, 80, 250]);
+        let r = q.refused(|_| false).expect("waited out");
+        assert!(r.by_mob);
+        assert!(r.text().contains("mob stands in the way of sealing 256 80 250"), "{}", r.text());
+    }
+
+    #[test]
+    fn a_mob_that_leaves_gives_the_next_one_a_fresh_wait() {
+        let mut q = BackfillQueue::new(32);
+        q.record([1, 80, 1], "minecraft:netherrack".into(), None, 1, false, 1);
+        for _ in 0..MOB_WAIT_TICKS {
+            q.wait_for_mob([1, 80, 1]);
+        }
+        q.mob_left([1, 80, 1]);
+        assert_eq!(q.entries[0].mob_wait, 0);
+        q.wait_for_mob([1, 80, 1]);
+        assert_eq!(q.refused(|_| true), None);
+    }
+
+    #[test]
+    fn a_refusal_without_a_mob_says_the_server_refused() {
+        let mut q = BackfillQueue::new(32);
+        q.record([5, 80, 5], "minecraft:netherrack".into(), None, 1, false, 1);
+        for _ in 0..MAX_BACKFILL_ATTEMPTS {
+            q.mark_sent([5, 80, 5], 0);
+            q.reset_stale_pending(CONFIRM_TIMEOUT_TICKS, CONFIRM_TIMEOUT_TICKS);
+        }
+        let plain = q.refused(|_| false).expect("too many attempts");
+        assert!(!plain.by_mob);
+        assert_eq!(plain.text(), "Stealth Tunnel paused: server refused backfill at 5 80 5 after retries");
+        // The same refusal with a mob beside the cell is put down to the mob.
+        assert!(q.refused(|p| p == [5, 80, 5]).is_some_and(|r| r.by_mob));
+    }
+
+    #[test]
+    fn a_pocket_is_dug_beside_the_start_never_ahead() {
+        let c = pocket_candidates([10, 80, 10], [1, 0, 0]);
+        assert_eq!(c.len(), 6);
+        assert!(!c.contains(&[11, 80, 10]) && !c.contains(&[11, 81, 10]));
+        // Feet height first, the sides before the cell behind.
+        assert_eq!(c[..3], [[10, 80, 11], [10, 80, 9], [9, 80, 10]]);
+        assert!(c[3..].iter().all(|p| p[1] == 81));
+        let s = pocket_candidates([0, 80, 0], [0, 0, -1]);
+        assert!(!s.contains(&[0, 80, -1]));
+        assert!(s.contains(&[0, 80, 1]));
+    }
+
+    #[test]
+    fn a_mob_box_covers_the_cells_it_stands_in_only() {
+        // A mob straddling x=10/11 is in both cells, not in the one beside them.
+        assert!(mob_in_cell([11.0, 64.0, 5.5], 0.6, 1.95, [10, 64, 5]));
+        assert!(mob_in_cell([11.0, 64.0, 5.5], 0.6, 1.95, [11, 65, 5]));
+        assert!(!mob_in_cell([11.0, 64.0, 5.5], 0.6, 1.95, [12, 64, 5]));
+        assert!(!mob_in_cell([11.0, 64.0, 5.5], 0.6, 1.95, [10, 67, 5]));
+        assert!(!mob_in_cell([11.0, 64.0, 5.5], 0.6, 1.95, [10, 62, 5]));
+    }
+
+    #[test]
     fn the_seed_does_not_outvote_what_was_there() {
         assert!(seed_overrides("minecraft:netherrack", "minecraft:netherrack", false));
         assert!(!seed_overrides("minecraft:deepslate", "minecraft:netherrack", true));
@@ -2195,5 +2364,44 @@ mod tests {
             },
         ];
         assert_eq!(evaluate_tools(&healed, true, 15, true, 40, 250, true), ToolAction::UseTool { slot: 0 });
+    }
+
+    fn inv(items: &[(usize, &'static str)]) -> Vec<Option<&'static str>> {
+        let mut v = vec![None; 36];
+        for &(i, name) in items {
+            v[i] = Some(name);
+        }
+        v
+    }
+
+    #[test]
+    fn empty_off_hand_gets_back_to_an_empty_slot_not_a_block() {
+        // The off hand was empty; the origin slot (3) was taken by the block to seal with meanwhile.
+        let slots = inv(&[(3, "minecraft:netherrack"), (0, "minecraft:diamond_pickaxe")]);
+        assert_eq!(offhand_return_slot(Some(3), None, &slots), Some(1));
+        // The origin is still free: it is the one.
+        let slots = inv(&[(0, "minecraft:diamond_pickaxe")]);
+        assert_eq!(offhand_return_slot(Some(3), None, &slots), Some(3));
+    }
+
+    #[test]
+    fn off_hand_item_comes_back_from_wherever_it_went() {
+        // Netherrack was in the off hand; it stands in the origin slot.
+        let slots = inv(&[(3, "minecraft:netherrack")]);
+        assert_eq!(offhand_return_slot(Some(3), Some("minecraft:netherrack"), &slots), Some(3));
+        // It moved to another slot while the pickaxe was in the off hand.
+        let slots = inv(&[(3, "minecraft:cobblestone"), (12, "minecraft:netherrack")]);
+        assert_eq!(offhand_return_slot(Some(3), Some("minecraft:netherrack"), &slots), Some(12));
+        // It was used up: the pickaxe goes to a free slot rather than swapping in something else.
+        let slots = inv(&[(3, "minecraft:cobblestone")]);
+        assert_eq!(offhand_return_slot(Some(3), Some("minecraft:netherrack"), &slots), Some(0));
+    }
+
+    #[test]
+    fn full_inventory_keeps_the_pickaxe_in_the_off_hand() {
+        let mut slots = vec![Some("minecraft:stone"); 36];
+        assert_eq!(offhand_return_slot(Some(3), None, &slots), None);
+        slots[20] = None;
+        assert_eq!(offhand_return_slot(Some(3), None, &slots), Some(20));
     }
 }

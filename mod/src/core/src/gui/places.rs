@@ -94,6 +94,7 @@ pub fn slots(panels: usize, screen: [f32; 2]) -> Slots {
     Slots { at, high: (rows > 1).then_some(high) }
 }
 
+#[cfg(test)]
 pub fn overlap(a: Rect, b: Rect) -> bool {
     a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
 }

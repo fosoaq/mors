@@ -13,7 +13,7 @@ use std::f64::consts::TAU;
 pub const ID: &str = "target_esp";
 
 /// The droplets' orbits, tilted from level.
-const TILTS: [f64; 3] = [0.0, 0.5236, -0.5236];
+const TILTS: [f64; 3] = [0.0, std::f64::consts::FRAC_PI_6, -std::f64::consts::FRAC_PI_6];
 /// Sprites along a tail.
 const TAIL: usize = 14;
 /// A target fades in and out over this long.

@@ -35,8 +35,9 @@ pub fn info() -> Info {
     .setting(Setting::bool("show_all", "Show all enchants", true))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub enum ProbePhase {
+    #[default]
     Idle,
     Cycling {
         original_at_slot: usize,
@@ -47,12 +48,6 @@ pub enum ProbePhase {
     Restoring {
         original_at_slot: usize,
     },
-}
-
-impl Default for ProbePhase {
-    fn default() -> Self {
-        Self::Idle
-    }
 }
 
 #[derive(Default)]
@@ -183,7 +178,7 @@ pub fn summarize<T: Clone + Eq>(per_seed: &[Vec<T>]) -> Vec<(T, usize)> {
             }
         }
     }
-    counts.sort_by(|a, b| b.1.cmp(&a.1));
+    counts.sort_by_key(|a| std::cmp::Reverse(a.1));
     counts
 }
 

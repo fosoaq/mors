@@ -147,12 +147,15 @@ mod tests {
     fn joins_leaves_and_coming_near_once() {
         let mut t = Tracker::default();
         let bob = p(2, "Bob", Some("[Admin] Bob"));
-        assert!(t.look(&[bob.clone()], &[], 48.0).is_empty(), "the first look is the list as it was");
+        assert!(t.look(std::slice::from_ref(&bob), &[], 48.0).is_empty(), "the first look is the list as it was");
         assert!(t.look(&[], &[], 48.0) == vec![Event::Left("Bob".into())]);
-        assert!(t.look(&[bob.clone()], &[], 48.0) == vec![Event::Joined("Bob".into())]);
-        assert_eq!(t.look(&[bob.clone()], &[(2, 30.0)], 48.0), vec![Event::Near { name: "Bob".into(), dist: 30.0 }]);
-        assert!(t.look(&[bob.clone()], &[(2, 52.0)], 48.0).is_empty(), "inside the margin: still near");
-        assert!(t.look(&[bob.clone()], &[(2, 60.0)], 48.0).is_empty());
+        assert!(t.look(std::slice::from_ref(&bob), &[], 48.0) == vec![Event::Joined("Bob".into())]);
+        assert_eq!(
+            t.look(std::slice::from_ref(&bob), &[(2, 30.0)], 48.0),
+            vec![Event::Near { name: "Bob".into(), dist: 30.0 }]
+        );
+        assert!(t.look(std::slice::from_ref(&bob), &[(2, 52.0)], 48.0).is_empty(), "inside the margin: still near");
+        assert!(t.look(std::slice::from_ref(&bob), &[(2, 60.0)], 48.0).is_empty());
         assert_eq!(t.look(&[bob], &[(2, 40.0)], 48.0).len(), 1, "near again after leaving the margin");
         assert_eq!(t.online(), vec!["Bob"]);
     }

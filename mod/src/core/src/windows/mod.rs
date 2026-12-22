@@ -151,6 +151,7 @@ impl fmt::Debug for Act {
 }
 
 /// One of the windows. Each has its own `set_data`; the rest is the same for all.
+#[allow(clippy::large_enum_variant, reason = "one window is open at a time; boxing would only add indirection")]
 pub enum Window {
     Accounts(AccountsWindow),
     Proxies(ProxiesWindow),
@@ -553,6 +554,10 @@ impl Shell {
     }
 
     /// A field with its words above; how high both are.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a pure function over independent values; a parameter struct would only add noise"
+    )]
     fn labelled(
         &self,
         ui: &mut Ui<Hit>,
@@ -720,6 +725,7 @@ fn empty(ui: &mut Ui<Hit>, view: Rect, text: &str, button: Option<(&str, Hit)>) 
 }
 
 /// A dialog over everything, as high as its body (which says how high that is).
+#[allow(clippy::type_complexity, reason = "a one-off tuple shape; a named type would not read better")]
 fn dialog(ui: &mut Ui<Hit>, w: f32, title: &str, body: &dyn Fn(&mut Ui<Hit>, [f32; 2], f32) -> f32) {
     ui.block(false);
     ui.shade(Hit::DialogShade);

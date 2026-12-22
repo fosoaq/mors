@@ -112,7 +112,7 @@ impl Registry {
                 Some((best, i, m.name))
             })
             .collect();
-        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        scored.sort_by_key(|a| std::cmp::Reverse(a.0));
         let res = match scored.as_slice() {
             [] => Err(Vec::new()),
             [(_, i, _)] => Ok(*i),
@@ -395,17 +395,6 @@ impl Registry {
     /// Whether the profile should be written again since the last call.
     pub fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
-    }
-
-    /// Everything back to the defaults (before a profile loads).
-    pub(crate) fn clear(&mut self) {
-        for i in 0..self.infos.len() {
-            let fresh = default_state(&self.infos[i]);
-            let was = self.states[i].on;
-            self.states[i] = State { on: was, ..fresh };
-            self.set_on(i, self.infos[i].default_on);
-        }
-        self.friends.clear();
     }
 
     pub(crate) fn set_friends(&mut self, friends: Vec<Friend>) {

@@ -47,7 +47,7 @@ pub fn more(
     for e in everyone.iter().filter(|e| e.trim().len() >= 3).take(MAX_EVERYONE) {
         add(e, everyone_alias);
     }
-    pairs.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    pairs.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
 }
 
 /// The names to hide and what replaces each, longest first (so a name inside another goes last).
@@ -61,7 +61,7 @@ pub fn pairs(own: &str, alias: &str, friends: &[String], friend_alias: &str) -> 
             out.push((f.clone(), friend_alias.to_string()));
         }
     }
-    out.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    out.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
     out
 }
 

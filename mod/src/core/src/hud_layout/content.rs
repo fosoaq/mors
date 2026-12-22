@@ -354,6 +354,7 @@ impl Part<'_> {
     /// A field's line: its pieces and their widths, and the whole width. A number has the room it
     /// would take if every digit were a zero, so a value that changes does not move what stands
     /// after its field; what is left over stays at the field's end.
+    #[allow(clippy::type_complexity, reason = "a one-off tuple shape; a named type would not read better")]
     fn chip(&self, kind: Kind) -> Option<(Vec<(String, Tone, f32)>, f32)> {
         if kind == Kind::Watermark {
             return Some((Vec::new(), (self.line() / crate::title::LOGO_RATIO).round()));

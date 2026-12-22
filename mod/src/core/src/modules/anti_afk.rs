@@ -548,7 +548,7 @@ impl Afk {
 
     fn routine(&mut self, s: &Settings, seen: Seen, origin: Origin) -> Doing {
         let mut doing = Doing::default();
-        self.spin = s.spin.then(|| Spin { speed: s.spin_speed as f32 * 20.0, pitch: s.spin_pitch as f32 });
+        self.spin = s.spin.then_some(Spin { speed: s.spin_speed as f32 * 20.0, pitch: s.spin_pitch as f32 });
         let mut push = Push::default();
         if s.jump {
             push.jump = !self.jumped && self.rng.one_in(100);
@@ -641,6 +641,7 @@ mod tests {
     /// (smoothstep peaks at 1.5 times the mean), or Routine's default spin.
     const MOST_STEP: f32 = 1.5 * TURN_SPEED.1 / 60.0 + 0.01;
 
+    #[allow(clippy::type_complexity, reason = "a one-off tuple shape; a named type would not read better")]
     fn run(afk: &mut Afk, s: &Settings, ticks: usize) -> (Vec<Doing>, Vec<Option<(f32, f32)>>, [f64; 2], (f32, f32)) {
         let (mut at, mut look) = ([0.0, 0.0], (0.0f32, 0.0f32));
         let mut out = Vec::new();
@@ -755,8 +756,8 @@ mod tests {
 
     #[test]
     fn a_turn_eases_in_and_out_frame_by_frame_and_the_mouse_stops_it() {
-        let mut afk = Afk::default();
-        afk.turn = Some(Turn { from: (0.0, 0.0), to: (20.0, -8.0), time: 0.3, took: 0.0 });
+        let mut afk =
+            Afk { turn: Some(Turn { from: (0.0, 0.0), to: (20.0, -8.0), time: 0.3, took: 0.0 }), ..Afk::default() };
         let mut look = (0.0f32, 0.0f32);
         let mut steps = Vec::new();
         while let Some(l) = afk.frame(look.0, look.1, 1.0 / 60.0) {

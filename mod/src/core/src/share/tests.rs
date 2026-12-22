@@ -460,7 +460,7 @@ fn earlier_versions_are_kept_one_for_a_burst_and_twenty_at_most() {
     assert_eq!(s.profile_versions("A").len(), 2, "what it was before can come back too");
     assert!(s.restore_profile("A", 5).is_err());
     for n in 10..40 {
-        for (_, v) in fs::read_dir(s.dir.join("profiles/.versions/A")).unwrap().enumerate() {
+        for v in fs::read_dir(s.dir.join("profiles/.versions/A")).unwrap() {
             at(&v.unwrap().path(), 601);
         }
         put(n);

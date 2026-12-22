@@ -21,7 +21,7 @@ pub fn lift(on_ground: bool, pressed: bool, held: bool, hold: bool, maintain: bo
         return None;
     }
     if maintain && held {
-        return Some(vy.max(0.0).min(crate::moves::JUMP));
+        return Some(vy.clamp(0.0, crate::moves::JUMP));
     }
     (pressed || (hold && held && vy < 0.0)).then_some(crate::moves::JUMP)
 }

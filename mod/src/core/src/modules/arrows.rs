@@ -69,7 +69,7 @@ pub fn draw(r: &Registry, others: &[Other], centre: [f32; 2]) -> Vec<Draw> {
         let k = opacity * fade;
         let (from, to) = if o.friend {
             let f = with_alpha(r.color(ID, "friend"), k);
-            (f, mix(f, 0xffffffff & (f | 0x00ffffff), 0.35))
+            (f, mix(f, f | 0x00ffffff, 0.35))
         } else {
             (with_alpha(r.color(ID, "color"), k), with_alpha(r.color(ID, "second"), k))
         };

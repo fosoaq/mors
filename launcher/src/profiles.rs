@@ -158,7 +158,7 @@ pub fn key_words(key: &str) -> String {
         _ if k.len() == 1 => k.to_uppercase(),
         _ if k.starts_with('f') && k[1..].parse::<u8>().is_ok() => k.to_uppercase(),
         _ if k.starts_with("keypad.") => format!("Num {}", &k[7..]),
-        _ => k.split('.').map(|w| words(w)).collect::<Vec<_>>().join(" "),
+        _ => k.split('.').map(words).collect::<Vec<_>>().join(" "),
     }
 }
 

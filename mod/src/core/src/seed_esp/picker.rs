@@ -410,17 +410,15 @@ impl SeedEspPicker {
                 });
                 right_edge -= 8.0;
             }
-            PickerTab::Esp(Tab::Blocks) => {
-                if self.can_add_typed(&settings.shown.0, &settings.hunted.0).is_some() {
-                    let add_w = (ui.width("+ Add ID", bold(13)) + 24.0).round();
-                    right_edge -= add_w;
-                    let ar = [right_edge, y + 1.0, add_w, h - 2.0];
-                    let over = ui.hover(ar);
-                    ui.rect(ar, 8.0, if over { kit::mix(ui.cx.accent, 0xFFFF_FFFF, 0.2) } else { ui.cx.accent });
-                    ui.line(ar, "+ Add ID", bold(13), ON_ACCENT, Align::Middle);
-                    ui.hit(ar, Hit::AddTypedBlock);
-                    right_edge -= 8.0;
-                }
+            PickerTab::Esp(Tab::Blocks) if self.can_add_typed(&settings.shown.0, &settings.hunted.0).is_some() => {
+                let add_w = (ui.width("+ Add ID", bold(13)) + 24.0).round();
+                right_edge -= add_w;
+                let ar = [right_edge, y + 1.0, add_w, h - 2.0];
+                let over = ui.hover(ar);
+                ui.rect(ar, 8.0, if over { kit::mix(ui.cx.accent, 0xFFFF_FFFF, 0.2) } else { ui.cx.accent });
+                ui.line(ar, "+ Add ID", bold(13), ON_ACCENT, Align::Middle);
+                ui.hit(ar, Hit::AddTypedBlock);
+                right_edge -= 8.0;
             }
             _ => {}
         }
@@ -1427,18 +1425,17 @@ impl SeedEspPicker {
         let Some((_, hit)) = kit::at(&self.hits, at) else {
             return vec![EspAct::Close];
         };
-        if button == 0 {
-            if let Hit::Tab(i) = hit {
-                if let Some(t) = PickerTab::ALL.get(i).copied() {
-                    if self.tab != t {
-                        self.tab = t;
-                        self.scroll.at = 0.0;
-                        self.sources_open = false;
-                        self.inspected = None;
-                    }
-                    return vec![EspAct::PlayClick];
-                }
+        if button == 0
+            && let Hit::Tab(i) = hit
+            && let Some(t) = PickerTab::ALL.get(i).copied()
+        {
+            if self.tab != t {
+                self.tab = t;
+                self.scroll.at = 0.0;
+                self.sources_open = false;
+                self.inspected = None;
             }
+            return vec![EspAct::PlayClick];
         }
         match hit {
             Hit::Shade | Hit::Close => vec![EspAct::Close],
@@ -1664,12 +1661,11 @@ impl SeedEspPicker {
                             s.shown.clear(t);
                             s.hunted.clear(t);
                         });
-                        if let Some(p) = state.pin {
-                            if (t == Tab::Biomes && is_biome_kind(p.kind))
-                                || (t == Tab::Structures && !is_biome_kind(p.kind))
-                            {
-                                state.pin = None;
-                            }
+                        if let Some(p) = state.pin
+                            && ((t == Tab::Biomes && is_biome_kind(p.kind))
+                                || (t == Tab::Structures && !is_biome_kind(p.kind)))
+                        {
+                            state.pin = None;
                         }
                     }
                 }
@@ -1732,6 +1728,10 @@ impl SeedEspPicker {
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a pure function over independent values; a parameter struct would only add noise"
+)]
 fn draw_named_card(
     ui: &mut H<'_>,
     r: Rect,

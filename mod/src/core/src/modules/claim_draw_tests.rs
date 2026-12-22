@@ -7,6 +7,7 @@ use crate::{
 const D: &str = "minecraft:overworld";
 
 /// Areas of the player's, by their chunks' north-west and south-east corners.
+#[allow(clippy::type_complexity, reason = "a one-off tuple shape; a named type would not read better")]
 fn state(areas: &[((i32, i32), (i32, i32))]) -> State {
     let mut s = State::default();
     let areas = areas.iter().map(|&(min, max)| {

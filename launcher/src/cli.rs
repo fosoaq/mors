@@ -452,6 +452,10 @@ impl Cli {
     /// Starts the prepared game directly with a Mors-managed session. Horizon's launcher CLI
     /// insists on its own signed-in owner before it will start; the game Launch API accepts a
     /// private session over stdin, so the token never appears in the process arguments or a file.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the launch parameters are independent values; a parameter struct would only add noise"
+    )]
     pub fn play_token(
         &self,
         version: &str,

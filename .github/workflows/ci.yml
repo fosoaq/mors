@@ -1,7 +1,7 @@
 # Checks every pull request and every push to main. A pull request merges only when `ci-ok` passes (the ruleset on
 # main requires it); pr-text.yml checks the PR's title and text.
 #   guard      the public repository rules on the commits and the lines they add; the versions agree everywhere
-#   fmt        rustfmt on all the Rust code (rustfmt.toml); clippy on the core and the launcher, report only for now
+#   fmt        rustfmt on all the Rust code (rustfmt.toml); clippy (-D warnings) on the core and the launcher
 #   test       the client's core, the launcher without its window, the workflows themselves
 #   game       the game built for Linux on the kept base, when the client, the fork's patches or Baritone change
 #   rehearsal  a PR that raises the version gets the whole release built and signed (release.yml), so merging it
@@ -88,12 +88,10 @@ jobs:
           # their modules. The launcher's vendored crates are other people's code and keep their own format.
           git ls-files 'mod/*.rs' | xargs rustfmt --check --edition 2024
           cargo fmt --check --manifest-path launcher/Cargo.toml
-      # Report only for now: the warnings are listed, they do not fail the run.
-      - name: Clippy (report)
-        continue-on-error: true
+      - name: Clippy
         run: |
-          cargo clippy --locked --manifest-path mod/src/core/Cargo.toml --all-targets
-          cargo clippy --locked --no-default-features --manifest-path launcher/Cargo.toml --all-targets
+          cargo clippy --locked --manifest-path mod/src/core/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --locked --no-default-features --manifest-path launcher/Cargo.toml --all-targets -- -D warnings
 
   test:
     runs-on: ubuntu-24.04

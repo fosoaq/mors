@@ -20,8 +20,8 @@ use ::mors::core::modules::stealth_tunnel::{
     block_dig_cost, cardinal_from_yaw, dig_cells_for_step, dir_index_from_vec, dist_sq_block, evaluate_tools,
     fallback_item_id, is_falling_block, is_liquid_block, is_never_restorable, is_protected_from_stash,
     is_restorable_block, is_shovel_block, is_shulker_item, is_stash_drop_priority, is_unbreakable_block, is_xp_ore,
-    loose_matching_items_for, needs_silk_for_exact_drop, normalize_drop_to_block, plan_corridor, resolve_waypoint, run,
-    step_angles, xp_ore_drop_item, xp_ore_priority, yaw_for_dir,
+    loose_matching_items_for, mob_in_cell, needs_silk_for_exact_drop, normalize_drop_to_block, plan_corridor,
+    pocket_candidates, resolve_waypoint, run, step_angles, xp_ore_drop_item, xp_ore_priority, yaw_for_dir,
 };
 use ::mors::core::modules::waypoints;
 use ::mors::core::scene::{Scene, Shape};
@@ -545,7 +545,20 @@ fn rotate_camera_angles(game: &mut Game<'_>, s: &st::Settings, ty: f32, tp: f32)
     reached && settled
 }
 
+/// Whether a mob stands in the block cell `pos`: the server never puts a block into one.
+fn mob_stands_in(game: &Game<'_>, pos: [i32; 3]) -> bool {
+    let me = game.player.as_ref().map(|p| p.entity_id as i64);
+    game.mobs.iter().any(|m| {
+        !m.removed
+            && m.alive()
+            && Some(m.id as i64) != me
+            && mob_in_cell([m.position.x, m.position.y, m.position.z], m.kind.width, m.kind.height, pos)
+    })
+}
+
 fn pause_with_notice(game: &mut Game<'_>, key: &str, msg: String, kind: NoticeKind) {
+    // A pause in the middle of a repair gives the off hand back.
+    restore_offhand_pickaxe(game);
     if let Some((old, _)) = runtime::with(|rt| rt.modules.stealth_tunnel.dig_progress.take()) {
         game.send(S::PlayerAction(play::PlayerAction { action: 2, pos: old, direction: 1, sequence: 0 }));
     }
@@ -566,23 +579,40 @@ fn pause_with_notice(game: &mut Game<'_>, key: &str, msg: String, kind: NoticeKi
 // Zero-Trace Auto-Repair Helpers (XP Bottles + Carried XP Ores)
 // -----------------------------------------------------------------------------
 
+/// Puts the Mending pickaxe back from the off hand, and the off hand as it was before the repair.
 fn restore_offhand_pickaxe(game: &mut Game<'_>) {
-    let origin = runtime::with(|rt| rt.modules.stealth_tunnel.repair_origin_slot);
+    let (origin, prev) = runtime::with(|rt| {
+        (rt.modules.stealth_tunnel.repair_origin_slot, rt.modules.stealth_tunnel.repair_prev_offhand.clone())
+    });
     if origin.is_none() {
         return;
     }
     let off_is_pick = game.offhand.as_ref().is_some_and(|s| s.item.ends_with("_pickaxe"));
     if !off_is_pick {
-        runtime::with(|rt| rt.modules.stealth_tunnel.repair_origin_slot = None);
+        forget_repair_origin();
         return;
     }
     if !own_menu_ready(game) {
         return;
     }
-    let dst = origin.filter(|&i| i < 36).unwrap_or_else(|| hotbar_destination(game));
+    // A slot that holds the old off-hand item, or is free: a swap with any other slot would put that
+    // into the off hand (the block to seal with takes the free hotbar slot while the pickaxe is away).
+    let names: Vec<Option<String>> = (0..36usize).map(|i| game.stack_in(i).map(|s| s.item.to_string())).collect();
+    let slots: Vec<Option<&str>> = names.iter().map(|n| n.as_deref()).collect();
+    let Some(dst) = st::offhand_return_slot(origin, prev.as_deref(), &slots) else {
+        // No room anywhere: the pickaxe stays in the off hand, nothing is swapped out of place.
+        return;
+    };
     if crate::game::mors_sort::tweak_click(game, dst, 40, Input::Swap) {
-        runtime::with(|rt| rt.modules.stealth_tunnel.repair_origin_slot = None);
+        forget_repair_origin();
     }
+}
+
+fn forget_repair_origin() {
+    runtime::with(|rt| {
+        rt.modules.stealth_tunnel.repair_origin_slot = None;
+        rt.modules.stealth_tunnel.repair_prev_offhand = None;
+    });
 }
 
 fn find_carried_xp_ore(game: &Game<'_>) -> Option<(usize, String)> {
@@ -647,6 +677,46 @@ fn find_repair_workbench_cell(
     candidates.first().map(|(_, p)| *p)
 }
 
+/// No open cell beside the player for the XP ore: digs one out of the wall (never the way ahead, never
+/// next to a liquid or under a falling block) and queues it for sealing. `false` when no cell beside
+/// can be dug out like that, or the server won't let it be.
+fn dig_repair_pocket(game: &mut Game<'_>, s: &st::Settings, eye: [f64; 3], feet: [i32; 3], pick_slot: usize) -> bool {
+    let ahead = state(|t| t.straight_dir).unwrap_or_else(|| cardinal_from_yaw(game.yaw));
+    let inv = inventory_counts(game);
+    let fit = |p: [i32; 3]| {
+        let solid = matches!(
+            classify_cell(game, p, false, &inv, s.strict_stealth),
+            CellKind::Solid { falling: false, unrestorable: false, .. }
+        );
+        let above = [p[0], p[1] + 1, p[2]];
+        solid
+            && dist_sq_block(eye, p) <= DIG_REACH_SQ
+            && !world_block_name(game, above).is_some_and(|n| is_falling_block(&n) || is_liquid_block(&n))
+            && !DIRS6.iter().any(|d| {
+                world_block_name(game, [p[0] + d[0], p[1] + d[1], p[2] + d[2]]).is_some_and(|n| is_liquid_block(&n))
+            })
+    };
+    let Some(dp) = pocket_candidates(feet, ahead).into_iter().find(|&p| fit(p)) else { return false };
+    let Some((name, axis)) = world_block_info(game, dp) else { return false };
+    let aim_pt = [f64::from(dp[0]) + 0.5, f64::from(dp[1]) + 0.5, f64::from(dp[2]) + 0.5];
+    runtime::with(|rt| rt.modules.stealth_tunnel.status = "Digging room for the XP ore".into());
+    if !rotate_camera_to(game, s, eye, aim_pt) || !bring_and_select(game, pick_slot) {
+        return true;
+    }
+    // The exact original block is recorded before it is broken, as for the tunnel's own cells.
+    state(|t| {
+        let tick = t.tick_counter;
+        let step = t.trail.len().saturating_sub(1);
+        if t.backfill.record(dp, name, axis, tick, false, step) {
+            t.blocks_dug += 1;
+        }
+    });
+    let mut done = state(|t| t.dig_progress.take());
+    let broke = mors_dig::work(game, dp, &mut done);
+    state(|t| t.dig_progress = if broke == Some(false) { done } else { None });
+    broke.is_some()
+}
+
 /// Whether the XP ore put down for Mending is still there. It stands in a cell of the tunnel.
 fn repair_ore_standing(game: &Game<'_>) -> bool {
     runtime::with(|rt| rt.modules.stealth_tunnel.repair_ore_pos).is_some_and(|p| !mors_build::open(game, p))
@@ -682,8 +752,16 @@ fn handle_repair(
         if !own_menu_ready(game) {
             return;
         }
+        let prev = game.offhand.as_ref().map(|s| s.item.to_string());
         if crate::game::mors_sort::tweak_click(game, damaged_slot, 40, Input::Swap) {
-            runtime::with(|rt| rt.modules.stealth_tunnel.repair_origin_slot = Some(damaged_slot));
+            runtime::with(|rt| {
+                let st = &mut rt.modules.stealth_tunnel;
+                // A pickaxe put back later keeps what the first swap found in the off hand.
+                if st.repair_origin_slot.is_none() {
+                    st.repair_prev_offhand = prev;
+                }
+                st.repair_origin_slot = Some(damaged_slot);
+            });
         }
         return;
     }
@@ -816,6 +894,19 @@ fn handle_repair(
                 }
                 return;
             }
+            // No open cell beside the player (the tunnel's start): dig one out of the wall, queued for
+            // sealing like any dug cell. Without one to dig, say so.
+            if dig_repair_pocket(game, s, eye, feet, ns_pick.slot) {
+                return;
+            }
+            restore_offhand_pickaxe(game);
+            pause_with_notice(
+                game,
+                "repair_no_room",
+                "Repair paused: no room beside you for the XP ore (no cell here can be dug out safely)".to_owned(),
+                NoticeKind::Warn,
+            );
+            return;
         }
     }
 
@@ -1608,6 +1699,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     // If explicitly paused, stay stopped until user toggles module off/on or runs `.tunnel resume`.
     if state(|t| t.phase == Phase::Paused) {
         state(|t| t.reset_motion());
+        // The pickaxe is still in the off hand when the swap back had to wait (a screen was open).
+        restore_offhand_pickaxe(game);
         return;
     }
 
@@ -1655,13 +1748,9 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     let timeout = confirm_timeout(game);
     state(|t| t.backfill.reset_stale_pending(tick_now, timeout));
 
-    if let Some(p) = state(|t| t.backfill.max_attempts_exceeded()) {
-        pause_with_notice(
-            game,
-            "backfill_failed",
-            format!("Stealth Tunnel paused: server refused backfill at {} {} {} after retries", p[0], p[1], p[2]),
-            NoticeKind::Bad,
-        );
+    if let Some(refusal) = state(|t| t.backfill.refused(|p| mob_stands_in(game, p))) {
+        let key = if refusal.by_mob { "backfill_mob" } else { "backfill_failed" };
+        pause_with_notice(game, key, refusal.text(), NoticeKind::Bad);
         return;
     }
 
@@ -2307,10 +2396,18 @@ fn seal_stage(game: &mut Game<'_>, run: &Run) {
         .filter(|e| e.status == BackfillStatus::Pending)
         .cloned()
         .collect();
+    let mut mob_in_way: Option<[i32; 3]> = None;
     for e in &ready {
         if placed >= budget {
             break;
         }
+        // The server does not put a block into a mob: wait for it to walk out of the cell.
+        if mob_stands_in(game, e.pos) {
+            state(|t| t.backfill.wait_for_mob(e.pos));
+            mob_in_way.get_or_insert(e.pos);
+            continue;
+        }
+        state(|t| t.backfill.mob_left(e.pos));
         let Some(slot) = find_block_slot(game, &e.expected_block, run.s.strict_stealth, &run.s.fallback_block) else {
             missing.get_or_insert_with(|| e.clone());
             continue;
@@ -2334,6 +2431,12 @@ fn seal_stage(game: &mut Game<'_>, run: &Run) {
             t.place_wait = run.s.place_delay.saturating_sub(1);
             t.missing_ticks = 0;
         });
+    }
+
+    if let Some(p) = mob_in_way
+        && placed == 0
+    {
+        state(|t| t.status = format!("Waiting for a mob to leave {} {} {}", p[0], p[1], p[2]));
     }
 
     // Keep looking back when there is nothing to aim at.

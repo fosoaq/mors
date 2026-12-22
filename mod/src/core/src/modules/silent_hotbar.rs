@@ -54,7 +54,7 @@ mod tests {
     #[test]
     fn a_modules_switch_is_hidden_and_yours_is_not() {
         let mut s = State::default();
-        let mut tick = |s: &mut State, start: usize, end: usize| {
+        let tick = |s: &mut State, start: usize, end: usize| {
             s.modules_begin(start);
             s.modules_end(end);
             s.shown(end)

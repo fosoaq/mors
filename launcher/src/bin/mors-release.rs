@@ -109,7 +109,9 @@ fn keygen(force: bool) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 const KEYCHAIN_SERVICE: &str = "mors-release";
+#[cfg(target_os = "macos")]
 const KEYCHAIN_ACCOUNT: &str = "minisign-password";
 
 #[cfg(target_os = "macos")]
@@ -536,7 +538,7 @@ fn add_sdk(flags: &HashMap<String, String>) -> Result<(), String> {
     )?);
     let (manifest_path, signature_path) = write_signed(&m, &out, flags.get("no-sign").is_some())?;
     for path in [
-        Some(&out.join(&m.sdk.as_ref().map(|s| s.archive.file.clone()).unwrap_or_default())),
+        Some(&out.join(m.sdk.as_ref().map(|s| s.archive.file.clone()).unwrap_or_default())),
         Some(&manifest_path),
         signature_path.as_ref(),
     ]
