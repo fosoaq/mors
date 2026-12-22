@@ -780,6 +780,9 @@ pub enum GateStage {
 pub struct Gate {
     /// The trail index of the cell to crawl into.
     pub index: usize,
+    /// The trail index of the cell the player stands in: next to `index`, on either side (the way
+    /// back through the tunnel needs the way down too).
+    pub from: usize,
     pub cell: [i32; 3],
     /// The cell's head, where the trapdoor lies.
     pub trap: [i32; 3],

@@ -651,12 +651,12 @@ fn abandon_gate(game: &Game<'_>) {
 fn handle_gate(game: &mut Game<'_>, run: &Run) -> bool {
     let Some(mut g) = state(|t| t.gate.clone()) else { return false };
     let trail = state(|t| t.trail.clone());
-    if g.index >= trail.len() || g.index == 0 {
+    if g.index >= trail.len() || g.from >= trail.len() {
         set_gate(None);
         return false;
     }
     g.waited += 1;
-    let here = trail[g.index - 1];
+    let here = trail[g.from];
     let way = [g.cell[0] - here[0], g.cell[2] - here[2]];
     let mut turned = false;
     let [x, y, z] = g.trap;
@@ -734,7 +734,7 @@ fn handle_gate(game: &mut Game<'_>, run: &Run) -> bool {
                 };
                 // The body must stand clear of the cell: a block is not set into the player.
                 if (run.pos[0] - center[0]).abs() < 0.8 && (run.pos[2] - center[2]).abs() < 0.8 {
-                    steer(game, run, g.index - 1, false, true, &mut turned);
+                    steer(game, run, g.from, false, true, &mut turned);
                     set_gate(Some(g));
                     return true;
                 }
@@ -1946,7 +1946,7 @@ fn steer(game: &mut Game<'_>, run: &Run, goal: usize, look: bool, stop: bool, tu
         let carried = trapdoors_carried(game);
         state(|t| {
             t.keys = run::Keys::default();
-            t.gate = Some(Gate::new(next, cell, carried));
+            t.gate = Some(Gate::new(next, at, cell, carried));
         });
         return false;
     }
