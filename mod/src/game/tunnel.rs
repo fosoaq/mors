@@ -23,6 +23,7 @@ use ::mors::core::modules::stealth_tunnel::{
     loose_matching_items_for, mob_in_cell, needs_silk_for_exact_drop, normalize_drop_to_block, plan_corridor,
     pocket_candidates, resolve_waypoint, run, step_angles, xp_ore_drop_item, xp_ore_priority, yaw_for_dir,
 };
+use ::mors::core::modules::stealth_tunnel::{Gate, GateStage, gate_wall, is_crawl_trapdoor};
 use ::mors::core::modules::waypoints;
 use ::mors::core::scene::{Scene, Shape};
 use ::mors::core::{NoticeKind, runtime};
@@ -576,6 +577,275 @@ fn pause_with_notice(game: &mut Game<'_>, key: &str, msg: String, kind: NoticeKi
 }
 
 // -----------------------------------------------------------------------------
+// 1x1: the way down into the crawl
+// -----------------------------------------------------------------------------
+
+/// How long a step of the way down may take before the tunnel pauses.
+const GATE_PATIENCE: u32 = 90;
+
+/// Crawling now: the swimming pose, 0.6 high, eyes at 0.4.
+fn crawling(game: &Game<'_>) -> bool {
+    game.player.as_ref().is_some_and(|p| p.pose == horizon_client::pose::Pose::Swimming)
+}
+
+/// The slot of a trapdoor the hand can open, the hotbar first.
+fn trapdoor_slot(game: &Game<'_>) -> Option<usize> {
+    (0..36usize).find(|&i| game.stack_in(i).is_some_and(|s| is_crawl_trapdoor(&s.item)))
+}
+
+fn trapdoors_carried(game: &Game<'_>) -> u32 {
+    (0..36usize).filter_map(|i| game.stack_in(i)).filter(|s| is_crawl_trapdoor(&s.item)).map(|s| s.count).sum()
+}
+
+/// The trapdoor standing in `pos`: whether it is open, or `None` when what stands there is not one.
+fn trapdoor_at(game: &Game<'_>, pos: [i32; 3]) -> Option<bool> {
+    let sid = game.world.block(pos[0], pos[1], pos[2]);
+    let state = game.pack.assets.registry.state(sid)?;
+    state.name.ends_with("_trapdoor").then(|| state.properties.get("open").is_some_and(|v| v == "true"))
+}
+
+/// Right click on the block `pos`: a trapdoor opens or closes.
+fn use_block(game: &mut Game<'_>, pos: [i32; 3]) {
+    game.remote_send_carried();
+    let seq = game.next_sequence();
+    game.send(S::UseItemOn(play::UseItemOn {
+        hand: 0,
+        pos,
+        face: 1,
+        cursor: [0.5, 0.2, 0.5],
+        inside: false,
+        world_border: false,
+        sequence: seq,
+    }));
+    game.swing_arm();
+}
+
+fn set_gate(g: Option<Gate>) {
+    state(|t| t.gate = g);
+}
+
+/// Whether the walk to trail index `next` has to start with the way down: the body is upright, and the
+/// cell has a solid roof right over its feet.
+fn gate_needed(game: &Game<'_>, run: &Run, here: [i32; 3], next: usize, cell: [i32; 3]) -> bool {
+    run.s.crawl
+        && !run.crawling
+        && cell[1] >= here[1]
+        && cell[1] - here[1] <= 1
+        && next != run.at
+        && !mors_build::open(game, [cell[0], cell[1] + 1, cell[2]])
+}
+
+/// The trapdoor is gone but for a note: the tunnel ends, or is turned off, with it still up.
+fn abandon_gate(game: &Game<'_>) {
+    let Some(g) = state(|t| t.gate.take()) else { return };
+    if trapdoor_at(game, g.trap).is_some() {
+        let [x, y, z] = g.trap;
+        runtime::with(|rt| {
+            rt.registry.notify(NoticeKind::Warn, format!("Stealth Tunnel: a trapdoor is left at {x} {y} {z}"))
+        });
+    }
+}
+
+/// The way down into the crawl, a stage a tick. `false` while the normal work of the tunnel goes on
+/// (crawling on, or no pickaxe to cut with).
+fn handle_gate(game: &mut Game<'_>, run: &Run) -> bool {
+    let Some(mut g) = state(|t| t.gate.clone()) else { return false };
+    let trail = state(|t| t.trail.clone());
+    if g.index >= trail.len() || g.from >= trail.len() {
+        set_gate(None);
+        return false;
+    }
+    g.waited += 1;
+    let here = trail[g.from];
+    let way = [g.cell[0] - here[0], g.cell[2] - here[2]];
+    let mut turned = false;
+    let [x, y, z] = g.trap;
+    let patience = if g.stage == GateStage::Break { GATE_PATIENCE * 4 } else { GATE_PATIENCE };
+    if g.waited > patience && g.stage != GateStage::Leave {
+        let why = match g.stage {
+            GateStage::Dig => "can't dig out the head of the cell to crawl into",
+            GateStage::Place => "can't set the trapdoor",
+            GateStage::Open => "can't open the trapdoor",
+            GateStage::Enter => "can't get under the trapdoor",
+            GateStage::Close => "can't get down into the crawl",
+            GateStage::Break | GateStage::Collect | GateStage::Leave => "can't take the trapdoor back",
+        };
+        g.waited = 0;
+        set_gate(Some(g));
+        pause_with_notice(
+            game,
+            "crawl_gate",
+            format!("Stealth Tunnel paused: {why} at {x} {y} {z} (.tunnel resume to try again)"),
+            NoticeKind::Warn,
+        );
+        return true;
+    }
+    state(|t| {
+        t.keys = run::Keys::default();
+        t.phase = Phase::Digging;
+        t.status = "Getting down to crawl".into();
+    });
+    let center = [f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5];
+    match g.stage {
+        GateStage::Dig => {
+            if mors_build::open(game, g.trap) {
+                g.to(GateStage::Place);
+            } else {
+                let Some(pick) = run.pick else { return false };
+                if dist_sq_block(run.eye, g.trap) > DIG_REACH_SQ {
+                    g.to(GateStage::Place);
+                } else {
+                    let inv = inventory_counts(game);
+                    match break_cell(game, &run.cutter(), g.trap, way, g.index, pick, &inv, &mut turned) {
+                        Cut::Broke(_) | Cut::Busy => {}
+                        Cut::Reroute => {
+                            set_gate(Some(g));
+                            pause_with_notice(
+                                game,
+                                "crawl_gate",
+                                format!(
+                                    "Stealth Tunnel paused: the head of the cell at {x} {y} {z} can't be dug out (bedrock or liquid)"
+                                ),
+                                NoticeKind::Warn,
+                            );
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        GateStage::Place => {
+            if trapdoor_at(game, g.trap).is_some() {
+                g.to(GateStage::Open);
+            } else if !mors_build::open(game, g.trap) {
+                // Something else stands there: dig it out.
+                g.to(GateStage::Dig);
+            } else if let Some(slot) = trapdoor_slot(game) {
+                let wall = gate_wall(here, g.cell, |p| !mors_build::open(game, p) && !uses_click(game, p));
+                let Some(d) = wall else {
+                    set_gate(Some(g));
+                    pause_with_notice(
+                        game,
+                        "crawl_gate",
+                        format!("Stealth Tunnel paused: no wall to set the trapdoor against at {x} {y} {z}"),
+                        NoticeKind::Warn,
+                    );
+                    return true;
+                };
+                // The body must stand clear of the cell: a block is not set into the player.
+                if (run.pos[0] - center[0]).abs() < 0.8 && (run.pos[2] - center[2]).abs() < 0.8 {
+                    steer(game, run, g.from, false, true, &mut turned);
+                    set_gate(Some(g));
+                    return true;
+                }
+                g.wall = Some(d);
+                let neighbor = [x + DIRS6[d][0], y, z + DIRS6[d][2]];
+                let face = (d ^ 1) as i32;
+                let normal = DIRS6[face as usize];
+                // Low on the wall: the trapdoor lies in the lower half of the cell.
+                let cursor = [0.5 + 0.5 * normal[0] as f32, 0.25, 0.5 + 0.5 * normal[2] as f32];
+                let hit_world = [
+                    f64::from(neighbor[0]) + f64::from(cursor[0]),
+                    f64::from(neighbor[1]) + f64::from(cursor[1]),
+                    f64::from(neighbor[2]) + f64::from(cursor[2]),
+                ];
+                if rotate_camera_to(game, &run.s, run.eye, hit_world)
+                    && g.waited % 6 == 0
+                    && bring_and_select(game, slot)
+                {
+                    send_place_plan(game, PlacePlan { neighbor, face, cursor, hit_world });
+                }
+            } else {
+                set_gate(Some(g));
+                pause_with_notice(
+                    game,
+                    "no_trapdoor",
+                    "Stealth Tunnel paused: carry a trapdoor to crawl (or set Tunnel size to 2x1)".into(),
+                    NoticeKind::Warn,
+                );
+                return true;
+            }
+        }
+        GateStage::Open => match trapdoor_at(game, g.trap) {
+            None => g.to(GateStage::Place),
+            Some(true) => g.to(GateStage::Enter),
+            Some(false) => {
+                if rotate_camera_to(game, &run.s, run.eye, center) && g.waited % 6 == 0 {
+                    use_block(game, g.trap);
+                }
+            }
+        },
+        GateStage::Enter => {
+            if trapdoor_at(game, g.trap).is_none() {
+                g.to(GateStage::Place);
+            } else if steer(game, run, g.index, true, true, &mut turned) && run.at == g.index {
+                g.to(GateStage::Close);
+            }
+        }
+        GateStage::Close => {
+            if crawling(game) && trapdoor_at(game, g.trap) == Some(false) {
+                g.to(GateStage::Leave);
+            } else if trapdoor_at(game, g.trap).is_none() {
+                g.to(GateStage::Place);
+            } else if g.waited > 3 && trapdoor_at(game, g.trap) == Some(true) {
+                // The keys of the walk in are long released: no sneaking, so the click works.
+                if rotate_camera_to(game, &run.s, run.eye, center) && g.waited % 6 == 0 {
+                    use_block(game, g.trap);
+                }
+            }
+        }
+        GateStage::Leave => {
+            // Crawling on: the rest of the tunnel's work goes on until the body has left the cell.
+            if trapdoor_at(game, g.trap).is_none() {
+                set_gate(None);
+                return false;
+            }
+            if run.at != g.index {
+                g.to(GateStage::Break);
+            } else {
+                set_gate(Some(g));
+                return false;
+            }
+        }
+        GateStage::Break => {
+            if trapdoor_at(game, g.trap).is_none() {
+                g.to(GateStage::Collect);
+            } else {
+                let axe = (0..36usize).find(|&i| game.stack_in(i).is_some_and(|s| s.item.ends_with("_axe")));
+                let Some(tool) = axe.or(run.pick) else { return false };
+                if rotate_camera_to(game, &run.s, run.eye, center) && bring_and_select(game, tool) {
+                    let mut done = state(|t| t.dig_progress.take());
+                    let broke = mors_dig::work(game, g.trap, &mut done);
+                    state(|t| t.dig_progress = if broke == Some(false) { done } else { None });
+                }
+            }
+        }
+        GateStage::Collect => {
+            if trapdoors_carried(game) >= g.carried {
+                set_gate(None);
+                return true;
+            }
+            // Still lying about: walk to it, into the cell where it fell.
+            let lies = game.dropped.iter().any(|d| is_crawl_trapdoor(&d.stack.item));
+            if lies && g.waited > 20 {
+                steer(game, run, g.index, false, true, &mut turned);
+            } else if g.waited > 60 {
+                set_gate(None);
+                runtime::with(|rt| {
+                    rt.registry.notify(
+                        NoticeKind::Warn,
+                        format!("Stealth Tunnel: a trapdoor was not picked up at {x} {y} {z}"),
+                    );
+                });
+                return true;
+            }
+        }
+    }
+    set_gate(Some(g));
+    true
+}
+
+// -----------------------------------------------------------------------------
 // Zero-Trace Auto-Repair Helpers (XP Bottles + Carried XP Ores)
 // -----------------------------------------------------------------------------
 
@@ -661,7 +931,7 @@ fn find_repair_workbench_cell(
             if !mors_build::open(game, p) {
                 continue;
             }
-            if st::overlaps_any_player_pos(history, p) {
+            if st::overlaps_any_body(history, p, crawling(game)) {
                 continue;
             }
             if dist_sq_block(eye, p) > 10.0 {
@@ -965,20 +1235,45 @@ fn count_shulkers(game: &Game<'_>) -> usize {
 
 /// Finds an empty 2x1 pocket cell adjacent to `feet` where a Shulker Box placed on the solid floor
 /// (`face = 1`, UP) has open air directly above it (`y + 1`) so its lid opens cleanly.
-fn find_shulker_spot(game: &Game<'_>, eye: [f64; 3], feet: [i32; 3], history: &[[f64; 3]]) -> Option<[i32; 3]> {
+fn find_shulker_spot(
+    game: &Game<'_>,
+    s: &st::Settings,
+    eye: [f64; 3],
+    feet: [i32; 3],
+    history: &[[f64; 3]],
+) -> Option<[i32; 3]> {
     let mut best: Option<(f64, [i32; 3])> = None;
+    let crawl = s.crawl;
+    let inv = if crawl { inventory_counts(game) } else { HashMap::new() };
     for dist in [1, 2] {
         for d in st::CARDINALS {
             let spot = [feet[0] + d[0] * dist, feet[1], feet[2] + d[2] * dist];
             let head = [spot[0], spot[1] + 1, spot[2]];
             let floor = [spot[0], spot[1] - 1, spot[2]];
-            if !mors_build::open(game, spot) || !mors_build::open(game, head) {
+            if !mors_build::open(game, spot) {
+                continue;
+            }
+            // 1x1: a roof right over the spot is dug out when the box is set (and put back after), if
+            // that is safe: rock that stays up, with no liquid by it.
+            if !mors_build::open(game, head)
+                && !(crawl
+                    && matches!(
+                        classify_cell(game, head, false, &inv, s.strict_stealth),
+                        CellKind::Solid { falling: false, unrestorable: false, .. }
+                    )
+                    && !world_block_name(game, [head[0], head[1] + 1, head[2]])
+                        .is_some_and(|n| is_falling_block(&n) || is_liquid_block(&n))
+                    && !DIRS6.iter().any(|d| {
+                        world_block_name(game, [head[0] + d[0], head[1] + d[1], head[2] + d[2]])
+                            .is_some_and(|n| is_liquid_block(&n))
+                    }))
+            {
                 continue;
             }
             if mors_build::open(game, floor) || uses_click(game, floor) {
                 continue;
             }
-            if st::overlaps_any_player_pos(history, spot) {
+            if st::overlaps_any_body(history, spot, crawling(game)) {
                 continue;
             }
             let d2 = dist_sq_block(eye, spot);
@@ -1085,7 +1380,7 @@ fn try_start_shulker(
     let Some(shulker_slot) = find_matching_shulker(game, &purpose, s.min_durability) else {
         return false;
     };
-    let Some(spot) = find_shulker_spot(game, eye, feet, history) else {
+    let Some(spot) = find_shulker_spot(game, s, eye, feet, history) else {
         return false;
     };
     let shulkers_before = count_shulkers(game);
@@ -1160,7 +1455,57 @@ fn handle_shulker(game: &mut Game<'_>, s: &st::Settings, eye: [f64; 3], player_p
         && game.remote.as_ref().is_some_and(|r| r.menu.as_ref().is_some_and(|(_, n)| n == "minecraft:shulker_box"));
 
     match sess.stage {
+        ShulkerStage::Clear => {
+            // The lid needs air over the box: the roof there is dug out, recorded to be put back.
+            let head = [spot[0], spot[1] + 1, spot[2]];
+            if mors_build::open(game, head) {
+                sess.stage = ShulkerStage::Place;
+                runtime::with(|rt| rt.modules.stealth_tunnel.shulker = Some(sess));
+                return;
+            }
+            let picks = pick_candidates(game);
+            let slot = match evaluate_tools(
+                &picks,
+                s.silk_touch,
+                s.min_durability,
+                s.auto_repair,
+                s.repair_below,
+                s.repair_to,
+                false,
+            ) {
+                ToolAction::UseTool { slot } => Some(slot),
+                _ => None,
+            };
+            let Some(slot) = slot else {
+                // No pickaxe to cut with: the box goes without.
+                runtime::with(|rt| {
+                    rt.modules.stealth_tunnel.shulker = None;
+                    rt.modules.stealth_tunnel.shulker_cooldown = 40;
+                    rt.modules.stealth_tunnel.phase = Phase::Idle;
+                });
+                return;
+            };
+            let center = run::center(spot);
+            let index = state(|t| run::locate(&t.trail, center, t.at));
+            let cutter = Cutter { s, eye, seed: mors_seed::current_seed(), dim: dim_id(game), tick: tick_now };
+            let inv = inventory_counts(game);
+            let mut turned = false;
+            runtime::with(|rt| rt.modules.stealth_tunnel.status = "Digging air over the shulker box".into());
+            if matches!(break_cell(game, &cutter, head, [0, 0], index, slot, &inv, &mut turned), Cut::Reroute) {
+                runtime::with(|rt| {
+                    rt.modules.stealth_tunnel.shulker = None;
+                    rt.modules.stealth_tunnel.shulker_cooldown = 40;
+                    rt.modules.stealth_tunnel.phase = Phase::Idle;
+                });
+            }
+        }
         ShulkerStage::Place => {
+            let head = [spot[0], spot[1] + 1, spot[2]];
+            if s.crawl && !mors_build::open(game, head) {
+                sess.stage = ShulkerStage::Clear;
+                runtime::with(|rt| rt.modules.stealth_tunnel.shulker = Some(sess));
+                return;
+            }
             let floor = [spot[0], spot[1] - 1, spot[2]];
             let hit_world = [f64::from(floor[0]) + 0.5, f64::from(floor[1]) + 1.0, f64::from(floor[2]) + 0.5];
             if !rotate_camera_to(game, s, eye, hit_world) {
@@ -1508,6 +1853,15 @@ struct Run {
     /// The Mending pickaxe that wants repair.
     repair: Option<usize>,
     low: bool,
+    /// Crawling now (the swimming pose): the body is 0.6 high and the eyes are low.
+    crawling: bool,
+}
+
+impl Run {
+    /// Whether the body was in `pos` lately.
+    fn body_in(&self, pos: [i32; 3]) -> bool {
+        st::overlaps_any_body(&self.history, pos, self.crawling)
+    }
 }
 
 /// Why a segment stops growing.
@@ -1563,11 +1917,17 @@ fn steer(game: &mut Game<'_>, run: &Run, goal: usize, look: bool, stop: bool, tu
     let goal = goal.min(trail.len().saturating_sub(1));
     let Some(&here) = trail.get(at) else { return true };
     let mut to = run::waypoint(&trail, at, goal, run.pos);
+    // Under a trapdoor set open against a wall the body keeps a little off that side: the panel is a
+    // sixth of a block thick and the body has hardly any room to spare.
+    if let Some(d) =
+        state(|t| t.gate.as_ref().filter(|g| g.index == goal && g.stage == GateStage::Enter).and_then(|g| g.wall))
+    {
+        to[0] -= 0.1 * f64::from(DIRS6[d][0]);
+        to[2] -= 0.1 * f64::from(DIRS6[d][2]);
+    }
     if at == goal {
         // A block behind that the body still touches: a step further from it.
-        let behind = state(|t| {
-            t.backfill.behind(at).iter().find(|e| st::overlaps_any_player_pos(&run.history, e.pos)).map(|e| e.pos)
-        });
+        let behind = state(|t| t.backfill.behind(at).iter().find(|e| run.body_in(e.pos)).map(|e| e.pos));
         if let Some(b) = behind {
             let c = run::center(here);
             to[0] = c[0] + f64::from((here[0] - b[0]).signum()) * 0.18;
@@ -1577,6 +1937,19 @@ fn steer(game: &mut Game<'_>, run: &Run, goal: usize, look: bool, stop: bool, tu
     let (dx, dz) = (to[0] - run.pos[0], to[2] - run.pos[2]);
     let dist = (dx * dx + dz * dz).sqrt();
     let next = if goal > at { at + 1 } else { at.saturating_sub(1) };
+    // 1x1: an upright body cannot walk under a roof one block over its feet.
+    if at != goal
+        && let Some(&cell) = trail.get(next)
+        && state(|t| t.gate.is_none())
+        && gate_needed(game, run, here, next, cell)
+    {
+        let carried = trapdoors_carried(game);
+        state(|t| {
+            t.keys = run::Keys::default();
+            t.gate = Some(Gate::new(next, at, cell, carried));
+        });
+        return false;
+    }
     if look {
         let way = trail.get(next).map_or([0, 0], |n| [n[0] - here[0], n[2] - here[2]]);
         if way != [0, 0] {
@@ -1595,9 +1968,15 @@ fn steer(game: &mut Game<'_>, run: &Run, goal: usize, look: bool, stop: bool, tu
     // go down: sneaking holds the edge).
     keys.sneak = stop && at == goal && dist < 0.7 && here[1] == run.feet[1];
     keys.sprint = run.s.sprint && keys.forward && !keys.backward && at.abs_diff(goal) >= if stop { 2 } else { 1 };
+    if run.crawling {
+        // A crawl neither sprints nor jumps.
+        keys.sprint = false;
+        keys.sneak = false;
+        keys.jump = keys.jump && climb;
+    }
     state(|t| {
         // Caught on a corner: a jump gets over it.
-        if t.still_ticks > 12 {
+        if t.still_ticks > 12 && !run.crawling {
             keys.jump = true;
         }
         t.keys = keys;
@@ -1619,6 +1998,7 @@ fn leave(game: &mut Game<'_>) {
     if state(|t| t.repair_origin_slot.is_some()) {
         restore_offhand_pickaxe(game);
     }
+    abandon_gate(game);
     runtime::with(|rt| {
         let left = rt.modules.stealth_tunnel.backfill.len();
         if left > 0 {
@@ -1631,6 +2011,7 @@ fn leave(game: &mut Game<'_>) {
 /// Turns the module off with a last word.
 fn finish(game: &mut Game<'_>, what: &str) {
     restore_offhand_pickaxe(game);
+    abandon_gate(game);
     runtime::with(|rt| {
         let left = rt.modules.stealth_tunnel.backfill.len();
         rt.modules.stealth_tunnel.reset_all();
@@ -1715,12 +2096,13 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 
     // Blocks the world shows as solid again are done (a block being dug is solid until it breaks,
     // and an XP ore put down for Mending only stands in the cell for a while).
-    let (queued, digging, ore) = state(|t| {
+    let (queued, digging, ore, trap) = state(|t| {
         let queued = t.backfill.entries.iter().map(|e| e.pos).collect::<Vec<_>>();
-        (queued, t.dig_progress.map(|d| d.0), t.repair_ore_pos)
+        (queued, t.dig_progress.map(|d| d.0), t.repair_ore_pos, t.gate.as_ref().map(|g| g.trap))
     });
     for p in queued {
-        if Some(p) != digging && Some(p) != ore && !mors_build::open(game, p) {
+        // (The trapdoor of the way down into the crawl stands in a cell of the tunnel too.)
+        if Some(p) != digging && Some(p) != ore && Some(p) != trap && !mors_build::open(game, p) {
             state(|t| {
                 // Never sent for: the dig did not take, so it was not dug.
                 let untouched = t
@@ -1882,6 +2264,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         has_silk: false,
         repair: None,
         low: false,
+        crawling: crawling(game),
     };
 
     // Check if offhand Mending pickaxe finished repairing -> restore before evaluating tools.
@@ -1937,6 +2320,10 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         }
     }
 
+    if run.s.crawl && handle_gate(game, &run) {
+        return;
+    }
+
     match state(|t| t.stage) {
         Stage::Dig => dig_stage(game, &run),
         Stage::Return => return_stage(game, &run),
@@ -1955,7 +2342,7 @@ fn dig_stage(game: &mut Game<'_>, run: &Run) {
         let trail = state(|t| t.trail.clone());
         (run.at + 1..trail.len()).find(|&i| {
             let c = trail[i];
-            !mors_build::open(game, c) || !mors_build::open(game, [c[0], c[1] + 1, c[2]])
+            !mors_build::open(game, c) || (!run.s.crawl && !mors_build::open(game, [c[0], c[1] + 1, c[2]]))
         })
     };
     if let Some(i) = shut {
@@ -2120,7 +2507,9 @@ fn dig_ahead(game: &mut Game<'_>, run: &Run, turned: &mut bool) -> Result<Option
 
         let mut own: HashSet<[i32; 3]> = state(|t| t.backfill.entries.iter().map(|e| e.pos).collect());
         own.insert(from);
-        own.insert([from[0], from[1] + 1, from[2]]);
+        if !run.s.crawl {
+            own.insert([from[0], from[1] + 1, from[2]]);
+        }
         if !planned {
             planned = true;
             state(|t| t.ticks_since_replan += 1);
@@ -2144,7 +2533,7 @@ fn dig_ahead(game: &mut Game<'_>, run: &Run, turned: &mut bool) -> Result<Option
             continue;
         }
 
-        let step_cells = dig_cells_for_step(from, next);
+        let step_cells = st::step_cells(run.s.crawl, from, next);
         let closed: Vec<[i32; 3]> = step_cells.iter().copied().filter(|&p| !mors_build::open(game, p)).collect();
         if closed.is_empty() {
             state(|t| {
@@ -2177,75 +2566,118 @@ fn dig_ahead(game: &mut Game<'_>, run: &Run, turned: &mut bool) -> Result<Option
         if broken >= run.s.dig_rate || dist_sq_block(run.eye, dp) > DIG_REACH_SQ {
             break;
         }
-        if run.s.avoid_liquids
-            && DIRS6.iter().any(|d| {
-                world_block_name(game, [dp[0] + d[0], dp[1] + d[1], dp[2] + d[2]]).is_some_and(|n| is_liquid_block(&n))
-            })
-        {
-            state(|t| {
-                t.path.clear();
-                t.status = "Lava detected ahead, rerouting...".into();
-            });
-            break;
-        }
-        let Some((name, axis)) = world_block_info(game, dp) else { break };
-
-        // Aim at the near face of the block.
         let way = [next[0] - from[0], next[2] - from[2]];
-        let aim_pt = [
-            f64::from(dp[0]) + 0.5 - f64::from(way[0]) * 0.35,
-            f64::from(dp[1]) + 0.5,
-            f64::from(dp[2]) + 0.5 - f64::from(way[1]) * 0.35,
-        ];
-        if aim(game, &run.s, run.eye, aim_pt, turned) > AIM_TOLERANCE {
-            break;
-        }
-        // A shovel for soul sand, gravel and dirt.
-        let slot = if is_shovel_block(&name) {
-            best_shovel_slot(game, run.s.silk_touch, run.s.min_durability).unwrap_or(pick_slot)
-        } else {
-            pick_slot
-        };
-        if !bring_and_select(game, slot) {
-            break;
-        }
-
-        // Record the exact original (or seed) block BEFORE breaking it.
-        if is_restorable_block(&name) {
-            let (expected, axis, seeded) = match run.seed {
-                Some(wseed) if run.s.use_seed => match seed_block_info(game, wseed, run.dim, dp) {
-                    Some((n, a)) if is_restorable_block(&n) && st::seed_overrides(&n, &name, inv.contains_key(&n)) => {
-                        (n, a.or(axis), true)
-                    }
-                    _ => (name.clone(), axis, false),
-                },
-                _ => (name.clone(), axis, false),
-            };
-            state(|t| {
-                let index = t.trail.len();
-                if t.backfill.record(dp, expected, axis, run.tick, seeded, index) {
-                    t.blocks_dug += 1;
-                }
-            });
-        }
-
-        let mut done = state(|t| t.dig_progress.take());
-        let broke = mors_dig::work(game, dp, &mut done);
-        state(|t| t.dig_progress = done);
-        match broke {
-            Some(true) => {
+        let index = state(|t| t.trail.len());
+        match break_cell(game, &run.cutter(), dp, way, index, pick_slot, &inv, turned) {
+            Cut::Broke(name) => {
                 broken += 1;
                 let drop = normalize_drop_to_block(&name);
                 state(|t| t.room.as_mut().map(|r| r.take(&drop)));
             }
-            Some(false) => break,
-            None => {
+            Cut::Busy => break,
+            Cut::Reroute => {
                 state(|t| t.path.clear());
                 break;
             }
         }
     }
     Ok(None)
+}
+
+/// What breaking a cell needs to know of the run.
+struct Cutter<'a> {
+    s: &'a st::Settings,
+    eye: [f64; 3],
+    seed: Option<i64>,
+    dim: &'static str,
+    tick: u64,
+}
+
+impl Run {
+    fn cutter(&self) -> Cutter<'_> {
+        Cutter { s: &self.s, eye: self.eye, seed: self.seed, dim: self.dim, tick: self.tick }
+    }
+}
+
+/// What came of a go at breaking a cell.
+enum Cut {
+    /// Broken: the block that was there.
+    Broke(String),
+    /// Not yet: aiming, a slow block, a tool on the way.
+    Busy,
+    /// The way is not to be dug after all: it is planned again.
+    Reroute,
+}
+
+/// Breaks the cell `dp` (a block of the way, or a cell the way needs open): recorded for sealing
+/// first, as the exact block (or the seed's) that was there, at trail index `index`. `way` is the
+/// direction the aim leans from.
+#[allow(clippy::too_many_arguments)]
+fn break_cell(
+    game: &mut Game<'_>,
+    c: &Cutter<'_>,
+    dp: [i32; 3],
+    way: [i32; 2],
+    index: usize,
+    pick_slot: usize,
+    inv: &HashMap<String, u32>,
+    turned: &mut bool,
+) -> Cut {
+    if c.s.avoid_liquids
+        && DIRS6.iter().any(|d| {
+            world_block_name(game, [dp[0] + d[0], dp[1] + d[1], dp[2] + d[2]]).is_some_and(|n| is_liquid_block(&n))
+        })
+    {
+        state(|t| t.status = "Lava detected ahead, rerouting...".into());
+        return Cut::Reroute;
+    }
+    let Some((name, axis)) = world_block_info(game, dp) else { return Cut::Busy };
+
+    // Aim at the near face of the block.
+    let aim_pt = [
+        f64::from(dp[0]) + 0.5 - f64::from(way[0]) * 0.35,
+        f64::from(dp[1]) + 0.5,
+        f64::from(dp[2]) + 0.5 - f64::from(way[1]) * 0.35,
+    ];
+    if aim(game, c.s, c.eye, aim_pt, turned) > AIM_TOLERANCE {
+        return Cut::Busy;
+    }
+    // A shovel for soul sand, gravel and dirt.
+    let slot = if is_shovel_block(&name) {
+        best_shovel_slot(game, c.s.silk_touch, c.s.min_durability).unwrap_or(pick_slot)
+    } else {
+        pick_slot
+    };
+    if !bring_and_select(game, slot) {
+        return Cut::Busy;
+    }
+
+    // Record the exact original (or seed) block BEFORE breaking it.
+    if is_restorable_block(&name) {
+        let (expected, axis, seeded) = match c.seed {
+            Some(wseed) if c.s.use_seed => match seed_block_info(game, wseed, c.dim, dp) {
+                Some((n, a)) if is_restorable_block(&n) && st::seed_overrides(&n, &name, inv.contains_key(&n)) => {
+                    (n, a.or(axis), true)
+                }
+                _ => (name.clone(), axis, false),
+            },
+            _ => (name.clone(), axis, false),
+        };
+        state(|t| {
+            if t.backfill.record(dp, expected, axis, c.tick, seeded, index) {
+                t.blocks_dug += 1;
+            }
+        });
+    }
+
+    let mut done = state(|t| t.dig_progress.take());
+    let broke = mors_dig::work(game, dp, &mut done);
+    state(|t| t.dig_progress = done);
+    match broke {
+        Some(true) => Cut::Broke(name),
+        Some(false) => Cut::Busy,
+        None => Cut::Reroute,
+    }
 }
 
 fn plan(game: &Game<'_>, run: &Run, from: [i32; 3], own: &HashSet<[i32; 3]>, inv: &HashMap<String, u32>) {
@@ -2255,6 +2687,7 @@ fn plan(game: &Game<'_>, run: &Run, from: [i32; 3], own: &HashSet<[i32; 3]>, inv
     });
     let (min_y, max_y) = if run.dim == NETHER { (5, 125) } else { (-60, 318) };
     let cfg = PlanConfig {
+        crawl: run.s.crawl,
         locked_y: run.locked_y,
         match_target_y: run.s.altitude == AltitudeMode::MatchTarget,
         vertical_detour: run.s.vertical_detour,
@@ -2342,7 +2775,11 @@ fn seal_stage(game: &mut Game<'_>, run: &Run) {
     let behind: Vec<st::BackfillEntry> = state(|t| {
         let open =
             if ending && run.at == last { t.backfill.left_open(run.at, run.feet) } else { t.backfill.behind(run.at) };
-        open.into_iter().filter(|e| !(run.at == last && Some(e.step) == pocket)).cloned().collect()
+        let trap = t.gate.as_ref().map(|g| g.trap);
+        open.into_iter()
+            .filter(|e| !(run.at == last && Some(e.step) == pocket) && Some(e.pos) != trap)
+            .cloned()
+            .collect()
     });
     state(|t| {
         t.phase = Phase::Sealing;
@@ -2383,8 +2820,7 @@ fn seal_stage(game: &mut Game<'_>, run: &Run) {
         .take_while(|e| {
             e.step <= lowest + 1
                 && (e.status != BackfillStatus::Pending
-                    || (dist_sq_block(run.eye, e.pos) <= BACKFILL_REACH * BACKFILL_REACH
-                        && !st::overlaps_any_player_pos(&run.history, e.pos)))
+                    || (dist_sq_block(run.eye, e.pos) <= BACKFILL_REACH * BACKFILL_REACH && !run.body_in(e.pos)))
         })
         .filter(|e| e.status == BackfillStatus::Pending)
         .cloned()
@@ -2554,6 +2990,33 @@ fn upcoming_path_invalid(
         let head = [p[0], p[1] + 1, p[2]];
         let floor = [p[0], p[1] - 1, p[2]];
         let ceil = [p[0], p[1] + 2, p[2]];
+        if s.crawl {
+            // The feet cell is dug, under a roof that must stay solid and hold.
+            let kinds = [p, head].map(|c| classify_cell(game, c, has_silk, inv, s.strict_stealth));
+            let floor_bad = matches!(
+                classify_cell(game, floor, has_silk, inv, s.strict_stealth),
+                CellKind::Air | CellKind::Liquid | CellKind::Unloaded
+            );
+            let feet_bad = match kinds[0] {
+                CellKind::Unloaded | CellKind::Unbreakable | CellKind::Liquid => true,
+                CellKind::Air => s.avoid_caves && !own_cells.contains(&p),
+                CellKind::Solid { unrestorable, .. } => unrestorable && s.strict_stealth,
+            };
+            let roof_bad = match kinds[1] {
+                CellKind::Unloaded | CellKind::Liquid | CellKind::Solid { falling: true, .. } => true,
+                CellKind::Air => !own_cells.contains(&head),
+                _ => false,
+            };
+            let liquid_near = s.avoid_liquids
+                && DIRS6.iter().any(|d| {
+                    let nb = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
+                    matches!(classify_cell(game, nb, has_silk, inv, s.strict_stealth), CellKind::Liquid)
+                });
+            if floor_bad || feet_bad || roof_bad || liquid_near {
+                return true;
+            }
+            continue;
+        }
         if matches!(
             classify_cell(game, floor, has_silk, inv, s.strict_stealth),
             CellKind::Air | CellKind::Liquid | CellKind::Unloaded
@@ -2866,6 +3329,7 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
         }
         Some("stop" | "off") => {
             restore_offhand_pickaxe(game);
+            abandon_gate(game);
             runtime::with(|rt| {
                 if let Some(i) = rt.registry.index(st::ID) {
                     rt.registry.set_on(i, false);
