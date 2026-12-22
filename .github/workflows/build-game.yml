@@ -104,7 +104,7 @@ jobs:
       # horizon-mixins at the pin's mixins_tool::REV, kept in `deps`.
       MIXINS_REV: "4b21053b491513f3991272cca1898e39889de06c"
       MIXINS_DATE: "2026-12-12T14:42:41Z"
-      MIXINS_SHA256: "1773cc1073746af19d5aa4888dd60becc046023bf66991a9f7afaab0f0c41fbb"
+      MIXINS_SHA256: "14e94b5b4ec398321a6bc45f46a0881578898d58592caea4b7f8a312109bfc37"
       # The date in the base's name (nightly-<date>-<upstream short>): the day of the upstream commit.
       BASE_DATE: "2026-12-19"
       # The macOS the README promises: every shipped program is checked against it.
