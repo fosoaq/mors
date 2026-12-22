@@ -5,6 +5,12 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.22.6
+
+### Fixed
+- **Baritone**: paths are walked at sprinting speed again, about a quarter faster than the walking pace they had dropped to.
+- **Baritone**: after a long fall landed with a water bucket, the water is picked up even when the game is slow to show the emptied bucket, and the path goes on instead of stopping with "No path to the goal was found".
+
 ## 0.22.5
 
 ### Fixed
