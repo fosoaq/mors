@@ -841,6 +841,17 @@ pub fn sneak_size(scale: f32) -> Option<[f32; 3]> {
     .flatten()
 }
 
+/// DEBUG (temporary).
+pub fn no_clip_dbg(client_side: bool, entity: i32) {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 50 == 0 {
+        let seen = mors_core::runtime::try_with(|rt| {
+            (rt.registry.is_on(mors_core::modules::no_clip::ID), rt.modules.shapes.me)
+        });
+        log::info!("DBG noclip hook client_side={client_side} entity={entity} on/me={seen:?}");
+    }
+}
+
 /// NoClip: whether the player `entity` (the local one) moves through everything.
 pub fn no_clip(entity: i32) -> bool {
     mors_core::runtime::try_with(|rt| {
