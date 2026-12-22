@@ -986,7 +986,7 @@ fn evaluate_column(
 fn heuristic(pos: [i32; 3], goal: [i32; 3], cfg: &PlanConfig) -> u32 {
     let horiz = ((goal[0] - pos[0]).abs() + (goal[2] - pos[2]).abs()) as u32;
     let target_y = if cfg.match_target_y { goal[1] } else { cfg.locked_y };
-    let vert = (target_y - pos[1]).abs() as u32;
+    let vert = (target_y - pos[1]).unsigned_abs();
     horiz * 20 + vert * 50
 }
 
@@ -1636,10 +1636,8 @@ pub fn evaluate_tools(
     };
 
     if auto_repair {
-        if was_repairing {
-            if let Some(m) = tools.iter().find(|t| t.mending && t.durability < repair_to) {
-                return ToolAction::ContinueRepair { damaged_slot: m.slot };
-            }
+        if was_repairing && let Some(m) = tools.iter().find(|t| t.mending && t.durability < repair_to) {
+            return ToolAction::ContinueRepair { damaged_slot: m.slot };
         }
         let primary = best_dig(false);
         if let Some(p) = primary

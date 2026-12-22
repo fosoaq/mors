@@ -322,7 +322,7 @@ impl ClickGui {
                         Hit::Slider { i, j, part, x0: bar[0], x1: bar[0] + bar[1] },
                     );
                 }
-                let accent_rgba = (accent << 8 | accent >> 24) & 0xFFFF_FF00;
+                let accent_rgba = accent.rotate_left(8) & 0xFFFF_FF00;
                 let mut sx = x;
                 let sy = y + STRIP * 4.0 + 8.0;
                 for base in std::iter::once(accent_rgba).chain(PRESETS) {
@@ -420,17 +420,7 @@ impl ClickGui {
     fn value_box(&mut self, ui: &mut Ui<'_>, [x, y, w]: [f32; 3], text: &str, over: bool, active: bool) -> f32 {
         let bw = (ui.width(text, medium(13)) + 16.0).clamp(48.0, 132.0);
         let b = [x + w - bw, y + 3.0, bw, 20.0];
-        ui.rect(
-            b,
-            6.0,
-            if active {
-                S4
-            } else if over {
-                S4
-            } else {
-                S3
-            },
-        );
+        ui.rect(b, 6.0, if active || over { S4 } else { S3 });
         ui.line([b[0] + 8.0, b[1], bw - 12.0, 20.0], text, medium(13), if active { INK } else { SOFT }, Align::Left);
         b[0]
     }
@@ -451,7 +441,7 @@ impl ClickGui {
             ui.rect([b[0] + 8.0, b[1] + 3.0, tw, 14.0], 3.0, fade(ui.cx.accent, 0.35));
         }
         ui.text([b[0] + 8.0, (b[1] + (20.0 - font.line()) / 2.0).round()], text, font, INK);
-        if ui.cx.now_ms / 530 % 2 == 0 && !f.all {
+        if (ui.cx.now_ms / 530).is_multiple_of(2) && !f.all {
             ui.rect([b[0] + 9.0 + tw, b[1] + 4.0, 1.5, 12.0], 0.0, INK);
         }
         b[0]

@@ -48,7 +48,7 @@ pub fn velocity(dir: (f64, f64), speed: f64, vertical: f64, up: bool, down: bool
 
 /// Anti kick: on this tick (counted while flying), the upward speed is pushed down this much.
 pub fn kick_drop(tick: u64, every: i64) -> Option<f64> {
-    (every > 0 && tick % every as u64 == 0 && tick > 0).then_some(-0.04)
+    (every > 0 && tick.is_multiple_of(every as u64) && tick > 0).then_some(-0.04)
 }
 
 #[cfg(test)]

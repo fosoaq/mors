@@ -366,9 +366,11 @@ impl ProxiesWindow {
         let ping = [right - 96.0 - 14.0 - 84.0, r[1], 84.0, ROW];
         match e.checked {
             Some(Checked::Answers { ms }) => {
-                drop(ui.line(ping, &format!("{ms} ms"), medium(15), quality(ms), Align::Right))
+                ui.line(ping, &format!("{ms} ms"), medium(15), quality(ms), Align::Right);
             }
-            Some(Checked::NoAnswer) => drop(ui.line(ping, "No answer", medium(15), BAD, Align::Right)),
+            Some(Checked::NoAnswer) => {
+                ui.line(ping, "No answer", medium(15), BAD, Align::Right);
+            }
             None => {}
         }
         let x = r[0] + 12.0;

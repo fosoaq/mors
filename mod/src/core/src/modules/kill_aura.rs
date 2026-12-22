@@ -708,7 +708,7 @@ pub fn closest_point(eye: [f64; 3], min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
 
 /// Deterministic micro-jitter applied to `(yaw, pitch)` when `jitter_deg > 0`.
 pub fn with_jitter(yaw: f32, pitch: f32, jitter_deg: f32, salt: u32) -> (f32, f32) {
-    if !(jitter_deg > 0.0) {
+    if jitter_deg.is_nan() || jitter_deg <= 0.0 {
         return (yaw, pitch);
     }
     let h1 = salt.wrapping_mul(0x9E37_79B1) ^ salt.rotate_right(13);
@@ -934,7 +934,7 @@ mod tests {
         }
         let acts: Vec<_> = (0..10).map(|_| st.step(seen(Some(7), true))).collect();
         let first = acts.iter().position(|a| *a == Act::Attack(7)).expect("a blow");
-        assert!(first >= 1 && first <= 4, "after a reaction: {first}");
+        assert!((1..=4).contains(&first), "after a reaction: {first}");
         assert_eq!(st.last, Some(7));
         // A charge that never runs out still waits between blows.
         let blows = acts.iter().filter(|a| **a != Act::Nothing).count();

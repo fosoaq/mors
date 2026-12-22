@@ -531,7 +531,7 @@ impl<'a, H: Clone> Ui<'a, H> {
         let room = r[0] + r[2] - 12.0 - x;
         let font = medium(15);
         let shown = f.shown();
-        let caret = f.focused && self.cx.now_ms / 530 % 2 == 0;
+        let caret = f.focused && (self.cx.now_ms / 530).is_multiple_of(2);
         if shown.is_empty() {
             self.line([x, r[1], room, r[3]], hint, font, FAINT, Align::Left);
             if caret {

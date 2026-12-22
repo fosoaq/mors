@@ -752,6 +752,7 @@ pub struct States {
     /// Marker's file was read.
     pub markers_loaded: bool,
     /// Auto Build: the cells to build and the block to light, fixed when it starts.
+    #[allow(clippy::type_complexity, reason = "a one-off tuple shape; a named type would not read better")]
     pub auto_build: Option<(Vec<[i32; 3]>, Option<[i32; 3]>)>,
     pub target_lock: target_lock::State,
     pub instant_rebreak: instant_rebreak::State,

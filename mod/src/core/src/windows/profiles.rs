@@ -349,6 +349,10 @@ impl ProfilesWindow {
     }
 
     /// What is inside, from `top`; how high it is. Drawn into a scratch `Ui` to measure.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a pure function over independent values; a parameter struct would only add noise"
+    )]
     fn body(&self, ui: &mut Ui<Hit>, x: f32, top: f32, w: f32, view: Rect, p: &Profile, s: &Summary, hud: f32) -> f32 {
         let mut y = top;
         let label = |ui: &mut Ui<Hit>, y: f32, text: &str| {

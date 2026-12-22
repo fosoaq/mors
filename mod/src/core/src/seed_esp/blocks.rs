@@ -22,6 +22,7 @@ pub const SEED_BLOCK_RADIUS_MAX: i32 = 24;
 pub struct BlockScan {
     pub mask: Arc<[u8]>,
     pub made_from: Option<(Vec<String>, Vec<String>)>,
+    #[allow(clippy::type_complexity, reason = "a one-off tuple shape; a named type would not read better")]
     pub chunks: HashMap<[i32; 2], (Vec<(u64, u32)>, Vec<([i32; 3], u32)>)>,
 }
 
@@ -142,7 +143,7 @@ impl SeedBlocks {
     }
 
     /// Collects visible/hunted seed-predicted hits nearest `eye` first, up to `SEED_BLOCKS_MAX`.
-    pub fn hits<'a>(&'a self, eye: [f64; 3], filter: impl Fn(&str) -> (bool, bool)) -> Vec<SeedBlockHit> {
+    pub fn hits(&self, eye: [f64; 3], filter: impl Fn(&str) -> (bool, bool)) -> Vec<SeedBlockHit> {
         let mut out: Vec<(f64, SeedBlockHit)> = Vec::new();
         for list in self.chunks.values() {
             for (pos, id) in list {
@@ -186,7 +187,7 @@ pub fn block_mask<'a>(
     hunted: &BTreeSet<&str>,
 ) -> Arc<[u8]> {
     states
-        .map(|name| u8::from(shown.contains(name)) * SHOW | u8::from(hunted.contains(name)) * HUNT)
+        .map(|name| (u8::from(shown.contains(name)) * SHOW) | (u8::from(hunted.contains(name)) * HUNT))
         .collect::<Vec<_>>()
         .into()
 }

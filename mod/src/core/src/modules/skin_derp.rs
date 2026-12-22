@@ -31,7 +31,7 @@ pub const ALL: u8 = 0x7F;
 pub fn layers(mode: &str, n: u64) -> u8 {
     match mode {
         "blink" => {
-            if n % 2 == 0 {
+            if n.is_multiple_of(2) {
                 ALL
             } else {
                 0

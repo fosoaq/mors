@@ -120,9 +120,9 @@ impl Cam {
         }
         wanted[1] += up * vspeed * boost;
         let k = 1.0 - (-EASE * seconds).exp();
-        for i in 0..3 {
-            self.velocity[i] += (wanted[i] - self.velocity[i]) * k;
-            if self.velocity[i].abs() < 1.0e-4 && wanted[i] == 0.0 {
+        for (i, &want) in wanted.iter().enumerate() {
+            self.velocity[i] += (want - self.velocity[i]) * k;
+            if self.velocity[i].abs() < 1.0e-4 && want == 0.0 {
                 self.velocity[i] = 0.0;
             }
             self.position[i] += self.velocity[i] * seconds;

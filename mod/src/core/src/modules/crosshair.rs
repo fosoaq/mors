@@ -39,7 +39,7 @@ pub fn rects(style: &str, c: [f32; 2], length: f32, gap: f32, t: f32) -> Vec<[f3
 
 /// `rgba` as the ARGB the draw calls take.
 pub fn argb(rgba: u32) -> u32 {
-    (rgba >> 8) | (rgba << 24)
+    rgba.rotate_right(8)
 }
 
 #[cfg(test)]

@@ -124,7 +124,7 @@ pub fn platform() -> &'static str {
 
 /// The key's base64 line (the file's last line; its first is a comment).
 fn key_line(text: &str) -> &str {
-    text.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("")
+    text.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("")
 }
 
 /// The manifest, when `signature` is Mors' over exactly `bytes`.

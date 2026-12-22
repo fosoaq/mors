@@ -64,10 +64,8 @@ pub fn server_status(address: &str, timeout: Duration) -> Option<Status> {
     let text = status_text(&host, port, timeout)?;
     let ping_ms = started.elapsed().as_millis() as u64;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let icon = v["favicon"]
-        .as_str()
-        .and_then(|s| s.strip_prefix("data:image/png;base64,"))
-        .and_then(|b| crate::game::base64(b));
+    let icon =
+        v["favicon"].as_str().and_then(|s| s.strip_prefix("data:image/png;base64,")).and_then(crate::game::base64);
     Some(Status {
         online: v["players"]["online"].as_u64().unwrap_or(0),
         max: v["players"]["max"].as_u64().unwrap_or(0),
@@ -196,7 +194,7 @@ pub fn thousands(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push('\u{202f}');
         }
         out.push(c);

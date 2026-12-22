@@ -174,7 +174,7 @@ fn inside(out: &mut Vec<Triangle>, points: &[Point]) {
             })
             .collect();
         sides.sort_by(|a, b| a[0].total_cmp(&b[0]));
-        for two in sides.chunks_exact(2) {
+        for two in sides.as_chunks::<2>().0 {
             let (l, r) = (two[0], two[1]);
             let v = |x: f32, y: f32| Vertex { at: [x, y], alpha: 1.0 };
             out.push([v(l[1], top), v(r[1], top), v(r[2], bottom)]);

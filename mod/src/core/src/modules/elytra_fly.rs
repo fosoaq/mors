@@ -28,6 +28,10 @@ pub fn info() -> Info {
 
 /// The speed for this tick: the look's horizontal direction times `speed` while moving, up or down
 /// by the jump and sneak keys.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a pure function over independent values; a parameter struct would only add noise"
+)]
 pub fn steer(
     heading: (f64, f64),
     moving: bool,

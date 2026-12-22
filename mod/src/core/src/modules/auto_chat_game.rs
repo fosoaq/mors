@@ -185,10 +185,8 @@ fn expression(c: &[char], from: usize) -> (Option<f64>, usize, usize) {
         if matches!(op, '-') && !spaced {
             break;
         }
-        if c[j] == 'x' || c[j] == 'X' {
-            if !(spaced || j == i) {
-                break;
-            }
+        if (c[j] == 'x' || c[j] == 'X') && !(spaced || j == i) {
+            break;
         }
         let mut k = j + 1;
         while k < c.len() && c[k] == ' ' {
