@@ -558,6 +558,8 @@ fn mob_stands_in(game: &Game<'_>, pos: [i32; 3]) -> bool {
 }
 
 fn pause_with_notice(game: &mut Game<'_>, key: &str, msg: String, kind: NoticeKind) {
+    // A pause in the middle of a repair gives the off hand back.
+    restore_offhand_pickaxe(game);
     if let Some((old, _)) = runtime::with(|rt| rt.modules.stealth_tunnel.dig_progress.take()) {
         game.send(S::PlayerAction(play::PlayerAction { action: 2, pos: old, direction: 1, sequence: 0 }));
     }
@@ -847,23 +849,40 @@ fn handle_gate(game: &mut Game<'_>, run: &Run) -> bool {
 // Zero-Trace Auto-Repair Helpers (XP Bottles + Carried XP Ores)
 // -----------------------------------------------------------------------------
 
+/// Puts the Mending pickaxe back from the off hand, and the off hand as it was before the repair.
 fn restore_offhand_pickaxe(game: &mut Game<'_>) {
-    let origin = runtime::with(|rt| rt.modules.stealth_tunnel.repair_origin_slot);
+    let (origin, prev) = runtime::with(|rt| {
+        (rt.modules.stealth_tunnel.repair_origin_slot, rt.modules.stealth_tunnel.repair_prev_offhand.clone())
+    });
     if origin.is_none() {
         return;
     }
     let off_is_pick = game.offhand.as_ref().is_some_and(|s| s.item.ends_with("_pickaxe"));
     if !off_is_pick {
-        runtime::with(|rt| rt.modules.stealth_tunnel.repair_origin_slot = None);
+        forget_repair_origin();
         return;
     }
     if !own_menu_ready(game) {
         return;
     }
-    let dst = origin.filter(|&i| i < 36).unwrap_or_else(|| hotbar_destination(game));
+    // A slot that holds the old off-hand item, or is free: a swap with any other slot would put that
+    // into the off hand (the block to seal with takes the free hotbar slot while the pickaxe is away).
+    let names: Vec<Option<String>> = (0..36usize).map(|i| game.stack_in(i).map(|s| s.item.to_string())).collect();
+    let slots: Vec<Option<&str>> = names.iter().map(|n| n.as_deref()).collect();
+    let Some(dst) = st::offhand_return_slot(origin, prev.as_deref(), &slots) else {
+        // No room anywhere: the pickaxe stays in the off hand, nothing is swapped out of place.
+        return;
+    };
     if game.tweak_click(dst, 40, Input::Swap) {
-        runtime::with(|rt| rt.modules.stealth_tunnel.repair_origin_slot = None);
+        forget_repair_origin();
     }
+}
+
+fn forget_repair_origin() {
+    runtime::with(|rt| {
+        rt.modules.stealth_tunnel.repair_origin_slot = None;
+        rt.modules.stealth_tunnel.repair_prev_offhand = None;
+    });
 }
 
 fn find_carried_xp_ore(game: &Game<'_>) -> Option<(usize, String)> {
@@ -1003,8 +1022,16 @@ fn handle_repair(
         if !own_menu_ready(game) {
             return;
         }
+        let prev = game.offhand.as_ref().map(|s| s.item.to_string());
         if game.tweak_click(damaged_slot, 40, Input::Swap) {
-            runtime::with(|rt| rt.modules.stealth_tunnel.repair_origin_slot = Some(damaged_slot));
+            runtime::with(|rt| {
+                let st = &mut rt.modules.stealth_tunnel;
+                // A pickaxe put back later keeps what the first swap found in the off hand.
+                if st.repair_origin_slot.is_none() {
+                    st.repair_prev_offhand = prev;
+                }
+                st.repair_origin_slot = Some(damaged_slot);
+            });
         }
         return;
     }
@@ -2046,6 +2073,8 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     // If explicitly paused, stay stopped until user toggles module off/on or runs `.tunnel resume`.
     if state(|t| t.phase == Phase::Paused) {
         state(|t| t.reset_motion());
+        // The pickaxe is still in the off hand when the swap back had to wait (a screen was open).
+        restore_offhand_pickaxe(game);
         return;
     }
 
