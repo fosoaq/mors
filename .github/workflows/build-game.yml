@@ -1,7 +1,21 @@
-# The game (and if asked the launcher) for any branch, kept for a day as this run's artifacts; nothing is published.
-# The macOS artifact holds the whole package (the client, horizon-ctl, horizon-server) to try in the game on a Mac.
+# Builds Mors for macOS arm64, Linux x64 and Windows x64, one matrix leg each (what differs between the systems is
+# in .github/game-platforms.json and in the steps that say so): the fork's game at the pin (the base), its prebuilt
+# SDK, Mors' native build against it, then the package with Horizon's own signed launcher program (launcher@0.2.108,
+# from the `deps` release, checked by its checksum). With a `tag` the files are attached to that release (release.yml
+# calls it so); without one they are kept for a day as this run's artifacts, for trying the game:
 #   gh workflow run build-game.yml -R fosoaq/mors --ref <branch> [-f platforms=macos-arm64] [-f launcher=true]
-# The first build at a new Horizon pin builds the base on each system (hours) and keeps it in `deps`: start it early.
+# The macOS artifact holds the whole package (the client, horizon-ctl, horizon-server) to try in the game on a Mac.
+# The launcher apps come from launcher.yml, as in a release.
+#
+# The base needs no Minecraft files and no Java: the exporters and the wasm std are platform independent and come
+# built on a Mac (`deps`), as Horizon's own CI builds them once.
+#
+# To keep runs short:
+# - the base (SDK + the game's programs) is built once per pin and kept in `deps` as base-<short>-<platform>.tar.gz;
+#   later runs at that pin only build Mors (minutes, not hours): the first build at a new pin takes hours, start it early;
+# - everything cheap that can fail (inputs, Horizon's launcher starting, mors-release) runs first.
+#
+# A new pin means new exporters, wasm std and horizon-mixins in `deps` and their checksums below.
 name: build-game
 
 on:
@@ -12,27 +26,478 @@ on:
         type: choice
         options: [all, macos-arm64, linux-x64, windows-x64]
         default: all
+      tag:
+        description: "Release to attach the builds to (mors-vX.Y.Z); empty for a trial build"
+        required: false
+        default: ""
+      sdk_only:
+        description: "Only add the mod tools (SDK) to the already published release `tag`, signed again"
+        type: boolean
+        default: false
       launcher:
         description: "The launcher too"
         type: boolean
         default: false
 
+  workflow_call:
+    inputs:
+      platforms:
+        type: string
+        required: false
+        default: all
+      tag:
+        type: string
+        required: false
+        default: ""
+      sdk_only:
+        type: boolean
+        required: false
+        default: false
+      launcher:
+        type: boolean
+        required: false
+        default: false
+
 permissions:
-  # A new pin's base is kept in the `deps` release for the next runs.
+  # A new pin's base is kept in the `deps` release for the next runs, and a tag's files go to its release.
   contents: write
 
 jobs:
-  macos:
-    if: inputs.platforms == 'all' || inputs.platforms == 'macos-arm64'
-    uses: ./.github/workflows/macos.yml
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The systems asked for
+        id: pick
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          matrix=$(jq -c --arg p "${PLATFORMS:-all}" '[.[] | select($p == "all" or .platform == $p)]' .github/game-platforms.json)
+          [ "$matrix" != "[]" ] || { echo "::error::no system called '$PLATFORMS'"; exit 1; }
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "$matrix" | jq -r '.[].platform'
 
-  linux:
-    if: inputs.platforms == 'all' || inputs.platforms == 'linux-x64'
-    uses: ./.github/workflows/linux.yml
+  game:
+    name: ${{ matrix.platform }}
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    # The most GitHub gives a job is 360 minutes.
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        # -eo pipefail: a failing program before `| tee` fails the step.
+        shell: bash
+    env:
+      RUST: "1.99.1"
+      LAUNCHER: "0.2.108"
+      EXPORTERS_SHA256: "73fecc8b330a93c5efed1b812a9047e6c411dfb26466831747528681b007f016"
+      WASM_SHA256: "3c647d91c7c943ffb65a31ec406392de328daa7a6d2779e44e71c3561068b7dc"
+      # horizon-mixins at the pin's mixins_tool::REV, kept in `deps`.
+      MIXINS_REV: "4b21053b491513f3991272cca1898e39889de06c"
+      MIXINS_DATE: "2026-12-12T14:42:41Z"
+      MIXINS_SHA256: "14e94b5b4ec398321a6bc45f46a0881578898d58592caea4b7f8a312109bfc37"
+      # The date in the base's name (nightly-<date>-<upstream short>): the day of the upstream commit.
+      BASE_DATE: "2026-12-19"
+      # The macOS the README promises: every shipped program is checked against it.
+      PROMISED: "13.0"
+      PLATFORM: ${{ matrix.platform }}
+      # The work folder: W for bash tools, WM for programs that take a native path (the same but on Windows).
+      W: ${{ matrix.w }}
+      WM: ${{ matrix.wm }}
+      EXE: ${{ matrix.exe }}
+      PY: ${{ matrix.py }}
+      # Horizon's launcher keeps its data here: known paths, nothing of the runner's home or profile searched.
+      HORIZON_LAUNCHER_HOME: ${{ matrix.wm }}/hl
+      # No AppleDouble `._*` files in the archives.
+      COPYFILE_DISABLE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No token left in .git/config for the build's code to read.
+          persist-credentials: false
 
-  windows:
-    if: inputs.platforms == 'all' || inputs.platforms == 'windows-x64'
-    uses: ./.github/workflows/windows.yml
+      - name: The pin
+        id: pin
+        run: |
+          horizon=$(sed -n 's/^horizon = "\(.*\)"/\1/p' mod/horizon-mod.toml)
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' mod/horizon-mod.toml | head -1)
+          [ -n "$horizon" ] && [ -n "$version" ]
+          # The fork = upstream Horizon + Mors' hook commits (horizon-patches/<upstream short>/),
+          # applied here, so a build shows what differs from Horizon. Exporters, the wasm std and the
+          # base name follow upstream: the hooks change none of them.
+          set -- horizon-patches/*/
+          [ "$#" -eq 1 ] && patches=$1
+          upstream=$(cat "${patches}UPSTREAM")
+          [ -n "$upstream" ]
+          {
+            echo "patches=$patches"
+            echo "upstream=$upstream"
+            echo "ushort=${upstream:0:7}"
+            echo "horizon=$horizon"
+            echo "version=$version"
+            echo "base_asset=base-${horizon:0:7}-$PLATFORM.tar.gz"
+          } >> "$GITHUB_OUTPUT"
+          echo "Horizon $horizon, Mors $version, $PLATFORM"
+
+      - name: The runner
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              sudo mkdir -p "$W" && sudo chown "$USER" "$W"
+              sudo apt-get update -q
+              # libxkbcommon-x11-0 brings libxkbcommon0 and libxcb1: the launcher's only non-libc libraries.
+              sudo apt-get install -y -q --no-install-recommends libxkbcommon-x11-0 libasound2-dev libudev-dev
+              df -h /; nproc; free -g ;;
+            macOS)
+              mkdir -p "$W"
+              sw_vers; uname -m; xcodebuild -version
+              echo "cores $(sysctl -n hw.ncpu), memory $(($(sysctl -n hw.memsize) / 1048576)) MB"; df -h / ;;
+            Windows)
+              git config --global core.longpaths true
+              mkdir -p "$W"
+              df -h /c /d || true ;;
+          esac
+
+      - name: Inputs from the deps release, and the launcher program starting
+        id: deps
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LAUNCHER_SHA256: ${{ matrix.launcher_sha256 }}
+          LAUNCHER_FILE: ${{ format('horizon-launcher-{0}-{1}', env.LAUNCHER, matrix.launcher_suffix) }}
+          LAUNCHER_BIN: ${{ matrix.launcher_bin }}
+          USHORT: ${{ steps.pin.outputs.ushort }}
+          BASE_ASSET: ${{ steps.pin.outputs.base_asset }}
+        run: |
+          mkdir -p "$W/deps" && cd "$W/deps"
+          gh release download deps -R "$GITHUB_REPOSITORY" \
+            -p "$LAUNCHER_FILE" \
+            -p "exporters-$USHORT.tar.gz" \
+            -p "horizon-wasm-std-$USHORT.wasm" \
+            -p "horizon-mixins-${MIXINS_REV:0:12}.tar.gz"
+          printf '%s  %s\n' \
+            "$LAUNCHER_SHA256" "$LAUNCHER_FILE" \
+            "$EXPORTERS_SHA256" "exporters-$USHORT.tar.gz" \
+            "$WASM_SHA256" "horizon-wasm-std-$USHORT.wasm" \
+            "$MIXINS_SHA256" "horizon-mixins-${MIXINS_REV:0:12}.tar.gz" | "$GITHUB_WORKSPACE/.github/scripts/sha256.sh" -c -
+          mkdir -p horizon-launcher
+          case "$RUNNER_OS" in
+            Linux) tar -xzf "$LAUNCHER_FILE" -C horizon-launcher ;;
+            macOS)
+              ditto -xk "$LAUNCHER_FILE" horizon-launcher
+              codesign --verify --strict --deep horizon-launcher/Horizon.app ;;
+            Windows) 7z x -y -ohorizon-launcher "$LAUNCHER_FILE" > /dev/null ;;
+          esac
+          "$LAUNCHER_BIN" --version
+          # Baritone is compiled into every Mors build (`mods/baritone` submodule -> fosoaq/baritone-mors).
+          git -C "$GITHUB_WORKSPACE" submodule update --init --depth 1 mods/baritone
+          [ -f "$GITHUB_WORKSPACE/mods/baritone/mod/horizon-mod.toml" ] || { echo "::error::no Baritone source"; exit 1; }
+          gh release view deps -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > assets.txt || true
+          if grep -Fxq "$BASE_ASSET" assets.txt; then
+            echo "cached=true" >> "$GITHUB_OUTPUT"; echo "The base at this pin is kept: no game build."
+          else
+            echo "cached=false" >> "$GITHUB_OUTPUT"; echo "No base at this pin yet: building it (once)."
+          fi
+
+      - name: Rust, and mors-release
+        env:
+          TOOLCHAIN: ${{ format('{0}{1}', env.RUST, matrix.toolchain_suffix) }}
+          HOST: ${{ matrix.host }}
+        run: |
+          rustup toolchain install "$TOOLCHAIN" --profile minimal
+          rustup default "$TOOLCHAIN"
+          # Read all of it before matching: grep leaves at the first match, and rustc fails on a closed pipe.
+          version=$(rustc -vV)
+          echo "$version"
+          grep -Fxq "host: $HOST" <<< "$version"
+          (cd launcher && CARGO_TARGET_DIR="$WM/target-launcher" cargo build --release --locked --no-default-features --bin mors-release)
+
+      - name: Horizon at the pin (horizon-rust/horizon + horizon-patches)
+        env:
+          PATCHES: ${{ steps.pin.outputs.patches }}
+          UPSTREAM: ${{ steps.pin.outputs.upstream }}
+          HORIZON: ${{ steps.pin.outputs.horizon }}
+          USHORT: ${{ steps.pin.outputs.ushort }}
+        run: |
+          git init -q "$W/horizon"
+          cd "$W/horizon"
+          git fetch -q --depth 1 https://github.com/horizon-rust/horizon "$UPSTREAM"
+          git checkout -q FETCH_HEAD
+          # The hook commits, unsigned and dated as in the fork, come out with the fork's own hashes.
+          from=$(sed -n 's/^From: \(.*\) <\(.*\)>$/\1|\2/p' "$GITHUB_WORKSPACE/$PATCHES"0001-*.patch | head -1)
+          GIT_COMMITTER_NAME="${from%%|*}" GIT_COMMITTER_EMAIL="${from#*|}" \
+            git -c commit.gpgsign=false am -q --committer-date-is-author-date "$GITHUB_WORKSPACE/$PATCHES"*.patch
+          git log -1 --format='%H %s'
+          [ "$(git rev-parse HEAD)" = "$HORIZON" ] || { echo "::error::the patches don't make the pin"; exit 1; }
+          tar -xzf "$W/deps/exporters-$USHORT.tar.gz" -C "$W/horizon"
+          # The archive was made on macOS: its AppleDouble `._*` entries come out as files here (and would be
+          # classes the manifest doesn't list: the launcher refuses the exporters).
+          find "$W/horizon/exporters" -name '._*' -delete
+          [ "$(find "$W/horizon/exporters" -type f ! -name manifest.json | wc -l)" -gt 0 ]
+          if [ "$RUNNER_OS" = Windows ]; then
+            # prebuilt_game.py builds with -D warnings, and the vendored wgpu-hal's dx12 code (Windows only) warns:
+            # wgpu-hal turns `unused_qualifications` on in its own source, which outranks a command line `-A`.
+            # So no -D warnings here (it isn't in the SDK's recorded rustflags). The script runs from the
+            # working tree; the build stages the commit's own files.
+            sed -i 's/ + " -D warnings"//' tools/prebuilt_game.py
+            grep -n '"RUSTFLAGS": flags' tools/prebuilt_game.py
+            ! grep -q -- '-D warnings' tools/prebuilt_game.py || { echo "::error::-D warnings still in prebuilt_game.py"; exit 1; }
+          fi
+
+      - name: The kept base
+        if: steps.deps.outputs.cached == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_ASSET: ${{ steps.pin.outputs.base_asset }}
+        run: |
+          cd "$W"
+          gh release download deps -R "$GITHUB_REPOSITORY" -p "$BASE_ASSET"
+          "$GITHUB_WORKSPACE/.github/scripts/kept.sh" "$BASE_ASSET"
+          tar -xzf "$BASE_ASSET" && rm "${W:?}/${BASE_ASSET:?}"
+          ls -la bin sdk
+
+      - name: The base, built once (the game's programs and the prebuilt SDK)
+        if: steps.deps.outputs.cached != 'true'
+        working-directory: ${{ matrix.wm }}/horizon
+        env:
+          CARGO_TARGET_DIR: ${{ matrix.wm }}/target
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          # macOS: 3 cores and 7 GB, with three of the game's biggest crates at once the runner only swaps.
+          JOBS: ${{ matrix.jobs }}
+          BASE_ASSET: ${{ steps.pin.outputs.base_asset }}
+          USHORT: ${{ steps.pin.outputs.ushort }}
+        run: |
+          [ -z "$JOBS" ] || export CARGO_BUILD_JOBS="$JOBS"
+          case "$RUNNER_OS" in
+            Linux)
+              # The game's biggest crates need swap.
+              sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+                /usr/share/swift /usr/local/share/boost /usr/local/lib/node_modules /usr/local/share/powershell \
+                /usr/local/share/chromium /opt/microsoft /opt/google /opt/az || true
+              sudo swapoff -a || true
+              sudo fallocate -l 10G /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile > /dev/null && sudo swapon /mnt/swapfile
+              ( while sleep 120; do
+                  echo "== $(date -u +%T) mem $(free -m | awk '/Mem/{print $3"/"$2}') MB, swap $(free -m | awk '/Swap/{print $3}') MB, disk free $(df -h / | awk 'NR==2{print $4}')"
+                done ) & ;;
+            macOS)
+              ( while sleep 120; do
+                  echo "== $(date -u +%T) $(sysctl -n vm.swapusage | sed 's/  */ /g'), disk free $(df -h / | awk 'NR==2{print $4}')"
+                done ) & ;;
+          esac
+          beat=$!
+          cargo build --locked --release -p horizon-official --bin horizon-official \
+            -p horizon-ctl --bin horizon-ctl -p horizon-prepare --bin horizon-prepare -p horizon-server --bin horizon-server
+          mkdir -p "$W/bin"
+          cp "$W/target/release/horizon-official$EXE" "$W/bin/horizon-client$EXE"
+          for p in horizon-ctl horizon-prepare horizon-server; do cp "$W/target/release/$p$EXE" "$W/bin/"; done
+          cp "$W/deps/horizon-wasm-std-$USHORT.wasm" "$W/bin/horizon-wasm-std.wasm"
+          # The programs are out: their build files make room for the SDK's build.
+          rm -rf "${W:?}/target/release"
+          "$PY" tools/prebuilt_game.py build "$WM/sdk"
+          kill "$beat" 2> /dev/null || true
+          if [ "$RUNNER_OS" = macOS ]; then
+            "$GITHUB_WORKSPACE/launcher/packaging/macos/check_program.sh" "$PROMISED" "$W"/bin/horizon-{client,ctl,prepare,server}
+            tar_flags=(--no-xattrs)
+          else
+            tar_flags=()
+          fi
+          rm -rf "${W:?}/target"
+          cd "$W" && tar "${tar_flags[@]}" -czf "$BASE_ASSET" bin sdk
+          ls -la "$BASE_ASSET"
+          echo "for .github/deps.sha256: $("$GITHUB_WORKSPACE/.github/scripts/sha256.sh" "$BASE_ASSET")"
+
+      - name: Keep the base for the next runs at this pin
+        if: steps.deps.outputs.cached != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_ASSET: ${{ steps.pin.outputs.base_asset }}
+        run: |
+          cd "$W"
+          gh release upload deps -R "$GITHUB_REPOSITORY" "$BASE_ASSET"
+          rm "$BASE_ASSET"
+
+      - name: The developer base
+        env:
+          HORIZON_LAUNCHER_DEVELOPER_SDK: ${{ matrix.wm }}/sdk
+          LAUNCHER_BIN: ${{ matrix.launcher_bin }}
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            # The base build is done: take back the -D warnings edit, or developer-install refuses a dirty checkout.
+            git -C "$W/horizon" checkout -- tools/prebuilt_game.py
+            git -C "$W/horizon" status --short --untracked-files=no
+          fi
+          L="$W/deps/$LAUNCHER_BIN"
+          "$L" developer-install "$WM/horizon" --program "$WM/bin/horizon-client$EXE" --trust-unsigned 2>&1 | tee "$W/install.log" || {
+            if [ "$RUNNER_OS" = Linux ]; then
+              # Why the exporters were refused: the same package made again, checked part by part.
+              echo "== exporters in the checkout:"; ls -la "$W/horizon/exporters" || true
+              (cd "$W/horizon" && cargo run --locked -q -p xtask -- package "$W/bin/horizon-client" "$W/pkgcheck") || true
+              python3 -I .github/scripts/check_exporters.py "$W/pkgcheck" || true
+            fi
+            exit 1; }
+          base=$(grep -o 'developer-[0-9a-f]*' "$W/install.log" | tail -1)
+          [ -n "$base" ] || { echo "::error::developer-install named no base"; exit 1; }
+          echo "base=$base"
+          echo "BASE=$base" >> "$GITHUB_ENV"
+
+      # What native-build would fetch from GitHub, taken from this checkout, and the mark of a
+      # prepared base: no Minecraft files in CI, the mod's build never reads them, the package leaves `.local` out.
+      - name: The pin's source, commit dates and the prepared mark
+        run: $PY -I .github/scripts/native_inputs.py "$HORIZON_LAUNCHER_HOME" "$BASE" "$WM/horizon" "$MIXINS_REV" "$MIXINS_DATE"
+
+      # Three steps: the build of the tool (its crates' build scripts) never sees the token.
+      - name: The horizon-mixins tool, kept in deps
+        id: mixins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release=$(cd "$W/horizon" && env -u GH_TOKEN cargo run --locked -q -p xtask -- mixins-tool release)
+          echo "$release"
+          tag=$(sed -n 's/^tag=//p' <<< "$release" | tr -d '\r')
+          [ "$(sed -n 's/^rev=//p' <<< "$release" | tr -d '\r')" = "$MIXINS_REV" ] || { echo "::error::the pin's mixins REV is not $MIXINS_REV"; exit 1; }
+          hash=${tag##*-}
+          dir="$W/hl/native/tools/${MIXINS_REV:0:12}/patched-$hash"
+          asset="$tag-$PLATFORM.tar.gz"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+          mkdir -p "$dir"
+          if grep -Fxq "$asset" "$W/deps/assets.txt"; then
+            gh release download deps -R "$GITHUB_REPOSITORY" -p "$asset" -D "$WM"
+            "$GITHUB_WORKSPACE/.github/scripts/kept.sh" "$W/$asset"
+            tar -xzf "$W/$asset" -C "$dir" && rm "$W/$asset"
+            echo "cached=true" >> "$GITHUB_OUTPUT"
+            ls -la "$dir/bin"
+          else
+            echo "cached=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: The horizon-mixins tool, built once per pin and patch
+        if: steps.mixins.outputs.cached != 'true'
+        env:
+          dir: ${{ steps.mixins.outputs.dir }}
+          asset: ${{ steps.mixins.outputs.asset }}
+        run: |
+          tar -xzf "$W/deps/horizon-mixins-${MIXINS_REV:0:12}.tar.gz" -C "$W"
+          (cd "$W/horizon" && cargo run --locked -q -p xtask -- mixins-tool patch "$WM/horizon-mixins")
+          root=$dir; [ "$RUNNER_OS" != Windows ] || root=$(cygpath -m "$dir")
+          cargo install --locked --path "$WM/horizon-mixins/crates/horizon-mixins-cli" --root "$root"
+          [ "$RUNNER_OS" != macOS ] || tar_flags=(--no-xattrs)
+          tar "${tar_flags[@]}" -czf "$W/$asset" -C "$dir" bin
+          echo "for .github/deps.sha256: $("$GITHUB_WORKSPACE/.github/scripts/sha256.sh" "$W/$asset")"
+          ls -la "$dir/bin"
+
+      - name: The horizon-mixins tool, kept for the next runs
+        if: steps.mixins.outputs.cached != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          asset: ${{ steps.mixins.outputs.asset }}
+        run: gh release upload deps -R "$GITHUB_REPOSITORY" "$WM/$asset" && rm "$W/$asset"
+
+      # For a release published without the mod tools: the SDK, the developer provenance and the
+      # mixins tool put into its manifest (launcher and all kept), signed again.
+      - name: The mod tools added to the published release
+        if: inputs.sdk_only && inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          MIXINS_DIR: ${{ steps.mixins.outputs.dir }}
+          MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY }}
+          MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
+        run: |
+          mors_release="$W/target-launcher/release/mors-release$EXE"
+          mixed() { if [ "$RUNNER_OS" = Windows ]; then cygpath -m "$1"; else echo "$1"; fi; }
+          mkdir -p "$W/given" "$W/dist"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$WM/given" -p "manifest-$PLATFORM.json" -p "manifest-$PLATFORM.json.minisig"
+          # Only a manifest the release key signed, for this tag and platform, is signed again.
+          "$mors_release" verify "$WM/given"
+          m="$WM/given/manifest-$PLATFORM.json"
+          [ "$(jq -r .version "$m")" = "${TAG#mors-v}" ] && [ "$(jq -r .platform "$m")" = "$PLATFORM" ] || { echo "::error::the manifest is not $PLATFORM ${TAG#mors-v}"; exit 1; }
+          "$mors_release" add-sdk --manifest "$m" \
+            --sdk "$WM/sdk" --developer "$HORIZON_LAUNCHER_HOME/versions/$BASE" \
+            --mixins "$(mixed "$MIXINS_DIR")" --out "$WM/dist"
+          ls -la "$W/dist"
+          # The archive first, the manifest and its signature last.
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$W"/dist/mors-sdk-*.tar.gz
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$WM/dist/manifest-$PLATFORM.json" "$WM/dist/manifest-$PLATFORM.json.minisig"
+
+      - name: Mors and Baritone built on the developer base
+        if: ${{ !inputs.sdk_only }}
+        env:
+          HORIZON_LAUNCHER_DEVELOPER_SDK: ${{ matrix.wm }}/sdk
+          LAUNCHER_BIN: ${{ matrix.launcher_bin }}
+          HORIZON: ${{ steps.pin.outputs.horizon }}
+        run: |
+          L="$W/deps/$LAUNCHER_BIN"
+          mkdir -p "$W/stage/mors" "$W/stage/baritone"
+          (cd mod && cp -R horizon-mod.toml Cargo.toml src assets README.md LICENSE NOTICE.md "$W/stage/mors/")
+          (cd mods/baritone/mod && cp -R horizon-mod.toml Cargo.toml src icon.png README.md CREDITS.md LICENSE LICENSE-GPL-3.0 "$W/stage/baritone/")
+          # Baritone follows Mors' pin: the game's commit and the mixins revision (two revisions in one build
+          # make the launcher ask GitHub which is newer).
+          mixins=$(sed -n 's/^mixins = "\(.*\)"/\1/p' mod/horizon-mod.toml | head -1)
+          sed -i.bak -e "s/^horizon = \".*\"/horizon = \"$HORIZON\"/" -e "s/^mixins = \".*\"/mixins = \"$mixins\"/" "$W/stage/baritone/horizon-mod.toml" && rm "$W/stage/baritone/horizon-mod.toml.bak"
+          "$L" native-build "$WM/stage" --version "$BASE" --trust-native-code 2>&1 | tee "$W/build.log" || {
+            echo "== native build failed; its log:"; tail -120 "$W/hl/native/build.log" || true
+            echo "== every error, with its place:"; grep -A9 -E '^error' "$W/hl/native/build.log" | grep -v '^--$' | cut -c1-300 || true; exit 1; }
+          build=$(grep -o 'native-[0-9a-f]\{7\}-[0-9a-f]*' "$W/build.log" | tail -1)
+          [ -n "$build" ] || { echo "::error::native-build named no build"; exit 1; }
+          versions="$W/hl/versions"
+          [ -f "$versions/$build/native-mods.json" ] || { echo "::error::no $build/native-mods.json under $versions"; exit 1; }
+          jq -e '.mods[] | select(.id=="baritone")' "$versions/$build/native-mods.json" > /dev/null || { echo "::error::baritone missing from $build"; exit 1; }
+          echo "build=$build versions=$versions"
+          echo "BUILD=$build" >> "$GITHUB_ENV"
+          echo "VERSIONS=$versions" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = macOS ]; then
+            # What players get: signed (an unsigned program doesn't start on Apple silicon), for the promised
+            # macOS, with nothing of this runner's linked in.
+            files=()
+            while IFS= read -r f; do files+=("$f"); done < <(find "$versions/$build" "$versions/$BASE" -path '*/.local' -prune -o -type f \
+              \( -name '*.dylib' -o -name horizon-client -o -name horizon-ctl -o -name horizon-prepare -o -name horizon-server \) -print)
+            [ "${#files[@]}" -gt 8 ]
+            launcher/packaging/macos/check_program.sh "$PROMISED" "${files[@]}"
+            codesign --verify "${files[@]}"
+          fi
+
+      # Unsigned: the key is only where nothing is built (release.yml).
+      - name: The package
+        if: ${{ !inputs.sdk_only }}
+        env:
+          CLI_APP: ${{ matrix.cli_app }}
+          MIXINS_DIR: ${{ steps.mixins.outputs.dir }}
+          USHORT: ${{ steps.pin.outputs.ushort }}
+          VERSION: ${{ steps.pin.outputs.version }}
+        run: |
+          mixed() { if [ "$RUNNER_OS" = Windows ]; then cygpath -m "$1"; else echo "$1"; fi; }
+          mkdir -p "$W/dist"
+          "$W/target-launcher/release/mors-release$EXE" package --versions "$(mixed "$VERSIONS")" --build "$BUILD" \
+            --base-name "nightly-$BASE_DATE-$USHORT" \
+            --cli-app "$WM/deps/$CLI_APP" --cli-version "$LAUNCHER" \
+            --version "$VERSION" --out "$WM/dist" --no-sign yes \
+            --sdk "$WM/sdk" --developer "$(mixed "$VERSIONS/$BASE")" --mixins "$(mixed "$MIXINS_DIR")"
+          ls -la "$W/dist"
+
+      - name: Attach to the release
+        if: ${{ !inputs.sdk_only && inputs.tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$W"/dist/*
+
+      - name: Keep a trial build for a day
+        if: ${{ !inputs.sdk_only && inputs.tag == '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mors-${{ matrix.platform }}
+          path: ${{ matrix.artifact_path }}
+          retention-days: 1
+          compression-level: ${{ matrix.artifact_compression }}
 
   launcher:
     if: inputs.launcher

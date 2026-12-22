@@ -1,7 +1,7 @@
-From 8f82028aab2dff389c6c3daeb5f81c7f0996d3a9 Mon Sep 17 00:00:00 2001
+From 3fc8f062d0d7b7c7b420c855b553bf7716c5a7bf Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:08:00 +0200
-Subject: [PATCH 09/19] terrain: translucent quads a mod marks draw at
+Subject: [PATCH 09/25] terrain: translucent quads a mod marks draw at
  `Renderer::terrain_fade`
 
 A translucent terrain quad whose layer carries `mesher::OPAQUE_LAYER` (a bit with no
@@ -15,10 +15,10 @@ blocks faded, such as an ore finder's terrain.
  3 files changed, 21 insertions(+), 5 deletions(-)
 
 diff --git a/crates/horizon-client-render/src/gfx.rs b/crates/horizon-client-render/src/gfx.rs
-index d7816fc59a..4c6217ad99 100644
+index 6ca04ee368..0d30536c86 100644
 --- a/crates/horizon-client-render/src/gfx.rs
 +++ b/crates/horizon-client-render/src/gfx.rs
-@@ -2308,6 +2308,10 @@ pub struct Renderer {
+@@ -2546,6 +2546,10 @@ pub struct Renderer {
      pub gamma: f32,
      /// Optional full-light lightmap (Horizon Extras).
      pub fullbright: bool,
@@ -29,7 +29,7 @@ index d7816fc59a..4c6217ad99 100644
      /// The Improved transparency option (`GameRenderer.useImprovedTransparency`).
      pub improved_transparency: bool,
      /// The last frame drew translucent blocks' cracks through its path (`translucent_cracks_transparent`).
-@@ -5416,6 +5420,7 @@ impl Renderer {
+@@ -5930,6 +5934,7 @@ impl Renderer {
              cracks_transparent: false,
              oit: None,
              fullbright: false,
@@ -37,7 +37,7 @@ index d7816fc59a..4c6217ad99 100644
              animated_textures: true,
              present_modes,
              capture_copies: std::env::var_os("HORIZON_RENDER_CAPTURE")
-@@ -9252,7 +9257,8 @@ impl Renderer {
+@@ -10529,7 +10534,8 @@ impl Renderer {
              ),
              hdr_light: [
                  0.0,
@@ -47,17 +47,17 @@ index d7816fc59a..4c6217ad99 100644
                  // HDR output is on.
                  if self.hdr.is_some() { 1.0 } else { 0.0 },
                  f32::from(u8::from(hdr_gain)),
-@@ -11525,7 +11531,7 @@ impl Renderer {
+@@ -13434,7 +13440,7 @@ impl Renderer {
                      view_proj: mirrored.to_cols_array_2d(),
                      inverse_view,
                      fog_ends,
 -                    hdr_light: [0.0, 0.0, globals.hdr_light[2], 0.0],
 +                    hdr_light: [0.0, globals.hdr_light[1], globals.hdr_light[2], 0.0],
-                     ..globals
-                 };
-                 self.uploads.buffer(
+                     sunrise: if frame.celestial_visibility.hide_sunrise {
+                         [0.0; 4]
+                     } else {
 diff --git a/crates/horizon-client-render/src/oit_world.wgsl b/crates/horizon-client-render/src/oit_world.wgsl
-index 5db30c76cf..5ff1aae890 100644
+index 94e8fd57e6..42526f64df 100644
 --- a/crates/horizon-client-render/src/oit_world.wgsl
 +++ b/crates/horizon-client-render/src/oit_world.wgsl
 @@ -2,7 +2,7 @@
@@ -70,7 +70,7 @@ index 5db30c76cf..5ff1aae890 100644
      if color.a < OIT_ALPHA_CUTOUT { discard; }
      return color;
 diff --git a/crates/horizon-client-render/src/terrain.wgsl b/crates/horizon-client-render/src/terrain.wgsl
-index 9f3c023c80..e975602a8a 100644
+index 0b25609d6f..7c6bec3e25 100644
 --- a/crates/horizon-client-render/src/terrain.wgsl
 +++ b/crates/horizon-client-render/src/terrain.wgsl
 @@ -36,7 +36,9 @@ struct Globals {
@@ -84,7 +84,7 @@ index 9f3c023c80..e975602a8a 100644
      hdr_light: vec4<f32>,
      // What `hdr_written` reads (hdr_light.wgsl): the display's headroom, the look and debug.
      hdr_settings: vec4<f32>,
-@@ -859,10 +861,18 @@ fn solid_finish_at(in: TerrainOut, texel: vec4<f32>, color: vec4<f32>, du: vec2<
+@@ -887,10 +889,18 @@ fn solid_finish_at(in: TerrainOut, texel: vec4<f32>, color: vec4<f32>, du: vec2<
  // Water, glass and other see-through faces draw whole as they fade in, the
  // layer drawn first in front (gfx.rs's water tiers): dithered, the faded-out
  // pixels showed the layer behind through the one in front, twice the water.

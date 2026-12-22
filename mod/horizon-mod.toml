@@ -1,6 +1,6 @@
 id = "mors"
 name = "Mors"
-version = "0.23.0"
+version = "0.23.1"
 description = "Mors, a utility client for Horizon."
 authors = ["fosoaq"]
 license = "GPL-3.0-or-later"
@@ -10,11 +10,11 @@ side = "client"
 capabilities = ["registries"]
 
 # Mors reaches the game's private state and the fork's own hooks: it builds only on the fork's
-# commit (fosoaq/mors-horizon, branch mors-hooks/ae632ed).
+# commit (fosoaq/mors-horizon, branch mors-hooks/aa3b280).
 [native]
 game = "26.3"
-horizon = "2caa52863c3891d15d26ad11c6062d179968d893"
-mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+horizon = "3cf9be16e27257c25faa89d940aa041e176e1a3b"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"
 
 # ---- The event bus: one row per game hook; the core dispatches inside the crate.
 [[native.module]]
@@ -507,7 +507,7 @@ source = "src/game/reconnect.rs"
 id = "reconnect_after"
 kind = "HEAD"
 cancellable = true
-target = "horizon_client::game::extras::reconnect::Game<'_>::reconnect_after"
+target = "horizon_client::game::remote::connection::Game<'_>::reconnect_after"
 helper = "src/mixins/reconnect_after.rs"
 bindings = [
   { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
@@ -518,14 +518,14 @@ bindings = [
 [[native.mixin]]
 id = "reconnect_joined"
 kind = "HEAD"
-target = "horizon_client::game::extras::reconnect::Game<'_>::extras_joined"
+target = "horizon_client::game::remote::connection::Game<'_>::reconnect_joined"
 helper = "src/mixins/reconnect_joined.rs"
 bindings = []
 
 [[native.mixin]]
 id = "reconnect_left"
 kind = "HEAD"
-target = "horizon_client::game::extras::reconnect::Game<'_>::extras_left"
+target = "horizon_client::game::remote::connection::Game<'_>::reconnect_left"
 helper = "src/mixins/reconnect_left.rs"
 bindings = []
 
@@ -871,14 +871,14 @@ bindings = []
 [[native.mixin]]
 id = "silent_hotbar_draw"
 kind = "HEAD"
-target = "horizon_client::game::Game::hud_layers_into"
+target = "horizon_client::game::hud::Game<'_>::hud_layers_into"
 helper = "src/mixins/silent_hotbar_draw.rs"
 bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
 
 [[native.mixin]]
 id = "silent_hotbar_drawn"
 kind = "RETURN"
-target = "horizon_client::game::Game::hud_layers_into"
+target = "horizon_client::game::hud::Game<'_>::hud_layers_into"
 helper = "src/mixins/silent_hotbar_drawn.rs"
 bindings = [
   { name = "_done", ty = "()", value = "$value" },
@@ -1108,11 +1108,11 @@ bindings = [
   { name = "size", ty = "&mut [f32; 3]", value = "&mut *size" },
 ]
 
-# Crystal View: an end crystal's scale, its age (spin and bob), its base and its colour, in `end_crystal_geometry`.
+# Crystal View: an end crystal's scale, its age (spin and bob), its base and its colour, in `end_crystal_draw`.
 [[native.mixin]]
 id = "crystal_size"
 kind = "MODIFY_ARG"
-target = "horizon_client::game::end::Game<'_>::end_crystal_geometry"
+target = "horizon_client::game::end::Game<'_>::end_crystal_draw"
 selector = "glam::Vec3::splat"
 require = 1
 ordinal = 0
@@ -1123,7 +1123,7 @@ bindings = [{ name = "scale", ty = "f32", value = "$value" }]
 [[native.mixin]]
 id = "crystal_age"
 kind = "MODIFY_ARG"
-target = "horizon_client::game::end::Game<'_>::end_crystal_geometry"
+target = "horizon_client::game::end::Game<'_>::end_crystal_draw"
 selector = "horizon_client::end_crystal::poses"
 require = 1
 ordinal = 0
@@ -1134,7 +1134,7 @@ bindings = [{ name = "age", ty = "f32", value = "$value" }]
 [[native.mixin]]
 id = "crystal_base"
 kind = "MODIFY_ARG"
-target = "horizon_client::game::end::Game<'_>::end_crystal_geometry"
+target = "horizon_client::game::end::Game<'_>::end_crystal_draw"
 selector = "horizon_client::end_crystal::poses"
 require = 1
 ordinal = 0
@@ -1145,7 +1145,7 @@ bindings = [{ name = "shown", ty = "bool", value = "$value" }]
 [[native.mixin]]
 id = "crystal_tint"
 kind = "MODIFY_ARG"
-target = "horizon_client::game::end::Game<'_>::end_crystal_geometry"
+target = "horizon_client::game::end::Game<'_>::end_crystal_draw"
 selector = "horizon_client::mobs::render::draw"
 require = 1
 ordinal = 0
@@ -1260,18 +1260,19 @@ bindings = [
   { name = "reason", ty = "&str", value = "reason" },
 ]
 
-# ---- Proxies: joins, status pings and server pack downloads (the fork's replaceable `net::dial_server`
-# and `server_packs::download::download_proxy`).
+# ---- Proxies: joins, status pings and server pack downloads (Horizon's replaceable `net::open_server_socket`
+# and the fork's `server_packs::download::download_proxy`).
 [[native.mixin]]
 id = "dial"
 kind = "HEAD"
 cancellable = true
-target = "horizon_client_lib::net::dial_server"
+target = "horizon_client_lib::net::open_server_socket"
 helper = "src/mixins/dial.rs"
 bindings = [
   { name = "host", ty = "&str", value = "host" },
   { name = "port", ty = "u16", value = "port" },
   { name = "timeout", ty = "Duration", value = "timeout" },
+  { name = "relayed", ty = "bool", value = "relayed" },
 ]
 
 [[native.mixin]]
@@ -1341,36 +1342,30 @@ bindings = [
 [[native.mixin]]
 id = "sort_draw"
 kind = "HEAD"
-cancellable = true
-target = "horizon_client::game::extras::sorting::Game<'_>::draw_sort_buttons"
+cancellable = false
+target = "horizon_client::game::recipe_book::Game<'_>::draw_recipe_book"
 helper = "src/mixins/sort_draw.rs"
 bindings = [
   { name = "game", ty = "&Game<'_>", value = "&*self" },
   { name = "batch", ty = "&mut HudBatch", value = "&mut *batch" },
-  { name = "ox", ty = "f32", value = "ox" },
-  { name = "oy", ty = "f32", value = "oy" },
 ]
 
 [[native.mixin]]
 id = "sort_press"
 kind = "HEAD"
 cancellable = true
-target = "horizon_client::game::extras::sorting::Game<'_>::sort_press"
+target = "horizon_client::game::inventory_input::Game<'_>::inventory_press"
 helper = "src/mixins/sort_press.rs"
-bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
-
-[[native.mixin]]
-id = "sweep_move"
-kind = "HEAD"
-target = "horizon_client::game::inventory_input::Game<'_>::inventory_drag_move"
-helper = "src/mixins/sweep_move.rs"
-bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "right", ty = "bool", value = "right" },
+]
 
 [[native.mixin]]
 id = "sort_key"
 kind = "HEAD"
 cancellable = true
-target = "horizon_client::game::extras::sorting::Game<'_>::sort_key_press"
+target = "horizon_client::game::play_keys::Game<'_>::dispatch_key_press"
 helper = "src/mixins/sort_key.rs"
 bindings = [
   { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },

@@ -1,7 +1,7 @@
-From 89fa99b98c74d99c3897922c9864063358f5692f Mon Sep 17 00:00:00 2001
+From 693f7dcbe2beb3938820b7386fcb60d148caf318 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:03:00 +0200
-Subject: [PATCH 04/19] motion: the player's movement collisions are
+Subject: [PATCH 04/25] motion: the player's movement collisions are
  replaceable
 
 So a native mod can leave the world border out of the player's own moves.
@@ -10,10 +10,10 @@ So a native mod can leave the world border out of the player's own moves.
  1 file changed, 3 insertions(+)
 
 diff --git a/crates/horizon-client/src/motion.rs b/crates/horizon-client/src/motion.rs
-index ebba90d54a..999999c0f7 100644
+index 98349b10d9..9bd3acb3da 100644
 --- a/crates/horizon-client/src/motion.rs
 +++ b/crates/horizon-client/src/motion.rs
-@@ -1044,6 +1044,9 @@ impl MotionWorld<'_, '_, '_> {
+@@ -1188,6 +1188,9 @@ impl MotionWorld<'_, '_, '_> {
              subject: Some(self.player.powder_snow_subject()),
          }
      }

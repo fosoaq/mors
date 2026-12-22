@@ -1,7 +1,7 @@
-From 262f7279a7298c0fe553b7ffeff740a6ce93f200 Mon Sep 17 00:00:00 2001
+From 3c0159dfaa07de139ad88fd94b50bcbc98929502 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:00:00 +0200
-Subject: [PATCH 01/19] motion: the player's own collisions, no-physics and
+Subject: [PATCH 01/25] motion: the player's own collisions, no-physics and
  cobweb take a native mod's hand
 
 `MotionWorld::self_collide` and `self_no_physics` hold what `EntityMoveWorld::collide` and
@@ -9,14 +9,14 @@ Subject: [PATCH 01/19] motion: the player's own collisions, no-physics and
 move meets every block shape through `self_block_shape` (blocks without a shape asked too).
 `web_inside` and `make_stuck_in_block` are replaceable.
 ---
- crates/horizon-client/src/motion.rs | 175 +++++++++++++++++++++++++---
- 1 file changed, 159 insertions(+), 16 deletions(-)
+ crates/horizon-client/src/motion.rs | 181 ++++++++++++++++++++++++++--
+ 1 file changed, 168 insertions(+), 13 deletions(-)
 
 diff --git a/crates/horizon-client/src/motion.rs b/crates/horizon-client/src/motion.rs
-index c2136dddb9..ebba90d54a 100644
+index 804313bc37..98349b10d9 100644
 --- a/crates/horizon-client/src/motion.rs
 +++ b/crates/horizon-client/src/motion.rs
-@@ -17,6 +17,7 @@ use horizon_world::{
+@@ -18,12 +18,14 @@ use horizon_world::{
      attribute_map::ValueKind,
      attributes::{Modifier, Operation, entity::Catalog, live::LiveAttributes},
      block_collision::BlockCollisionRegistry,
@@ -24,7 +24,14 @@ index c2136dddb9..ebba90d54a 100644
      block_landing::BlockLandingRegistry,
      climbing::{self, ClimbingRegistry, ClimbingWorld},
      collision_context::{CollisionContext, CollisionEntity, CollisionItem},
-@@ -40,7 +41,7 @@ use horizon_world::{
+     collision_exclusions,
+     edge_backoff::{self, EdgeBackoffInput, EdgeBackoffWorld},
+     entity_move::{self, CollisionFlags, EntityMoveWorld, MovementHistory, MoverType},
++    entity_obstruction::EntityIdentity,
+     ground_support::{GroundState, find_supporting_block},
+     living_air::{self, LivingAirWorld},
+     living_fall::ImpulseContext,
+@@ -40,7 +42,7 @@ use horizon_world::{
      movement_statistics::{self, MovementStat, MovementStatisticsWorld},
      movement_support::{self, MovementLocation},
      registry::{BlockStateId, BlockTableFile},
@@ -32,8 +39,8 @@ index c2136dddb9..ebba90d54a 100644
 +    world_movement::{EntityMovementWorld, MovementRequest},
      worldgen::tags::TagDefinitions,
  };
- use std::{
-@@ -2296,6 +2297,7 @@ impl MotionWorld<'_, '_, '_> {
+ pub use position_observer::*;
+@@ -2633,6 +2635,7 @@ impl MotionWorld<'_, '_, '_> {
      /// `Player.makeStuckInBlock`: the next move is scaled by `multiplier`
      /// (and the fall forgotten) unless flying; the impulse context resets
      /// either way.
@@ -41,7 +48,7 @@ index c2136dddb9..ebba90d54a 100644
      fn make_stuck_in_block(&mut self, multiplier: Vec3) {
          if !self.player.flying {
              self.player.fall_distance = 0.0;
-@@ -2325,6 +2327,7 @@ impl MotionWorld<'_, '_, '_> {
+@@ -2666,6 +2669,7 @@ impl MotionWorld<'_, '_, '_> {
      }
      /// `WebBlock.entityInside`: stuck at a quarter of the speed, half with
      /// the Weaving effect.
@@ -49,7 +56,65 @@ index c2136dddb9..ebba90d54a 100644
      fn web_inside(&mut self) {
          let multiplier = if self.player.status.weaving {
              Vec3::new(0.5, 0.25, 0.5)
-@@ -2541,6 +2544,159 @@ impl MotionWorld<'_, '_, '_> {
+@@ -2966,6 +2970,17 @@ impl MotionWorld<'_, '_, '_> {
+     }
+ 
+     fn resolve_player_movement(&mut self, movement: Vec3, max_step: f32) -> Result<Vec3> {
++        self.resolve_player_movement_with(movement, max_step, None)
++    }
++
++    /// [`Self::resolve_player_movement`], with every block shape passed through
++    /// [`self_block_shape`] when a `subject` is given.
++    fn resolve_player_movement_with(
++        &mut self,
++        movement: Vec3,
++        max_step: f32,
++        subject: Option<ShapeSubject>,
++    ) -> Result<Vec3> {
+         let bounds = self.player.bounds();
+         if let Some(reads) = &mut self.player.collision_reads {
+             // What `resolve_world_movement` scans at most: the sweep, and a step's raised box.
+@@ -2975,18 +2990,30 @@ impl MotionWorld<'_, '_, '_> {
+                 0.0,
+             )));
+         }
++        let request = MovementRequest {
++            entity: self.entity_identity(),
++            context: self.context(),
++            bounds,
++            movement,
++            max_step,
++            on_ground: self.player.ground.on_ground,
++            candidate_budget: 1_000_000,
++        };
++        if let Some(subject) = subject {
++            let mut world = SelfShapes {
++                world: self.movement_collisions(),
++                subject,
++            };
++            return Ok(collision_exclusions::resolve_world_movement(
++                &mut world,
++                &self.player.collision_exclusions,
++                request,
++            )?);
++        }
+         Ok(collision_exclusions::resolve_world_movement(
+             &mut self.movement_collisions(),
+             &self.player.collision_exclusions,
+-            MovementRequest {
+-                entity: self.entity_identity(),
+-                context: self.context(),
+-                bounds,
+-                movement,
+-                max_step,
+-                on_ground: self.player.ground.on_ground,
+-                candidate_budget: 1_000_000,
+-            },
++            request,
+         )?)
+     }
+ 
+@@ -3015,6 +3042,135 @@ impl MotionWorld<'_, '_, '_> {
          let dz = (self.player.position.z - before.z) as f32;
          self.update_auto_jump(dx, dz)
      }
@@ -65,32 +130,8 @@ index c2136dddb9..ebba90d54a 100644
 +    #[horizon_mod_api_macros::replaceable]
 +    pub fn self_collide(&mut self, movement: Vec3) -> Result<Vec3> {
 +        let max_step = self.player.attribute("minecraft:step_height")? as f32;
-+        let request = MovementRequest {
-+            entity: EntityIdentity(0),
-+            context: self.context(),
-+            bounds: self.player.bounds(),
-+            movement,
-+            max_step,
-+            on_ground: self.player.ground.on_ground,
-+            candidate_budget: 1_000_000,
-+        };
 +        let subject = self.shape_subject();
-+        if self_shapes_changed(&subject) {
-+            let mut world = SelfShapes {
-+                world: self.movement_collisions(),
-+                subject,
-+            };
-+            return Ok(collision_exclusions::resolve_world_movement(
-+                &mut world,
-+                &self.player.collision_exclusions,
-+                request,
-+            )?);
-+        }
-+        Ok(collision_exclusions::resolve_world_movement(
-+            &mut self.movement_collisions(),
-+            &self.player.collision_exclusions,
-+            request,
-+        )?)
++        self.resolve_player_movement_with(movement, max_step, self_shapes_changed(&subject).then_some(subject))
 +    }
 +    /// What [`self_block_shape`] is told about the player moving.
 +    fn shape_subject(&self) -> ShapeSubject {
@@ -209,7 +250,7 @@ index c2136dddb9..ebba90d54a 100644
  }
  impl crate::auto_jump::AutoJumpWorld for MotionWorld<'_, '_, '_> {
      type Error = Box<dyn std::error::Error>;
-@@ -2646,7 +2802,7 @@ impl EdgeBackoffWorld for MotionWorld<'_, '_, '_> {
+@@ -3123,7 +3279,7 @@ impl EdgeBackoffWorld for MotionWorld<'_, '_, '_> {
  impl EntityMoveWorld for MotionWorld<'_, '_, '_> {
      type Error = Box<dyn std::error::Error>;
      fn no_physics(&self) -> bool {
@@ -218,24 +259,12 @@ index c2136dddb9..ebba90d54a 100644
      }
      fn position(&self) -> Vec3 {
          self.player.position
-@@ -2703,20 +2859,7 @@ impl EntityMoveWorld for MotionWorld<'_, '_, '_> {
-             .map_err(|e| io::Error::other(e.to_string()).into())
+@@ -3188,8 +3344,7 @@ impl EntityMoveWorld for MotionWorld<'_, '_, '_> {
+         backed
      }
      fn collide(&mut self, movement: Vec3) -> Result<Vec3> {
 -        let max_step = self.player.attribute("minecraft:step_height")? as f32;
--        Ok(collision_exclusions::resolve_world_movement(
--            &mut self.movement_collisions(),
--            &self.player.collision_exclusions,
--            MovementRequest {
--                entity: EntityIdentity(0),
--                context: self.context(),
--                bounds: self.player.bounds(),
--                movement,
--                max_step,
--                on_ground: self.player.ground.on_ground,
--                candidate_budget: 1_000_000,
--            },
--        )?)
+-        self.resolve_player_movement(movement, max_step)
 +        self.self_collide(movement)
      }
      fn fall_distance(&self) -> f64 {

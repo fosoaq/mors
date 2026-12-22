@@ -1,7 +1,7 @@
-From 2caa52863c3891d15d26ad11c6062d179968d893 Mon Sep 17 00:00:00 2001
+From 0fd42b47ac75ee29a9d09d40da126e788b24c54d Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 01:34:06 +0200
-Subject: [PATCH] window: use replaceable window_brand on initial window
+Subject: [PATCH 23/25] window: use replaceable window_brand on initial window
  creation and solo title sync
 
 ---
@@ -13,10 +13,10 @@ Subject: [PATCH] window: use replaceable window_brand on initial window
  5 files changed, 23 insertions(+), 8 deletions(-)
 
 diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
-index da29f744a4..21afbba964 100644
+index 5a98485884..2ae819dcaf 100644
 --- a/crates/horizon-client/src/game/runtime/loading_screen.rs
 +++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
-@@ -103,8 +103,9 @@ impl Loading {
+@@ -119,8 +119,9 @@ impl Loading {
              .map_or([1280, 720], |o| o.window_size)
              .map(f64::from);
          self.fullscreen = horizon_client::window::FullscreenState::new(fullscreen);
@@ -29,10 +29,10 @@ index da29f744a4..21afbba964 100644
          #[cfg(target_os = "linux")]
          let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(
 diff --git a/crates/horizon-client/src/game/runtime/no_resources.rs b/crates/horizon-client/src/game/runtime/no_resources.rs
-index dfb8aa90ae..8ee10c6686 100644
+index 22da77b744..a43dfebd97 100644
 --- a/crates/horizon-client/src/game/runtime/no_resources.rs
 +++ b/crates/horizon-client/src/game/runtime/no_resources.rs
-@@ -103,9 +103,10 @@ impl ApplicationHandler for Missing {
+@@ -104,9 +104,10 @@ impl ApplicationHandler for Missing {
          if self.window.is_some() {
              return;
          }
@@ -47,10 +47,10 @@ index dfb8aa90ae..8ee10c6686 100644
              .create_window(attributes)
              .map_err(Into::into)
 diff --git a/crates/horizon-client/src/game/runtime/split/mod.rs b/crates/horizon-client/src/game/runtime/split/mod.rs
-index e66b56d0d3..cc70fdbc90 100644
+index e4f530f558..b7d7a57f04 100644
 --- a/crates/horizon-client/src/game/runtime/split/mod.rs
 +++ b/crates/horizon-client/src/game/runtime/split/mod.rs
-@@ -58,6 +58,7 @@ mod setup;
+@@ -61,6 +61,7 @@ mod setup;
  mod windows;
  
  pub(super) use hud::Hud;
@@ -58,7 +58,7 @@ index e66b56d0d3..cc70fdbc90 100644
  use hud::*;
  use windows::*;
  
-@@ -128,6 +129,8 @@ pub(super) struct Split<'a> {
+@@ -135,6 +136,8 @@ pub(super) struct Split<'a> {
      /// Whether Window 1 is shown (hidden while nobody plays in it): set once per change, since
      /// Wayland can't say whether a window is visible.
      window1_shown: bool,
@@ -67,7 +67,7 @@ index e66b56d0d3..cc70fdbc90 100644
      /// Where each numbered window was when it closed, to open there again (this session).
      window_rects: std::collections::HashMap<u8, (LogicalPosition<f64>, LogicalSize<f64>)>,
      /// The monitors with their names, left to right, and the one Window 1 is on: read while
-@@ -194,6 +197,7 @@ impl<'a> Split<'a> {
+@@ -198,6 +201,7 @@ impl<'a> Split<'a> {
              order: Vec::new(),
              setup_seats: Vec::new(),
              window1_shown: true,
@@ -83,7 +83,7 @@ index e66b56d0d3..cc70fdbc90 100644
          self.host.window = Some(window.clone());
          let old = self.host.renderer.take().ok_or("no renderer")?;
          old.take_back(main.compositor);
-@@ -754,6 +759,13 @@ impl ApplicationHandler for Split<'_> {
+@@ -800,6 +805,13 @@ impl ApplicationHandler for Split<'_> {
              log::warn!("Horizon: splitscreen could not switch back: {e}");
          }
          if self.surfaces.is_empty() {
@@ -98,10 +98,10 @@ index e66b56d0d3..cc70fdbc90 100644
              if !on {
                  self.stop_routing();
 diff --git a/crates/horizon-client/src/game/runtime/split/windows.rs b/crates/horizon-client/src/game/runtime/split/windows.rs
-index 022ed2b578..3262ca40d3 100644
+index 9d2bbaa246..815259f271 100644
 --- a/crates/horizon-client/src/game/runtime/split/windows.rs
 +++ b/crates/horizon-client/src/game/runtime/split/windows.rs
-@@ -560,7 +560,7 @@ impl<'a> Split<'a> {
+@@ -568,7 +568,7 @@ impl<'a> Split<'a> {
                              }
                          }
                      }
@@ -111,10 +111,10 @@ index 022ed2b578..3262ca40d3 100644
              };
              let made = event_loop
 diff --git a/crates/horizon-client/src/game/runtime/window_handler.rs b/crates/horizon-client/src/game/runtime/window_handler.rs
-index 0642c0f5d0..1fa5040d30 100644
+index 94c801ec27..789471aa77 100644
 --- a/crates/horizon-client/src/game/runtime/window_handler.rs
 +++ b/crates/horizon-client/src/game/runtime/window_handler.rs
-@@ -563,8 +563,9 @@ impl ApplicationHandler for Game<'_> {
+@@ -620,8 +620,9 @@ impl ApplicationHandler for Game<'_> {
          let fullscreen = self.settings.fullscreen || self.options.fullscreen;
          let size = self.options.window_size.map(f64::from);
          self.fullscreen = horizon_client::window::FullscreenState::new(fullscreen);

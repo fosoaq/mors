@@ -1,0 +1,85 @@
+From 51d2422d6d98ada3cc3d8245d7c535e1fbee92f7 Mon Sep 17 00:00:00 2001
+From: fosoaq <68387943+fosoaq@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 22:23:57 +0200
+Subject: [PATCH 18/25] net: server pack downloads can go through a mod's proxy
+
+Joins and status pings already have the replaceable `open_server_socket`; downloads get `download_proxy` (ureq's socks-proxy feature).
+---
+ crates/horizon-client-lib/Cargo.toml          |  5 +++--
+ crates/horizon-client/Cargo.toml              |  5 +++--
+ .../src/server_packs/download.rs              | 19 +++++++++++++++----
+ 3 files changed, 21 insertions(+), 8 deletions(-)
+
+diff --git a/crates/horizon-client-lib/Cargo.toml b/crates/horizon-client-lib/Cargo.toml
+index 85a134230a..ed926d52eb 100644
+--- a/crates/horizon-client-lib/Cargo.toml
++++ b/crates/horizon-client-lib/Cargo.toml
+@@ -94,8 +94,9 @@ horizon-telemetry = { path = "../horizon-telemetry", default-features = false }
+ horizon-bench = { path = "../horizon-bench" }
+ crc32fast = "1"
+ zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
+-# HTTPS to the Minecraft services (online-mode session join).
+-ureq = { version = "2", default-features = false, features = ["tls"] }
++# HTTPS to the Minecraft services (online-mode session join), and server pack downloads, which a
++# native mod may send through a proxy.
++ureq = { version = "2", default-features = false, features = ["tls", "socks-proxy"] }
+ unicode-bidi = "0.3.18"
+ # `LevelStorageAccess.estimateDiskSpace`: usable disk space, without unsafe code on Windows.
+ fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
+diff --git a/crates/horizon-client/Cargo.toml b/crates/horizon-client/Cargo.toml
+index 9297c66ec9..d845307554 100644
+--- a/crates/horizon-client/Cargo.toml
++++ b/crates/horizon-client/Cargo.toml
+@@ -92,8 +92,9 @@ gilrs = { version = "0.11", optional = true }
+ # The DualSense's rumble, adaptive triggers and lights, and an Xbox One pad's impulse triggers,
+ # over HID (gilrs only reads them).
+ horizon-dualsense = { path = "../horizon-dualsense", optional = true }
+-# HTTPS to the Minecraft services (online-mode session join).
+-ureq = { version = "2", default-features = false, features = ["tls"] }
++# HTTPS to the Minecraft services (online-mode session join), and server pack downloads, which a
++# native mod may send through a proxy.
++ureq = { version = "2", default-features = false, features = ["tls", "socks-proxy"] }
+ tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+ # `LevelStorageAccess.estimateDiskSpace`: usable disk space, without unsafe code on Windows.
+ fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
+diff --git a/crates/horizon-client/src/server_packs/download.rs b/crates/horizon-client/src/server_packs/download.rs
+index efdd8384cd..74a08dac1a 100644
+--- a/crates/horizon-client/src/server_packs/download.rs
++++ b/crates/horizon-client/src/server_packs/download.rs
+@@ -22,6 +22,14 @@ const MAX_KEPT: usize = 20;
+ /// and then goes silent would otherwise hold the pack screen forever.
+ const NET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+ 
++/// The proxy server pack downloads go through (`socks5://user:password@host:port`,
++/// `socks4://…`, `http://…`), when a native mod names one; `None`, the default, downloads directly.
++/// One that cannot be used fails the download.
++#[horizon_mod_api_macros::replaceable]
++pub fn download_proxy() -> Option<String> {
++    None
++}
++
+ /// `createDownloadHeaders`: who is downloading, with which game.
+ pub fn headers(name: &str, uuid: u128) -> Vec<(&'static str, String)> {
+     use horizon_core::version::{RESOURCE_PACK_FORMAT, VANILLA_VERSION, VERSION_ID};
+@@ -234,11 +242,14 @@ fn download_file_within(
+             })
+             .map_err(|e| format!("Failed to remove existing file {}: {e}", target.display()))?;
+     }
+-    let mut call = ureq::AgentBuilder::new()
++    let mut agent = ureq::AgentBuilder::new()
+         .timeout_connect(timeout)
+-        .timeout_read(timeout)
+-        .build()
+-        .get(&request.url);
++        .timeout_read(timeout);
++    if let Some(proxy) = download_proxy() {
++        let proxy = ureq::Proxy::new(proxy).map_err(|e| format!("Unusable proxy: {e}"))?;
++        agent = agent.proxy(proxy);
++    }
++    let mut call = agent.build().get(&request.url);
+     for (name, value) in headers {
+         call = call.set(name, value);
+     }
+-- 
+2.54.0 (Apple Git-157)
+

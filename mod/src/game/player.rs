@@ -53,7 +53,7 @@ fn seen(game: &Game<'_>, totems: &[bool]) -> at::Seen {
 /// which every menu with the player's slots takes).
 fn refill(game: &mut Game<'_>, totems: &[bool], after_use: bool) {
     let Some(slot) = at::spare(totems, game.selected) else { return };
-    if !game.tweak_click(slot, 40, Input::Swap) {
+    if !crate::game::mors_sort::tweak_click(game, slot, 40, Input::Swap) {
         return;
     }
     runtime::with(|rt| {

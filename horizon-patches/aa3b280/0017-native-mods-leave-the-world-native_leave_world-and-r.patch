@@ -1,7 +1,7 @@
-From d68f50665b2760690c0428a0228dfd4407efe094 Mon Sep 17 00:00:00 2001
+From a04749cfd558229bb63dfdb59eefbd214527d72c Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 12:44:11 +0200
-Subject: [PATCH 17/19] native mods: leave the world (native_leave_world) and
+Subject: [PATCH 17/25] native mods: leave the world (native_leave_world) and
  rebuild every chunk (native_reload_chunks)
 
 ---
@@ -10,10 +10,10 @@ Subject: [PATCH 17/19] native mods: leave the world (native_leave_world) and
  2 files changed, 11 insertions(+)
 
 diff --git a/crates/horizon-client/src/game/interface/render_settings.rs b/crates/horizon-client/src/game/interface/render_settings.rs
-index 4143a1098e..725f8984ce 100644
+index 65f5030ecf..eac5c32fc8 100644
 --- a/crates/horizon-client/src/game/interface/render_settings.rs
 +++ b/crates/horizon-client/src/game/interface/render_settings.rs
-@@ -317,6 +317,11 @@ impl Game<'_> {
+@@ -383,6 +383,11 @@ impl Game<'_> {
          }
          self.streaming.reload_sections(&mut self.world);
      }

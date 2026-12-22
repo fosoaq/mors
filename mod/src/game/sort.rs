@@ -36,6 +36,26 @@ fn parts(game: &Game<'_>, include_hotbar: bool) -> Vec<((f32, f32), Vec<usize>)>
     out
 }
 
+/// The pointer's place in GUI pixels.
+fn cursor(game: &Game<'_>) -> (f32, f32) {
+    (game.cursor.position.0 as f32, game.cursor.position.1 as f32)
+}
+
+/// One ordinary click on a game slot (Horizon's own mouse tweaks used to offer it): the server sees a player's click.
+/// False when nothing took it.
+pub(in crate::game) fn tweak_click(game: &mut Game<'_>, slot: usize, button: i32, input: Input) -> bool {
+    if game.remote.is_some() {
+        return game.remote_menu_ops(&[(Some(slot), button, input)]);
+    }
+    if !game.click_open_inventory(Some(slot), button, input) {
+        return false;
+    }
+    if let Some(key) = game.container {
+        game.container_changed(key);
+    }
+    true
+}
+
 fn inside((x, y): (f32, f32), (cx, cy): (f32, f32)) -> bool {
     cx >= x && cx < x + SORT_BUTTON && cy >= y && cy < y + SORT_BUTTON
 }
@@ -50,7 +70,7 @@ pub(in crate::game) fn draw(game: &Game<'_>, batch: &mut HudBatch, ox: f32, oy: 
     }
     if buttons {
         let atlas = &game.gui.atlas;
-        let (cx, cy) = game.cursor;
+        let (cx, cy) = cursor(game);
         for ((x, y), _) in parts(game, include_hotbar) {
             let (bx, by) = (ox + x, oy + y);
             let hovered = inside((bx, by), (cx, cy));
@@ -79,7 +99,7 @@ pub(in crate::game) fn press(game: &mut Game<'_>) -> core::ops::ControlFlow<bool
     };
     let batch = HudBatch::new([r.config.width, r.config.height], game.settings.gui_scale_inputs());
     let (ox, oy) = game.inventory_origin(&batch);
-    let hit = parts(game, include_hotbar).into_iter().find(|((x, y), _)| inside((ox + *x, oy + *y), game.cursor));
+    let hit = parts(game, include_hotbar).into_iter().find(|((x, y), _)| inside((ox + *x, oy + *y), cursor(game)));
     let Some((_, slots)) = hit else {
         return core::ops::ControlFlow::Break(false);
     };
@@ -93,7 +113,7 @@ pub(in crate::game) fn key(game: &mut Game<'_>, name: Option<&str>) -> core::ops
     if !on {
         return core::ops::ControlFlow::Continue(());
     }
-    let expected = &game.settings.extras.sort_key;
+    let expected = game.mod_key("horizon_inventory", "sort").map(|(key, _)| key).unwrap_or_default();
     if name.is_none_or(|n| n != expected) || game.recipe_search_focused() {
         return core::ops::ControlFlow::Break(false);
     }
@@ -146,7 +166,7 @@ fn sort_slots(game: &mut Game<'_>, slots: &[usize]) {
         .collect();
     for idx in isort::plan_sort(&items, order, merge) {
         if let Some(&slot) = slots.get(idx) {
-            game.tweak_click(slot, 0, Input::Pickup);
+            tweak_click(game, slot, 0, Input::Pickup);
         }
     }
 }
@@ -161,7 +181,8 @@ fn sweep_settings() -> (bool, bool, f32) {
 /// Inventory Sweep: a left press starts a new sweep at the slot under the cursor.
 fn sweep_press(game: &Game<'_>) {
     let slot = game.inventory_target().0;
-    let pos = [game.cursor.0, game.cursor.1];
+    let (cx, cy) = cursor(game);
+    let pos = [cx, cy];
     runtime::with(|rt| rt.modules.inventory_sweep.press(pos, slot));
 }
 
@@ -172,7 +193,8 @@ pub(in crate::game) fn sweep_move(game: &mut Game<'_>) {
     if !on {
         return;
     }
-    let pos = [game.cursor.0, game.cursor.1];
+    let (cx, cy) = cursor(game);
+    let pos = [cx, cy];
     let sweeping = game.screen == Screen::Inventory
         && game.station.is_none()
         && !game.mount_active()
@@ -191,7 +213,7 @@ pub(in crate::game) fn sweep_move(game: &mut Game<'_>) {
         let Some(slot) = game.slot_at(&batch, px, py) else { continue };
         let new_slot = runtime::with(|rt| rt.modules.inventory_sweep.enter(slot));
         if new_slot && game.slot_view(slot).is_some() {
-            game.tweak_click(slot, 0, Input::QuickMove);
+            tweak_click(game, slot, 0, Input::QuickMove);
         }
     }
 }

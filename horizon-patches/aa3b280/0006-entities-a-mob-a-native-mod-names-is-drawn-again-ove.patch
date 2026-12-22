@@ -1,7 +1,7 @@
-From b5b3b31fb0da4c910f4cb33d80be18f6969b0da2 Mon Sep 17 00:00:00 2001
+From c7423b245cec8cd891e33e040706c9c409dcfe3b Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:05:00 +0200
-Subject: [PATCH 06/19] entities: a mob a native mod names is drawn again over
+Subject: [PATCH 06/25] entities: a mob a native mod names is drawn again over
  everything
 
 `Game::mob_see_through` (None in the game) gives a colour; such a mob is never culled as
@@ -17,12 +17,12 @@ and drawn with the see-through pipeline (no depth, shaded, back faces dropped).
  5 files changed, 107 insertions(+), 7 deletions(-)
 
 diff --git a/crates/horizon-client-render/src/gfx.rs b/crates/horizon-client-render/src/gfx.rs
-index 83c7f6f486..d7816fc59a 100644
+index b5af70b6df..6ca04ee368 100644
 --- a/crates/horizon-client-render/src/gfx.rs
 +++ b/crates/horizon-client-render/src/gfx.rs
-@@ -10585,7 +10585,10 @@ impl Renderer {
+@@ -12288,7 +12288,10 @@ impl Renderer {
          // material (the outline pass draws them from there).
-         let outline_base = posed + all_entities.len() as u32;
+         let outline_base = posed + self.entity_batch.combined.len() as u32;
          let outlined = skin.map_or(0, |s| s.outline_vertices);
 -        let entity_vertices = u64::from(outline_base) + u64::from(outlined);
 +        // Entities drawn again over everything (`SkinFrame::see_through_since`), after them.
@@ -32,7 +32,7 @@ index 83c7f6f486..d7816fc59a 100644
          if entity_vertices > self.entity_capacity {
              let capacity = entity_vertices.next_power_of_two();
              let size = capacity * std::mem::size_of::<Vertex>() as u64;
-@@ -10968,7 +10971,8 @@ impl Renderer {
+@@ -12770,7 +12773,8 @@ impl Renderer {
                  })
                  .max(weather_quads)
                  .max(frame.glowing.len() as u32 / 4)
@@ -42,7 +42,7 @@ index 83c7f6f486..d7816fc59a 100644
          if max_quads > self.index_quads {
              let quads = max_quads.next_power_of_two();
              let Some(indices) = Self::grown_quad_indices(&self.device, &self.queue, quads) else {
-@@ -13104,6 +13108,21 @@ impl Renderer {
+@@ -15298,6 +15302,21 @@ impl Renderer {
                  pass.set_bind_group(0, &self.group, &[]);
              }
              // LevelRenderer.executeSeeThrough, after the rest of the world.
@@ -61,11 +61,11 @@ index 83c7f6f486..d7816fc59a 100644
 +                );
 +                pass.set_bind_group(0, &self.group, &[]);
 +            }
-             if see_through_quads > 0 {
+             if see_through_quads > 0 && !see_through_after_pack {
                  pass.stage(self.own_timing.as_mut(), "see-through");
                  pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
 diff --git a/crates/horizon-client-render/src/gfx/entity_skin.rs b/crates/horizon-client-render/src/gfx/entity_skin.rs
-index 7fed9dbead..776f7a8e97 100644
+index 9f86cc7c75..409964dd37 100644
 --- a/crates/horizon-client-render/src/gfx/entity_skin.rs
 +++ b/crates/horizon-client-render/src/gfx/entity_skin.rs
 @@ -119,6 +119,11 @@ pub struct SkinFrame {
@@ -89,7 +89,7 @@ index 7fed9dbead..776f7a8e97 100644
      }
  
      /// Copies the draws since job `first` into the glowing entities' outline
-@@ -152,6 +159,22 @@ impl SkinFrame {
+@@ -157,6 +164,22 @@ impl SkinFrame {
          }
      }
  
@@ -112,7 +112,7 @@ index 7fed9dbead..776f7a8e97 100644
      /// The renderer took the new models.
      pub fn handed(&mut self) {
          self.base += self.new_model.len() as u32;
-@@ -178,6 +201,7 @@ impl SkinFrame {
+@@ -183,6 +206,7 @@ impl SkinFrame {
              || !self.new_model.is_empty()
              || !self.jobs.is_empty()
              || !self.outline_jobs.is_empty()
@@ -120,7 +120,7 @@ index 7fed9dbead..776f7a8e97 100644
      }
  }
  
-@@ -369,6 +393,10 @@ impl EntitySkin {
+@@ -406,6 +430,10 @@ impl EntitySkin {
                  .chain(frame.outline_jobs.iter().map(|job| SkinJob {
                      dst: job.dst + outline_base,
                      ..*job
@@ -131,7 +131,7 @@ index 7fed9dbead..776f7a8e97 100644
                  })),
              out,
          );
-@@ -402,10 +430,17 @@ impl EntitySkin {
+@@ -439,10 +467,17 @@ impl EntitySkin {
              uploads,
              encoder,
              &frame.parts,
@@ -153,7 +153,7 @@ index 7fed9dbead..776f7a8e97 100644
              outline_out,
          );
      }
-@@ -737,6 +772,8 @@ mod tests {
+@@ -804,6 +839,8 @@ mod tests {
              vertices: 120,
              outline_jobs: Vec::new(),
              outline_vertices: 0,
@@ -163,10 +163,10 @@ index 7fed9dbead..776f7a8e97 100644
          // A glowing entity's silhouette: the item job and the first job again,
          // in its team colour with no normal.
 diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
-index 9909a77472..4e1d0fe541 100644
+index d9954b60fc..b966ed0e4e 100644
 --- a/crates/horizon-client/src/game.rs
 +++ b/crates/horizon-client/src/game.rs
-@@ -1158,6 +1158,8 @@ struct Game<'a> {
+@@ -1406,6 +1406,8 @@ struct Game<'a> {
      skin_frame: std::cell::RefCell<horizon_client::gfx::entity_skin::SkinFrame>,
      /// The glowing entities' silhouettes this frame (game/entities/glowing.rs).
      glowing_vertices: std::cell::RefCell<Vec<Vertex>>,
@@ -175,8 +175,8 @@ index 9909a77472..4e1d0fe541 100644
      /// Client mods' sounds (`play_local_sound`): those waiting for the next audio update
      /// (`tick_sound_engine`), the stops and fades asked of them, and their handles.
      mod_sounds: native_local_sounds::ModSounds,
-@@ -5683,6 +5685,8 @@ impl Game<'_> {
-         laps.lap("eg_players");
+@@ -5794,6 +5796,8 @@ impl Game<'_> {
+         laps.lap("eg_entities");
          let mut see_through = std::mem::take(&mut self.see_through_vertices);
          see_through.clear();
 +        // Entities over everything first, name tags and texts over them.
@@ -184,7 +184,7 @@ index 9909a77472..4e1d0fe541 100644
          self.name_tag_geometry(camera, alpha, &mut out, &mut see_through);
          self.test_instance_marker_geometry(camera, &mut out, &mut see_through);
          self.debug_renderer_geometry(camera, &mut out);
-@@ -6738,6 +6742,7 @@ impl Game<'_> {
+@@ -6807,6 +6811,7 @@ impl Game<'_> {
          self.entity_vertices.clear();
          self.see_through_vertices.clear();
          self.glowing_vertices.get_mut().clear();
@@ -192,7 +192,7 @@ index 9909a77472..4e1d0fe541 100644
          self.shadow_only_vertices.get_mut().clear();
          self.clear_entity_marks();
          self.skin_models
-@@ -8917,6 +8922,7 @@ impl Game<'_> {
+@@ -9351,6 +9356,7 @@ impl Game<'_> {
          let mut static_block_entity_stats = StaticCacheFrameStats::default();
          self.see_through_vertices.clear();
          self.glowing_vertices.get_mut().clear();
@@ -200,7 +200,7 @@ index 9909a77472..4e1d0fe541 100644
          self.shadow_only_vertices.get_mut().clear();
          pr.lap("pr_entity_setup");
          // The pack is chosen before entity geometry, so a pack that starts this frame
-@@ -11233,6 +11239,7 @@ impl<'a> Game<'a> {
+@@ -11883,6 +11889,7 @@ impl<'a> Game<'a> {
              skin_models: Default::default(),
              skin_frame: Default::default(),
              glowing_vertices: Default::default(),
@@ -209,10 +209,10 @@ index 9909a77472..4e1d0fe541 100644
              mod_clear_particles: Default::default(),
              pack_ids: None,
 diff --git a/crates/horizon-client/src/game/entities/glowing.rs b/crates/horizon-client/src/game/entities/glowing.rs
-index d3d349cbc4..a7000024f7 100644
+index a7b62bfe7e..20b443d780 100644
 --- a/crates/horizon-client/src/game/entities/glowing.rs
 +++ b/crates/horizon-client/src/game/entities/glowing.rs
-@@ -68,6 +68,30 @@ impl Game<'_> {
+@@ -77,6 +77,30 @@ impl Game<'_> {
  
      /// Adds one glowing entity's geometry to the outline pass in `rgb`, the textures'
      /// alpha kept (`OutlineBufferSource`'s team-coloured copy of each draw).
@@ -242,30 +242,30 @@ index d3d349cbc4..a7000024f7 100644
 +
      pub(super) fn mark_outline(&self, vertices: &[Vertex], rgb: u32) {
          let color = horizon_client::mobs::render::abgr(rgb);
-         self.glowing_vertices
+         self.glowing_vertices.borrow_mut().extend(
 diff --git a/crates/horizon-client/src/game/mobs/creatures/mod.rs b/crates/horizon-client/src/game/mobs/creatures/mod.rs
-index 6a37ed4d78..8ca3c16d34 100644
+index 53f8088be8..2996742dd5 100644
 --- a/crates/horizon-client/src/game/mobs/creatures/mod.rs
 +++ b/crates/horizon-client/src/game/mobs/creatures/mod.rs
-@@ -8096,6 +8096,8 @@ impl Game<'_> {
+@@ -9542,6 +9542,8 @@ impl Game<'_> {
                  camera: true,
                  rays: false,
              };
 +            // Drawn again over everything (a mod's see-through entity): never culled as hidden.
 +            let see_through = self.mob_see_through(mob);
              if beam.is_none() {
-                 let (lo, hi) = super::entity_culling::cull_box(mob, alpha);
-                 let (lo, hi) = (
-@@ -8104,6 +8106,7 @@ impl Game<'_> {
+                 let (lo, hi) =
+                     horizon_client_gameplay::entity_occlusion::cull_box_with_dims(mob, alpha, w, h);
+@@ -9551,6 +9553,7 @@ impl Game<'_> {
                  );
                  match self.sight(lo, hi) {
                      Some(seen) => sight = seen,
 +                    None if see_through.is_some() => {}
-                     None => continue,
+                     None => return,
                  }
              }
-@@ -8362,6 +8365,12 @@ impl Game<'_> {
-                 self.mod_layer_geometry(mob, who, parts, added, alpha as f32, camera, packed, out);
+@@ -9878,6 +9881,12 @@ impl Game<'_> {
+                 );
              }
              self.mod_render_post(mob, who, parts, alpha as f32, camera, packed, out);
 +            if let Some(color) = see_through {
@@ -277,9 +277,9 @@ index 6a37ed4d78..8ca3c16d34 100644
              if let Some(rgb) = outline {
                  self.mark_outline(&out[entity_start..], rgb);
                  if let Some(((first, _, _), _)) = skinned {
-@@ -8379,7 +8388,11 @@ impl Game<'_> {
+@@ -9897,7 +9906,11 @@ impl Game<'_> {
                  self.ray_only(out, entity_start);
-                 continue;
+                 return;
              }
 -            if outline.is_none() && culling.checks_vertices() && beam.is_none() {
 +            if outline.is_none()

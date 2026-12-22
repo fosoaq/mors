@@ -2,7 +2,7 @@
 # raised it with `tools/release.py bump`, and CI rehearsed this whole run on that PR before it could merge. Then:
 #   1. the commit is tagged and a prerelease made, its text written by `tools/release.py notes` from CHANGELOG.md
 #      and launcher/CHANGES.md (nobody writes release text by hand);
-#   2. the game is built for macOS, Linux and Windows (macos.yml, linux.yml, windows.yml) and, when the launcher's
+#   2. the game is built for macOS, Linux and Windows (build-game.yml, one matrix leg a system) and, when the launcher's
 #      version is new, the launcher for all three (launcher.yml), each attaching its files to the prerelease;
 #   3. each platform's manifest names its launcher and is signed with the release key;
 #   4. everything is uploaded, the whole release checked as the launcher checks it, and only then made the latest.
@@ -105,26 +105,10 @@ jobs:
             echo "build_launcher=$build_launcher"; echo "launcher_from=$launcher_from"
           } >> "$GITHUB_OUTPUT"
 
-  macos:
+  game:
     needs: prepare
     if: needs.prepare.outputs.go == 'true'
-    uses: ./.github/workflows/macos.yml
-    with:
-      tag: ${{ needs.prepare.outputs.tag }}
-    secrets: inherit
-
-  linux:
-    needs: prepare
-    if: needs.prepare.outputs.go == 'true'
-    uses: ./.github/workflows/linux.yml
-    with:
-      tag: ${{ needs.prepare.outputs.tag }}
-    secrets: inherit
-
-  windows:
-    needs: prepare
-    if: needs.prepare.outputs.go == 'true'
-    uses: ./.github/workflows/windows.yml
+    uses: ./.github/workflows/build-game.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
     secrets: inherit
@@ -138,10 +122,10 @@ jobs:
     secrets: inherit
 
   publish:
-    needs: [prepare, macos, linux, windows, launcher]
+    needs: [prepare, game, launcher]
     if: >-
       always() && needs.prepare.outputs.go == 'true' &&
-      needs.macos.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' &&
+      needs.game.result == 'success' &&
       (needs.launcher.result == 'success' || needs.launcher.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 60

@@ -111,7 +111,7 @@ fn aim(game: &mut Game<'_>, cam: &freecam::Cam) {
     };
     let at = freecam::aim_point(hit.point, dir);
     let eye = game.view.eye;
-    let reach = game.block_reach;
+    let reach = game.block_interaction_range();
     let d2: f64 = (0..3).map(|i| (at[i] - eye[i]).powi(2)).sum();
     if d2 > reach * reach {
         return;

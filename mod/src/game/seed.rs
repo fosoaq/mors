@@ -382,7 +382,8 @@ fn from_files(game: &Game<'_>, hashed: i64, import_scx: bool) {
 }
 
 fn track_eyes(game: &Game<'_>) {
-    let eyes: Vec<(u32, [f64; 3], [f64; 3])> = game.end.eyes_tracked().collect();
+    let eyes: Vec<(u32, [f64; 3], [f64; 3])> =
+        game.end.eyes_tracked().map(|(id, origin, vel, _)| (id, origin, vel)).collect();
     runtime::with(|rt| {
         let s = &mut rt.modules.seed;
         s.eyes.retain(|id| eyes.iter().any(|(e, _, _)| e == id));

@@ -131,7 +131,7 @@ pub(in crate::game) fn received(game: &Game<'_>, system: bool, overlay: bool, li
     let now = chrono::Local::now();
     let date = now.format("%Y-%m-%d").to_string();
     let time = now.format("%H:%M:%S").to_string();
-    let server = game.server_address().map(cl::sanitize_server).unwrap_or_else(|| "singleplayer".into());
+    let server = game.last_server.address().map(cl::sanitize_server).unwrap_or_else(|| "singleplayer".into());
 
     let root = log_root(game);
     let dir = if per_server { root.join(&server) } else { root.clone() };

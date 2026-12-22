@@ -39,12 +39,14 @@ fn listed(list: &[String], item: &str) -> bool {
 
 /// Moves the stack in `from` onto `to` (merging, or swapping what is there back into `from`).
 fn put(game: &mut Game<'_>, from: usize, to: usize) -> bool {
-    game.tweak_click(from, 0, Input::Pickup) && game.tweak_click(to, 0, Input::Pickup) && {
-        if game.carried.is_some() {
-            game.tweak_click(from, 0, Input::Pickup);
+    crate::game::mors_sort::tweak_click(game, from, 0, Input::Pickup)
+        && crate::game::mors_sort::tweak_click(game, to, 0, Input::Pickup)
+        && {
+            if game.carried.is_some() {
+                crate::game::mors_sort::tweak_click(game, from, 0, Input::Pickup);
+            }
+            true
         }
-        true
-    }
 }
 
 pub(in crate::game) fn tick(game: &mut Game<'_>) {
@@ -145,7 +147,7 @@ fn auto_drop(game: &mut Game<'_>) {
             .is_some_and(|s| listed(&list, &item(s)) && (!full || s.count >= s.max_stack_size(game.items())))
     });
     if let Some(slot) = slot {
-        game.tweak_click(slot, 1, Input::Throw);
+        crate::game::mors_sort::tweak_click(game, slot, 1, Input::Throw);
     }
 }
 
@@ -229,7 +231,7 @@ fn auto_armor(game: &mut Game<'_>) {
             continue;
         }
         if anti_break && worn.as_ref().is_some_and(|p| p.left < 0.05) {
-            if game.tweak_click(ARMOR + k, 0, Input::QuickMove) {
+            if crate::game::mors_sort::tweak_click(game, ARMOR + k, 0, Input::QuickMove) {
                 runtime::with(|rt| rt.modules.armor_since = 0);
             }
             return;
@@ -333,7 +335,7 @@ fn auto_mend(game: &mut Game<'_>) {
     {
         return;
     }
-    if game.tweak_click(from, 40, Input::Swap) {
+    if crate::game::mors_sort::tweak_click(game, from, 40, Input::Swap) {
         runtime::with(|rt| rt.modules.mend_since = 0);
     }
 }
@@ -372,7 +374,7 @@ fn offhand(game: &mut Game<'_>) {
         .chain((0..HOTBAR).filter(|&i| hotbar && i != game.selected))
         .find(|&i| game.stack_in(i).is_some_and(|s| oh::serves(&item(s), &want)));
     if let Some(from) = from
-        && game.tweak_click(from, 40, Input::Swap)
+        && crate::game::mors_sort::tweak_click(game, from, 40, Input::Swap)
     {
         runtime::with(|rt| rt.modules.offhand_since = 0);
     }
@@ -474,7 +476,7 @@ fn chest_stealer(game: &mut Game<'_>) {
         }
         return;
     };
-    game.tweak_click(CONTAINER + next, 0, Input::QuickMove);
+    crate::game::mors_sort::tweak_click(game, CONTAINER + next, 0, Input::QuickMove);
 }
 
 /// Anti Drop's settings, while it is on and not bypassed by sneaking.
@@ -559,10 +561,10 @@ fn auto_smelter(game: &mut Game<'_>) {
     );
     match step {
         sm::Move::TakeOutput => {
-            game.tweak_click(CONTAINER + 2, 0, Input::QuickMove);
+            crate::game::mors_sort::tweak_click(game, CONTAINER + 2, 0, Input::QuickMove);
         }
         sm::Move::Put(slot) => {
-            game.tweak_click(slot, 0, Input::QuickMove);
+            crate::game::mors_sort::tweak_click(game, slot, 0, Input::QuickMove);
         }
         sm::Move::Done => {
             let nothing_left = find(&smelt).is_none() && game.slot_view(CONTAINER).is_none();
@@ -585,12 +587,14 @@ fn auto_smelter(game: &mut Game<'_>) {
 
 /// Moves one item of the stack in `from` onto `to`, the rest back.
 fn put_one(game: &mut Game<'_>, from: usize, to: usize) -> bool {
-    game.tweak_click(from, 0, Input::Pickup) && game.tweak_click(to, 1, Input::Pickup) && {
-        if game.carried.is_some() {
-            game.tweak_click(from, 0, Input::Pickup);
+    crate::game::mors_sort::tweak_click(game, from, 0, Input::Pickup)
+        && crate::game::mors_sort::tweak_click(game, to, 1, Input::Pickup)
+        && {
+            if game.carried.is_some() {
+                crate::game::mors_sort::tweak_click(game, from, 0, Input::Pickup);
+            }
+            true
         }
-        true
-    }
 }
 
 /// Auto Brewer: with a brewing stand open (bottles 0-2, ingredient 3, fuel 4), one move a settled
@@ -646,7 +650,7 @@ fn auto_brewer(game: &mut Game<'_>) {
     match step {
         Step::Take => match (0..3).find(|&i| game.slot_view(CONTAINER + i).is_some()) {
             Some(i) => {
-                game.tweak_click(CONTAINER + i, 0, Input::QuickMove);
+                crate::game::mors_sort::tweak_click(game, CONTAINER + i, 0, Input::QuickMove);
             }
             None => set(Step::Fill),
         },
@@ -722,7 +726,7 @@ fn auto_crafter(game: &mut Game<'_>) {
         st.wait -= 1;
     } else if result.as_deref().is_some_and(listed) {
         // The crafting result is internal slot 200 (the grid is 100..109).
-        game.tweak_click(200, 0, Input::QuickMove);
+        crate::game::mors_sort::tweak_click(game, 200, 0, Input::QuickMove);
         st.misses = 0;
         st.wait = delay;
     } else if !wanted.is_empty() && st.misses < wanted.len() {
@@ -769,6 +773,6 @@ fn item_scroller(game: &mut Game<'_>) {
         rt.modules.item_scroller.next(delay)
     });
     if let Some(slot) = slot.filter(|_| game.carried.is_none()) {
-        game.tweak_click(slot, 0, Input::QuickMove);
+        crate::game::mors_sort::tweak_click(game, slot, 0, Input::QuickMove);
     }
 }

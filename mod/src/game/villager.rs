@@ -332,12 +332,12 @@ fn refill(game: &mut Game<'_>, block_id: &str) -> bool {
     use horizon_client::menu::Input;
     let Some(from) = (9..36).find(|&j| game.stack_in(j).is_some_and(|s| &*s.item == block_id)) else { return false };
     let to = (0..9).find(|&j| game.stack_in(j).is_none()).unwrap_or(game.selected);
-    if game.carried.is_some() || !game.tweak_click(from, 0, Input::Pickup) {
+    if game.carried.is_some() || !crate::game::mors_sort::tweak_click(game, from, 0, Input::Pickup) {
         return false;
     }
-    game.tweak_click(to, 0, Input::Pickup);
+    crate::game::mors_sort::tweak_click(game, to, 0, Input::Pickup);
     if game.carried.is_some() {
-        game.tweak_click(from, 0, Input::Pickup);
+        crate::game::mors_sort::tweak_click(game, from, 0, Input::Pickup);
     }
     true
 }

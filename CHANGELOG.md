@@ -5,6 +5,13 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.23.1
+
+Mors now runs on the Horizon game build of 19 December, with the game fixes it brings.
+
+### Improved
+- **Inventory Sort**: the sort key is now the game's own sort key, set in the controls next to the other keys.
+
 ## 0.23.0
 
 ### New

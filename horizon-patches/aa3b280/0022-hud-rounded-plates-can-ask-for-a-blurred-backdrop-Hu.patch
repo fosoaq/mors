@@ -1,24 +1,24 @@
-From db06e0b7f382bc8945a16927a5dd60206ea82dc5 Mon Sep 17 00:00:00 2001
+From 7867b1f3c75f566d3a45d8954cfc9615a38fa6d1 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 13:21:25 +0000
-Subject: [PATCH 22/22] hud: rounded plates can ask for a blurred backdrop
+Subject: [PATCH 22/25] hud: rounded plates can ask for a blurred backdrop
  (HudBatch::frost)
 
 ---
  crates/horizon-client-render/src/gfx.rs       |  24 +++
  crates/horizon-client-render/src/hud.rs       |  17 ++
- crates/horizon-client-render/src/hud_frost.rs | 199 ++++++++++++++++++
+ crates/horizon-client-render/src/hud_frost.rs | 200 ++++++++++++++++++
  .../horizon-client-render/src/hud_frost.wgsl  |  36 ++++
  crates/horizon-client-render/src/lib.rs       |   1 +
- 5 files changed, 277 insertions(+)
+ 5 files changed, 278 insertions(+)
  create mode 100644 crates/horizon-client-render/src/hud_frost.rs
  create mode 100644 crates/horizon-client-render/src/hud_frost.wgsl
 
 diff --git a/crates/horizon-client-render/src/gfx.rs b/crates/horizon-client-render/src/gfx.rs
-index 4c6217ad99..72e94ee689 100644
+index 0d30536c86..4655cc5288 100644
 --- a/crates/horizon-client-render/src/gfx.rs
 +++ b/crates/horizon-client-render/src/gfx.rs
-@@ -2261,6 +2261,8 @@ pub struct Renderer {
+@@ -2497,6 +2497,8 @@ pub struct Renderer {
      pub hud: HudRenderer,
      /// Vanilla's menu background blur, made on first use.
      menu_blur: Option<crate::menu_blur::MenuBlur>,
@@ -27,7 +27,7 @@ index 4c6217ad99..72e94ee689 100644
      /// `post_effect` chains, made on first use.
      post_effects: Option<crate::post_chain::PostEffects>,
      /// Where a screenshot's frame is drawn when the swapchain cannot be read back.
-@@ -5394,6 +5396,7 @@ impl Renderer {
+@@ -5907,6 +5909,7 @@ impl Renderer {
              pack_lava_layers: Vec::new(),
              hud,
              menu_blur: None,
@@ -35,7 +35,7 @@ index 4c6217ad99..72e94ee689 100644
              post_effects: None,
              readback: readback::Readback::default(),
              info,
-@@ -14128,6 +14131,27 @@ impl Renderer {
+@@ -16462,6 +16465,27 @@ impl Renderer {
              }
          }
          let blur_at = menu_blur.map_or(0, |_| frame.hud.blur_at);
@@ -64,10 +64,10 @@ index 4c6217ad99..72e94ee689 100644
              encoder,
              hud_target,
 diff --git a/crates/horizon-client-render/src/hud.rs b/crates/horizon-client-render/src/hud.rs
-index 9a991df644..4586f5020e 100644
+index fac517b0b2..1eae5be4d7 100644
 --- a/crates/horizon-client-render/src/hud.rs
 +++ b/crates/horizon-client-render/src/hud.rs
-@@ -2007,6 +2007,17 @@ impl HudGlyphScratch {
+@@ -2265,6 +2265,17 @@ impl HudGlyphScratch {
      }
  }
  
@@ -85,8 +85,8 @@ index 9a991df644..4586f5020e 100644
  /// One frame of overlay geometry in GUI pixels.
  pub struct HudBatch {
      pub pictures: Vec<Arc<pictures::Picture>>,
-@@ -2030,6 +2041,8 @@ pub struct HudBatch {
-     pub game_time: f32,
+@@ -2289,6 +2300,8 @@ pub struct HudBatch {
+     pub(crate) text_blocks: Vec<[u8; 256]>,
      /// Screen's first vertex: the preceding HUD is part of its blurred background.
      pub blur_at: u32,
 +    /// Where the world behind the HUD is blurred this frame.
@@ -94,23 +94,23 @@ index 9a991df644..4586f5020e 100644
      /// Player object profiles encountered while painting text this frame.
      pub inline_profiles: Vec<std::sync::Arc<serde_json::Value>>,
      /// The stock HUD's hotbar origin while that layer is drawing and in its post hooks.
-@@ -2292,6 +2305,7 @@ impl HudBatch {
-             glint_colour: 0,
+@@ -2567,6 +2580,7 @@ impl HudBatch {
              game_time: 0.0,
+             text_blocks: Vec::new(),
              blur_at: 0,
 +            frost: Vec::new(),
              inline_profiles: Vec::new(),
              stock_hotbar_origin: None,
-         }
-@@ -2318,6 +2332,7 @@ impl HudBatch {
-         self.glint_colour = 0;
+             dynamic_commands: Vec::new(),
+@@ -2596,6 +2610,7 @@ impl HudBatch {
          self.game_time = 0.0;
+         self.text_blocks.clear();
          self.blur_at = 0;
 +        self.frost.clear();
          self.inline_profiles.clear();
          self.stock_hotbar_origin = None;
-     }
-@@ -7330,6 +7345,7 @@ texture=wide",
+         self.dynamic_commands.clear();
+@@ -8275,6 +8290,7 @@ texture=wide",
                  height: height as f32,
                  patches: Vec::new(),
                  blends: Vec::new(),
@@ -118,20 +118,20 @@ index 9a991df644..4586f5020e 100644
                  next_scene_pass: 0,
                  end_portal: EndPortalFill::default(),
                  glint_alpha: 0.75,
-@@ -7381,6 +7397,7 @@ texture=wide",
-             glint_colour: 0,
+@@ -8330,6 +8346,7 @@ texture=wide",
              game_time: 0.0,
+             text_blocks: Vec::new(),
              blur_at: 0,
 +            frost: Vec::new(),
              inline_profiles: Vec::new(),
              stock_hotbar_origin: None,
-         };
+             dynamic_commands: Vec::new(),
 diff --git a/crates/horizon-client-render/src/hud_frost.rs b/crates/horizon-client-render/src/hud_frost.rs
 new file mode 100644
-index 0000000000..216192a7c6
+index 0000000000..bc00d50b3f
 --- /dev/null
 +++ b/crates/horizon-client-render/src/hud_frost.rs
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,200 @@
 +//! Frosted glass behind HUD plates (`HudBatch::frost`): the frame drawn so far is blurred once
 +//! (the menu blur's passes, at half size) and copied back inside each plate's rounded rectangle,
 +//! its edge smoothed, before the HUD is drawn over it.
@@ -284,6 +284,7 @@ index 0000000000..216192a7c6
 +                usage: wgpu::TextureUsages::TEXTURE_BINDING
 +                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
 +                view_formats: &[],
++                texture_binding_view_dimension: None,
 +            });
 +            self.blurred = Some((size, texture.create_view(&Default::default())));
 +        }
@@ -374,10 +375,10 @@ index 0000000000..5622f7a731
 +    return vec4(colour, cover * in.shape.y);
 +}
 diff --git a/crates/horizon-client-render/src/lib.rs b/crates/horizon-client-render/src/lib.rs
-index 25d0b2c5c2..7e4f0c0fe4 100644
+index 550ae7e6eb..c9ed18f336 100644
 --- a/crates/horizon-client-render/src/lib.rs
 +++ b/crates/horizon-client-render/src/lib.rs
-@@ -80,6 +80,7 @@ pub mod lod;
+@@ -81,6 +81,7 @@ pub mod lod;
  pub mod logging;
  pub mod mark_sprite;
  pub mod menu_blur;

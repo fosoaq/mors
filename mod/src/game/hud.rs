@@ -116,7 +116,7 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
         brand: game
             .remote
             .as_ref()
-            .filter(|_| game.server_address().is_some())
+            .filter(|_| game.last_server.address().is_some())
             .map(|r| r.brand.clone())
             .filter(|b| !b.is_empty()),
         dim,
@@ -144,8 +144,8 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
         held,
         totems,
         stacks,
-        server: game.server_address().map(str::to_owned),
-        tps: if game.remote.is_some() && game.server_address().is_some() {
+        server: game.last_server.address().map(str::to_owned),
+        tps: if game.remote.is_some() && game.last_server.address().is_some() {
             let now = crate::game::remote::mors_misc::mono_ms();
             runtime::with(|rt| rt.modules.tps.tps(now))
         } else {
@@ -186,7 +186,7 @@ fn session(game: &Game<'_>) -> u64 {
             *since = None;
             return 0;
         }
-        let here = game.server_address().map(str::to_owned);
+        let here = game.last_server.address().map(str::to_owned);
         match since {
             Some((at, from)) if *at == here => from.elapsed().as_secs(),
             _ => {

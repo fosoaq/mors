@@ -1,7 +1,7 @@
-From bb8350006f9cf70436fd47fcd67f642434d6e298 Mon Sep 17 00:00:00 2001
+From 03dad4fdd125c219e2ddcb3f133ceab6293b9bb5 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:04:00 +0200
-Subject: [PATCH 05/19] mesher: a replaceable `Mesher::hidden_geometry` for the
+Subject: [PATCH 05/25] mesher: a replaceable `Mesher::hidden_geometry` for the
  blocks a mod hides
 
 Given the padded section before and after `hide_states`, a native mod can add geometry of
@@ -12,10 +12,10 @@ hides states; nothing in the game.
  1 file changed, 19 insertions(+)
 
 diff --git a/crates/horizon-client-render/src/mesher.rs b/crates/horizon-client-render/src/mesher.rs
-index 819cee2a6b..37bd5d4391 100644
+index a14d1b8ea8..4e4f301ca2 100644
 --- a/crates/horizon-client-render/src/mesher.rs
 +++ b/crates/horizon-client-render/src/mesher.rs
-@@ -2528,6 +2528,20 @@ impl Mesher<'_> {
+@@ -2652,6 +2652,20 @@ impl Mesher<'_> {
              }
          }
      }
@@ -36,7 +36,7 @@ index 819cee2a6b..37bd5d4391 100644
      /// The meshing workers' path: `out`'s buffers and `scratch` are reused
      /// rather than allocated per section.
      pub fn mesh_reusing(
-@@ -2608,6 +2622,8 @@ impl Mesher<'_> {
+@@ -2734,6 +2748,8 @@ impl Mesher<'_> {
          }
          let own = scratch.own.get_or_insert_with(|| Box::new([0; 4096]));
          scratch.padded.fill(region, sy, own);
@@ -45,7 +45,7 @@ index 819cee2a6b..37bd5d4391 100644
          self.hide_states(&mut scratch.padded.blocks);
          let pad = &scratch.padded;
          solid_rows(pad, &self.tables.solid, &mut scratch.solid_rows);
-@@ -2892,6 +2908,9 @@ impl Mesher<'_> {
+@@ -3087,6 +3103,9 @@ impl Mesher<'_> {
                  }
              }
          }

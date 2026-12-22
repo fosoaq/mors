@@ -68,7 +68,7 @@ fn mapping_down(game: &Game<'_>, name: &str) -> bool {
 /// A server joined or left: a profile that names its address comes on there.
 fn server_profile(game: &Game<'_>) {
     thread_local!(static AT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) });
-    let now = game.remote.as_ref().and_then(|_| game.server_address()).map(str::to_owned);
+    let now = game.remote.as_ref().and_then(|_| game.last_server.address()).map(str::to_owned);
     if AT.with_borrow(|at| *at == now) {
         return;
     }

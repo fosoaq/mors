@@ -46,7 +46,7 @@ jobs:
           version() { git show "$1:mod/horizon-mod.toml" | sed -n 's/^version = "\(.*\)"/\1/p' | head -1; }
           {
             echo "base=$BASE"
-            echo "game=$(has '^(mod/|horizon-patches/|mods/baritone|\.github/(deps\.sha256|scripts/|workflows/(linux|macos|windows)\.yml))')"
+            echo "game=$(has '^(mod/|horizon-patches/|mods/baritone|\.github/(deps\.sha256|scripts/|game-platforms\.json|workflows/build-game\.yml))')"
             echo "release=$([ "$(version "$BASE")" != "$(version "$HEAD")" ] && echo true || echo false)"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -123,7 +123,9 @@ jobs:
     permissions:
       # A new pin's base is kept in the `deps` release for the next runs.
       contents: write
-    uses: ./.github/workflows/linux.yml
+    uses: ./.github/workflows/build-game.yml
+    with:
+      platforms: linux-x64
 
   rehearsal:
     needs: changes
