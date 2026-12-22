@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.22.4
+
 ### Fixed
 - **Stealth Tunnel**: when a mob stands in a cell that has to be sealed, it waits for the mob to leave and then goes on. If the mob stays, the pause says a mob is in the way instead of blaming the server.
 - **Stealth Tunnel**: when the pickaxe needs repair right at the start and no cell is open beside you for the XP ore, it digs one out of the wall, seals it later, and carries on. If there is nowhere safe to dig, it says there is no room.
