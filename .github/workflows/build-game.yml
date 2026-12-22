@@ -444,7 +444,8 @@ jobs:
           mixins=$(sed -n 's/^mixins = "\(.*\)"/\1/p' mod/horizon-mod.toml | head -1)
           sed -i.bak -e "s/^horizon = \".*\"/horizon = \"$HORIZON\"/" -e "s/^mixins = \".*\"/mixins = \"$mixins\"/" "$W/stage/baritone/horizon-mod.toml" && rm "$W/stage/baritone/horizon-mod.toml.bak"
           "$L" native-build "$WM/stage" --version "$BASE" --trust-native-code 2>&1 | tee "$W/build.log" || {
-            echo "== native build failed; its log:"; tail -120 "$W/hl/native/build.log" || true; exit 1; }
+            echo "== native build failed; its log:"; tail -120 "$W/hl/native/build.log" || true
+            echo "== every error, with its place:"; grep -A1 -E '^error' "$W/hl/native/build.log" | grep -v '^--$' | cut -c1-300 || true; exit 1; }
           build=$(grep -o 'native-[0-9a-f]\{7\}-[0-9a-f]*' "$W/build.log" | tail -1)
           [ -n "$build" ] || { echo "::error::native-build named no build"; exit 1; }
           versions="$W/hl/versions"
