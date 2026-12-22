@@ -1,4 +1,4 @@
-//! Stealth Tunnel: digs a 2x1 corridor toward a Waypoint, coordinates, or straight ahead at a
+//! Stealth Tunnel: digs a 2x1 corridor (or a 1x1 one, crawled through) toward a Waypoint, coordinates, or straight ahead at a
 //! locked altitude (ideal under the Nether bedrock ceiling), routing around lava, bedrock, caves
 //! and falling ceilings with its own local A* planner. It works in segments: dig a stretch at a
 //! run, run back to its start, then walk forward again putting every block back behind.
@@ -36,7 +36,7 @@ pub fn info() -> Info {
         ID,
         "Stealth Tunnel",
         Category::Movement,
-        "Digs a stretch of 2x1 tunnel at a run, runs back and walks through again putting every block back.",
+        "Digs a stretch of 2x1 tunnel (or a 1x1 crawl) at a run, runs back and walks through again putting every block back.",
     )
     .alias("stealth_miner")
     .alias("tunnel")
@@ -216,7 +216,7 @@ pub fn info() -> Info {
     .setting(
         Setting::bool("use_shulkers", "Use shulker boxes", true)
             .group("Shulker Boxes")
-            .help("Place a carried shulker inside the empty 2x1 pocket to stash overflow or restock, then break and verify pickup."),
+            .help("Place a carried shulker inside the empty tunnel pocket to stash overflow or restock, then break and verify pickup."),
     )
     .setting(
         Setting::bool("shulker_stash", "Stash overflow", true)
