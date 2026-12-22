@@ -247,7 +247,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         let ask = runtime::with(|rt| {
             let p = rt.modules.plugin_probe.get_or_insert_with(|| plugin_scan::Probe::new(now));
             let tick = (now * 10.0) as u64 % 2 == 0;
-            (if tick { p.next() } else { None }, p.done(now))
+            (if tick { p.next_request() } else { None }, p.done(now))
         });
         if let (Some((id, text)), _) = &ask {
             let mut w = horizon_protocol::buf::Writer::new();

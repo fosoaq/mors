@@ -109,7 +109,9 @@ fn keygen(force: bool) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 const KEYCHAIN_SERVICE: &str = "mors-release";
+#[cfg(target_os = "macos")]
 const KEYCHAIN_ACCOUNT: &str = "minisign-password";
 
 #[cfg(target_os = "macos")]
