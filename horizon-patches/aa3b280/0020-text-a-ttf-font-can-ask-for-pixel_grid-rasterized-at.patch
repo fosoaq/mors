@@ -1,7 +1,7 @@
-From 723e263470ff8db3f466d4e9583420866034c1da Mon Sep 17 00:00:00 2001
+From 89529eda806b1c952b848105f577d0a8c1e7270b Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:55:20 +0200
-Subject: [PATCH 20/23] text: a ttf font can ask for pixel_grid, rasterized at
+Subject: [PATCH 20/25] text: a ttf font can ask for pixel_grid, rasterized at
  the screen's pixels per GUI pixel
 
 ---

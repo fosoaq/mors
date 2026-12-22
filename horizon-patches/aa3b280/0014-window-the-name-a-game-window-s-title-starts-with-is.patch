@@ -1,7 +1,7 @@
-From 97d2a49123eb61b1aac40e68884accb993b65fa3 Mon Sep 17 00:00:00 2001
+From b15597a945b765faedec155cb6d36d2f15c835cc Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 01:13:59 +0200
-Subject: [PATCH 14/23] window: the name a game window's title starts with is
+Subject: [PATCH 14/25] window: the name a game window's title starts with is
  replaceable
 
 ---

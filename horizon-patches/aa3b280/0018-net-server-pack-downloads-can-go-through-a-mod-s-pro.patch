@@ -1,7 +1,7 @@
-From ad016c3b0fa81249841cfeaa68c17690d6c8f98b Mon Sep 17 00:00:00 2001
+From 51d2422d6d98ada3cc3d8245d7c535e1fbee92f7 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 22:23:57 +0200
-Subject: [PATCH 18/23] net: server pack downloads can go through a mod's proxy
+Subject: [PATCH 18/25] net: server pack downloads can go through a mod's proxy
 
 Joins and status pings already have the replaceable `open_server_socket`; downloads get `download_proxy` (ureq's socks-proxy feature).
 ---

@@ -10,10 +10,10 @@ side = "client"
 capabilities = ["registries"]
 
 # Mors reaches the game's private state and the fork's own hooks: it builds only on the fork's
-# commit (fosoaq/mors-horizon, branch mors-hooks/ae632ed).
+# commit (fosoaq/mors-horizon, branch mors-hooks/aa3b280).
 [native]
 game = "26.3"
-horizon = "0fd42b47ac75ee29a9d09d40da126e788b24c54d"
+horizon = "3cf9be16e27257c25faa89d940aa041e176e1a3b"
 mixins = "4b21053b491513f3991272cca1898e39889de06c"
 
 # ---- The event bus: one row per game hook; the core dispatches inside the crate.
@@ -496,33 +496,36 @@ target = "horizon_client::game::remote::Game<'_>::release_remote_use"
 helper = "src/mixins/release_use.rs"
 bindings = [{ name = "game", ty = "&Game<'_>", value = "&*self" }]
 
-# Auto Reconnect: it decides the game's auto-reconnect's next attempt (Horizon's connection hooks).
-[[native.mixin]]
-id = "reconnect_ended"
-kind = "HEAD"
-cancellable = true
-target = "horizon_hooks::engine::ended"
-helper = "src/mixins/reconnect_ended.rs"
-bindings = [{ name = "end", ty = "&Ended<'_>", value = "end" }]
+# Auto Reconnect: it decides the game's auto-reconnect's next attempt.
+[[native.module]]
+id = "reconnect"
+file = "crates/horizon-client/src/game.rs"
+name = "mors_reconnect"
+source = "src/game/reconnect.rs"
 
 [[native.mixin]]
-id = "reconnect_connecting"
+id = "reconnect_after"
 kind = "HEAD"
-target = "horizon_hooks::engine::connecting"
-helper = "src/mixins/reconnect_connecting.rs"
-bindings = [{ name = "server", ty = "&Server<'_>", value = "server" }]
+cancellable = true
+target = "horizon_client::game::remote::connection::Game<'_>::reconnect_after"
+helper = "src/mixins/reconnect_after.rs"
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "reason", ty = "&str", value = "reason" },
+  { name = "key", ty = "Option<&str>", value = "key" },
+]
 
 [[native.mixin]]
 id = "reconnect_joined"
 kind = "HEAD"
-target = "horizon_hooks::engine::joined"
+target = "horizon_client::game::remote::connection::Game<'_>::reconnect_joined"
 helper = "src/mixins/reconnect_joined.rs"
 bindings = []
 
 [[native.mixin]]
 id = "reconnect_left"
 kind = "HEAD"
-target = "horizon_hooks::engine::left"
+target = "horizon_client::game::remote::connection::Game<'_>::reconnect_left"
 helper = "src/mixins/reconnect_left.rs"
 bindings = []
 
@@ -868,14 +871,14 @@ bindings = []
 [[native.mixin]]
 id = "silent_hotbar_draw"
 kind = "HEAD"
-target = "horizon_client::game::Game::hud_layers_into"
+target = "horizon_client::game::hud::Game<'_>::hud_layers_into"
 helper = "src/mixins/silent_hotbar_draw.rs"
 bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
 
 [[native.mixin]]
 id = "silent_hotbar_drawn"
 kind = "RETURN"
-target = "horizon_client::game::Game::hud_layers_into"
+target = "horizon_client::game::hud::Game<'_>::hud_layers_into"
 helper = "src/mixins/silent_hotbar_drawn.rs"
 bindings = [
   { name = "_done", ty = "()", value = "$value" },
@@ -1105,11 +1108,11 @@ bindings = [
   { name = "size", ty = "&mut [f32; 3]", value = "&mut *size" },
 ]
 
-# Crystal View: an end crystal's scale, its age (spin and bob), its base and its colour, in `end_crystal_geometry`.
+# Crystal View: an end crystal's scale, its age (spin and bob), its base and its colour, in `end_crystal_draw`.
 [[native.mixin]]
 id = "crystal_size"
 kind = "MODIFY_ARG"
-target = "horizon_client::game::end::Game<'_>::end_crystal_geometry"
+target = "horizon_client::game::end::Game<'_>::end_crystal_draw"
 selector = "glam::Vec3::splat"
 require = 1
 ordinal = 0
@@ -1120,7 +1123,7 @@ bindings = [{ name = "scale", ty = "f32", value = "$value" }]
 [[native.mixin]]
 id = "crystal_age"
 kind = "MODIFY_ARG"
-target = "horizon_client::game::end::Game<'_>::end_crystal_geometry"
+target = "horizon_client::game::end::Game<'_>::end_crystal_draw"
 selector = "horizon_client::end_crystal::poses"
 require = 1
 ordinal = 0
@@ -1131,7 +1134,7 @@ bindings = [{ name = "age", ty = "f32", value = "$value" }]
 [[native.mixin]]
 id = "crystal_base"
 kind = "MODIFY_ARG"
-target = "horizon_client::game::end::Game<'_>::end_crystal_geometry"
+target = "horizon_client::game::end::Game<'_>::end_crystal_draw"
 selector = "horizon_client::end_crystal::poses"
 require = 1
 ordinal = 0
@@ -1142,7 +1145,7 @@ bindings = [{ name = "shown", ty = "bool", value = "$value" }]
 [[native.mixin]]
 id = "crystal_tint"
 kind = "MODIFY_ARG"
-target = "horizon_client::game::end::Game<'_>::end_crystal_geometry"
+target = "horizon_client::game::end::Game<'_>::end_crystal_draw"
 selector = "horizon_client::mobs::render::draw"
 require = 1
 ordinal = 0

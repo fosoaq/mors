@@ -1,7 +1,7 @@
-From 3f347e62a84f39b455f7d4f545e346519f0f75d3 Mon Sep 17 00:00:00 2001
+From 1a3daf7711a57136fdfe42d5d5af60ba77c9d0de Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 21:01:00 +0200
-Subject: [PATCH 11/23] pose: the pose the player's pose update settles on is
+Subject: [PATCH 11/25] pose: the pose the player's pose update settles on is
  replaceable
 
 `self_pose` gets the pose `updatePlayerPose` chose, so a native mod can keep the client's own

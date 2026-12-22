@@ -1,7 +1,7 @@
-From b68f85168a41ec5b81b86cc81cee5a33fbc15aa7 Mon Sep 17 00:00:00 2001
+From 7867b1f3c75f566d3a45d8954cfc9615a38fa6d1 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 13:21:25 +0000
-Subject: [PATCH 22/23] hud: rounded plates can ask for a blurred backdrop
+Subject: [PATCH 22/25] hud: rounded plates can ask for a blurred backdrop
  (HudBatch::frost)
 
 ---

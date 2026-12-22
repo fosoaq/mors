@@ -1,7 +1,7 @@
-From fe25fb41ba855a4651670d5edfa501b1be4c920d Mon Sep 17 00:00:00 2001
+From 03dad4fdd125c219e2ddcb3f133ceab6293b9bb5 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:04:00 +0200
-Subject: [PATCH 05/23] mesher: a replaceable `Mesher::hidden_geometry` for the
+Subject: [PATCH 05/25] mesher: a replaceable `Mesher::hidden_geometry` for the
  blocks a mod hides
 
 Given the padded section before and after `hide_states`, a native mod can add geometry of

@@ -1,7 +1,7 @@
-From a4f471781dc2b003ac55dfc8f157363b0a98408e Mon Sep 17 00:00:00 2001
+From e51aaa3a54613be9d7a172c23de5359a4d1a0905 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:18:46 +0000
-Subject: [PATCH 21/23] ui: the menu reads gui.scaling from the merged
+Subject: [PATCH 21/25] ui: the menu reads gui.scaling from the merged
  resources, not the bare prepared root
 
 A pack's nine-slice button stretched whole until the first resource reload, because the menu bundle read its sprite metadata without the packs.
