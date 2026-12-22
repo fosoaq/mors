@@ -5,6 +5,9 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+### Improved
+- **Interface text**: letters in the menus, the click GUI and the HUD are spaced the way the font was drawn, with its kerning pairs and without rounding every letter to a whole pixel, so lines no longer look uneven.
+
 ## 0.23.1
 
 Mors now runs on the Horizon game build of 19 December, with the game fixes it brings.
