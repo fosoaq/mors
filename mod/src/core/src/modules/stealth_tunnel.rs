@@ -782,6 +782,8 @@ pub struct State {
     pub goal: Option<[i32; 3]>,
     pub repairing: bool,
     pub repair_origin_slot: Option<usize>,
+    /// What the off hand held before the pickaxe went in for Mending (`None`: it was empty).
+    pub repair_prev_offhand: Option<String>,
     pub repair_ore_pos: Option<[i32; 3]>,
     pub repair_wait: u8,
     pub shulker: Option<ShulkerSession>,
@@ -859,6 +861,28 @@ impl State {
         let tick_counter = self.tick_counter;
         *self = Self { tick_counter, ..Self::default() };
     }
+}
+
+/// The inventory slot (0..36, hotbar first) the pickaxe in the off hand goes back to, so the off hand
+/// ends as it was before the repair: holding `prev` again, or empty when it was empty. `origin` is the
+/// slot the pickaxe came from. A swap with a slot that holds something else would put that into the off
+/// hand (the first free hotbar slot is where a block to seal with ends up while the pickaxe is away), so
+/// the slot must hold `prev`, or be empty when `prev` is gone or never was. `None`: no such slot.
+pub fn offhand_return_slot(origin: Option<usize>, prev: Option<&str>, slots: &[Option<&str>]) -> Option<usize> {
+    let origin = origin.filter(|&i| i < slots.len());
+    if let Some(prev) = prev {
+        let holds = |i: usize| slots[i] == Some(prev);
+        if let Some(o) = origin.filter(|&o| holds(o)) {
+            return Some(o);
+        }
+        if let Some(i) = (0..slots.len()).find(|&i| holds(i)) {
+            return Some(i);
+        }
+    }
+    if let Some(o) = origin.filter(|&o| slots[o].is_none()) {
+        return Some(o);
+    }
+    (0..slots.len()).find(|&i| slots[i].is_none())
 }
 
 // -----------------------------------------------------------------------------
@@ -2340,5 +2364,44 @@ mod tests {
             },
         ];
         assert_eq!(evaluate_tools(&healed, true, 15, true, 40, 250, true), ToolAction::UseTool { slot: 0 });
+    }
+
+    fn inv(items: &[(usize, &'static str)]) -> Vec<Option<&'static str>> {
+        let mut v = vec![None; 36];
+        for &(i, name) in items {
+            v[i] = Some(name);
+        }
+        v
+    }
+
+    #[test]
+    fn empty_off_hand_gets_back_to_an_empty_slot_not_a_block() {
+        // The off hand was empty; the origin slot (3) was taken by the block to seal with meanwhile.
+        let slots = inv(&[(3, "minecraft:netherrack"), (0, "minecraft:diamond_pickaxe")]);
+        assert_eq!(offhand_return_slot(Some(3), None, &slots), Some(1));
+        // The origin is still free: it is the one.
+        let slots = inv(&[(0, "minecraft:diamond_pickaxe")]);
+        assert_eq!(offhand_return_slot(Some(3), None, &slots), Some(3));
+    }
+
+    #[test]
+    fn off_hand_item_comes_back_from_wherever_it_went() {
+        // Netherrack was in the off hand; it stands in the origin slot.
+        let slots = inv(&[(3, "minecraft:netherrack")]);
+        assert_eq!(offhand_return_slot(Some(3), Some("minecraft:netherrack"), &slots), Some(3));
+        // It moved to another slot while the pickaxe was in the off hand.
+        let slots = inv(&[(3, "minecraft:cobblestone"), (12, "minecraft:netherrack")]);
+        assert_eq!(offhand_return_slot(Some(3), Some("minecraft:netherrack"), &slots), Some(12));
+        // It was used up: the pickaxe goes to a free slot rather than swapping in something else.
+        let slots = inv(&[(3, "minecraft:cobblestone")]);
+        assert_eq!(offhand_return_slot(Some(3), Some("minecraft:netherrack"), &slots), Some(0));
+    }
+
+    #[test]
+    fn full_inventory_keeps_the_pickaxe_in_the_off_hand() {
+        let mut slots = vec![Some("minecraft:stone"); 36];
+        assert_eq!(offhand_return_slot(Some(3), None, &slots), None);
+        slots[20] = None;
+        assert_eq!(offhand_return_slot(Some(3), None, &slots), Some(20));
     }
 }
