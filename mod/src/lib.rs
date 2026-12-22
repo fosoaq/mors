@@ -11,6 +11,7 @@ pub const ID: &str = "mors";
 /// The client's version; keep it equal to `version` in horizon-mod.toml (and the core's).
 pub const VERSION: &str = mors_core::runtime::VERSION;
 
+pub mod reconnect;
 mod wings_layer;
 
 /// The account id this running game window is bound to (`MORS_ACCOUNT` set by the launcher,

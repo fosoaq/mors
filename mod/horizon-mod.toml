@@ -496,36 +496,33 @@ target = "horizon_client::game::remote::Game<'_>::release_remote_use"
 helper = "src/mixins/release_use.rs"
 bindings = [{ name = "game", ty = "&Game<'_>", value = "&*self" }]
 
-# Auto Reconnect: it decides the game's auto-reconnect's next attempt.
-[[native.module]]
-id = "reconnect"
-file = "crates/horizon-client/src/game.rs"
-name = "mors_reconnect"
-source = "src/game/reconnect.rs"
-
+# Auto Reconnect: it decides the game's auto-reconnect's next attempt (Horizon's connection hooks).
 [[native.mixin]]
-id = "reconnect_after"
+id = "reconnect_ended"
 kind = "HEAD"
 cancellable = true
-target = "horizon_client::game::extras::reconnect::Game<'_>::reconnect_after"
-helper = "src/mixins/reconnect_after.rs"
-bindings = [
-  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
-  { name = "reason", ty = "&str", value = "reason" },
-  { name = "key", ty = "Option<&str>", value = "key" },
-]
+target = "horizon_hooks::engine::ended"
+helper = "src/mixins/reconnect_ended.rs"
+bindings = [{ name = "end", ty = "&Ended<'_>", value = "end" }]
+
+[[native.mixin]]
+id = "reconnect_connecting"
+kind = "HEAD"
+target = "horizon_hooks::engine::connecting"
+helper = "src/mixins/reconnect_connecting.rs"
+bindings = [{ name = "server", ty = "&Server<'_>", value = "server" }]
 
 [[native.mixin]]
 id = "reconnect_joined"
 kind = "HEAD"
-target = "horizon_client::game::extras::reconnect::Game<'_>::extras_joined"
+target = "horizon_hooks::engine::joined"
 helper = "src/mixins/reconnect_joined.rs"
 bindings = []
 
 [[native.mixin]]
 id = "reconnect_left"
 kind = "HEAD"
-target = "horizon_client::game::extras::reconnect::Game<'_>::extras_left"
+target = "horizon_hooks::engine::left"
 helper = "src/mixins/reconnect_left.rs"
 bindings = []
 
@@ -1260,18 +1257,19 @@ bindings = [
   { name = "reason", ty = "&str", value = "reason" },
 ]
 
-# ---- Proxies: joins, status pings and server pack downloads (the fork's replaceable `net::dial_server`
-# and `server_packs::download::download_proxy`).
+# ---- Proxies: joins, status pings and server pack downloads (Horizon's replaceable `net::open_server_socket`
+# and the fork's `server_packs::download::download_proxy`).
 [[native.mixin]]
 id = "dial"
 kind = "HEAD"
 cancellable = true
-target = "horizon_client_lib::net::dial_server"
+target = "horizon_client_lib::net::open_server_socket"
 helper = "src/mixins/dial.rs"
 bindings = [
   { name = "host", ty = "&str", value = "host" },
   { name = "port", ty = "u16", value = "port" },
   { name = "timeout", ty = "Duration", value = "timeout" },
+  { name = "relayed", ty = "bool", value = "relayed" },
 ]
 
 [[native.mixin]]
@@ -1341,36 +1339,30 @@ bindings = [
 [[native.mixin]]
 id = "sort_draw"
 kind = "HEAD"
-cancellable = true
-target = "horizon_client::game::extras::sorting::Game<'_>::draw_sort_buttons"
+cancellable = false
+target = "horizon_client::game::recipe_book::Game<'_>::draw_recipe_book"
 helper = "src/mixins/sort_draw.rs"
 bindings = [
   { name = "game", ty = "&Game<'_>", value = "&*self" },
   { name = "batch", ty = "&mut HudBatch", value = "&mut *batch" },
-  { name = "ox", ty = "f32", value = "ox" },
-  { name = "oy", ty = "f32", value = "oy" },
 ]
 
 [[native.mixin]]
 id = "sort_press"
 kind = "HEAD"
 cancellable = true
-target = "horizon_client::game::extras::sorting::Game<'_>::sort_press"
+target = "horizon_client::game::inventory_input::Game<'_>::inventory_press"
 helper = "src/mixins/sort_press.rs"
-bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
-
-[[native.mixin]]
-id = "sweep_move"
-kind = "HEAD"
-target = "horizon_client::game::inventory_input::Game<'_>::inventory_drag_move"
-helper = "src/mixins/sweep_move.rs"
-bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "right", ty = "bool", value = "right" },
+]
 
 [[native.mixin]]
 id = "sort_key"
 kind = "HEAD"
 cancellable = true
-target = "horizon_client::game::extras::sorting::Game<'_>::sort_key_press"
+target = "horizon_client::game::play_keys::Game<'_>::dispatch_key_press"
 helper = "src/mixins/sort_key.rs"
 bindings = [
   { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
