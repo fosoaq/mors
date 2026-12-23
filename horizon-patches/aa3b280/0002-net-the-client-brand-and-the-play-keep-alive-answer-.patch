@@ -1,7 +1,7 @@
 From 5e89d03606ac56558d38e93903cec07ce1b5df43 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:01:00 +0200
-Subject: [PATCH 02/25] net: the client brand and the play keep-alive answer
+Subject: [PATCH 02/26] net: the client brand and the play keep-alive answer
  are replaceable
 
 `brand()` takes the marker; the play `KeepAlive` is answered by `answer_keep_alive`, also

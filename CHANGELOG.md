@@ -5,10 +5,13 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
-## 0.23.2
-
 ### Improved
 - **Server Spoof**: a Horizon server is now told the name of the latest official Horizon build, as an official client tells it, instead of an internal build name. It is always on and has no setting.
+
+## 0.24.0
+
+### Improved
+- **Interface text**: letters in the menus, the click GUI and the HUD are spaced the way the font was drawn, with its kerning pairs and without rounding every letter to a whole pixel, so lines no longer look uneven.
 
 ## 0.23.1
 

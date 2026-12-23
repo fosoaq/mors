@@ -1,7 +1,7 @@
 From e896176aad48b573732cd168dfca4a175b797967 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 17:00:00 +0200
-Subject: [PATCH 19/25] net, text: every request of the game's own can go
+Subject: [PATCH 19/26] net, text: every request of the game's own can go
  through a mod's proxy; a mod can turn the GUI's text shadows off
 
 ---
