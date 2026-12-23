@@ -12,13 +12,13 @@ git config --global user.name "github-actions[bot]"
 git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 me=$(gh api user --jq .login)
 
-list=$(gh pr list --state open --json number,headRefName,isCrossRepository \
+list=$(gh pr list --state open --base main --json number,headRefName,isCrossRepository \
   --jq '.[] | select(.isCrossRepository | not) | select(.headRefName | startswith("ci/official-label-")) | "\(.number) \(.headRefName)"')
 [ -n "$list" ] || { echo "No label pull request is open."; exit 0; }
 while read -r n branch; do
   echo "== #$n $branch"
   info="$RUNNER_TEMP/pr-$n.json"
-  gh pr view "$n" --json author,files,headRefOid > "$info"
+  gh pr view "$n" --json author,files,headRefOid,headRefName,baseRefName > "$info"
   oid=$(jq -r .headRefOid "$info")
   dir="$RUNNER_TEMP/pr-$n"
   # The very commit that was looked at, not whatever the branch is a moment later.

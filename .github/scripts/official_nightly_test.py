@@ -152,7 +152,7 @@ class Bases(unittest.TestCase):
 class Verify(unittest.TestCase):
     def test_only_the_workflows_own_files_and_author(self):
         root = checkout()
-        ok = {"author": {"login": "bot"}, "files": [{"path": "CHANGELOG.md"}]}
+        ok = {"author": {"login": "bot"}, "baseRefName": "main", "files": [{"path": "CHANGELOG.md"}]}
         self.assertIn("not opened by", on.verify(root, root, dict(ok, author={"login": "x"}), "bot"))
         self.assertIn("changes no file", on.verify(root, root, dict(ok, files=[]), "bot"))
         other = dict(ok, files=[{"path": "CHANGELOG.md"}, {"path": ".github/workflows/ci.yml"}])

@@ -173,6 +173,18 @@ def newest_nightly(game, pretend=None, look=12):
     return found, seen
 
 
+def nightly_of(date, short, game):
+    """The Nightly `date short` as Horizon publishes it for `game` ({date, short, full, ...}), or None."""
+    for release in releases():
+        match = TITLE.match(str(release.get("name", "")))
+        if release.get("draft") or not match or (match.group(1), match.group(2)) != (date, short):
+            continue
+        info = build_info(release)
+        if info and info["game"] == game and info["commit"].startswith(short):
+            return {"date": date, "short": short, "full": info["commit"]}
+    return None
+
+
 # ---- the gate ---------------------------------------------------------------------------------------------
 
 def git(*args, cwd=None):
@@ -396,18 +408,31 @@ def settle(root, kept=None, digest=sha256_of):
 
 # ---- is it the workflow's own pull request ---------------------------------------------------------------------
 
-def verify(pr, main, info, expect_author):
+def verify(pr, main, info, expect_author, kept=None, hash_of=None):
     """Why the pull request in `pr` (a checkout of its head `info['headRefOid']`) is not exactly what this workflow
     makes from `main` (a checkout of main, with its tags), or None when it is. Only such a pull request is changed or
     set to merge itself: whoever else can push to a branch of this name, what merges is what the scripts of main make."""
+    hash_of = hash_of or sha256_of
     if (info.get("author") or {}).get("login") != expect_author:
         return f"it was not opened by {expect_author}"
+    if info.get("baseRefName") != "main":
+        return "it does not merge into main"
     changed = {f["path"] for f in info.get("files", [])}
     if not changed:
         return "it changes no file"
     if changed - LABEL_FILES:
         return "it changes other files: " + ", ".join(sorted(changed - LABEL_FILES))
     _, date, short = read_label(pr)
+    if info.get("headRefName") != f"ci/official-label-{short}":
+        return "its branch is not named after its label"
+    # The label is the PR's own claim: it must be a real Nightly of the pin's game whose handshake code is the pin's.
+    _, game = pin(main)
+    base, patches = upstream(main)
+    nightly = nightly_of(date, short, game)
+    if nightly is None:
+        return f"Nightly {date} {short} for Minecraft {game} is not in Horizon's releases"
+    if handshake_diff(base, nightly["full"]) or set(patched_watched(patches)) - PATCHED_AND_VERIFIED:
+        return "the handshake code of that Nightly is not the pin's"
     scratch = Path(tempfile.mkdtemp(prefix="expected-", dir=os.environ.get("RUNNER_TEMP") or None)) / "main"
     git("worktree", "add", "-q", "--detach", str(scratch), "HEAD", cwd=main)
     write_label(scratch, date, short)
@@ -423,8 +448,15 @@ def verify(pr, main, info, expect_author):
     wanted = set(base_names(pr))
     extra = [l for l in got if l not in have]
     bad = [l for l in extra if not (re.fullmatch(r"[0-9a-f]{64}  \S+", l) and l.split("  ", 1)[1] in wanted)]
-    if bad or [l for l in have if l not in got]:
+    names = [l.split("  ", 1)[1] for l in extra if "  " in l]
+    if bad or len(names) != len(set(names)) or [l for l in have if l not in got]:
         return "deps.sha256 is not main's plus the checksums of this label's bases"
+    # Each added checksum is the one of the file CI kept, not a claim of the pull request.
+    kept = deps_assets() if kept is None else kept
+    for line in extra:
+        digest, name = line.split("  ", 1)
+        if name not in kept or hash_of(kept[name]) != digest:
+            return f"the checksum of {name} is not the one of the file CI kept"
     return None
 
 
