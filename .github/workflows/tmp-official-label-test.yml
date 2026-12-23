@@ -1,0 +1,43 @@
+name: tmp official label test
+on:
+  push:
+    branches: [ci/official-nightly-watch]
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: real
+            pretend: ""
+          - name: equal
+            pretend: "2026-12-24 aa3b2806e9b0b857774d1360fae760c90649a315"
+          - name: different
+            pretend: "2026-12-13 7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: check
+        id: nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRETEND: ${{ matrix.pretend }}
+        run: |
+          python3 -I .github/scripts/official_nightly.py check ${PRETEND:+--pretend "$PRETEND"} --body "$RUNNER_TEMP/body.md"
+      - name: rehearsal
+        if: steps.nightly.outputs.state == 'move'
+        env:
+          DATE: ${{ steps.nightly.outputs.date }}
+          SHORT: ${{ steps.nightly.outputs.short }}
+        run: |
+          python3 -I .github/scripts/official_nightly.py label --date "$DATE" --short "$SHORT"
+          python3 -I tools/release.py bump auto
+          python3 -I tools/release.py check
+          python3 -I .github/scripts/official_nightly.py bases .
+          git diff --stat
