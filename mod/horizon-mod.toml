@@ -1,6 +1,6 @@
 id = "mors"
 name = "Mors"
-version = "0.23.1"
+version = "0.23.2"
 description = "Mors, a utility client for Horizon."
 authors = ["fosoaq"]
 license = "GPL-3.0-or-later"
