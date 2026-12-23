@@ -1,1 +1,1 @@
-{"providers":[{"type":"ttf","file":"mors:geologica_medium.ttf","size":44,"oversample":1,"shift":[0,0]},{"type":"reference","id":"minecraft:include/default"},{"type":"reference","id":"minecraft:include/unifont"}]}
+{"providers":[{"type":"ttf","file":"mors:geologica_medium.ttf","size":44,"oversample":1,"kerning":true,"shift":[0,0]},{"type":"reference","id":"minecraft:include/default"},{"type":"reference","id":"minecraft:include/unifont"}]}

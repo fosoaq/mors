@@ -1,7 +1,7 @@
 From 815cd30aecf351060a92e540c5d9969243c64ec1 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 01:36:51 +0200
-Subject: [PATCH 16/25] auth: a mod can switch the signed-in account or play
+Subject: [PATCH 16/26] auth: a mod can switch the signed-in account or play
  offline under a name, and read the launcher's accounts
 
 ---
