@@ -347,7 +347,9 @@ def deps_assets():
     release_id = get_json(f"https://api.github.com/repos/{OURS}/releases/tags/deps")["id"]
     while True:
         chunk = get_json(f"https://api.github.com/repos/{OURS}/releases/{release_id}/assets?per_page=100&page={page}")
-        names.update({a["name"]: a["browser_download_url"] for a in chunk})
+        # Only what CI itself uploaded counts: a file somebody put there by hand never gets a checksum from here.
+        names.update({a["name"]: a["browser_download_url"] for a in chunk
+                      if a.get("state") == "uploaded" and (a.get("uploader") or {}).get("login") == "github-actions[bot]"})
         if len(chunk) < 100:
             return names
         page += 1

@@ -13,6 +13,15 @@ gh pr list --state open --json number,headRefName,isCrossRepository \
   --jq '.[] | select(.isCrossRepository | not) | select(.headRefName | startswith("ci/official-label-")) | "\(.number) \(.headRefName)"' |
   while read -r n branch; do
     echo "== #$n $branch"
+    # Only a pull request the workflow itself made, and nobody changed: its commits are the workflow's, and its files are
+    # the label, the versions, the changelog and the checksums. Anything else is for a person to merge.
+    authors=$(gh pr view "$n" --json commits --jq '[.commits[].authors[].login] | unique | join(" ")')
+    outside=$(gh pr view "$n" --json files --jq '.files[].path' | grep -Fvx -f "$here/official_label_files.txt" || true)
+    if [ "$authors" != "github-actions[bot]" ] || [ -n "$outside" ]; then
+      echo "::warning::#$n is not left to the workflow (commits by: $authors; other files: ${outside:-none}): merge it by hand"
+      echo "- #$n: not the workflow's own, left alone" >> "$GITHUB_STEP_SUMMARY"
+      continue
+    fi
     dir="$RUNNER_TEMP/pr-$n"
     git clone -q --depth 1 --branch "$branch" "https://github.com/$GITHUB_REPOSITORY" "$dir"
     result=$(env -u GITHUB_OUTPUT python3 -I "$here/official_nightly.py" settle "$dir")
@@ -26,7 +35,7 @@ gh pr list --state open --json number,headRefName,isCrossRepository \
     fi
     if [ "$missing" -eq 0 ]; then
       # Auto-merge waits for the checks of the head: after a push, those of the new head.
-      gh pr merge "$n" --auto --squash
+      gh pr merge "$n" --auto --squash --match-head-commit "$(git -C "$dir" rev-parse HEAD)"
       echo "- #$n: merges itself when its checks pass" >> "$GITHUB_STEP_SUMMARY"
     else
       echo "- #$n: $missing base(s) not built yet" >> "$GITHUB_STEP_SUMMARY"
