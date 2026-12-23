@@ -1,4 +1,4 @@
-From f22fc50fe91501b8fd2c734b15ea8f41f6384694 Mon Sep 17 00:00:00 2001
+From 6a73752b57f00cd4308423a69aaa63ca9ab9cf8f Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:05:00 +0200
 Subject: [PATCH 26/26] chunks: a native mod can show client-only columns,
@@ -13,14 +13,15 @@ never refused for it, and the range drop, the unload event and far terrain
 leave it alone.
 ---
  crates/horizon-client-render/src/chunk.rs     |  34 ++++++
- crates/horizon-client-render/src/mesher.rs    |  71 ++++++++++++
+ crates/horizon-client-render/src/mesher.rs    |  85 ++++++++++++++
  crates/horizon-client-render/src/streaming.rs |   5 +-
+ crates/horizon-client-render/src/terrain.wgsl |   8 +-
  crates/horizon-client/src/game.rs             |   3 +
  .../src/game/interface/render_settings.rs     |   5 +-
  .../src/game/network/remote/level_state.rs    |   9 ++
  .../src/game/network/remote_chunks.rs         |   7 +-
  .../src/game/world/native_client_only.rs      | 108 ++++++++++++++++++
- 8 files changed, 238 insertions(+), 4 deletions(-)
+ 9 files changed, 259 insertions(+), 5 deletions(-)
  create mode 100644 crates/horizon-client/src/game/world/native_client_only.rs
 
 diff --git a/crates/horizon-client-render/src/chunk.rs b/crates/horizon-client-render/src/chunk.rs
@@ -78,10 +79,10 @@ index b4d1a75114..707517d907 100644
      /// `section << 12 | y << 8 | z << 4 | x`; `None` outside the column.
      pub fn dynamic_cell(&self, x: i32, y: i32, z: i32) -> Option<u32> {
 diff --git a/crates/horizon-client-render/src/mesher.rs b/crates/horizon-client-render/src/mesher.rs
-index ed8d111769..c59bac4dd1 100644
+index ed8d111769..a35375c553 100644
 --- a/crates/horizon-client-render/src/mesher.rs
 +++ b/crates/horizon-client-render/src/mesher.rs
-@@ -359,6 +359,28 @@ mod vertex_tests {
+@@ -359,6 +359,37 @@ mod vertex_tests {
  mod section_mesh_tests {
      use super::*;
  
@@ -97,8 +98,17 @@ index ed8d111769..c59bac4dd1 100644
 +        assert!(mesh.solid.is_empty());
 +        assert_eq!(mesh.translucent.len(), 8);
 +        let [water, stone] = [&mesh.translucent[..4], &mesh.translucent[4..]];
-+        assert!(water.iter().all(|v| v.layer == 5 && v.color == 0x6010_2030));
-+        assert!(stone.iter().all(|v| v.layer == 3 && v.color == 0x8080_4020));
++        let ghost = CLIENT_ONLY_SKY | 128 << 8;
++        assert!(
++            water
++                .iter()
++                .all(|v| v.layer == 5 && v.color == 0xC010_2030 && v.light == ghost)
++        );
++        assert!(
++            stone
++                .iter()
++                .all(|v| v.layer == 3 && v.color == 0xFF80_4020 && v.light == ghost)
++        );
 +        // opaque: left as it was
 +        let mut opaque = SectionMesh::default();
 +        opaque.solid.extend(quad(OPAQUE_LAYER | 3, 0xFF80_4020));
@@ -110,12 +120,13 @@ index ed8d111769..c59bac4dd1 100644
      #[test]
      fn compute_bounds_empty_solid_and_translucent() {
          let mut mesh = SectionMesh::default();
-@@ -671,6 +693,41 @@ impl SectionMesh {
+@@ -671,6 +702,42 @@ impl SectionMesh {
              self.sprite_layers.push(layer);
          }
      }
 +    /// A client-only column's section (`Chunk::client_only`): every quad in the translucent pass
-+    /// with the vertex alpha scaled by `alpha`/255, nothing for block entities or light colours.
++    /// drawn at `alpha`/255 (the vertex light says so: `CLIENT_ONLY_SKY`), nothing for block
++    /// entities or light colours.
 +    /// 255 leaves it a solid mesh.
 +    pub fn fade_client_only(&mut self, alpha: u8) {
 +        self.block_entities.clear();
@@ -140,19 +151,30 @@ index ed8d111769..c59bac4dd1 100644
 +        }
 +        self.translucent.append(&mut self.solid);
 +        self.solid_tints.clear();
-+        let scale = u32::from(alpha);
 +        for v in &mut self.translucent {
 +            // `OPAQUE_LAYER` in the translucent pass means a mod's faded block (`terrain_fade`).
 +            v.layer &= !OPAQUE_LAYER;
-+            let a = (v.color >> 24) * scale / 255;
-+            v.color = v.color & 0x00ff_ffff | a << 24;
++            // The colour's alpha byte holds the HDR tier and the fluid and emission marks, so the
++            // alpha travels in the light (`terrain.wgsl`'s `terrain_vertex`).
++            v.light = CLIENT_ONLY_SKY | u16::from(alpha) << 8;
 +        }
 +        self.bounds = None;
 +    }
      /// Finish the compact layer list after meshing has emitted all faces.
      pub fn finish_sprite_layers(&mut self) {
          self.sprite_layers.sort_unstable();
-@@ -2671,6 +2728,20 @@ impl Mesher<'_> {
+@@ -2009,6 +2076,10 @@ mod opaque_ice_tests;
+ mod reuse_tests;
+ #[cfg(test)]
+ mod tint_tests;
++/// A terrain vertex whose sky light byte is this (a real one is at most 240) belongs to a
++/// client-only column drawn translucent: its block light byte is the alpha. `terrain.wgsl`'s
++/// `terrain_vertex` reads it.
++pub const CLIENT_ONLY_SKY: u16 = 0xFF;
+ /// Set on a terrain vertex's sprite layer when its texture alpha must be ignored.
+ pub const OPAQUE_LAYER: u16 = 1 << 15;
+ /// `TerrainVertex::color`'s alpha byte, stored inverted so the usual 0xFF means nothing: bits
+@@ -2671,6 +2742,20 @@ impl Mesher<'_> {
      /// The meshing workers' path: `out`'s buffers and `scratch` are reused
      /// rather than allocated per section.
      pub fn mesh_reusing(
@@ -189,6 +211,26 @@ index fc6c97583e..3ba9e0f608 100644
                      world.dirty_sections.take_column(x, z);
                      *self.waiting.entry((x, z)).or_default() |= sections;
                      continue;
+diff --git a/crates/horizon-client-render/src/terrain.wgsl b/crates/horizon-client-render/src/terrain.wgsl
+index 7c6bec3e25..7aaaf3e60b 100644
+--- a/crates/horizon-client-render/src/terrain.wgsl
++++ b/crates/horizon-client-render/src/terrain.wgsl
+@@ -723,8 +723,14 @@ fn terrain_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f3
+             break;
+         }
+     }
+-    let block = max(f32(light.y), dynamic_block_light(pos));
++    // A client-only column's vertex (mesher.rs's `CLIENT_ONLY_SKY`): full sky light, the block
++    // light byte is its alpha. No real vertex has a sky light byte past 240.
++    let ghost = light.x == 255u;
++    let block = select(max(f32(light.y), dynamic_block_light(pos)), 0.0, ghost);
+     out.color = vec4(color.rgb, 1.0) * sample_lightmap(f32(light.x) / 16.0, block / 16.0);
++    if ghost {
++        out.color.a = f32(light.y) / 255.0;
++    }
+     if globals.colored_count.x > 0u {
+         out.color = vec4(min(out.color.rgb + color.rgb * native_colored_light(pos), vec3(1.0)), out.color.a);
+     }
 diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
 index b4205ffd72..850c1b9e14 100644
 --- a/crates/horizon-client/src/game.rs
