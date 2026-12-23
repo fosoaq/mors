@@ -1,7 +1,7 @@
 From 6eca605ec96e9e71b899c14985499bd8bffc0442 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Fri, 4 Dec 2026 12:01:00 +0200
-Subject: [PATCH 13/26] items: a dropped item's pose is built by a replaceable
+Subject: [PATCH 13/27] items: a dropped item's pose is built by a replaceable
  function
 
 `dropped_item_pose` gets the spot, bob, rest offset, spin, the model's thickness and the item's own

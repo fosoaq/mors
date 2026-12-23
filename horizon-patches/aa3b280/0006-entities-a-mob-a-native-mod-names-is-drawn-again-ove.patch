@@ -1,7 +1,7 @@
 From c7423b245cec8cd891e33e040706c9c409dcfe3b Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:05:00 +0200
-Subject: [PATCH 06/26] entities: a mob a native mod names is drawn again over
+Subject: [PATCH 06/27] entities: a mob a native mod names is drawn again over
  everything
 
 `Game::mob_see_through` (None in the game) gives a colour; such a mob is never culled as

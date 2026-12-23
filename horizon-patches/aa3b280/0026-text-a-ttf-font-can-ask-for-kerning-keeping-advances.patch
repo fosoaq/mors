@@ -1,0 +1,900 @@
+From 36fff7cc2be38ca2d52757aa187fd395aa286092 Mon Sep 17 00:00:00 2001
+From: fosoaq <68387943+fosoaq@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 23:44:29 +0200
+Subject: [PATCH 26/27] text: a ttf font can ask for kerning, keeping advances
+ in fractional pixels
+
+`"kerning": true` on a ttf provider (not vanilla) stops rounding each glyph's advance to a
+whole oversampled pixel and reads the font's pair adjustments (the GPOS `kern` feature, else
+the `kern` table). A glyph carries its place in the font (`Glyph::kern`), so every measure and
+the HUD's text layout add the gap between two neighbours of one font; glyph bitmaps are placed
+on whole screen pixels counted from the text's start. Providers without the key lay out exactly
+as before.
+---
+ Cargo.lock                                    |   1 +
+ crates/horizon-client-render/Cargo.toml       |   2 +
+ .../examples/block_entity_prep_bench.rs       |   1 +
+ .../src/block_entity_render.rs                |   2 +
+ crates/horizon-client-render/src/font.rs      | 128 +++++++++--
+ .../horizon-client-render/src/font/kerning.rs | 212 ++++++++++++++++++
+ .../horizon-client-render/src/font/pages.rs   |  12 +-
+ .../horizon-client-render/src/font/tests.rs   |  90 ++++++++
+ crates/horizon-client-render/src/hud.rs       |  38 +++-
+ .../horizon-client-render/src/screen_draw.rs  |   6 +-
+ 10 files changed, 456 insertions(+), 36 deletions(-)
+ create mode 100644 crates/horizon-client-render/src/font/kerning.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 44111a685b..2cfd84dd97 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2682,6 +2682,7 @@ dependencies = [
+  "smallvec",
+  "symphonia",
+  "tempfile",
++ "ttf-parser",
+  "unicode-bidi",
+  "ureq",
+  "wgpu",
+diff --git a/crates/horizon-client-render/Cargo.toml b/crates/horizon-client-render/Cargo.toml
+index 5d4e07f802..b24b7f88b5 100644
+--- a/crates/horizon-client-render/Cargo.toml
++++ b/crates/horizon-client-render/Cargo.toml
+@@ -65,6 +65,8 @@ sha1 = "0.10"
+ sha2 = "0.10.9"
+ smallvec = { version = "1", features = ["const_new"] }
+ symphonia = { version = "0.5", default-features = false, features = ["ogg", "vorbis"] }
++# Kerning pairs of a font (`"kerning": true`), which ab_glyph does not expose.
++ttf-parser = { version = "0.25", default-features = false, features = ["std", "opentype-layout"] }
+ unicode-bidi = "0.3.18"
+ ureq = { version = "2", default-features = false, features = ["tls", "socks-proxy"] }
+ wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "metal", "wgsl", "naga-ir"] }
+diff --git a/crates/horizon-client-render/examples/block_entity_prep_bench.rs b/crates/horizon-client-render/examples/block_entity_prep_bench.rs
+index 89dc6a35f5..d6a131813f 100644
+--- a/crates/horizon-client-render/examples/block_entity_prep_bench.rs
++++ b/crates/horizon-client-render/examples/block_entity_prep_bench.rs
+@@ -266,6 +266,7 @@ fn run_pass(
+                     bottom: 0.0,
+                     advance: 6.0,
+                     offset: 0.0,
++                    kern: None,
+                 };
+                 let text = "Block entity 42!";
+                 let call = TextRun {
+diff --git a/crates/horizon-client-render/src/block_entity_render.rs b/crates/horizon-client-render/src/block_entity_render.rs
+index 83d471b5aa..0b168aa49c 100644
+--- a/crates/horizon-client-render/src/block_entity_render.rs
++++ b/crates/horizon-client-render/src/block_entity_render.rs
+@@ -5085,6 +5085,7 @@ mod tests {
+             bottom: 8.0,
+             advance: 5.0,
+             offset: 0.5,
++            kern: None,
+         };
+         let scene = sign_scene!(&world, &sprites, &glyph);
+         let call = TextCall {
+@@ -5134,6 +5135,7 @@ mod tests {
+             bottom: 8.0,
+             advance: 5.0,
+             offset: 0.5,
++            kern: None,
+         };
+         let mut call = TextCall {
+             matrix: Mat4::IDENTITY,
+diff --git a/crates/horizon-client-render/src/font.rs b/crates/horizon-client-render/src/font.rs
+index a5c1a56062..4b481b304e 100644
+--- a/crates/horizon-client-render/src/font.rs
++++ b/crates/horizon-client-render/src/font.rs
+@@ -24,7 +24,9 @@ use std::{
+     },
+ };
+ 
++mod kerning;
+ mod pages;
++pub use kerning::KernRef;
+ pub(crate) use pages::{Baked as PageGlyph, FontPages, PageKind, nearest_repeat};
+ #[cfg(test)]
+ pub(crate) use pages::{marker_font_atlas, marker_text};
+@@ -53,6 +55,18 @@ pub struct Glyph {
+     pub advance: f32,
+     /// Shadow and bold offset (1 for bitmap and TrueType glyphs, 0.5 for unihex).
+     pub offset: f32,
++    /// Only a glyph of a `"kerning": true` TrueType provider (not vanilla): its place in the font,
++    /// for the pair adjustments, and the screen-pixel grid its bitmap is drawn on.
++    pub kern: Option<KernRef>,
++}
++impl Glyph {
++    /// The gap kerning adds between this glyph and `next`, in GUI pixels (0 for vanilla glyphs).
++    pub fn kerning(&self, next: &Glyph) -> f32 {
++        match (self.kern, next.kern) {
++            (Some(a), Some(b)) => a.to(b),
++            _ => 0.0,
++        }
++    }
+ }
+ /// Pixels to copy into the shared atlas before the next HUD draw.
+ #[derive(Clone, Debug)]
+@@ -416,6 +430,10 @@ struct TrueType {
+     /// `"pixel_grid": true` (not vanilla): the oversample follows the GUI's pixels per
+     /// GUI pixel, so glyphs are rasterized at screen size and advances are whole screen pixels.
+     pixel_grid: bool,
++    /// `"kerning": true` (not vanilla): advances stay in fractional pixels, and the font's
++    /// pairs (when it has any) move glyphs together or apart.
++    kerning: bool,
++    pairs: Option<&'static kerning::Kerning>,
+ }
+ enum Provider {
+     Space(Filter, HashMap<char, f32>),
+@@ -909,6 +927,7 @@ fn load_bitmap(
+                 bottom: top,
+                 advance: 1.0,
+                 offset: 1.0,
++                kern: None,
+             }));
+         }
+         return out;
+@@ -956,6 +975,7 @@ fn load_bitmap(
+                 // `height` gives a cell an advance one more than flooring would.
+                 advance: (0.5 + used as f32 * scale).trunc() + 1.0,
+                 offset: 1.0,
++                kern: None,
+             };
+             if metrics_only {
+                 out.insert(*ch, BitmapGlyph::Atlas(glyph));
+@@ -1094,6 +1114,12 @@ fn load_true_type(source: &ResourceSource, p: &serde_json::Value) -> Option<True
+     canonical.truncate(used_len);
+     overrides.sort_unstable_by_key(|(c, _)| *c);
+     let pixel_grid = p["pixel_grid"].as_bool().unwrap_or(false);
++    let kerning = p["kerning"].as_bool().unwrap_or(false);
++    let pairs = if kerning {
++        kerning::table_for(font.as_slice())
++    } else {
++        None
++    };
+     // ab_glyph scales by the font's height; FreeType by its em.
+     let units = font.units_per_em().unwrap_or(1000.0);
+     let height_per_em = font.height_unscaled() / units;
+@@ -1109,6 +1135,8 @@ fn load_true_type(source: &ResourceSource, p: &serde_json::Value) -> Option<True
+         height_per_em,
+         base_oversample: oversample,
+         pixel_grid,
++        kerning,
++        pairs,
+     };
+     tt.retarget(None);
+     Some(tt)
+@@ -1149,9 +1177,31 @@ impl TrueType {
+             .then_some(id)
+     }
+     /// The advance in GUI pixels: hinted FreeType advances are whole
+-    /// oversampled pixels.
++    /// oversampled pixels (with `"kerning"` they keep their fraction).
+     fn advance(&self, id: ab_glyph::GlyphId) -> f32 {
+-        self.font.as_scaled(self.scale.get()).h_advance(id).round() / self.oversample.get()
++        let advance = self.font.as_scaled(self.scale.get()).h_advance(id);
++        if self.kerning {
++            advance / self.oversample.get()
++        } else {
++            advance.round() / self.oversample.get()
++        }
++    }
++    /// What kerning and drawing on the screen-pixel grid need of `id` (`"kerning"` only).
++    fn kern_ref(&self, id: ab_glyph::GlyphId) -> Option<KernRef> {
++        self.kerning.then(|| {
++            let os = self.oversample.get();
++            let unit = self.font.as_scaled(self.scale.get()).h_scale_factor() / os;
++            KernRef::new(self.pairs, id.0, unit, 1.0 / os)
++        })
++    }
++    /// A glyph's metrics without its bitmap.
++    fn metrics(&self, id: ab_glyph::GlyphId) -> Glyph {
++        Glyph {
++            advance: self.advance(id),
++            offset: 1.0,
++            kern: self.kern_ref(id),
++            ..Default::default()
++        }
+     }
+     /// Checks whether `id`'s scaled outline fits within `max` atlas pixels without
+     /// allocating raster pixels. Shared by `glyph` (via `Font::resolve`) and
+@@ -1195,6 +1245,7 @@ impl TrueType {
+             bottom: 0.0,
+             advance,
+             offset: 1.0,
++            kern: self.kern_ref(id),
+         };
+         let (outline, w, h) = match self.outline_for_atlas(id, max) {
+             TrueTypeOutline::Empty => return Some((empty, None)),
+@@ -1226,6 +1277,7 @@ impl TrueType {
+                 bottom: top + h as f32 / os,
+                 advance,
+                 offset: 1.0,
++                kern: self.kern_ref(id),
+             },
+             Some((w, h, rgba)),
+         ))
+@@ -1509,6 +1561,7 @@ impl Font {
+                 bottom: 8.0,
+                 advance: 6.0,
+                 offset: 1.0,
++                kern: None,
+             },
+             white,
+             source: source.clone(),
+@@ -1862,6 +1915,7 @@ impl Font {
+                             bottom: 0.0,
+                             advance: *a,
+                             offset: 1.0,
++                            kern: None,
+                         });
+                     }
+                 }
+@@ -1906,6 +1960,7 @@ impl Font {
+                                 rect: None,
+                                 advance: ttf.advance(id),
+                                 offset: 1.0,
++                                kern: ttf.kern_ref(id),
+                                 ..self.missing
+                             });
+                         }
+@@ -2094,6 +2149,19 @@ impl Font {
+         let g = self.glyph_metric(style.font.as_deref().unwrap_or(DEFAULT), c);
+         g.advance + if style.is_bold() { g.offset } else { 0.0 }
+     }
++    /// [`Self::advance`] plus the kerning against the glyph before it: `prev` is that glyph's
++    /// (the last call's), and is updated to this one. Vanilla fonts have no pairs, so the
++    /// result is `advance` as it was.
++    pub fn advance_after(&self, prev: &mut Option<Glyph>, c: char, style: &Style) -> f32 {
++        if c == '\u{fffc}' && style.inline_object.is_some() {
++            *prev = None;
++            return 8.0;
++        }
++        let g = self.glyph_metric(style.font.as_deref().unwrap_or(DEFAULT), c);
++        let gap = prev.as_ref().map_or(0.0, |p| p.kerning(&g));
++        *prev = g.kern.is_some().then_some(g);
++        gap + g.advance + if style.is_bold() { g.offset } else { 0.0 }
++    }
+     /// Font.width of plain text (legacy codes are formatting, not glyphs).
+     pub fn width(&self, s: &str) -> f32 {
+         if s.contains('§') {
+@@ -2101,16 +2169,19 @@ impl Font {
+         }
+         // `Font.width(String)` uses StringSplitter's logical codepoint order.
+         // The native path still measures the shaped glyphs it displays.
++        let mut prev = None;
++        let mut step = |c: char| {
++            let g = self.glyph_metric(DEFAULT, c);
++            let gap = prev.as_ref().map_or(0.0, |p: &Glyph| p.kerning(&g));
++            prev = g.kern.is_some().then_some(g);
++            gap + g.advance
++        };
+         if self.uses_gui_page_metrics() {
+-            return s
+-                .chars()
+-                .map(|c| self.glyph_metric(DEFAULT, c).advance)
+-                .sum::<f32>()
+-                .ceil();
++            return s.chars().map(&mut step).sum::<f32>().ceil();
+         }
+         crate::bidi::visual_str(s)
+             .chars()
+-            .map(|c| self.glyph_metric(DEFAULT, c).advance)
++            .map(step)
+             .sum::<f32>()
+             .ceil()
+     }
+@@ -2118,16 +2189,17 @@ impl Font {
+     /// not glyphs. Right-to-left text is measured as it is drawn, shaped.
+     pub fn width_text(&self, t: &Text) -> f32 {
+         let t = t.resolved();
++        let mut prev = None;
+         if self.uses_gui_page_metrics() {
+             return t
+                 .chars()
+-                .map(|(c, s)| self.advance(c, s))
++                .map(|(c, s)| self.advance_after(&mut prev, c, s))
+                 .sum::<f32>()
+                 .ceil();
+         }
+         crate::bidi::visual(&t)
+             .chars()
+-            .map(|(c, s)| self.advance(c, s))
++            .map(|(c, s)| self.advance_after(&mut prev, c, s))
+             .sum::<f32>()
+             .ceil()
+     }
+@@ -2135,9 +2207,10 @@ impl Font {
+     /// with `FormattedCharSequence.forward`: every character is a glyph, a
+     /// `§` included (`StringDecomposer.iterate`, not `iterateFormatted`).
+     pub fn width_drawn(&self, t: &Text) -> f32 {
++        let mut prev = None;
+         crate::bidi::visual(t)
+             .chars()
+-            .map(|(c, s)| self.advance(c, s))
++            .map(|(c, s)| self.advance_after(&mut prev, c, s))
+             .sum::<f32>()
+             .ceil()
+     }
+@@ -2161,6 +2234,7 @@ impl Font {
+             // LineBreakFinder over what is left.
+             let (mut width, mut had_visible, mut last_space) = (0.0f32, false, None);
+             let mut split = None;
++            let mut prev = None;
+             for (i, &(c, style)) in chars.iter().enumerate().skip(start) {
+                 if c == '\n' {
+                     split = Some(i);
+@@ -2169,7 +2243,7 @@ impl Font {
+                 if c == ' ' {
+                     last_space = Some(i);
+                 }
+-                let advance = self.advance(c, style);
++                let advance = self.advance_after(&mut prev, c, style);
+                 width += advance;
+                 if !had_visible || width <= max_width {
+                     had_visible |= advance != 0.0;
+@@ -2208,11 +2282,14 @@ impl Font {
+         let mut out = Vec::new();
+         let mut force_new_line = false;
+         // One LineBreakFinder per line, over the parts left.
+-        while let Some((at, split_style)) = Self::line_break(
+-            parts.iter().map(|(cs, s)| (&s.style, cs.iter().copied())),
+-            max_width,
+-            |c, style| self.advance(c, style),
+-        ) {
++        while let Some((at, split_style)) = {
++            let mut prev = None;
++            Self::line_break(
++                parts.iter().map(|(cs, s)| (&s.style, cs.iter().copied())),
++                max_width,
++                |c, style| self.advance_after(&mut prev, c, style),
++            )
++        } {
+             let tail = flat[at];
+             let new_line = tail == '\n';
+             let skip = usize::from(new_line || tail == ' ');
+@@ -2237,7 +2314,7 @@ impl Font {
+     pub(crate) fn line_break<'a>(
+         parts: impl Iterator<Item = (&'a Style, impl Iterator<Item = char>)>,
+         max_width: f32,
+-        advance: impl Fn(char, &Style) -> f32,
++        mut advance: impl FnMut(char, &Style) -> f32,
+     ) -> Option<(usize, Style)> {
+         let (mut width, mut had_visible, mut last_space) = (0.0f32, false, None);
+         let mut offset = 0;
+@@ -2313,6 +2390,7 @@ impl Font {
+             let mut end = chars.len();
+             let mut next = chars.len();
+             let mut last_space = None;
++            let mut prev = None;
+             for (i, (c, style)) in chars.iter().enumerate().skip(start) {
+                 if *c == '\n' {
+                     end = i;
+@@ -2322,7 +2400,7 @@ impl Font {
+                 if *c == ' ' {
+                     last_space = Some(i);
+                 }
+-                width += self.advance(*c, style);
++                width += self.advance_after(&mut prev, *c, style);
+                 if width > max_width {
+                     match last_space {
+                         Some(s) if s > start => {
+@@ -2351,8 +2429,11 @@ impl Font {
+     /// Characters of `s` that fit in `width` (Font.plainSubstrByWidth).
+     pub fn fit(&self, s: &str, width: f32) -> usize {
+         let mut w = 0.0;
++        let mut prev: Option<Glyph> = None;
+         for (i, c) in s.chars().enumerate() {
+-            w += self.glyph_metric(DEFAULT, c).advance;
++            let g = self.glyph_metric(DEFAULT, c);
++            w += prev.as_ref().map_or(0.0, |p| p.kerning(&g)) + g.advance;
++            prev = g.kern.is_some().then_some(g);
+             if w > width {
+                 return i;
+             }
+@@ -2362,8 +2443,12 @@ impl Font {
+     /// Characters of `s` that fit in `width`, measured from the end.
+     pub fn fit_reverse(&self, s: &str, width: f32) -> usize {
+         let mut w = 0.0;
++        let mut prev: Option<Glyph> = None;
+         for (i, c) in s.chars().rev().enumerate() {
+-            w += self.glyph_metric(DEFAULT, c).advance;
++            let g = self.glyph_metric(DEFAULT, c);
++            // Walking backwards, the glyph just seen follows this one.
++            w += prev.as_ref().map_or(0.0, |p| g.kerning(p)) + g.advance;
++            prev = g.kern.is_some().then_some(g);
+             if w > width {
+                 return i;
+             }
+@@ -2384,6 +2469,7 @@ fn hex_glyph(h: &HexGlyph, width: u32) -> Glyph {
+         bottom: 8.0,
+         advance: hex_advance(h),
+         offset: 0.5,
++        kern: None,
+     }
+ }
+ 
+diff --git a/crates/horizon-client-render/src/font/kerning.rs b/crates/horizon-client-render/src/font/kerning.rs
+new file mode 100644
+index 0000000000..76b91535c4
+--- /dev/null
++++ b/crates/horizon-client-render/src/font/kerning.rs
+@@ -0,0 +1,212 @@
++//! Kerning pairs of a TrueType provider that asks for `"kerning": true` (not vanilla).
++//!
++//! Such a provider keeps its advances in fractional pixels and moves a glyph by the pair's
++//! adjustment from the font: the `kern` feature of GPOS (pair positioning, by glyph or by class),
++//! else the legacy `kern` table. A provider without the key keeps vanilla's whole-pixel advances
++//! and no pairs, so every vanilla font lays out exactly as before.
++
++use std::{
++    collections::HashMap,
++    hash::{Hash as _, Hasher as _},
++    sync::{Mutex, OnceLock},
++};
++use ttf_parser::{GlyphId, gpos::PositioningSubtable};
++
++/// Kerning lookups read per font, distinct fonts kept for the process, and pairs remembered per font.
++const MAX_LOOKUPS: usize = 64;
++const MAX_FONTS: usize = 64;
++const MAX_PAIRS: usize = 1 << 16;
++
++/// The pairs of one font file, found on first use and kept.
++pub struct Kerning {
++    data: Vec<u8>,
++    /// Lookups of the font's `kern` features, in the order they apply.
++    lookups: Vec<u16>,
++    pairs: Mutex<HashMap<(u16, u16), i16>>,
++}
++
++impl std::fmt::Debug for Kerning {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        write!(f, "Kerning({} lookups)", self.lookups.len())
++    }
++}
++
++impl Kerning {
++    /// The font's kerning, `None` when it has no pair tables at all.
++    fn new(data: &[u8]) -> Option<Self> {
++        let face = ttf_parser::Face::parse(data, 0).ok()?;
++        let tables = face.tables();
++        let mut lookups: Vec<u16> = tables
++            .gpos
++            .map(|gpos| {
++                let tag = ttf_parser::Tag::from_bytes(b"kern");
++                (0..gpos.features.len())
++                    .filter_map(|i| gpos.features.get(i))
++                    .filter(|feature| feature.tag == tag)
++                    .flat_map(|feature| feature.lookup_indices.into_iter())
++                    .collect()
++            })
++            .unwrap_or_default();
++        lookups.sort_unstable();
++        lookups.dedup();
++        // A font file is untrusted input: real fonts have a handful of kerning lookups.
++        let count = tables.gpos.map_or(0, |gpos| gpos.lookups.len());
++        lookups.retain(|&index| index < count);
++        lookups.truncate(MAX_LOOKUPS);
++        if lookups.is_empty() && tables.kern.is_none() {
++            return None;
++        }
++        Some(Self {
++            data: data.to_vec(),
++            lookups,
++            pairs: Mutex::new(HashMap::new()),
++        })
++    }
++
++    /// The pair's horizontal adjustment in font units (negative pulls the glyphs together).
++    pub fn pair(&self, left: u16, right: u16) -> i16 {
++        let key = (left, right);
++        if let Ok(pairs) = self.pairs.lock()
++            && let Some(&units) = pairs.get(&key)
++        {
++            return units;
++        }
++        let units = self.find(GlyphId(left), GlyphId(right));
++        if let Ok(mut pairs) = self.pairs.lock() {
++            if pairs.len() >= MAX_PAIRS {
++                pairs.clear();
++            }
++            pairs.insert(key, units);
++        }
++        units
++    }
++
++    fn find(&self, left: GlyphId, right: GlyphId) -> i16 {
++        let Ok(face) = ttf_parser::Face::parse(&self.data, 0) else {
++            return 0;
++        };
++        let tables = face.tables();
++        if let Some(gpos) = tables.gpos
++            && !self.lookups.is_empty()
++        {
++            // Each lookup applies in turn; inside one, the first subtable holding the pair wins.
++            let mut total = 0i32;
++            for &index in &self.lookups {
++                let Some(lookup) = gpos.lookups.get(index) else {
++                    continue;
++                };
++                for subtable in lookup.subtables.into_iter::<PositioningSubtable>() {
++                    let PositioningSubtable::Pair(pair) = subtable else {
++                        continue;
++                    };
++                    if let Some(units) = pair_units(pair, left, right) {
++                        total += i32::from(units);
++                        break;
++                    }
++                }
++            }
++            return total.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
++        }
++        if let Some(kern) = tables.kern {
++            for subtable in kern.subtables {
++                if subtable.horizontal
++                    && !subtable.variable
++                    && !subtable.has_cross_stream
++                    && let Some(units) = subtable.glyphs_kerning(left, right)
++                {
++                    return units;
++                }
++            }
++        }
++        0
++    }
++}
++
++/// A pair positioning subtable's advance change for `left` followed by `right`.
++fn pair_units(
++    pair: ttf_parser::gpos::PairAdjustment<'_>,
++    left: GlyphId,
++    right: GlyphId,
++) -> Option<i16> {
++    use ttf_parser::gpos::PairAdjustment;
++    match pair {
++        PairAdjustment::Format1 { coverage, sets } => {
++            let set = sets.get(coverage.get(left)?)?;
++            let (first, _) = set.get(right)?;
++            Some(first.x_advance)
++        }
++        PairAdjustment::Format2 {
++            coverage,
++            classes,
++            matrix,
++        } => {
++            coverage.get(left)?;
++            let (first, _) = matrix.get((classes.0.get(left), classes.1.get(right)))?;
++            Some(first.x_advance)
++        }
++    }
++}
++
++/// The kerning of a font file, one per distinct file for the life of the process (a font
++/// reloaded with the resources is the same file).
++pub(super) fn table_for(data: &[u8]) -> Option<&'static Kerning> {
++    static TABLES: OnceLock<Mutex<HashMap<u64, Option<&'static Kerning>>>> = OnceLock::new();
++    let mut hasher = std::collections::hash_map::DefaultHasher::new();
++    data.len().hash(&mut hasher);
++    data.hash(&mut hasher);
++    let key = hasher.finish();
++    let mut tables = TABLES
++        .get_or_init(|| Mutex::new(HashMap::new()))
++        .lock()
++        .ok()?;
++    // Fonts are kept for the life of the process (a font reloaded with the resources is the
++    // same file); past a bound of distinct files a font simply has no pairs.
++    if !tables.contains_key(&key) && tables.len() >= MAX_FONTS {
++        return None;
++    }
++    *tables
++        .entry(key)
++        .or_insert_with(|| Kerning::new(data).map(|k| &*Box::leak(Box::new(k))))
++}
++
++/// What a glyph of a `"kerning": true` provider needs to be laid out: its glyph in the font,
++/// the GUI pixels one font unit is, and the step glyphs are placed on.
++#[derive(Clone, Copy, Debug)]
++pub struct KernRef {
++    table: Option<&'static Kerning>,
++    gid: u16,
++    unit: f32,
++    /// A GUI pixel's part one screen pixel is: the glyph's bitmap is drawn on this grid.
++    pub snap: f32,
++}
++
++impl KernRef {
++    pub(super) fn new(table: Option<&'static Kerning>, gid: u16, unit: f32, snap: f32) -> Self {
++        Self {
++            table,
++            gid,
++            unit,
++            snap,
++        }
++    }
++
++    /// The gap, in GUI pixels, added between this glyph and the one after it. Only two glyphs of
++    /// one font have a pair.
++    pub fn to(self, next: KernRef) -> f32 {
++        match (self.table, next.table) {
++            (Some(a), Some(b)) if std::ptr::eq(a, b) => {
++                f32::from(a.pair(self.gid, next.gid)) * self.unit
++            }
++            _ => 0.0,
++        }
++    }
++
++    /// `x` moved to the nearest whole screen pixel.
++    pub fn snapped(self, x: f32) -> f32 {
++        if self.snap > 0.0 {
++            (x / self.snap).round() * self.snap
++        } else {
++            x
++        }
++    }
++}
+diff --git a/crates/horizon-client-render/src/font/pages.rs b/crates/horizon-client-render/src/font/pages.rs
+index d00f1ee29f..e05c242247 100644
+--- a/crates/horizon-client-render/src/font/pages.rs
++++ b/crates/horizon-client-render/src/font/pages.rs
+@@ -385,11 +385,7 @@ impl PageSet {
+                     if !ttf.fits_atlas(id, (SIZE, SIZE)) {
+                         return self.missing.glyph;
+                     }
+-                    return Glyph {
+-                        advance: ttf.advance(id),
+-                        offset: 1.0,
+-                        ..Default::default()
+-                    };
++                    return ttf.metrics(id);
+                 }
+                 _ => continue,
+             }
+@@ -470,11 +466,7 @@ impl PageSet {
+                 }
+                 Provider::TrueType(filter, ttf) if filter.passes(font.uniform, font.japanese) => {
+                     let Some(id) = ttf.glyph_id(ch) else { continue };
+-                    let metrics = Glyph {
+-                        advance: ttf.advance(id),
+-                        offset: 1.0,
+-                        ..Default::default()
+-                    };
++                    let metrics = ttf.metrics(id);
+                     if non_fishy && page_fishy(metrics) {
+                         same_selection = false;
+                         continue;
+diff --git a/crates/horizon-client-render/src/font/tests.rs b/crates/horizon-client-render/src/font/tests.rs
+index de699704ec..46491792f7 100644
+--- a/crates/horizon-client-render/src/font/tests.rs
++++ b/crates/horizon-client-render/src/font/tests.rs
+@@ -2332,3 +2332,93 @@ fn a_wide_unihex_override_draws_capped_columns_but_keeps_its_advance() {
+     let rect = a.rect.expect("the glyph is in the atlas");
+     assert_eq!(rect.texels((4096, 1024)), (32, 16));
+ }
++
++fn geist_font(name: &str, extra: &str) -> (Font, PathBuf) {
++    let def = format!(
++        r#"{{"providers":[{{"type":"ttf","file":"minecraft:geist.ttf","size":11,"oversample":4{extra}}}]}}"#
++    );
++    let root = root(
++        name,
++        &[
++            ("assets/minecraft/font/default.json", def.as_bytes()),
++            (
++                "assets/minecraft/font/geist.ttf",
++                horizon_theme::fonts::GEIST_REGULAR,
++            ),
++        ],
++    );
++    (load(&root), root)
++}
++
++#[test]
++fn a_font_without_the_kerning_key_keeps_whole_pixel_advances_and_no_pairs() {
++    let (font, root) = geist_font("kerning-off", "");
++    for c in ('A'..='Z').chain('a'..='z') {
++        let g = font.glyph(c);
++        assert!(g.kern.is_none(), "{c}");
++        // Hinted advances are whole oversampled pixels.
++        assert_eq!(g.advance * 4.0, (g.advance * 4.0).round(), "{c}");
++    }
++    assert_eq!(font.glyph('A').kerning(&font.glyph('V')), 0.0);
++    assert_eq!(
++        font.advance_after(&mut None, 'A', &Style::default()),
++        font.advance('A', &Style::default())
++    );
++    let _ = std::fs::remove_dir_all(root);
++}
++
++#[test]
++fn a_kerning_font_keeps_fractions_and_pulls_pairs_of_the_font_together() {
++    let (plain, plain_root) = geist_font("kerning-plain", "");
++    let (font, root) = geist_font("kerning-on", r#","kerning":true"#);
++    let style = Style::default();
++    // The advance is the font's, not rounded to an oversampled pixel.
++    let fractional = ('a'..='z')
++        .filter(|&c| (font.glyph(c).advance * 4.0).fract().abs() > 1e-3)
++        .count();
++    assert!(fractional > 10, "{fractional} fractional advances");
++    for c in ['A', 'V', 'a'] {
++        assert!((font.glyph(c).advance - plain.glyph(c).advance).abs() <= 0.125 + 1e-4);
++    }
++    // 'AV' is a classic kerning pair, 'HH' is not.
++    let (a, v) = (font.glyph('A'), font.glyph('V'));
++    let gap = a.kerning(&v);
++    assert!(gap < -0.5, "A, V: {gap}");
++    assert_eq!(a.kerning(&a), 0.0);
++    // The gap carries into every measure of a text.
++    let single = a.advance + v.advance;
++    let mut prev = None;
++    let pair =
++        font.advance_after(&mut prev, 'A', &style) + font.advance_after(&mut prev, 'V', &style);
++    assert!(
++        (pair - (single + gap)).abs() < 1e-4,
++        "{pair} {single} {gap}"
++    );
++    let run = "AVAVAVAVAVAVAVAVAVAV";
++    let unkerned: f32 = run.chars().map(|c| font.glyph(c).advance).sum();
++    assert!(font.width(run) < unkerned.floor());
++    assert_eq!(font.width(run), font.width_text(&Text::literal(run)));
++    // What fits is measured the same way.
++    let fits = font.fit(run, 40.0);
++    assert!(fits > plain.fit(run, 40.0), "{fits}");
++    // Glyphs of different fonts have no pair, and a glyph snaps to the screen pixel grid.
++    assert_eq!(a.kerning(&plain.glyph('V')), 0.0);
++    assert_eq!(a.kern.unwrap().snapped(1.30), 1.25);
++    assert_eq!(a.kern.unwrap().snapped(1.40), 1.5);
++    let _ = std::fs::remove_dir_all(root);
++    let _ = std::fs::remove_dir_all(plain_root);
++}
++
++#[test]
++fn kerning_pairs_survive_a_change_of_the_pixel_grid() {
++    let (font, root) = geist_font("kerning-grid", r#","kerning":true,"pixel_grid":true"#);
++    let at = |grid: f32| {
++        font.set_pixel_grid(grid);
++        font.glyph('A').kerning(&font.glyph('V'))
++    };
++    let (one, three) = (at(1.0), at(3.0));
++    assert!(one < 0.0 && three < 0.0);
++    // The same pair, in the same GUI pixels, up to the rounding of the em to whole pixels.
++    assert!((one - three).abs() < 0.12, "{one} {three}");
++    let _ = std::fs::remove_dir_all(root);
++}
+diff --git a/crates/horizon-client-render/src/hud.rs b/crates/horizon-client-render/src/hud.rs
+index 1eae5be4d7..f0ef0bfcc7 100644
+--- a/crates/horizon-client-render/src/hud.rs
++++ b/crates/horizon-client-render/src/hud.rs
+@@ -3837,6 +3837,30 @@ fn is_plain_ltr_ascii(text: &crate::text::Text) -> bool {
+     !crate::lang::bidirectional() && text.spans.iter().all(|span| span.text.is_ascii())
+ }
+ 
++/// Kerning against the glyph before: the gap goes to that glyph's advance (so an underline
++/// runs on through it) and moves the pen. `prev` is the last glyph of a `"kerning"` font.
++fn kern_before(
++    glyphs: &mut [PreparedGlyph],
++    prev: &mut Option<crate::font::Glyph>,
++    next: crate::font::Glyph,
++    cursor: &mut f32,
++) {
++    if let (Some(before), Some(last)) = (prev.as_ref(), glyphs.last_mut()) {
++        let gap = before.kerning(&next);
++        last.advance += gap;
++        *cursor += gap;
++    }
++    *prev = next.kern.is_some().then_some(next);
++}
++
++/// Where a glyph is drawn: a `"kerning"` glyph's pen position is a fraction, and its bitmap
++/// sits on a whole screen pixel counted from the text's own start `origin`.
++fn placed(origin: f32, pen: f32, glyph: &crate::font::Glyph) -> f32 {
++    glyph
++        .kern
++        .map_or(pen, |kern| origin + kern.snapped(pen - origin))
++}
++
+ fn prepare_glyphs_plain_ascii(
+     font: &crate::font::Font,
+     text: &str,
+@@ -3847,6 +3871,7 @@ fn prepare_glyphs_plain_ascii(
+ ) -> f32 {
+     let default_style = crate::text::Style::default();
+     let mut cursor = x;
++    let mut prev: Option<crate::font::Glyph> = None;
+     for byte in text.bytes() {
+         let ch = char::from(byte);
+         let mut g = font.glyph(ch);
+@@ -3859,8 +3884,10 @@ fn prepare_glyphs_plain_ascii(
+             g.rect = font.native_missing_rect();
+         }
+         let advance = page.map_or(g.advance, |p| p.glyph.advance);
++        let drawn = page.map_or(g, |p| p.glyph);
++        kern_before(glyphs, &mut prev, drawn, &mut cursor);
+         glyphs.push(PreparedGlyph {
+-            x: cursor,
++            x: placed(x, cursor, &drawn),
+             glyph: g,
+             page,
+             effect: None,
+@@ -3891,6 +3918,7 @@ fn prepare_glyphs_ascii(
+     let alpha = (color >> 24) as u8;
+     let mut cursor = x;
+     let mut previous = None;
++    let mut prev: Option<crate::font::Glyph> = None;
+     for span in &text.spans {
+         if span.text.is_empty() {
+             continue;
+@@ -3935,8 +3963,9 @@ fn prepare_glyphs_ascii(
+             }
+             let drawn_glyph = page.map_or(g, |p| p.glyph);
+             let advance = drawn_glyph.advance + if bold { drawn_glyph.offset } else { 0.0 };
++            kern_before(glyphs, &mut prev, drawn_glyph, &mut cursor);
+             glyphs.push(PreparedGlyph {
+-                x: cursor,
++                x: placed(x, cursor, &drawn_glyph),
+                 glyph: g,
+                 page,
+                 effect,
+@@ -3974,6 +4003,7 @@ fn prepare_glyphs_general(
+     let alpha = (color >> 24) as u8;
+     let mut cursor = x;
+     let mut previous = None;
++    let mut prev: Option<crate::font::Glyph> = None;
+     for (i, (ch, style)) in text.chars().enumerate() {
+         let object = (ch == '\u{fffc}')
+             .then_some(style.inline_object.as_ref())
+@@ -3999,6 +4029,7 @@ fn prepare_glyphs_general(
+                 bottom: 8.0,
+                 advance: 8.0,
+                 offset: 1.0,
++                kern: None,
+             }
+         } else {
+             font.glyph_styled(ch, style)
+@@ -4035,8 +4066,9 @@ fn prepare_glyphs_general(
+         let bold = object.is_none() && style.is_bold();
+         let drawn_glyph = page.map_or(g, |p| p.glyph);
+         let advance = drawn_glyph.advance + if bold { drawn_glyph.offset } else { 0.0 };
++        kern_before(glyphs, &mut prev, drawn_glyph, &mut cursor);
+         glyphs.push(PreparedGlyph {
+-            x: cursor,
++            x: placed(x, cursor, &drawn_glyph),
+             glyph: g,
+             page,
+             effect,
+diff --git a/crates/horizon-client-render/src/screen_draw.rs b/crates/horizon-client-render/src/screen_draw.rs
+index 1cc527a45b..e04446c90d 100644
+--- a/crates/horizon-client-render/src/screen_draw.rs
++++ b/crates/horizon-client-render/src/screen_draw.rs
+@@ -247,11 +247,12 @@ impl Measure<'_> {
+     pub fn head(&self, t: &Text, max: i32) -> Text {
+         let mut left = max as f32;
+         let mut out = Text::empty();
++        let mut prev = None;
+         for span in &t.spans {
+             let mut end = None;
+             let mut position = 0;
+             for (i, c, style) in formatted(&span.text, &span.style, &span.style) {
+-                left -= self.0.advance(c, &style);
++                left -= self.0.advance_after(&mut prev, c, &style);
+                 if left >= 0.0 {
+                     position = i + 1;
+                 } else {
+@@ -297,6 +298,7 @@ impl Measure<'_> {
+         let root = Style::default();
+         'restart: loop {
+             let (mut width, mut had_visible) = (0.0f32, false);
++            let mut prev = None;
+             let (mut last_space, mut last_space_style) = (None::<usize>, Style::default());
+             let mut offset = 0;
+             for (pi, (contents, style)) in parts.iter().enumerate() {
+@@ -310,7 +312,7 @@ impl Measure<'_> {
+                             last_space = Some(at);
+                             last_space_style = st.clone();
+                         }
+-                        let w = self.0.advance(c, &st);
++                        let w = self.0.advance_after(&mut prev, c, &st);
+                         width += w;
+                         if !had_visible || width <= max {
+                             had_visible |= w != 0.0;
+-- 
+2.54.0 (Apple Git-157)
+

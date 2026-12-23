@@ -1,7 +1,7 @@
 From 06b1c96475a547683e061d88d147cb359946d24d Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 11:00:00 +0200
-Subject: [PATCH 24/26] end crystal: one crystal's draw is its own method
+Subject: [PATCH 24/27] end crystal: one crystal's draw is its own method
 
 ---
  crates/horizon-client/src/game/world/end.rs | 116 +++++++++++---------

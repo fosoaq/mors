@@ -8,6 +8,16 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 ### New
 - **Baritone**: the new `renderCachedChunks` setting (`/b set renderCachedChunks true`) draws the chunks Baritone remembers from earlier visits where the server sends none, see-through at `cachedChunksOpacity` (0.5 by default). They are replaced by the real chunks as they load.
 
+## 0.24.1
+
+### Improved
+- **Server Spoof**: a Horizon server is now told the name of the latest official Horizon build, as an official client tells it, instead of an internal build name. It is always on and has no setting.
+
+## 0.24.0
+
+### Improved
+- **Interface text**: letters in the menus, the click GUI and the HUD are spaced the way the font was drawn, with its kerning pairs and without rounding every letter to a whole pixel, so lines no longer look uneven.
+
 ## 0.23.1
 
 Mors now runs on the Horizon game build of 19 December, with the game fixes it brings.

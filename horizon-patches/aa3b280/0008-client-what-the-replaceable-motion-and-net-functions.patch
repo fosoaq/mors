@@ -1,7 +1,7 @@
 From e3e6e9e1c2724cb84e2f8040478cd8faf39d6868 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:07:00 +0200
-Subject: [PATCH 08/26] client: what the replaceable motion and net functions
+Subject: [PATCH 08/27] client: what the replaceable motion and net functions
  reach is public
 
 `living_attributes::attribute_error` and `QueuedWriter::send` were `pub(crate)`: a mod's copy

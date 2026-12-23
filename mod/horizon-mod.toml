@@ -1,6 +1,6 @@
 id = "mors"
 name = "Mors"
-version = "0.23.1"
+version = "0.24.1"
 description = "Mors, a utility client for Horizon."
 authors = ["fosoaq"]
 license = "GPL-3.0-or-later"
@@ -13,7 +13,7 @@ capabilities = ["registries"]
 # commit (fosoaq/mors-horizon, branch mors-hooks/aa3b280).
 [native]
 game = "26.3"
-horizon = "6a73752b57f00cd4308423a69aaa63ca9ab9cf8f"
+horizon = "b8f211163ab6641d1a1be9e7ddc9b4fa9f3d5e95"
 mixins = "4b21053b491513f3991272cca1898e39889de06c"
 
 # ---- The event bus: one row per game hook; the core dispatches inside the crate.

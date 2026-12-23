@@ -1,7 +1,7 @@
 From 77964c54009feb9022d13104c716a700855ec9c5 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 21:00:00 +0200
-Subject: [PATCH 10/26] remote: a living entity's interpolation steps come from
+Subject: [PATCH 10/27] remote: a living entity's interpolation steps come from
  their own function
 
 So a native mod can shorten the steps a mob walks to the positions its server sends.

@@ -1,1 +1,1 @@
-{"providers":[{"type":"ttf","file":"mors:montserrat_bold.ttf","size":9.21,"oversample":4,"pixel_grid":true,"shift":[0,0]},{"type":"reference","id":"minecraft:include/default"},{"type":"reference","id":"minecraft:include/unifont"}]}
+{"providers":[{"type":"ttf","file":"mors:montserrat_bold.ttf","size":9.21,"oversample":4,"pixel_grid":true,"kerning":true,"shift":[0,0]},{"type":"reference","id":"minecraft:include/default"},{"type":"reference","id":"minecraft:include/unifont"}]}

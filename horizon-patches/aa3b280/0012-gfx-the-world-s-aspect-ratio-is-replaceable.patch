@@ -1,7 +1,7 @@
 From fe7cfd48a430d972839e423579cb5147f8191990 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Fri, 4 Dec 2026 12:00:00 +0200
-Subject: [PATCH 12/26] gfx: the world's aspect ratio is replaceable
+Subject: [PATCH 12/27] gfx: the world's aspect ratio is replaceable
 
 `world_aspect` gets the window's width over height before `View::screen` builds the lens and
 the frustum from it, so a native mod can stretch the world's picture (the HUD and the

@@ -1,7 +1,7 @@
 From 3cf9be16e27257c25faa89d940aa041e176e1a3b Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 11:00:03 +0200
-Subject: [PATCH 25/26] reconnect: the plan after a lost connection is asked
+Subject: [PATCH 25/27] reconnect: the plan after a lost connection is asked
  through Game methods
 
 ---
