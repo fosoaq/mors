@@ -121,6 +121,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The history and the tags: `tools/release.py bump` runs on main's tree to see what a pull request must hold.
+          fetch-depth: 0
           persist-credentials: false
       - name: Checksums of the new bases, and the merge
         env:

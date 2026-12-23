@@ -16,6 +16,8 @@ differently.
       writes the label and a line in the changelog for players
   official_nightly.py settle DIR
       adds the checksums of the kept bases of the label that DIR (a checkout) names to its .github/deps.sha256
+  official_nightly.py verify PR MAIN INFO AUTHOR
+      PR (a checkout of a label pull request) is exactly what this script and tools/release.py make of MAIN
   official_nightly.py bases DIR
       the names of the bases the label needs
 
@@ -75,6 +77,13 @@ IGNORED = [
 # The fork's patches may touch these watched files: they are the ones compared with an official client on the wire.
 # A patch in any other watched file would change the negotiation, and the label would lie about it.
 PATCHED_AND_VERIFIED = {f"{SRC}/net.rs", f"{SRC}/net/queued_writer.rs"}
+
+
+# The files a label pull request changes, and nothing else.
+LABEL_FILES = {
+    ".github/official-build.txt", ".github/deps.sha256", "CHANGELOG.md", "mod/horizon-mod.toml", "mod/Cargo.toml",
+    "mod/src/core/Cargo.toml", "mod/src/core/Cargo.lock", "mod/src/core/src/runtime.rs", "launcher/Cargo.lock",
+}
 
 
 def read_label(root):
@@ -385,6 +394,40 @@ def settle(root, kept=None, digest=sha256_of):
     return added, missing
 
 
+# ---- is it the workflow's own pull request ---------------------------------------------------------------------
+
+def verify(pr, main, info, expect_author):
+    """Why the pull request in `pr` (a checkout of its head `info['headRefOid']`) is not exactly what this workflow
+    makes from `main` (a checkout of main, with its tags), or None when it is. Only such a pull request is changed or
+    set to merge itself: whoever else can push to a branch of this name, what merges is what the scripts of main make."""
+    if (info.get("author") or {}).get("login") != expect_author:
+        return f"it was not opened by {expect_author}"
+    changed = {f["path"] for f in info.get("files", [])}
+    if not changed:
+        return "it changes no file"
+    if changed - LABEL_FILES:
+        return "it changes other files: " + ", ".join(sorted(changed - LABEL_FILES))
+    _, date, short = read_label(pr)
+    scratch = Path(tempfile.mkdtemp(prefix="expected-", dir=os.environ.get("RUNNER_TEMP") or None)) / "main"
+    git("worktree", "add", "-q", "--detach", str(scratch), "HEAD", cwd=main)
+    write_label(scratch, date, short)
+    done = subprocess.run([sys.executable, "-I", "tools/release.py", "bump", "auto"], cwd=scratch, capture_output=True, text=True)
+    if done.returncode:
+        return f"main's own bump does not run: {done.stderr.strip()[-200:]}"
+    for name in sorted(LABEL_FILES - {".github/deps.sha256"}):
+        if (pr / name).read_bytes() != (scratch / name).read_bytes():
+            return f"{name} is not what main makes of this label"
+    # The checksums: main's lines, and for the bases of this label only the lines the workflow adds.
+    have = (main / ".github/deps.sha256").read_text().splitlines()
+    got = (pr / ".github/deps.sha256").read_text().splitlines()
+    wanted = set(base_names(pr))
+    extra = [l for l in got if l not in have]
+    bad = [l for l in extra if not (re.fullmatch(r"[0-9a-f]{64}  \S+", l) and l.split("  ", 1)[1] in wanted)]
+    if bad or [l for l in have if l not in got]:
+        return "deps.sha256 is not main's plus the checksums of this label's bases"
+    return None
+
+
 # ---- commands ---------------------------------------------------------------------------------------------
 
 def output(**values):
@@ -410,6 +453,11 @@ def main():
     lab.add_argument("--date", required=True)
     lab.add_argument("--short", required=True)
     lab.add_argument("--root", default=str(ROOT))
+    v = sub.add_parser("verify")
+    v.add_argument("root", metavar="pr")
+    v.add_argument("main")
+    v.add_argument("info", help="`gh pr view --json author,files,headRefOid` of the pull request")
+    v.add_argument("author", help="who opens the workflow's pull requests")
     for name in ("settle", "bases"):
         s = sub.add_parser(name)
         s.add_argument("root")
@@ -440,6 +488,12 @@ def main():
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date) or not re.fullmatch(r"[0-9a-f]{7}", args.short):
             sys.exit("a date and a 7 character commit")
         write_label(root, args.date, args.short)
+    elif args.cmd == "verify":
+        why = verify(root, Path(args.main).resolve(), json.loads(Path(args.info).read_text()), args.author)
+        if why:
+            print(f"not the workflow's own: {why}")
+            sys.exit(1)
+        print("the workflow's own")
     elif args.cmd == "bases":
         print("\n".join(base_names(root)))
     elif args.cmd == "settle":
