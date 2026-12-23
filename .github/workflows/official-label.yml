@@ -1,0 +1,130 @@
+name: Official label
+
+# Keeps the game base's official label (.github/official-build.txt) at the newest official Horizon Nightly for the
+# pin's Minecraft version: Horizon clients name their build to a Horizon server, and players move to every new
+# Nightly, so a fixed label turns into a rare one. Once a day (and by hand):
+#   check   finds the newest Nightly of horizon-rust/horizon for the pin's Minecraft version (a newer Nightly for a
+#           later version is ignored) and, when the label is older, compares the code the handshake is made of
+#           between that Nightly and the pin's upstream commit (.github/scripts/official_nightly.py).
+#           The same code: the label can move, and the job rehearses the change. Other code: the job FAILS
+#           with the files that differ, so the failure reaches the maintainer; nothing is proposed.
+#   ship    (main only) opens the pull request that moves the label: the label, the changelog line, the raised
+#           version. Its CI builds the new bases (hours, once) and rehearses the release.
+#   settle  (main only) puts the checksums of those bases into .github/deps.sha256 when they exist and sets the pull
+#           request to merge itself, which releases it. Also runs when a label pull request's CI finishes.
+# ship and settle use a token whose pushes and pull requests start CI (those of GITHUB_TOKEN don't, so `ci-ok`
+# would never come): the secret OFFICIAL_LABEL_TOKEN of the environment `official-label`, which only main may use.
+# By hand: dry_run (the default) only looks; pretend "YYYY-MM-DD <full commit>" tests the check against a made-up
+# newest Nightly and never opens anything.
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only look and report: no pull request, no push"
+        type: boolean
+        default: true
+      pretend:
+        description: 'Test: take "YYYY-MM-DD <full commit>" for the newest Nightly (always a dry run)'
+        required: false
+        default: ""
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: official-label
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      state: ${{ steps.nightly.outputs.state }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The newest official Nightly, and whether the label may follow
+        id: nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRETEND: ${{ inputs.pretend }}
+        run: |
+          python3 -I .github/scripts/official_nightly.py check ${PRETEND:+--pretend "$PRETEND"} --body "$RUNNER_TEMP/body.md"
+      - name: The change, rehearsed (nothing is pushed)
+        if: steps.nightly.outputs.state == 'move'
+        env:
+          DATE: ${{ steps.nightly.outputs.date }}
+          SHORT: ${{ steps.nightly.outputs.short }}
+        run: |
+          python3 -I .github/scripts/official_nightly.py label --date "$DATE" --short "$SHORT"
+          python3 -I tools/release.py bump auto
+          python3 -I tools/release.py check
+          python3 -I .github/scripts/official_nightly.py bases . | tee "$RUNNER_TEMP/bases.txt"
+          {
+            echo
+            echo "### The pull request would be"
+            echo
+            echo '```'
+            git diff --stat
+            echo '```'
+            echo
+            echo "It would need these bases (built by its CI, then listed in deps.sha256):"
+            echo
+            sed 's/^/- `/; s/$/`/' "$RUNNER_TEMP/bases.txt"
+            echo
+            echo "Its text:"
+            echo
+            sed 's/^/> /' "$RUNNER_TEMP/body.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  ship:
+    needs: check
+    if: >-
+      github.ref == 'refs/heads/main' && needs.check.outputs.state == 'move' &&
+      !(github.event_name == 'workflow_dispatch' && (inputs.dry_run || inputs.pretend != ''))
+    environment: official-label
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The pull request that moves the label
+        env:
+          GH_TOKEN: ${{ secrets.OFFICIAL_LABEL_TOKEN }}
+        run: .github/scripts/open_label_pr.sh
+
+  settle:
+    needs: ship
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && (
+        github.event_name == 'schedule' ||
+        (github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.pretend == '') ||
+        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'pull_request' &&
+         startsWith(github.event.workflow_run.head_branch, 'ci/official-label-'))
+      )
+    environment: official-label
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The history and the tags: `tools/release.py bump` runs on main's tree to see what a pull request must hold.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checksums of the new bases, and the merge
+        env:
+          GH_TOKEN: ${{ secrets.OFFICIAL_LABEL_TOKEN }}
+        run: .github/scripts/settle_label_prs.sh

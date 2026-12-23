@@ -114,6 +114,8 @@ jobs:
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
           "$(go env GOPATH)/bin/actionlint" -shellcheck=
+      - name: The official label watcher
+        run: python3 -I .github/scripts/official_nightly_test.py
 
   game:
     needs: changes
