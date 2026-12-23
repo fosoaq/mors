@@ -1,4 +1,4 @@
-From f5ee7e78be0d7c129a76a85a676333ef0b753344 Mon Sep 17 00:00:00 2001
+From f22fc50fe91501b8fd2c734b15ea8f41f6384694 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:05:00 +0200
 Subject: [PATCH 26/26] chunks: a native mod can show client-only columns,
@@ -14,10 +14,13 @@ leave it alone.
 ---
  crates/horizon-client-render/src/chunk.rs     |  34 ++++++
  crates/horizon-client-render/src/mesher.rs    |  71 ++++++++++++
+ crates/horizon-client-render/src/streaming.rs |   5 +-
+ crates/horizon-client/src/game.rs             |   3 +
+ .../src/game/interface/render_settings.rs     |   5 +-
  .../src/game/network/remote/level_state.rs    |   9 ++
  .../src/game/network/remote_chunks.rs         |   7 +-
- .../src/game/world/native_client_only.rs      | 102 ++++++++++++++++++
- 5 files changed, 222 insertions(+), 1 deletion(-)
+ .../src/game/world/native_client_only.rs      | 108 ++++++++++++++++++
+ 8 files changed, 238 insertions(+), 4 deletions(-)
  create mode 100644 crates/horizon-client/src/game/world/native_client_only.rs
 
 diff --git a/crates/horizon-client-render/src/chunk.rs b/crates/horizon-client-render/src/chunk.rs
@@ -170,6 +173,61 @@ index ed8d111769..c59bac4dd1 100644
          &mut self,
          region: &[[Option<&Chunk>; 3]; 3],
          sy: i32,
+diff --git a/crates/horizon-client-render/src/streaming.rs b/crates/horizon-client-render/src/streaming.rs
+index fc6c97583e..3ba9e0f608 100644
+--- a/crates/horizon-client-render/src/streaming.rs
++++ b/crates/horizon-client-render/src/streaming.rs
+@@ -3331,7 +3331,10 @@ impl Streaming {
+                     world.dirty_sections.take_column(x, z);
+                     continue;
+                 }
+-                if !ranges.in_view(x, z) {
++                // A client-only column a mod shows (`Chunk::client_only`) is drawn wherever it is.
++                if !ranges.in_view(x, z)
++                    && world.chunks.get(&(x, z)).is_none_or(|c| c.client_only == 0)
++                {
+                     world.dirty_sections.take_column(x, z);
+                     *self.waiting.entry((x, z)).or_default() |= sections;
+                     continue;
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index b4205ffd72..850c1b9e14 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -1672,6 +1672,8 @@ struct Game<'a> {
+     native_world_request: Option<native_world_request::Request>,
+     /// The built-in screen a mod asked the title to open on its next frame.
+     native_title_request: Option<native_title_request::PendingTitleRequest>,
++    /// How far, in chunks, a native mod's client-only columns reach (0 when it shows none).
++    client_only_reach: i32,
+     /// Armor slots: head, chest, legs, feet.
+     armor: [Option<ItemStack>; 4],
+     /// The off hand (Inventory slot 40, saved as slot 150; menu slot 564 here).
+@@ -12029,6 +12031,7 @@ impl<'a> Game<'a> {
+             title: None,
+             native_world_request: None,
+             native_title_request: None,
++            client_only_reach: 0,
+             armor: [None, None, None, None],
+             offhand: None,
+             equipment: Default::default(),
+diff --git a/crates/horizon-client/src/game/interface/render_settings.rs b/crates/horizon-client/src/game/interface/render_settings.rs
+index eac5c32fc8..c2da70e2d6 100644
+--- a/crates/horizon-client/src/game/interface/render_settings.rs
++++ b/crates/horizon-client/src/game/interface/render_settings.rs
+@@ -274,10 +274,11 @@ impl Game<'_> {
+ 
+     /// Only enabled LOD worlds extend the renderer's range, never simulation.
+     pub(super) fn terrain_distance(&self) -> i32 {
++        let reach = self.client_only_reach;
+         if self.lod.is_some() {
+-            self.streaming.radius.max(self.lod_distance() as i32)
++            self.streaming.radius.max(self.lod_distance() as i32).max(reach)
+         } else {
+-            self.streaming.radius
++            self.streaming.radius.max(reach)
+         }
+     }
+ 
 diff --git a/crates/horizon-client/src/game/network/remote/level_state.rs b/crates/horizon-client/src/game/network/remote/level_state.rs
 index b1ec877b33..b4443f8788 100644
 --- a/crates/horizon-client/src/game/network/remote/level_state.rs
@@ -217,10 +275,10 @@ index b23472d8e3..def9b13fdf 100644
                  self.streaming.replace_remote(&mut self.world, chunk)
 diff --git a/crates/horizon-client/src/game/world/native_client_only.rs b/crates/horizon-client/src/game/world/native_client_only.rs
 new file mode 100644
-index 0000000000..47d289c689
+index 0000000000..71ae80fc74
 --- /dev/null
 +++ b/crates/horizon-client/src/game/world/native_client_only.rs
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,108 @@
 +//! Client-only columns: a native mod shows terrain the server has not sent (Baritone's cached chunks),
 +//! drawn like any column at an alpha, never sent anywhere, and replaced whole by the server's own column
 +//! when it arrives. They sit in the level's chunk map under a `Chunk::client_only` mark, so the renderer
@@ -279,6 +337,12 @@ index 0000000000..47d289c689
 +            .chunks
 +            .get(&(x, z))
 +            .is_some_and(|chunk| chunk.client_only != 0)
++    }
++
++    /// For a native mod: how far from the player, in chunks, its client-only columns reach: the fog and the
++    /// view stretch to it, as they do for far terrain. 0 when it shows none.
++    pub(in crate::game) fn native_set_client_only_reach(&mut self, chunks: i32) {
++        self.client_only_reach = chunks.clamp(0, 64);
 +    }
 +
 +    /// For a native mod: every client-only column draws at `alpha` (1..=255) from now on.
