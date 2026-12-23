@@ -1,4 +1,4 @@
-From b8f211163ab6641d1a1be9e7ddc9b4fa9f3d5e95 Mon Sep 17 00:00:00 2001
+From 1c91de6d30980f492391cdef3e1f4a6841bc6c9e Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:05:00 +0200
 Subject: [PATCH 27/27] chunks: a native mod can show client-only columns,
@@ -13,7 +13,7 @@ never refused for it, and the range drop, the unload event and far terrain
 leave it alone.
 ---
  crates/horizon-client-render/src/chunk.rs     |  34 ++++++
- crates/horizon-client-render/src/mesher.rs    |  85 ++++++++++++++
+ crates/horizon-client-render/src/mesher.rs    |  92 +++++++++++++++
  crates/horizon-client-render/src/streaming.rs |   5 +-
  crates/horizon-client-render/src/terrain.wgsl |   8 +-
  crates/horizon-client/src/game.rs             |   3 +
@@ -21,7 +21,7 @@ leave it alone.
  .../src/game/network/remote/level_state.rs    |   9 ++
  .../src/game/network/remote_chunks.rs         |   7 +-
  .../src/game/world/native_client_only.rs      | 108 ++++++++++++++++++
- 9 files changed, 259 insertions(+), 5 deletions(-)
+ 9 files changed, 266 insertions(+), 5 deletions(-)
  create mode 100644 crates/horizon-client/src/game/world/native_client_only.rs
 
 diff --git a/crates/horizon-client-render/src/chunk.rs b/crates/horizon-client-render/src/chunk.rs
@@ -79,10 +79,10 @@ index b4d1a75114..707517d907 100644
      /// `section << 12 | y << 8 | z << 4 | x`; `None` outside the column.
      pub fn dynamic_cell(&self, x: i32, y: i32, z: i32) -> Option<u32> {
 diff --git a/crates/horizon-client-render/src/mesher.rs b/crates/horizon-client-render/src/mesher.rs
-index ed8d111769..a35375c553 100644
+index ed8d111769..bfeb2a3606 100644
 --- a/crates/horizon-client-render/src/mesher.rs
 +++ b/crates/horizon-client-render/src/mesher.rs
-@@ -359,6 +359,37 @@ mod vertex_tests {
+@@ -359,6 +359,39 @@ mod vertex_tests {
  mod section_mesh_tests {
      use super::*;
  
@@ -94,8 +94,10 @@ index ed8d111769..a35375c553 100644
 +        let quad = |layer, color| [TerrainVertex::new([0.0; 3], [0.0; 2], layer, color, 0xF0F0); 4];
 +        mesh.solid.extend(quad(OPAQUE_LAYER | 3, 0xFF80_4020));
 +        mesh.translucent.extend(quad(5, 0xC010_2030));
++        mesh.packed.push([1; 6]);
 +        mesh.fade_client_only(128);
 +        assert!(mesh.solid.is_empty());
++        assert!(mesh.packed.is_empty());
 +        assert_eq!(mesh.translucent.len(), 8);
 +        let [water, stone] = [&mesh.translucent[..4], &mesh.translucent[4..]];
 +        let ghost = CLIENT_ONLY_SKY | 128 << 8;
@@ -120,7 +122,7 @@ index ed8d111769..a35375c553 100644
      #[test]
      fn compute_bounds_empty_solid_and_translucent() {
          let mut mesh = SectionMesh::default();
-@@ -671,6 +702,42 @@ impl SectionMesh {
+@@ -671,6 +704,47 @@ impl SectionMesh {
              self.sprite_layers.push(layer);
          }
      }
@@ -150,7 +152,12 @@ index ed8d111769..a35375c553 100644
 +            self.translucent_looks.append(&mut self.solid_looks);
 +        }
 +        self.translucent.append(&mut self.solid);
++        // `sort_solid` already laid the solid quads out for the renderer to draw as opaque.
 +        self.solid_tints.clear();
++        self.packed.clear();
++        self.packed_far = false;
++        self.meshlets.clear();
++        self.sides = Sides::default();
 +        for v in &mut self.translucent {
 +            // `OPAQUE_LAYER` in the translucent pass means a mod's faded block (`terrain_fade`).
 +            v.layer &= !OPAQUE_LAYER;
@@ -158,12 +165,12 @@ index ed8d111769..a35375c553 100644
 +            // alpha travels in the light (`terrain.wgsl`'s `terrain_vertex`).
 +            v.light = CLIENT_ONLY_SKY | u16::from(alpha) << 8;
 +        }
-+        self.bounds = None;
++        self.bounds = self.compute_bounds();
 +    }
      /// Finish the compact layer list after meshing has emitted all faces.
      pub fn finish_sprite_layers(&mut self) {
          self.sprite_layers.sort_unstable();
-@@ -2009,6 +2076,10 @@ mod opaque_ice_tests;
+@@ -2009,6 +2083,10 @@ mod opaque_ice_tests;
  mod reuse_tests;
  #[cfg(test)]
  mod tint_tests;
@@ -174,7 +181,7 @@ index ed8d111769..a35375c553 100644
  /// Set on a terrain vertex's sprite layer when its texture alpha must be ignored.
  pub const OPAQUE_LAYER: u16 = 1 << 15;
  /// `TerrainVertex::color`'s alpha byte, stored inverted so the usual 0xFF means nothing: bits
-@@ -2671,6 +2742,20 @@ impl Mesher<'_> {
+@@ -2671,6 +2749,20 @@ impl Mesher<'_> {
      /// The meshing workers' path: `out`'s buffers and `scratch` are reused
      /// rather than allocated per section.
      pub fn mesh_reusing(
