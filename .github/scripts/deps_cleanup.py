@@ -17,7 +17,8 @@ base stay (a line without its archive is harmless and a commit to main would nee
   deps_cleanup.py [--delete] [--main REF] [--repo OWNER/NAME]
 
 Without --delete it only prints the list. It stops (exit 1, deletes nothing) when it cannot work out the current
-key, when the current key has no base in the release, or when a pull request's files can't be read.
+key, when the current key has no base in the release, when a pull request's files can't be read, or when main has
+moved since the checkout (deleting re-checks it last).
 Standard library only; needs `git` (a checkout with the history of main) and an authenticated `gh`.
 """
 import argparse
@@ -93,7 +94,11 @@ def open_pr_keys(repo):
         def raw(path, oid):
             p = run("gh", "api", "-H", "Accept: application/vnd.github.raw+json",
                     f"repos/{repo}/contents/{path}?ref={oid}", check=False)
-            return p.stdout if p.returncode == 0 else None
+            if p.returncode == 0:
+                return p.stdout
+            if "404" in p.stderr or "Not Found" in p.stderr:
+                return None  # the file is not there (a commit older than the label file)
+            sys.exit(f"#{n} at {oid[:7]}: {path} cannot be read ({p.stderr.strip()}); nothing is deleted")
 
         for oid in oids:
             try:
@@ -129,6 +134,12 @@ def main():
     if not a.delete:
         print("dry run: nothing deleted")
         return
+    # Everything above was worked out from this checkout of main and the pull requests read a moment ago: if main
+    # has moved since (a newer pin or label has its own run), the answer may be stale, and nothing is deleted.
+    here = run("git", "rev-parse", a.main).stdout.strip()
+    live = run("gh", "api", f"repos/{a.repo}/commits/main", "--jq", ".sha").stdout.strip()
+    if here != live:
+        sys.exit(f"main moved ({here[:7]} -> {live[:7]}) while this ran: nothing is deleted, its own run decides")
     for d in drop:
         run("gh", "release", "delete-asset", "deps", d, "-R", a.repo, "--yes")
         print(f"deleted {d}")
