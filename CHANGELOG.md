@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.24.0
+
 ### Improved
 - **Interface text**: letters in the menus, the click GUI and the HUD are spaced the way the font was drawn, with its kerning pairs and without rounding every letter to a whole pixel, so lines no longer look uneven.
 
