@@ -1,6 +1,7 @@
 //! Server Spoof: the brand the server is told (vanilla at first) and outgoing plugin channels
 //! dropped (spoof brand, brand, block channels and their keywords; the resource pack spoof is
-//! Mors' Packet Canceller's job).
+//! Mors' Packet Canceller's job). On a Horizon server the rest of the handshake is not a setting: the
+//! game's own build name is the latest official Horizon build's (`.github/official-build.txt`), always.
 
 use crate::{
     module::{Category, Info},
@@ -10,10 +11,10 @@ use crate::{
 pub const ID: &str = "server_spoof";
 
 pub fn info() -> Info {
-    Info::new(ID, "Server Spoof", Category::Server, "Tells the server a client brand of your choice.")
+    Info::new(ID, "Server Spoof", Category::Server, "Tells the server a client brand of your choice. A Horizon server is always told the official Horizon build's name.")
         .setting(
             Setting::text("brand", "Brand", "vanilla")
-                .help("Sent when joining a server; takes effect on the next join."),
+                .help("Sent when joining a server; takes effect on the next join. Official Horizon sends vanilla: keep it on Horizon servers."),
         )
         .setting(
             Setting::bool("block_channels", "Block channels", true)

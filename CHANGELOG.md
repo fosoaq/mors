@@ -5,6 +5,9 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+### Improved
+- **Server Spoof**: a Horizon server is now told the name of the latest official Horizon build, as an official client tells it, instead of an internal build name. It is always on and has no setting.
+
 ## 0.23.1
 
 Mors now runs on the Horizon game build of 19 December, with the game fixes it brings.

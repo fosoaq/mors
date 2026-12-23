@@ -11,7 +11,7 @@
 # built on a Mac (`deps`), as Horizon's own CI builds them once.
 #
 # To keep runs short:
-# - the base (SDK + the game's programs) is built once per pin and kept in `deps` as base-<short>-<platform>.tar.gz;
+# - the base (SDK + the game's programs) is built once per pin and kept in `deps` as base-<short>-<official build's commit>-<platform>.tar.gz;
 #   later runs at that pin only build Mors (minutes, not hours): the first build at a new pin takes hours, start it early;
 # - everything cheap that can fail (inputs, Horizon's launcher starting, mors-release) runs first.
 #
@@ -138,13 +138,20 @@ jobs:
           [ "$#" -eq 1 ] && patches=$1
           upstream=$(cat "${patches}UPSTREAM")
           [ -n "$upstream" ]
+          # The official build the base presents itself as (.github/official-build.txt); its commit is in the base's
+          # name, so a base built under another label is never taken for this one.
+          official_version=$(sed -n 's/^version=//p' .github/official-build.txt)
+          official_nightly=$(sed -n 's/^nightly=//p' .github/official-build.txt)
+          [ -n "$official_version" ] && [ -n "$official_nightly" ]
           {
             echo "patches=$patches"
             echo "upstream=$upstream"
             echo "ushort=${upstream:0:7}"
             echo "horizon=$horizon"
             echo "version=$version"
-            echo "base_asset=base-${horizon:0:7}-$PLATFORM.tar.gz"
+            echo "official_version=$official_version"
+            echo "official_nightly=$official_nightly"
+            echo "base_asset=base-${horizon:0:7}-${official_nightly##* }-$PLATFORM.tar.gz"
           } >> "$GITHUB_OUTPUT"
           echo "Horizon $horizon, Mors $version, $PLATFORM"
 
@@ -263,6 +270,7 @@ jobs:
           "$GITHUB_WORKSPACE/.github/scripts/kept.sh" "$BASE_ASSET"
           tar -xzf "$BASE_ASSET" && rm "${W:?}/${BASE_ASSET:?}"
           ls -la bin sdk
+          "$GITHUB_WORKSPACE/.github/scripts/official_label.sh" "$W" "$EXE"
 
       - name: The base, built once (the game's programs and the prebuilt SDK)
         if: steps.deps.outputs.cached != 'true'
@@ -274,6 +282,9 @@ jobs:
           JOBS: ${{ matrix.jobs }}
           BASE_ASSET: ${{ steps.pin.outputs.base_asset }}
           USHORT: ${{ steps.pin.outputs.ushort }}
+          # What an official build sets: the game's programs and libraries name that build (.github/official-build.txt).
+          HORIZON_VERSION: ${{ steps.pin.outputs.official_version }}
+          HORIZON_NIGHTLY: ${{ steps.pin.outputs.official_nightly }}
         run: |
           [ -z "$JOBS" ] || export CARGO_BUILD_JOBS="$JOBS"
           case "$RUNNER_OS" in
@@ -303,6 +314,7 @@ jobs:
           rm -rf "${W:?}/target/release"
           "$PY" tools/prebuilt_game.py build "$WM/sdk"
           kill "$beat" 2> /dev/null || true
+          "$GITHUB_WORKSPACE/.github/scripts/official_label.sh" "$W" "$EXE"
           if [ "$RUNNER_OS" = macOS ]; then
             "$GITHUB_WORKSPACE/launcher/packaging/macos/check_program.sh" "$PROMISED" "$W"/bin/horizon-{client,ctl,prepare,server}
             tar_flags=(--no-xattrs)
