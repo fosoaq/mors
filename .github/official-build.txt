@@ -3,11 +3,11 @@
 # source would name its crate version, which no official build has. Builds of the base carry these two values
 # (HORIZON_VERSION, HORIZON_NIGHTLY), so every Mors player announces the same, most common build.
 #
-# Pick the newest official Nightly of the pin's Minecraft version, then check that its network code is the
-# pin's: `git diff <its commit> <upstream commit of the pin> -- crates/horizon-protocol crates/horizon-client/src`
-# must show nothing in net.rs, raw_payloads.rs, build_mismatch.rs, datapack_net.rs, content_identity.rs,
-# menu_extra_net.rs, viewed_levels_net.rs, data_maps_net.rs (a change there is a negotiation the label would lie
-# about). `version` is the Nightly's tag without its commit (`nightly-<date>`), `nightly` the `<date> <short sha>`
-# of its title.
+# The workflow "Official label" (.github/workflows/official-label.yml) keeps these two values at the newest official
+# Nightly of the pin's Minecraft version, and moves them (in a pull request that releases) only when that Nightly's
+# network code is the pin's: .github/scripts/official_nightly.py lists what is compared (the protocol crate, net.rs
+# and the modules of the negotiation). A Nightly it refuses changes the negotiation: compare Mors with that build
+# on the wire before moving the label by hand. `version` is the Nightly's tag without its commit
+# (`nightly-<date>`), `nightly` the `<date> <short sha>` of its title.
 version=nightly-2026-12-20
 nightly=2026-12-20 c666da0
