@@ -1,4 +1,4 @@
-From 7f5eb0acf72160262e50430b5ef24590658fdadb Mon Sep 17 00:00:00 2001
+From 37dc2205e5f52bf530e40547b830c612087d474e Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:05:00 +0200
 Subject: [PATCH 27/27] chunks: a native mod can show client-only columns,
@@ -14,7 +14,8 @@ leave it alone. The renderer's section walk and the fog reach as far as the
 mod says (`native_set_client_only_reach`).
 ---
  crates/horizon-client-render/src/chunk.rs     |  34 ++++++
- crates/horizon-client-render/src/mesher.rs    |  92 +++++++++++++++
+ crates/horizon-client-render/src/mesher.rs    | 104 +++++++++++++++++
+ .../horizon-client-render/src/oit_world.wgsl  |   4 +
  crates/horizon-client-render/src/streaming.rs |   5 +-
  crates/horizon-client-render/src/terrain.wgsl |   8 +-
  crates/horizon-client/src/game.rs             |   6 +-
@@ -22,7 +23,7 @@ mod says (`native_set_client_only_reach`).
  .../src/game/network/remote/level_state.rs    |   9 ++
  .../src/game/network/remote_chunks.rs         |   7 +-
  .../src/game/world/native_client_only.rs      | 108 ++++++++++++++++++
- 9 files changed, 268 insertions(+), 6 deletions(-)
+ 10 files changed, 284 insertions(+), 6 deletions(-)
  create mode 100644 crates/horizon-client/src/game/world/native_client_only.rs
 
 diff --git a/crates/horizon-client-render/src/chunk.rs b/crates/horizon-client-render/src/chunk.rs
@@ -80,10 +81,10 @@ index b4d1a75114..707517d907 100644
      /// `section << 12 | y << 8 | z << 4 | x`; `None` outside the column.
      pub fn dynamic_cell(&self, x: i32, y: i32, z: i32) -> Option<u32> {
 diff --git a/crates/horizon-client-render/src/mesher.rs b/crates/horizon-client-render/src/mesher.rs
-index ed8d111769..bfeb2a3606 100644
+index ed8d111769..1a0de918cd 100644
 --- a/crates/horizon-client-render/src/mesher.rs
 +++ b/crates/horizon-client-render/src/mesher.rs
-@@ -359,6 +359,39 @@ mod vertex_tests {
+@@ -359,6 +359,45 @@ mod vertex_tests {
  mod section_mesh_tests {
      use super::*;
  
@@ -112,29 +113,41 @@ index ed8d111769..bfeb2a3606 100644
 +                .iter()
 +                .all(|v| v.layer == 3 && v.color == 0xFF80_4020 && v.light == ghost)
 +        );
-+        // opaque: left as it was
++        // opaque: still solid, lit the same way
 +        let mut opaque = SectionMesh::default();
 +        opaque.solid.extend(quad(OPAQUE_LAYER | 3, 0xFF80_4020));
 +        opaque.fade_client_only(255);
 +        assert_eq!(opaque.solid.len(), 4);
 +        assert!(opaque.translucent.is_empty());
++        assert!(
++            opaque
++                .solid
++                .iter()
++                .all(|v| v.layer == OPAQUE_LAYER | 3 && v.light == CLIENT_ONLY_SKY | 255 << 8)
++        );
 +    }
 +
      #[test]
      fn compute_bounds_empty_solid_and_translucent() {
          let mut mesh = SectionMesh::default();
-@@ -671,6 +704,47 @@ impl SectionMesh {
+@@ -671,6 +710,53 @@ impl SectionMesh {
              self.sprite_layers.push(layer);
          }
      }
 +    /// A client-only column's section (`Chunk::client_only`): every quad in the translucent pass
 +    /// drawn at `alpha`/255 (the vertex light says so: `CLIENT_ONLY_SKY`), nothing for block
 +    /// entities or light colours.
-+    /// 255 leaves it a solid mesh.
++    /// 255 leaves it a solid mesh (lit the same way).
 +    pub fn fade_client_only(&mut self, alpha: u8) {
 +        self.block_entities.clear();
 +        self.lights.clear();
 +        if alpha == u8::MAX {
++            // Solid, but lit as the faint ones are: the cached blocks have no light of their own.
++            // No tints: the compact layout has no room for that light.
++            self.solid_tints.clear();
++            for v in self.solid.iter_mut().chain(&mut self.translucent) {
++                v.light = CLIENT_ONLY_SKY | u16::from(alpha) << 8;
++            }
 +            return;
 +        }
 +        let solid_quads = self.solid.len() / 4;
@@ -171,7 +184,7 @@ index ed8d111769..bfeb2a3606 100644
      /// Finish the compact layer list after meshing has emitted all faces.
      pub fn finish_sprite_layers(&mut self) {
          self.sprite_layers.sort_unstable();
-@@ -2009,6 +2083,10 @@ mod opaque_ice_tests;
+@@ -2009,6 +2095,10 @@ mod opaque_ice_tests;
  mod reuse_tests;
  #[cfg(test)]
  mod tint_tests;
@@ -182,7 +195,7 @@ index ed8d111769..bfeb2a3606 100644
  /// Set on a terrain vertex's sprite layer when its texture alpha must be ignored.
  pub const OPAQUE_LAYER: u16 = 1 << 15;
  /// `TerrainVertex::color`'s alpha byte, stored inverted so the usual 0xFF means nothing: bits
-@@ -2671,6 +2749,20 @@ impl Mesher<'_> {
+@@ -2671,6 +2761,20 @@ impl Mesher<'_> {
      /// The meshing workers' path: `out`'s buffers and `scratch` are reused
      /// rather than allocated per section.
      pub fn mesh_reusing(
@@ -203,6 +216,21 @@ index ed8d111769..bfeb2a3606 100644
          &mut self,
          region: &[[Option<&Chunk>; 3]; 3],
          sy: i32,
+diff --git a/crates/horizon-client-render/src/oit_world.wgsl b/crates/horizon-client-render/src/oit_world.wgsl
+index 42526f64df..562b4ad37d 100644
+--- a/crates/horizon-client-render/src/oit_world.wgsl
++++ b/crates/horizon-client-render/src/oit_world.wgsl
+@@ -24,6 +24,10 @@ fn oit_alpha_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32,
+         let block = max(f32(light.y), dynamic_block_light(pos));
+         alpha = sample_lightmap(f32(light.x) / 16.0, block / 16.0).a;
+     }
++    // A client-only column's vertex (`terrain_vertex`): the block light byte is its alpha.
++    if light.x == 255u {
++        alpha = f32(light.y) / 255.0;
++    }
+     const CHUNK_FULLY_VISIBLE_RANGE: f32 = 16.0;
+     let vis = instance_visibility(w);
+     var visibility = 1.0;
 diff --git a/crates/horizon-client-render/src/streaming.rs b/crates/horizon-client-render/src/streaming.rs
 index fc6c97583e..3ba9e0f608 100644
 --- a/crates/horizon-client-render/src/streaming.rs
