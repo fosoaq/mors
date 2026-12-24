@@ -1,4 +1,4 @@
-From 1c91de6d30980f492391cdef3e1f4a6841bc6c9e Mon Sep 17 00:00:00 2001
+From 7f5eb0acf72160262e50430b5ef24590658fdadb Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:05:00 +0200
 Subject: [PATCH 27/27] chunks: a native mod can show client-only columns,
@@ -10,18 +10,19 @@ chunks beyond the view distance. It sits in the level's chunk map and is
 meshed like any column, every quad in the translucent pass at its alpha
 (`SectionMesh::fade_client_only`). A server's column replaces it whole, is
 never refused for it, and the range drop, the unload event and far terrain
-leave it alone.
+leave it alone. The renderer's section walk and the fog reach as far as the
+mod says (`native_set_client_only_reach`).
 ---
  crates/horizon-client-render/src/chunk.rs     |  34 ++++++
  crates/horizon-client-render/src/mesher.rs    |  92 +++++++++++++++
  crates/horizon-client-render/src/streaming.rs |   5 +-
  crates/horizon-client-render/src/terrain.wgsl |   8 +-
- crates/horizon-client/src/game.rs             |   3 +
+ crates/horizon-client/src/game.rs             |   6 +-
  .../src/game/interface/render_settings.rs     |   5 +-
  .../src/game/network/remote/level_state.rs    |   9 ++
  .../src/game/network/remote_chunks.rs         |   7 +-
  .../src/game/world/native_client_only.rs      | 108 ++++++++++++++++++
- 9 files changed, 266 insertions(+), 5 deletions(-)
+ 9 files changed, 268 insertions(+), 6 deletions(-)
  create mode 100644 crates/horizon-client/src/game/world/native_client_only.rs
 
 diff --git a/crates/horizon-client-render/src/chunk.rs b/crates/horizon-client-render/src/chunk.rs
@@ -239,7 +240,7 @@ index 7c6bec3e25..7aaaf3e60b 100644
          out.color = vec4(min(out.color.rgb + color.rgb * native_colored_light(pos), vec3(1.0)), out.color.a);
      }
 diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
-index b4205ffd72..850c1b9e14 100644
+index b4205ffd72..daeb49969a 100644
 --- a/crates/horizon-client/src/game.rs
 +++ b/crates/horizon-client/src/game.rs
 @@ -1672,6 +1672,8 @@ struct Game<'a> {
@@ -251,7 +252,17 @@ index b4205ffd72..850c1b9e14 100644
      /// Armor slots: head, chest, legs, feet.
      armor: [Option<ItemStack>; 4],
      /// The off hand (Inventory slot 40, saved as slot 150; menu slot 564 here).
-@@ -12029,6 +12031,7 @@ impl<'a> Game<'a> {
+@@ -9582,7 +9584,8 @@ impl Game<'_> {
+             shadow_scene_revision: (self.world.revision, self.world.chunks.membership_revision()),
+             shadow_cache: self.settings.horizon.shadow_cache,
+             distance,
+-            detail_distance: (self.streaming.radius * 16) as f32,
++            // The sections of the client-only columns a mod shows (`client_only_reach`) draw as the near ones do.
++            detail_distance: (self.streaming.radius.max(self.client_only_reach) * 16) as f32,
+             world_warp,
+             depth_far,
+             underwater,
+@@ -12029,6 +12032,7 @@ impl<'a> Game<'a> {
              title: None,
              native_world_request: None,
              native_title_request: None,
