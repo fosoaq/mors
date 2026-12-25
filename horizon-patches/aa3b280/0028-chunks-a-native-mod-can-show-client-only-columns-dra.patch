@@ -1,7 +1,7 @@
-From 37dc2205e5f52bf530e40547b830c612087d474e Mon Sep 17 00:00:00 2001
+From 6d84f8783f5df8ab26fca23025b7c0d44afd8e75 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:05:00 +0200
-Subject: [PATCH 27/27] chunks: a native mod can show client-only columns,
+Subject: [PATCH 28/28] chunks: a native mod can show client-only columns,
  drawn translucent
 
 `Chunk::client_only` (an alpha) marks a column no server sent: a native mod

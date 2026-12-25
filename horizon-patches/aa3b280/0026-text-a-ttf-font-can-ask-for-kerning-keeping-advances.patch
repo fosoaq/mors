@@ -1,7 +1,7 @@
 From 36fff7cc2be38ca2d52757aa187fd395aa286092 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 23:44:29 +0200
-Subject: [PATCH 26/27] text: a ttf font can ask for kerning, keeping advances
+Subject: [PATCH 26/26] text: a ttf font can ask for kerning, keeping advances
  in fractional pixels
 
 `"kerning": true` on a ttf provider (not vanilla) stops rounding each glyph's advance to a

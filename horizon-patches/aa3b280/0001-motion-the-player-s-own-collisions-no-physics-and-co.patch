@@ -1,7 +1,7 @@
 From 3c0159dfaa07de139ad88fd94b50bcbc98929502 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 12:00:00 +0200
-Subject: [PATCH 01/27] motion: the player's own collisions, no-physics and
+Subject: [PATCH 01/26] motion: the player's own collisions, no-physics and
  cobweb take a native mod's hand
 
 `MotionWorld::self_collide` and `self_no_physics` hold what `EntityMoveWorld::collide` and
