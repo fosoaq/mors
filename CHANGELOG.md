@@ -5,6 +5,11 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.25.1
+
+### Fixed
+- **Logout Spots**: the game no longer freezes a few seconds after joining a server whose player list shows a latency of 0 (Hypixel, for one) when a player moves out of sight.
+
 ## 0.25.0
 
 ### New

@@ -381,6 +381,13 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut 
     }
 }
 
+/// Whether the server's player list has `uuid`. It never takes the runtime, so it is safe inside
+/// `runtime::with` (`tab` is not: it resolves a latency of 0 through the runtime, and that lock
+/// is not re-entrant).
+pub(in crate::game) fn listed(game: &Game<'_>, uuid: u128) -> bool {
+    game.remote.as_ref().is_some_and(|r| r.tab_players.contains_key(&uuid))
+}
+
 /// A listed player's latency (ms) and game mode, for Nametags.
 pub(in crate::game) fn tab(game: &Game<'_>, uuid: u128) -> Option<(i32, i32)> {
     let t = game.remote.as_ref()?.tab_players.get(&uuid)?;

@@ -52,7 +52,7 @@ pub(in crate::game) fn is_bot(game: &Game<'_>, id: u32) -> bool {
     {
         return false;
     }
-    let listed = game.remote_player_uuid(id).is_some_and(|u| crate::game::remote::mors_watch::tab(game, u).is_some());
+    let listed = game.remote_player_uuid(id).is_some_and(|u| crate::game::remote::mors_watch::listed(game, u));
     anti_bot::bot(listed, game.remote_player_name(id), tab, name)
 }
 
@@ -629,13 +629,14 @@ fn trails_tick(game: &Game<'_>, es: &[Entity]) {
     let seen: Vec<logout_spots::Seen> = es
         .iter()
         .filter(|e| {
-            e.class == Class::Player && e.uuid.is_some_and(|u| crate::game::remote::mors_watch::tab(game, u).is_some())
+            e.class == Class::Player && e.uuid.is_some_and(|u| crate::game::remote::mors_watch::listed(game, u))
         })
         .filter_map(|e| {
             Some(logout_spots::Seen { uuid: e.uuid?, name: e.name.clone()?, min: e.min, max: e.max, health: e.health })
         })
         .collect();
-    let listed = |u: u128| crate::game::remote::mors_watch::tab(game, u).is_some();
+    // Called inside `runtime::with` below: it must not take the runtime again.
+    let listed = |u: u128| crate::game::remote::mors_watch::listed(game, u);
     let now = now_ms();
     sight_tick(game, es, fresh);
     runtime::with(|rt| {
