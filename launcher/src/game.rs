@@ -49,7 +49,7 @@ pub fn screenshots_stamp(instance_home: &Path) -> Option<SystemTime> {
 /// A screenshot's width over its height, read from its header (None: not a picture).
 pub fn aspect(path: &Path) -> Option<f32> {
     let (w, h) = image::image_dimensions(path).ok()?;
-    (h > 0).then(|| w as f32 / h as f32)
+    (h > 0).then_some(w as f32 / h as f32)
 }
 
 /// A copy of `shot` for the grid (JPEG, at most 1280 wide: sharp in a wide window on a Retina
