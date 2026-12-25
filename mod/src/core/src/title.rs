@@ -238,7 +238,7 @@ pub fn panorama(size: [f32; 2], yaw_deg: f32) -> Vec<Draw> {
     let project = |[x, y, z]: [f32; 3]| -> Option<[f32; 2]> {
         let (x1, z1) = (x * cy - z * sy, x * sy + z * cy);
         let (y2, z2) = (y * cp - z1 * sp, y * sp + z1 * cp);
-        (z2 > 0.05).then(|| [w / 2.0 + f * x1 / z2, h / 2.0 - f * y2 / z2])
+        (z2 > 0.05).then_some([w / 2.0 + f * x1 / z2, h / 2.0 - f * y2 / z2])
     };
     let mut out = Vec::new();
     let step = 2.0 / CELLS as f32;

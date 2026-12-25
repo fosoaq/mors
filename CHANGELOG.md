@@ -5,6 +5,11 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.24.2
+
+### Fixed
+- **Interface text**: a damaged or malicious font in a server's resource pack could crash or freeze the game while its letter spacing was read. Fonts are now read within fixed limits, and the memory kept for letter spacing is freed when resources reload.
+
 ## 0.24.1
 
 ### Improved
