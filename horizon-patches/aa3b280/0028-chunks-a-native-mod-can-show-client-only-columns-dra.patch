@@ -1,0 +1,480 @@
+From 6d84f8783f5df8ab26fca23025b7c0d44afd8e75 Mon Sep 17 00:00:00 2001
+From: fosoaq <68387943+fosoaq@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:05:00 +0200
+Subject: [PATCH 28/28] chunks: a native mod can show client-only columns,
+ drawn translucent
+
+`Chunk::client_only` (an alpha) marks a column no server sent: a native mod
+adds one with `Game::native_set_client_only_column`, such as Baritone's cached
+chunks beyond the view distance. It sits in the level's chunk map and is
+meshed like any column, every quad in the translucent pass at its alpha
+(`SectionMesh::fade_client_only`). A server's column replaces it whole, is
+never refused for it, and the range drop, the unload event and far terrain
+leave it alone. The renderer's section walk and the fog reach as far as the
+mod says (`native_set_client_only_reach`).
+---
+ crates/horizon-client-render/src/chunk.rs     |  34 ++++++
+ crates/horizon-client-render/src/mesher.rs    | 104 +++++++++++++++++
+ .../horizon-client-render/src/oit_world.wgsl  |   4 +
+ crates/horizon-client-render/src/streaming.rs |   5 +-
+ crates/horizon-client-render/src/terrain.wgsl |   8 +-
+ crates/horizon-client/src/game.rs             |   6 +-
+ .../src/game/interface/render_settings.rs     |   5 +-
+ .../src/game/network/remote/level_state.rs    |   9 ++
+ .../src/game/network/remote_chunks.rs         |   7 +-
+ .../src/game/world/native_client_only.rs      | 108 ++++++++++++++++++
+ 10 files changed, 284 insertions(+), 6 deletions(-)
+ create mode 100644 crates/horizon-client/src/game/world/native_client_only.rs
+
+diff --git a/crates/horizon-client-render/src/chunk.rs b/crates/horizon-client-render/src/chunk.rs
+index b4d1a75114..707517d907 100644
+--- a/crates/horizon-client-render/src/chunk.rs
++++ b/crates/horizon-client-render/src/chunk.rs
+@@ -1009,6 +1009,10 @@ pub struct Chunk {
+     /// The chunk came in holding a `dynamic_light` state and its cells are not asked yet: no light
+     /// job reads it until they are (`streaming::light_region_ready`).
+     pub dynamic_pending: bool,
++    /// 0 for a column a server (or this world) made; 1..=255 for a client-only column a native
++    /// mod shows (cached chunks), where it is the alpha its blocks draw with (255: opaque). Such
++    /// a column is never sent anywhere and a server's column replaces it whole (`Chunk::client_only_column`).
++    pub client_only: u8,
+ }
+ impl Chunk {
+     /// Sets the block entities of a save snapshot with the store revision of
+@@ -1133,8 +1137,38 @@ impl Chunk {
+             entities: Vec::new(),
+             dynamic_emission: Default::default(),
+             dynamic_pending: false,
++            client_only: 0,
+         }
+     }
++    /// A column a native mod shows on the client only: `sections[i]` holds the 4,096 block states of
++    /// the section `i` of `layout` in [`index`] order, or nothing for air, and `alpha` (1..=255) is
++    /// how opaque it draws. Lit by the sky everywhere.
++    pub fn client_only_column(
++        x: i32,
++        z: i32,
++        layout: ColumnLayout,
++        sections: &[Vec<u32>],
++        alpha: u8,
++    ) -> Self {
++        let mut built: Vec<Section> = (0..layout.sections())
++            .map(|i| match sections.get(i) {
++                Some(states) if states.len() == 4096 => {
++                    let mut values = [0u32; 4096];
++                    values.copy_from_slice(states);
++                    Section {
++                        blocks: Section::from_blocks(&values),
++                        ..Section::default()
++                    }
++                }
++                _ => Section::default(),
++            })
++            .collect();
++        let mut chunk = Self::from_sections(x, z, layout, &mut built);
++        chunk.lit = true;
++        chunk.light_loaded = true;
++        chunk.client_only = alpha.max(1);
++        chunk
++    }
+     /// The [`Self::dynamic_emission`] key of the cell at `y` (chunk-local `x`, `z`):
+     /// `section << 12 | y << 8 | z << 4 | x`; `None` outside the column.
+     pub fn dynamic_cell(&self, x: i32, y: i32, z: i32) -> Option<u32> {
+diff --git a/crates/horizon-client-render/src/mesher.rs b/crates/horizon-client-render/src/mesher.rs
+index ed8d111769..1a0de918cd 100644
+--- a/crates/horizon-client-render/src/mesher.rs
++++ b/crates/horizon-client-render/src/mesher.rs
+@@ -359,6 +359,45 @@ mod vertex_tests {
+ mod section_mesh_tests {
+     use super::*;
+ 
++    /// A client-only column (`Chunk::client_only`) draws every quad translucent at its alpha, without the bit
++    /// that would hand its alpha to a mod's faded blocks.
++    #[test]
++    fn a_client_only_mesh_is_translucent_at_its_alpha() {
++        let mut mesh = SectionMesh::default();
++        let quad = |layer, color| [TerrainVertex::new([0.0; 3], [0.0; 2], layer, color, 0xF0F0); 4];
++        mesh.solid.extend(quad(OPAQUE_LAYER | 3, 0xFF80_4020));
++        mesh.translucent.extend(quad(5, 0xC010_2030));
++        mesh.packed.push([1; 6]);
++        mesh.fade_client_only(128);
++        assert!(mesh.solid.is_empty());
++        assert!(mesh.packed.is_empty());
++        assert_eq!(mesh.translucent.len(), 8);
++        let [water, stone] = [&mesh.translucent[..4], &mesh.translucent[4..]];
++        let ghost = CLIENT_ONLY_SKY | 128 << 8;
++        assert!(
++            water
++                .iter()
++                .all(|v| v.layer == 5 && v.color == 0xC010_2030 && v.light == ghost)
++        );
++        assert!(
++            stone
++                .iter()
++                .all(|v| v.layer == 3 && v.color == 0xFF80_4020 && v.light == ghost)
++        );
++        // opaque: still solid, lit the same way
++        let mut opaque = SectionMesh::default();
++        opaque.solid.extend(quad(OPAQUE_LAYER | 3, 0xFF80_4020));
++        opaque.fade_client_only(255);
++        assert_eq!(opaque.solid.len(), 4);
++        assert!(opaque.translucent.is_empty());
++        assert!(
++            opaque
++                .solid
++                .iter()
++                .all(|v| v.layer == OPAQUE_LAYER | 3 && v.light == CLIENT_ONLY_SKY | 255 << 8)
++        );
++    }
++
+     #[test]
+     fn compute_bounds_empty_solid_and_translucent() {
+         let mut mesh = SectionMesh::default();
+@@ -671,6 +710,53 @@ impl SectionMesh {
+             self.sprite_layers.push(layer);
+         }
+     }
++    /// A client-only column's section (`Chunk::client_only`): every quad in the translucent pass
++    /// drawn at `alpha`/255 (the vertex light says so: `CLIENT_ONLY_SKY`), nothing for block
++    /// entities or light colours.
++    /// 255 leaves it a solid mesh (lit the same way).
++    pub fn fade_client_only(&mut self, alpha: u8) {
++        self.block_entities.clear();
++        self.lights.clear();
++        if alpha == u8::MAX {
++            // Solid, but lit as the faint ones are: the cached blocks have no light of their own.
++            // No tints: the compact layout has no room for that light.
++            self.solid_tints.clear();
++            for v in self.solid.iter_mut().chain(&mut self.translucent) {
++                v.light = CLIENT_ONLY_SKY | u16::from(alpha) << 8;
++            }
++            return;
++        }
++        let solid_quads = self.solid.len() / 4;
++        let translucent_quads = self.translucent.len() / 4;
++        if !self.translucent_sources.is_empty() || !self.solid_sources.is_empty() {
++            self.translucent_sources
++                .resize(translucent_quads, TerrainSource::default());
++            self.solid_sources
++                .resize(solid_quads, TerrainSource::default());
++            self.translucent_sources.append(&mut self.solid_sources);
++        }
++        if !self.translucent_looks.is_empty() || !self.solid_looks.is_empty() {
++            self.translucent_looks
++                .resize(translucent_quads, QuadLook::default());
++            self.solid_looks.resize(solid_quads, QuadLook::default());
++            self.translucent_looks.append(&mut self.solid_looks);
++        }
++        self.translucent.append(&mut self.solid);
++        // `sort_solid` already laid the solid quads out for the renderer to draw as opaque.
++        self.solid_tints.clear();
++        self.packed.clear();
++        self.packed_far = false;
++        self.meshlets.clear();
++        self.sides = Sides::default();
++        for v in &mut self.translucent {
++            // `OPAQUE_LAYER` in the translucent pass means a mod's faded block (`terrain_fade`).
++            v.layer &= !OPAQUE_LAYER;
++            // The colour's alpha byte holds the HDR tier and the fluid and emission marks, so the
++            // alpha travels in the light (`terrain.wgsl`'s `terrain_vertex`).
++            v.light = CLIENT_ONLY_SKY | u16::from(alpha) << 8;
++        }
++        self.bounds = self.compute_bounds();
++    }
+     /// Finish the compact layer list after meshing has emitted all faces.
+     pub fn finish_sprite_layers(&mut self) {
+         self.sprite_layers.sort_unstable();
+@@ -2009,6 +2095,10 @@ mod opaque_ice_tests;
+ mod reuse_tests;
+ #[cfg(test)]
+ mod tint_tests;
++/// A terrain vertex whose sky light byte is this (a real one is at most 240) belongs to a
++/// client-only column drawn translucent: its block light byte is the alpha. `terrain.wgsl`'s
++/// `terrain_vertex` reads it.
++pub const CLIENT_ONLY_SKY: u16 = 0xFF;
+ /// Set on a terrain vertex's sprite layer when its texture alpha must be ignored.
+ pub const OPAQUE_LAYER: u16 = 1 << 15;
+ /// `TerrainVertex::color`'s alpha byte, stored inverted so the usual 0xFF means nothing: bits
+@@ -2671,6 +2761,20 @@ impl Mesher<'_> {
+     /// The meshing workers' path: `out`'s buffers and `scratch` are reused
+     /// rather than allocated per section.
+     pub fn mesh_reusing(
++        &mut self,
++        region: &[[Option<&Chunk>; 3]; 3],
++        sy: i32,
++        out: SectionMesh,
++        scratch: &mut MeshScratch,
++    ) -> SectionMesh {
++        let alpha = region[1][1].map_or(0, |c| c.client_only);
++        let mut out = self.mesh_section_reusing(region, sy, out, scratch);
++        if alpha != 0 {
++            out.fade_client_only(alpha);
++        }
++        out
++    }
++    fn mesh_section_reusing(
+         &mut self,
+         region: &[[Option<&Chunk>; 3]; 3],
+         sy: i32,
+diff --git a/crates/horizon-client-render/src/oit_world.wgsl b/crates/horizon-client-render/src/oit_world.wgsl
+index 42526f64df..562b4ad37d 100644
+--- a/crates/horizon-client-render/src/oit_world.wgsl
++++ b/crates/horizon-client-render/src/oit_world.wgsl
+@@ -24,6 +24,10 @@ fn oit_alpha_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32,
+         let block = max(f32(light.y), dynamic_block_light(pos));
+         alpha = sample_lightmap(f32(light.x) / 16.0, block / 16.0).a;
+     }
++    // A client-only column's vertex (`terrain_vertex`): the block light byte is its alpha.
++    if light.x == 255u {
++        alpha = f32(light.y) / 255.0;
++    }
+     const CHUNK_FULLY_VISIBLE_RANGE: f32 = 16.0;
+     let vis = instance_visibility(w);
+     var visibility = 1.0;
+diff --git a/crates/horizon-client-render/src/streaming.rs b/crates/horizon-client-render/src/streaming.rs
+index fc6c97583e..3ba9e0f608 100644
+--- a/crates/horizon-client-render/src/streaming.rs
++++ b/crates/horizon-client-render/src/streaming.rs
+@@ -3331,7 +3331,10 @@ impl Streaming {
+                     world.dirty_sections.take_column(x, z);
+                     continue;
+                 }
+-                if !ranges.in_view(x, z) {
++                // A client-only column a mod shows (`Chunk::client_only`) is drawn wherever it is.
++                if !ranges.in_view(x, z)
++                    && world.chunks.get(&(x, z)).is_none_or(|c| c.client_only == 0)
++                {
+                     world.dirty_sections.take_column(x, z);
+                     *self.waiting.entry((x, z)).or_default() |= sections;
+                     continue;
+diff --git a/crates/horizon-client-render/src/terrain.wgsl b/crates/horizon-client-render/src/terrain.wgsl
+index 7c6bec3e25..7aaaf3e60b 100644
+--- a/crates/horizon-client-render/src/terrain.wgsl
++++ b/crates/horizon-client-render/src/terrain.wgsl
+@@ -723,8 +723,14 @@ fn terrain_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f3
+             break;
+         }
+     }
+-    let block = max(f32(light.y), dynamic_block_light(pos));
++    // A client-only column's vertex (mesher.rs's `CLIENT_ONLY_SKY`): full sky light, the block
++    // light byte is its alpha. No real vertex has a sky light byte past 240.
++    let ghost = light.x == 255u;
++    let block = select(max(f32(light.y), dynamic_block_light(pos)), 0.0, ghost);
+     out.color = vec4(color.rgb, 1.0) * sample_lightmap(f32(light.x) / 16.0, block / 16.0);
++    if ghost {
++        out.color.a = f32(light.y) / 255.0;
++    }
+     if globals.colored_count.x > 0u {
+         out.color = vec4(min(out.color.rgb + color.rgb * native_colored_light(pos), vec3(1.0)), out.color.a);
+     }
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index b4205ffd72..daeb49969a 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -1672,6 +1672,8 @@ struct Game<'a> {
+     native_world_request: Option<native_world_request::Request>,
+     /// The built-in screen a mod asked the title to open on its next frame.
+     native_title_request: Option<native_title_request::PendingTitleRequest>,
++    /// How far, in chunks, a native mod's client-only columns reach (0 when it shows none).
++    client_only_reach: i32,
+     /// Armor slots: head, chest, legs, feet.
+     armor: [Option<ItemStack>; 4],
+     /// The off hand (Inventory slot 40, saved as slot 150; menu slot 564 here).
+@@ -9582,7 +9584,8 @@ impl Game<'_> {
+             shadow_scene_revision: (self.world.revision, self.world.chunks.membership_revision()),
+             shadow_cache: self.settings.horizon.shadow_cache,
+             distance,
+-            detail_distance: (self.streaming.radius * 16) as f32,
++            // The sections of the client-only columns a mod shows (`client_only_reach`) draw as the near ones do.
++            detail_distance: (self.streaming.radius.max(self.client_only_reach) * 16) as f32,
+             world_warp,
+             depth_far,
+             underwater,
+@@ -12029,6 +12032,7 @@ impl<'a> Game<'a> {
+             title: None,
+             native_world_request: None,
+             native_title_request: None,
++            client_only_reach: 0,
+             armor: [None, None, None, None],
+             offhand: None,
+             equipment: Default::default(),
+diff --git a/crates/horizon-client/src/game/interface/render_settings.rs b/crates/horizon-client/src/game/interface/render_settings.rs
+index eac5c32fc8..c2da70e2d6 100644
+--- a/crates/horizon-client/src/game/interface/render_settings.rs
++++ b/crates/horizon-client/src/game/interface/render_settings.rs
+@@ -274,10 +274,11 @@ impl Game<'_> {
+ 
+     /// Only enabled LOD worlds extend the renderer's range, never simulation.
+     pub(super) fn terrain_distance(&self) -> i32 {
++        let reach = self.client_only_reach;
+         if self.lod.is_some() {
+-            self.streaming.radius.max(self.lod_distance() as i32)
++            self.streaming.radius.max(self.lod_distance() as i32).max(reach)
+         } else {
+-            self.streaming.radius
++            self.streaming.radius.max(reach)
+         }
+     }
+ 
+diff --git a/crates/horizon-client/src/game/network/remote/level_state.rs b/crates/horizon-client/src/game/network/remote/level_state.rs
+index b1ec877b33..b4443f8788 100644
+--- a/crates/horizon-client/src/game/network/remote/level_state.rs
++++ b/crates/horizon-client/src/game/network/remote/level_state.rs
+@@ -334,6 +334,9 @@ impl Game<'_> {
+             .copied()
+             .filter(|&(x, z)| !Self::chunk_inside_remote_range(center, distance, x, z))
+             .collect();
++        // The client-only columns a mod shows (`native_set_client_only_column`) are out there on purpose.
++        let client_only = self.client_only_among(&gone);
++        gone.retain(|key| !client_only.contains(key));
+         self.forget_remote_columns(&mut gone, true)
+     }
+     /// Every column goes with the client level. Returns the positions it
+@@ -353,6 +356,12 @@ impl Game<'_> {
+         gone: &mut horizon_client::fast_hash::FxHashSet<(i32, i32)>,
+         keep_terrain: bool,
+     ) -> Vec<(i32, i32)> {
++        // A client-only column was never the server's: it leaves quietly.
++        let client_only = self.client_only_among(&*gone);
++        if !client_only.is_empty() {
++            gone.retain(|key| !client_only.contains(key));
++            self.remove_client_only_columns(&client_only);
++        }
+         if gone.is_empty() {
+             return Vec::new();
+         }
+diff --git a/crates/horizon-client/src/game/network/remote_chunks.rs b/crates/horizon-client/src/game/network/remote_chunks.rs
+index b23472d8e3..def9b13fdf 100644
+--- a/crates/horizon-client/src/game/network/remote_chunks.rs
++++ b/crates/horizon-client/src/game/network/remote_chunks.rs
+@@ -1168,7 +1168,12 @@ impl Game<'_> {
+         };
+         let (x, z) = (p.x, p.z);
+         // A column sent again while it is resident (a bulk edit): only what changed is lit and meshed again.
+-        let resident = self.world.chunks.contains_key(&(x, z));
++        // A client-only column a mod shows there is not the server's: the server's replaces it whole.
++        let resident = self
++            .world
++            .chunks
++            .get(&(x, z))
++            .is_some_and(|c| c.client_only == 0);
+         if resident {
+             horizon_client::spans::time("replace_remote", || {
+                 self.streaming.replace_remote(&mut self.world, chunk)
+diff --git a/crates/horizon-client/src/game/world/native_client_only.rs b/crates/horizon-client/src/game/world/native_client_only.rs
+new file mode 100644
+index 0000000000..71ae80fc74
+--- /dev/null
++++ b/crates/horizon-client/src/game/world/native_client_only.rs
+@@ -0,0 +1,108 @@
++//! Client-only columns: a native mod shows terrain the server has not sent (Baritone's cached chunks),
++//! drawn like any column at an alpha, never sent anywhere, and replaced whole by the server's own column
++//! when it arrives. They sit in the level's chunk map under a `Chunk::client_only` mark, so the renderer
++//! meshes them as it does a server's; what leaves the map for any reason goes through here, so none of them
++//! is kept as far terrain or announced as a client chunk.
++use super::*;
++use horizon_client::{
++    chunk::Chunk, fast_hash::FxHashSet, section_mask::SectionMask, streaming::Streaming,
++};
++
++impl Game<'_> {
++    /// For a native mod on a client of a server: shows column `(x, z)` with `sections` (per section of the
++    /// level's column, from the lowest: 4,096 block states in `chunk::index` order, empty for air), drawn at
++    /// `alpha` (1..=255), in place of an earlier client-only one of the same position; `None` takes it away.
++    /// The server's own column is never touched: `false` says one stands there, or that no server's level is open.
++    pub(in crate::game) fn native_set_client_only_column(
++        &mut self,
++        x: i32,
++        z: i32,
++        sections: Option<&[Vec<u32>]>,
++        alpha: u8,
++    ) -> bool {
++        if self.remote.is_none() {
++            return false;
++        }
++        let standing = self.world.chunks.get(&(x, z)).map(|c| c.client_only);
++        if standing == Some(0) {
++            return false;
++        }
++        match sections {
++            Some(sections) => {
++                let chunk = Chunk::client_only_column(x, z, self.world.layout(), sections, alpha);
++                self.streaming.insert_remote(&mut self.world, chunk);
++            }
++            None if standing.is_some() => {
++                self.remove_client_only_columns(&[(x, z)].into_iter().collect());
++            }
++            None => {}
++        }
++        true
++    }
++
++    /// For a native mod: the client-only columns shown now.
++    pub(in crate::game) fn native_client_only_columns(&self) -> Vec<(i32, i32)> {
++        self.world
++            .chunks
++            .iter()
++            .filter(|(_, chunk)| chunk.client_only != 0)
++            .map(|(&key, _)| key)
++            .collect()
++    }
++
++    /// For a native mod: whether column `(x, z)` is a client-only one.
++    pub(in crate::game) fn native_is_client_only(&self, x: i32, z: i32) -> bool {
++        self.world
++            .chunks
++            .get(&(x, z))
++            .is_some_and(|chunk| chunk.client_only != 0)
++    }
++
++    /// For a native mod: how far from the player, in chunks, its client-only columns reach: the fog and the
++    /// view stretch to it, as they do for far terrain. 0 when it shows none.
++    pub(in crate::game) fn native_set_client_only_reach(&mut self, chunks: i32) {
++        self.client_only_reach = chunks.clamp(0, 64);
++    }
++
++    /// For a native mod: every client-only column draws at `alpha` (1..=255) from now on.
++    pub(in crate::game) fn native_set_client_only_alpha(&mut self, alpha: u8) {
++        let alpha = alpha.max(1);
++        let keys = self.native_client_only_columns();
++        let mask = SectionMask::below(self.world.layout().sections());
++        for key in keys {
++            let changed = self.world.chunks.mutate_chunk(key, |chunk| {
++                (chunk.client_only != alpha).then(|| Arc::make_mut(chunk).client_only = alpha)
++            });
++            if changed.flatten().is_some() {
++                self.world.dirty_sections.insert_column_mask(key, mask);
++            }
++        }
++    }
++
++    /// Takes the client-only columns `gone` out of the level: their sections leave the renderer, and nothing
++    /// else hears of them (they were never a server's, so no unload event, no far terrain).
++    pub(in crate::game) fn remove_client_only_columns(&mut self, gone: &FxHashSet<(i32, i32)>) {
++        if gone.is_empty() {
++            return;
++        }
++        let mut gone = gone.clone();
++        let freed = Streaming::take_remote_columns(&mut self.world, &gone);
++        self.streaming.forget_columns(&mut self.world, &gone);
++        if let Some(renderer) = self.renderer.as_mut() {
++            renderer.remove_columns(gone.iter().copied());
++        }
++        horizon_client::chunk::free_columns(freed, gone.len());
++        gone.clear();
++    }
++
++    /// The client-only columns among `keys`.
++    pub(in crate::game) fn client_only_among<'a>(
++        &self,
++        keys: impl IntoIterator<Item = &'a (i32, i32)>,
++    ) -> FxHashSet<(i32, i32)> {
++        keys.into_iter()
++            .filter(|&&(x, z)| self.native_is_client_only(x, z))
++            .copied()
++            .collect()
++    }
++}
+-- 
+2.54.0 (Apple Git-157)
+
