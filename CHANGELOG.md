@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.25.0
+
 ### New
 - **Baritone**: the new `renderCachedChunks` setting (`/b set renderCachedChunks true`) draws the chunks Baritone remembers from earlier visits where the server sends none, see-through at `cachedChunksOpacity` (0.5 by default). They are replaced by the real chunks as they load.
 
