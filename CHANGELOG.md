@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.25.2
+
 ### Fixed
 - **Interface text**: the fonts built into Mors (Inter, Onest, Manrope and the others) now carry their kerning pairs, so letter pairs like "AV", "To" and "Ty" in the menus, the click GUI and the HUD are tightened the way the fonts were drawn.
 
