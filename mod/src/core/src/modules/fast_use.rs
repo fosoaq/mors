@@ -11,7 +11,11 @@ pub const ID: &str = "fast_use";
 pub fn info() -> Info {
     Info::new(ID, "Fast Use", Category::Player, "Places blocks and uses items faster while you hold the use key.")
         .setting(Setting::int("cooldown", "Cooldown", 0, 0, 3).unit("ticks").help("The game waits 4."))
-        .setting(Setting::list("items", "Only items", &[]).help("Item ids (minecraft:obsidian…); empty: every item."))
+        .setting(
+            Setting::list("items", "Only items", &[])
+                .of(crate::setting::Ids::Items)
+                .help("Item ids (minecraft:obsidian…); empty: every item."),
+        )
 }
 
 /// Whether Fast Use speeds up the held item (`items` empty = all; ids with or without `minecraft:`).

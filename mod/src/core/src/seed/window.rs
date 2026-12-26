@@ -50,7 +50,7 @@ impl Default for SeedWindow {
 
 impl SeedWindow {
     pub fn new() -> Self {
-        Self { input: Field { focused: true, ..Field::default() }, feedback: None, hits: Vec::new() }
+        Self { input: Field::focused(), feedback: None, hits: Vec::new() }
     }
 
     pub fn frame(&mut self, cx: &Ctx<'_>, state: &SeedState) -> Vec<Draw> {
@@ -232,7 +232,7 @@ impl SeedWindow {
     pub fn paste(&mut self, text: &str, state: &mut SeedState) {
         let clean: String = text.trim().chars().filter(|c| !c.is_control()).take(64).collect();
         self.input.text = clean;
-        self.input.all = false;
+        self.input.deselect();
         state.unchecked = None;
     }
 
@@ -276,7 +276,7 @@ impl SeedWindow {
         self.feedback = Some((reply.message, reply.good));
         if reply.cleared_input {
             self.input.text.clear();
-            self.input.all = false;
+            self.input.deselect();
             vec![SeedAct::Changed]
         } else {
             Vec::new()

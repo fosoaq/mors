@@ -17,7 +17,8 @@ use crate::snap::Snap;
 use crate::{
     bind::{Bind, BindMode},
     kit::{
-        self, Align, Ctx, DIM, FAINT, Field, HOVER, INK, Look, POP, Rect, S3, SOFT, Scroll, bold, ease, fade, medium,
+        self, Align, Ctx, DIM, Edit, FAINT, Field, HOVER, INK, Look, Mods, POP, Rect, S3, SOFT, Scroll, bold, ease,
+        fade, medium,
     },
     matching,
     module::Category,
@@ -61,6 +62,8 @@ const CLICK: f32 = 4.0;
 const TIP_AFTER_MS: u64 = 450;
 const LOGO_W: f32 = 150.0;
 const SEARCH_W: f32 = 330.0;
+/// The most characters the menu's search takes.
+const SEARCH_MAX: usize = 40;
 const MARK: &str = "# mors-gui 2";
 
 type Ui<'a> = kit::Ui<'a, Hit>;
@@ -213,9 +216,17 @@ pub struct ClickGui {
     pub editing: bool,
     /// Shift is held (the game sets it): free moves, fine sliders.
     pub shift: bool,
-    /// Ids the game knows, to choose from in lists of blocks and of items.
+    /// The modifier keys held (the game sets them): the text fields' shortcuts.
+    pub mods: Mods,
+    /// Text a Copy or Cut put aside: the game takes it to the clipboard.
+    pub copied: Option<String>,
+    /// A key was just chosen as a bind: the character that key types is not for the search.
+    swallow_char: bool,
+    /// Ids the game knows, to choose from in lists of blocks, items, mobs and sounds.
     pub known_blocks: Vec<String>,
     pub known_items: Vec<String>,
+    pub known_mobs: Vec<String>,
+    pub known_sounds: Vec<String>,
     /// The profiles there are and the one in use (the game fills them).
     pub profiles: Vec<String>,
     pub profile: String,
@@ -290,8 +301,13 @@ impl ClickGui {
             close_asked: false,
             editing: false,
             shift: false,
+            mods: Mods::default(),
+            copied: None,
+            swallow_char: false,
             known_blocks: Vec::new(),
             known_items: Vec::new(),
+            known_mobs: Vec::new(),
+            known_sounds: Vec::new(),
             profiles: Vec::new(),
             profile: String::new(),
             profile_asked: None,
@@ -1017,8 +1033,12 @@ impl ClickGui {
         USED
     }
 
-    /// A key went down (the game's name for it). Esc closes what is on top first.
+    /// A key went down (the game's name for it); `mods` holds what is held with it. Esc closes what is on top
+    /// first.
     pub fn key(&mut self, r: &mut Registry, key: &str) -> Outcome {
+        // A new key: the character the last bind key typed is over.
+        self.swallow_char = false;
+        let mods = self.mods;
         match &mut self.typing {
             Some(Typing::Bind(i)) => {
                 let i = *i;
@@ -1028,6 +1048,8 @@ impl ClickGui {
                 };
                 r.set_bind(i, Bind { key: new, mode: r.state(i).bind.mode });
                 self.typing = None;
+                // The game sends the key's character after the key: it is no search.
+                self.swallow_char = true;
                 return USED;
             }
             Some(Typing::Text { field, .. }) => {
@@ -1035,7 +1057,9 @@ impl ClickGui {
                     kit::ENTER => self.commit(r),
                     kit::ESCAPE => self.typing = None,
                     k => {
-                        field.key(k);
+                        if let Edit::Copy(text) = field.edit(k, mods) {
+                            self.copied = Some(text);
+                        }
                     }
                 }
                 return USED;
@@ -1055,15 +1079,17 @@ impl ClickGui {
             kit::ESCAPE if !self.search.text.is_empty() => self.search = Field::default(),
             kit::ESCAPE => return Outcome { used: true, close: true },
             kit::ENTER if self.window.is_some() => self.add_typed(r),
-            kit::BACKSPACE | kit::DELETE => match &mut self.window {
-                Some(win) => {
-                    win.search.key(key);
+            _ => {
+                let field = match &mut self.window {
+                    Some(win) => &mut win.search,
+                    None => &mut self.search,
+                };
+                match field.edit(key, mods) {
+                    Edit::Ignored => return Outcome::default(),
+                    Edit::Copy(text) => self.copied = Some(text),
+                    Edit::Done => {}
                 }
-                None => {
-                    self.search.key(key);
-                }
-            },
-            _ => return Outcome::default(),
+            }
         }
         USED
     }
@@ -1073,12 +1099,15 @@ impl ClickGui {
         if c.is_control() {
             return Outcome::default();
         }
+        if self.swallow_char {
+            return USED;
+        }
         match (&mut self.typing, &mut self.window) {
             (Some(Typing::Text { field, .. }), _) => field.char(c),
             (Some(Typing::Bind(_)), _) => {}
             (None, Some(win)) => win.search.char(c),
             (None, None) => {
-                if self.search.text.chars().count() < 40 {
+                if self.search.text.chars().count() < SEARCH_MAX || self.search.selection().is_some() {
                     self.search.char(c);
                 }
             }
@@ -1094,7 +1123,10 @@ impl ClickGui {
             (None, Some(win)) => win.search.paste(text),
             (None, None) => {
                 self.search.paste(text);
-                self.search.text = self.search.text.chars().take(40).collect();
+                if self.search.text.chars().count() > SEARCH_MAX {
+                    self.search.text = self.search.text.chars().take(SEARCH_MAX).collect();
+                    self.search.to_end();
+                }
             }
         }
         USED

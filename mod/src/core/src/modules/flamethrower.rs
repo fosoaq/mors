@@ -12,7 +12,10 @@ pub const ID: &str = "flamethrower";
 pub fn info() -> Info {
     Info::new(ID, "Flamethrower", Category::World, "Sets nearby animals alight with flint and steel.")
         .setting(Setting::float("distance", "Distance", 5.0, 1.0, 6.0, 0.5).unit(" m"))
-        .setting(Setting::list("entities", "Entities", &["cow", "pig", "chicken", "sheep", "rabbit", "mooshroom"]))
+        .setting(
+            Setting::list("entities", "Entities", &["cow", "pig", "chicken", "sheep", "rabbit", "mooshroom"])
+                .of(crate::setting::Ids::Mobs),
+        )
         .setting(Setting::bool("babies", "Babies too", false))
         .setting(Setting::bool("put_out", "Put the fire out", true))
         .setting(Setting::bool("anti_break", "Anti break", true).help("Keeps the last uses of the flint and steel."))

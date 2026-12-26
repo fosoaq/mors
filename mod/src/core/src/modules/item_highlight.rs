@@ -10,7 +10,10 @@ pub const ID: &str = "item_highlight";
 
 pub fn info() -> Info {
     Info::new(ID, "Item Highlight", Category::Render, "Shades the items you list in inventories and the hotbar.")
-        .setting(Setting::list("items", "Items", &["totem_of_undying", "enchanted_golden_apple", "end_crystal"]))
+        .setting(
+            Setting::list("items", "Items", &["totem_of_undying", "enchanted_golden_apple", "end_crystal"])
+                .of(crate::setting::Ids::Items),
+        )
         .setting(Setting::color("color", "Color", 0x22DD_5566))
 }
 

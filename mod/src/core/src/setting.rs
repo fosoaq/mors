@@ -52,6 +52,22 @@ pub struct Visible {
     pub any_of: &'static [&'static str],
 }
 
+/// What the ids of a list setting name, so its window offers them all: the game's own catalogue of that kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ids {
+    Blocks,
+    Items,
+    /// Entity types.
+    Mobs,
+    Enchantments,
+    /// Sound events.
+    Sounds,
+    /// Packet names, both ways.
+    Packets,
+    /// Mors' own modules.
+    Modules,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setting {
     /// `range`: the key in commands and profiles.
@@ -63,11 +79,13 @@ pub struct Setting {
     pub kind: Kind,
     pub default: Value,
     pub visible: Option<Visible>,
+    /// A list of this kind of ids (none: free text, names or lines).
+    pub ids: Option<Ids>,
 }
 
 impl Setting {
     fn new(id: &'static str, name: &'static str, kind: Kind, default: Value) -> Setting {
-        Setting { id, name, help: "", group: "", kind, default, visible: None }
+        Setting { id, name, help: "", group: "", kind, default, visible: None, ids: None }
     }
 
     pub fn bool(id: &'static str, name: &'static str, default: bool) -> Setting {
@@ -136,6 +154,12 @@ impl Setting {
 
     pub fn group(mut self, group: &'static str) -> Setting {
         self.group = group;
+        self
+    }
+
+    /// A list of ids of this kind: its window offers every one of them.
+    pub fn of(mut self, ids: Ids) -> Setting {
+        self.ids = Some(ids);
         self
     }
 

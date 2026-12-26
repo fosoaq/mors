@@ -17,11 +17,13 @@ pub fn info() -> Info {
         .setting(Setting::choice("list_mode", "List mode", &["blacklist", "whitelist"], "blacklist"))
         .setting(
             Setting::list("ignored", "Ignored blocks", &[])
+                .of(crate::setting::Ids::Blocks)
                 .shown_when("list_mode", &["blacklist"])
                 .help("Block ids you keep your grip on."),
         )
         .setting(
             Setting::list("allowed", "Allowed blocks", &["ice", "packed_ice"])
+                .of(crate::setting::Ids::Blocks)
                 .shown_when("list_mode", &["whitelist"])
                 .help("The only block ids that slide."),
         )

@@ -27,7 +27,7 @@ pub const CROPS: &[&str] = &[
 pub fn info() -> Info {
     Info::new(ID, "Auto Farm", Category::World, "Harvests grown crops around you and plants them again.")
         .setting(Setting::float("range", "Range", 4.5, 1.0, 6.0, 0.5).unit("blocks"))
-        .setting(Setting::list("crops", "Crops", CROPS).help("Crop blocks to farm."))
+        .setting(Setting::list("crops", "Crops", CROPS).of(crate::setting::Ids::Blocks).help("Crop blocks to farm."))
         .setting(Setting::bool("grown_only", "Fully grown only", true))
         .setting(Setting::bool("replant", "Replant", true).help("Plants the seed again where a crop was harvested."))
         .setting(Setting::bool("plant", "Plant bare farmland", false))

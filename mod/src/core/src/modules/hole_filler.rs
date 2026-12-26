@@ -11,11 +11,14 @@ pub const ID: &str = "hole_filler";
 
 pub fn info() -> Info {
     Info::new(ID, "Hole Filler", Category::Combat, "Fills the holes around you so enemies can't hide in them.")
-        .setting(Setting::list(
-            "blocks",
-            "Blocks",
-            &["minecraft:obsidian", "minecraft:crying_obsidian", "minecraft:cobweb", "minecraft:cobblestone"],
-        ))
+        .setting(
+            Setting::list(
+                "blocks",
+                "Blocks",
+                &["minecraft:obsidian", "minecraft:crying_obsidian", "minecraft:cobweb", "minecraft:cobblestone"],
+            )
+            .of(crate::setting::Ids::Blocks),
+        )
         .setting(Setting::float("range", "Range", 4.5, 1.0, 6.0, 0.5).unit("blocks"))
         .setting(Setting::bool("near_targets", "Only near players", true))
         .setting(

@@ -52,6 +52,9 @@ pub(in crate::game) fn prepare(game: &Game<'_>, editing: bool) {
     let blocks = game.block_names();
     let mut items: Vec<String> = game.res.items().items.keys().map(ToString::to_string).collect();
     items.sort();
+    let mut mobs: Vec<String> = game.res.mob_types().keys().cloned().collect();
+    mobs.sort();
+    let sounds = game.audio.event_names();
     crate::game::mors_hud::ensure_layout();
     EDITOR_ALONE.set(editing);
     let profiles = ::mors::shared().profiles().unwrap_or_default();
@@ -64,6 +67,8 @@ pub(in crate::game) fn prepare(game: &Game<'_>, editing: bool) {
         }
         gui.known_blocks = blocks;
         gui.known_items = items;
+        gui.known_mobs = mobs;
+        gui.known_sounds = sounds;
         gui.profiles = profiles.into_iter().map(|p| p.name).collect();
         gui.profile = on;
         gui.opened_now();
@@ -140,7 +145,12 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 /// the HUD's layout is saved after an edit; a new font goes to the game's own screens.
 pub(in crate::game) fn frame(game: &mut Game<'_>) {
     // Under Mors' look no text of the game's has a shadow: in its own screens and its HUD alike.
-    let plain = runtime::with(|rt| !rt.registry.panicked() && rt.registry.bool(title_screen::ID, "screens"));
+    // The game's own font keeps its shadow: it is drawn for it.
+    let plain = runtime::with(|rt| {
+        !rt.registry.panicked()
+            && rt.registry.bool(title_screen::ID, "screens")
+            && !::mors::game_font_is_minecraft(&rt.registry)
+    });
     horizon_client::hud::set_text_shadows(!plain);
     if runtime::with(|rt| std::mem::take(&mut rt.modules.gui.close_asked)) {
         if ours(game) {
@@ -833,10 +843,17 @@ pub(in crate::game) fn key(
     }
     let shift = game.modifiers.shift_key();
     let command = game.modifiers.control_key() || game.modifiers.super_key();
+    let mods = ::mors::core::kit::Mods {
+        shift,
+        alt: game.modifiers.alt_key(),
+        ctrl: game.modifiers.control_key(),
+        sup: game.modifiers.super_key(),
+    };
     let paste = command && key == "key.keyboard.v";
-    // Held Backspace and arrows repeat; other keys act once.
-    let repeats =
-        ["backspace", "left", "right", "up", "down"].iter().any(|k| key.strip_prefix("key.keyboard.") == Some(*k));
+    // Held Backspace, Delete and arrows repeat; other keys act once.
+    let repeats = ["backspace", "delete", "left", "right", "up", "down"]
+        .iter()
+        .any(|k| key.strip_prefix("key.keyboard.") == Some(*k));
     if window_open(game) {
         if paste {
             let text = game.clipboard.text();
@@ -927,9 +944,14 @@ pub(in crate::game) fn key(
             Outcome { used: true, ..out }
         } else {
             rt.modules.gui.shift = shift;
+            rt.modules.gui.mods = mods;
             rt.modules.gui.key(&mut rt.registry, key)
         }
     });
+    // Copy and Cut in a field of the menu.
+    if let Some(text) = runtime::try_with(|rt| rt.modules.gui.copied.take()).flatten() {
+        game.clipboard.set_text(&text);
+    }
 }
 
 pub(in crate::game) fn typed(game: &Game<'_>, c: char, canceled: &mut bool) {

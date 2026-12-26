@@ -16,9 +16,14 @@ pub fn info() -> Info {
                 "Blocks",
                 &["minecraft:anvil", "minecraft:chipped_anvil", "minecraft:damaged_anvil"],
             )
+            .of(crate::setting::Ids::Blocks)
             .help("Right clicks on these blocks are dropped."),
         )
-        .setting(Setting::list("mobs", "Mobs", &["minecraft:villager"]).help("Right clicks on these mobs are dropped."))
+        .setting(
+            Setting::list("mobs", "Mobs", &["minecraft:villager"])
+                .of(crate::setting::Ids::Mobs)
+                .help("Right clicks on these mobs are dropped."),
+        )
         .setting(Setting::bool("hit_friends", "No hitting friends", true))
         .setting(Setting::bool("hit_babies", "No hitting babies", false))
         .setting(Setting::bool("hit_named", "No hitting named mobs", false))

@@ -1,6 +1,6 @@
 use super::*;
 use crate::kit::tests::fixed;
-use crate::setting::Setting;
+use crate::setting::{Ids, Setting};
 
 const ACCENT: kit::Argb = 0xFFFF_9A4D;
 
@@ -82,6 +82,60 @@ fn left_click_toggles_right_click_unfolds_and_a_bind_is_taken_from_a_key() {
     assert_eq!(r.state(i).bind.key, None, "Esc clears the bind, not closes");
     g.press(&mut r, bind, 1);
     assert_eq!(r.state(i).bind.mode, BindMode::Hold, "right click switches hold and toggle");
+}
+
+#[test]
+fn the_character_of_a_bind_key_is_not_typed_into_the_search() {
+    let (mut g, mut r) = gui_and_registry();
+    frame(&mut g, &r);
+    let i = r
+        .infos()
+        .map(|(i, _)| i)
+        .find(|i| g.hits.iter().any(|(_, h)| *h == Hit::Module(*i)) && r.info(*i).settings.len() > 1)
+        .unwrap();
+    g.expanded.insert(i);
+    let bind = reveal(&mut g, &r, i, &Hit::Bind(i));
+    g.press(&mut r, bind, 0);
+    g.key(&mut r, "key.keyboard.g");
+    // The game sends the key's character after it, and again while the key is held.
+    assert_eq!(g.char('g'), USED);
+    assert_eq!(g.char('g'), USED);
+    assert_eq!(g.search.text, "", "the bind's letter is no search");
+    // The next key is a new one: what it types is the search's.
+    g.key(&mut r, "key.keyboard.h");
+    g.char('h');
+    assert_eq!(g.search.text, "h");
+}
+
+#[test]
+fn the_search_takes_the_systems_shortcuts() {
+    let (mut g, mut r) = gui_and_registry();
+    let key = |g: &mut ClickGui, r: &mut Registry, k: &str, mods: Mods| {
+        g.mods = mods;
+        g.key(r, k)
+    };
+    let command = Mods { sup: true, ..Mods::default() };
+    let option = Mods { alt: true, ..Mods::default() };
+    "one two".chars().for_each(|c| {
+        g.char(c);
+    });
+    key(&mut g, &mut r, "key.keyboard.backspace", option);
+    assert_eq!(g.search.text, "one ", "Option+Backspace erases a word");
+    key(&mut g, &mut r, "key.keyboard.a", command);
+    key(&mut g, &mut r, "key.keyboard.c", command);
+    assert_eq!(g.copied.take().as_deref(), Some("one "), "Command+C copies the selection");
+    g.paste("fly");
+    assert_eq!(g.search.text, "fly", "a paste replaces what is selected");
+    key(&mut g, &mut r, "key.keyboard.a", command);
+    key(&mut g, &mut r, "key.keyboard.x", command);
+    assert_eq!((g.search.text.as_str(), g.copied.take().as_deref()), ("", Some("fly")), "Command+X cuts");
+    g.paste("abc def");
+    key(&mut g, &mut r, "key.keyboard.backspace", command);
+    assert_eq!(g.search.text, "", "Command+Backspace erases up to the start");
+    g.paste("abc");
+    key(&mut g, &mut r, "key.keyboard.left", Mods::default());
+    g.char('X');
+    assert_eq!(g.search.text, "abXc", "the caret moves and text goes in at it");
 }
 
 #[test]
@@ -487,5 +541,60 @@ fn panels_wrap_to_a_second_row_only_when_the_screen_is_narrow_and_never_overlap(
             assert!(!places::overlap(*ra, *rb), "{ra:?} and {rb:?} overlap");
         }
         assert!(ra[1] + ra[3] <= 700.0, "{ra:?} runs off the screen");
+    }
+}
+
+#[test]
+fn every_list_of_ids_names_its_kind_and_the_free_ones_are_known() {
+    // A list of blocks, items, mobs... offers the game's own catalogue only when it says what it holds: a new
+    // list setting must say so, or be a list of free text (names, lines) added here.
+    const FREE: &[(&str, &str)] = &[
+        ("staff_alert", "names"),
+        ("staff_alert", "ranks"),
+        ("anti_afk", "lines"),
+        ("auto_login", "servers"),
+        ("spammer", "lines"),
+        ("text_field_protect", "words"),
+        ("server_spoof", "channels"),
+        ("name_protect", "others"),
+        ("better_chat", "filter"),
+        ("macros", "macros"),
+        ("target_lock", "names"),
+    ];
+    let r = Registry::new(crate::modules::all());
+    for (_, info) in r.infos() {
+        for s in info.settings.iter().filter(|s| matches!(s.kind, Kind::List)) {
+            let free = FREE.contains(&(info.id, s.id));
+            assert_eq!(s.ids.is_none(), free, "{}.{}: say what its ids are, or list it as free text", info.id, s.id);
+        }
+    }
+}
+
+#[test]
+fn mobs_sounds_packets_and_modules_are_offered_in_their_lists() {
+    let (mut g, mut r) = gui_and_registry();
+    g.known_mobs = vec!["minecraft:zz_mob".into()];
+    g.known_sounds = vec!["entity.zz.sound".into()];
+    for (ids, entry) in [
+        (Ids::Mobs, "minecraft:zz_mob"),
+        (Ids::Sounds, "entity.zz.sound"),
+        (Ids::Packets, "SetTime"),
+        (Ids::Modules, "click_gui"),
+    ] {
+        let (i, j) = find_setting(&r, |s| s.ids == Some(ids));
+        g.window = Some(Window::new(i, j));
+        // The window searches what is typed, so the entry shows whatever the list's length.
+        for c in entry.rsplit(['.', ':']).next().unwrap().chars() {
+            g.char(c);
+        }
+        frame(&mut g, &r);
+        let at = spot(&g, &Hit::Win(window::Hit::Entry(entry.into())));
+        g.press(&mut r, at, 0);
+        assert!(
+            matches!(&r.state(i).values[j], Value::List(v) if v.iter().any(|s| window::plain(s) == window::plain(entry))),
+            "{ids:?}: {entry}"
+        );
+        g.window = None;
+        g.search = Field::default();
     }
 }

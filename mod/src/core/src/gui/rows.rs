@@ -425,24 +425,35 @@ impl ClickGui {
         b[0]
     }
 
-    /// A text setting being typed: the end of the text stays in sight, with a caret.
+    /// A text setting being typed: the caret stays in sight, with what is selected.
     fn edit_box(&mut self, ui: &mut Ui<'_>, [x, y, w]: [f32; 3], f: &kit::Field) -> f32 {
         let font = medium(13);
         let bw = 132.0;
         let b = [x + w - bw, y + 3.0, bw, 20.0];
         ui.rect(b, 6.0, S4);
         let room = bw - 16.0;
-        let mut text = f.text.as_str();
-        while ui.width(text, font) > room && !text.is_empty() {
-            text = &text[text.chars().next().map_or(0, char::len_utf8)..];
+        let chars: Vec<char> = f.text.chars().collect();
+        let (caret, shown) = (f.caret().min(chars.len()), |a: usize, z: usize| -> String {
+            if f.secret { "•".repeat(z - a) } else { chars[a..z].iter().collect() }
+        });
+        // The text before the caret loses its start until it fits; what follows fills the room left.
+        let mut from = 0;
+        while from < caret && ui.width(&shown(from, caret), font) > room {
+            from += 1;
         }
-        let tw = ui.width(text, font);
-        if f.all && !text.is_empty() {
-            ui.rect([b[0] + 8.0, b[1] + 3.0, tw, 14.0], 3.0, fade(ui.cx.accent, 0.35));
+        let mut to = caret;
+        while to < chars.len() && ui.width(&shown(from, to + 1), font) <= room {
+            to += 1;
         }
-        ui.text([b[0] + 8.0, (b[1] + (20.0 - font.line()) / 2.0).round()], text, font, INK);
-        if (ui.cx.now_ms / 530).is_multiple_of(2) && !f.all {
-            ui.rect([b[0] + 9.0 + tw, b[1] + 4.0, 1.5, 12.0], 0.0, INK);
+        let lead = ui.width(&shown(from, caret), font);
+        if let Some((a, z)) = f.selection() {
+            let (a, z) = (a.clamp(from, to), z.clamp(from, to));
+            let (sa, sz) = (ui.width(&shown(from, a), font), ui.width(&shown(from, z), font));
+            ui.rect([b[0] + 8.0 + sa, b[1] + 3.0, sz - sa, 14.0], 3.0, fade(ui.cx.accent, 0.35));
+        }
+        ui.text([b[0] + 8.0, (b[1] + (20.0 - font.line()) / 2.0).round()], &shown(from, to), font, INK);
+        if (ui.cx.now_ms / 530).is_multiple_of(2) && f.selection().is_none() {
+            ui.rect([b[0] + 9.0 + lead, b[1] + 4.0, 1.5, 12.0], 0.0, INK);
         }
         b[0]
     }

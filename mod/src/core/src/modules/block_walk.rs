@@ -10,6 +10,8 @@ pub const ID: &str = "block_walk";
 
 pub fn info() -> Info {
     Info::new(ID, "Block Walk", Category::Movement, "Walks on top of cobwebs, snow and other listed blocks.").setting(
-        Setting::list("blocks", "Blocks", &["cobweb", "snow"]).help("Block ids that become a full block for you."),
+        Setting::list("blocks", "Blocks", &["cobweb", "snow"])
+            .of(crate::setting::Ids::Blocks)
+            .help("Block ids that become a full block for you."),
     )
 }

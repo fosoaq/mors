@@ -20,5 +20,5 @@ pub fn info() -> Info {
             .help("Also takes the off hand's place when it holds something else (Offhand waits)."),
     )
     .setting(Setting::bool("auto_off", "Turn off when done", true))
-    .setting(Setting::list("skip", "Leave items", &[]).help("Item ids never moved."))
+    .setting(Setting::list("skip", "Leave items", &[]).of(crate::setting::Ids::Items).help("Item ids never moved."))
 }

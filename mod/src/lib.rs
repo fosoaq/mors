@@ -86,11 +86,19 @@ pub fn font(r: &core::Registry) -> &'static str {
     core::kit::font_file(&r.info(i).settings[j].show(&r.state(i).values[j]))
 }
 
-/// What the game's own screens look like: the font, and whether they have Mors' look at all.
+/// Whether the game's own text keeps the game's font (Game font says Minecraft).
+pub fn game_font_is_minecraft(r: &core::Registry) -> bool {
+    use core::modules::title_screen as t;
+    !r.panicked() && r.bool(t::ID, "screens") && r.choice(t::ID, "game_font") == "Minecraft"
+}
+
+/// What the game's own screens look like: the font's file name (none: the game's own), and whether they have
+/// Mors' look at all.
 pub fn look() -> (String, bool) {
     core::runtime::with(|rt| {
         let r = &rt.registry;
-        (font(r).to_owned(), !r.panicked() && r.bool(core::modules::title_screen::ID, "screens"))
+        let font = if game_font_is_minecraft(r) { String::new() } else { font(r).to_owned() };
+        (font, !r.panicked() && r.bool(core::modules::title_screen::ID, "screens"))
     })
 }
 
@@ -177,7 +185,9 @@ impl mod_api::Hooks for Mod {
         if !wanted {
             return;
         }
-        for name in ["look".to_owned(), format!("font_{font}")] {
+        // No font file: the game keeps its own font.
+        let font = (!font.is_empty()).then(|| format!("font_{font}"));
+        for name in ["look".to_owned()].into_iter().chain(font) {
             let Ok(location) = mod_api::Identifier::parse(&format!("mors:assets/mors/resourcepacks/{name}")) else {
                 continue;
             };

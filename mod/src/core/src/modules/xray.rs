@@ -84,7 +84,7 @@ pub fn info() -> Info {
         .bind("x")
         .safe()
         .setting(
-            Setting::list("blocks", "Blocks", DEFAULT_BLOCKS)
+            Setting::list("blocks", "Blocks", DEFAULT_BLOCKS).of(crate::setting::Ids::Blocks)
                 .help("Blocks that stay drawn (ids, `minecraft:` optional). `.set xray blocks +id` adds, `-id` takes out."),
         )
         .setting(Setting::choice("fluids", "Fluids shown", FLUIDS, "none").help("Which fluids stay drawn."))
@@ -95,7 +95,7 @@ pub fn info() -> Info {
         .setting(Setting::color("ghost_color", "Ghost colour", 0xb4c8ffff).shown_when("ghost_look", &["glass"]))
         .setting(Setting::bool("exposed_only", "Exposed only", false).help("Shows a chosen block only where it touches air, water or another see-through block."))
         .setting(Setting::bool("by_seed", "Ores by seed", false).help("Boxes where the world seed puts ores, also those a server hides. Needs the seed (Seed Cracker)."))
-        .setting(Setting::list("seed_blocks", "Seed ores", crate::seed_ores::DEFAULT_ORES).shown_when("by_seed", &["true"]))
+        .setting(Setting::list("seed_blocks", "Seed ores", crate::seed_ores::DEFAULT_ORES).of(crate::setting::Ids::Blocks).shown_when("by_seed", &["true"]))
         .setting(Setting::int("seed_range", "Seed range", 6, 2, 12).unit("chunks").shown_when("by_seed", &["true"]))
 }
 

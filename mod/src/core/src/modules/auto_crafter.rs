@@ -11,7 +11,7 @@ pub const ID: &str = "auto_crafter";
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Crafter", Category::Player, "Crafts the items you list in the crafting table you open.")
-        .setting(Setting::list("items", "Items", &["stick", "crafting_table", "torch"]))
+        .setting(Setting::list("items", "Items", &["stick", "crafting_table", "torch"]).of(crate::setting::Ids::Items))
         .setting(Setting::bool("max", "As many as it can", true).help("Fills the grid for a full stack at a time."))
         .setting(Setting::int("delay", "Delay", 2, 0, 20).unit(" ticks"))
 }

@@ -16,6 +16,7 @@ pub fn info() -> Info {
                 "Blocks",
                 &["_ore", "_log", "minecraft:ancient_debris", "minecraft:glowstone", "minecraft:amethyst_cluster"],
             )
+            .of(crate::setting::Ids::Blocks)
             .help("Block ids or endings (_ore, _log); empty: every block."),
         )
         .setting(Setting::int("max", "Max blocks", 32, 1, 128))

@@ -12,6 +12,7 @@ pub fn info() -> Info {
     Info::new(ID, "Auto Breed", Category::World, "Feeds nearby animals so they breed.")
         .setting(
             Setting::list("entities", "Animals", &[])
+                .of(crate::setting::Ids::Mobs)
                 .help("Entity ids (minecraft:cow…); empty: every animal that breeds."),
         )
         .setting(Setting::float("range", "Range", 4.0, 1.0, 6.0, 0.5).unit("blocks"))

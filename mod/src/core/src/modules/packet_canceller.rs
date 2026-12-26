@@ -11,10 +11,12 @@ pub fn info() -> Info {
     Info::new(ID, "Packet Canceller", Category::Client, "Keeps the packets you name from being sent or received.")
         .setting(
             Setting::list("outgoing", "Outgoing", &[])
+                .of(crate::setting::Ids::Packets)
                 .help("Packet names as Packet Logger shows them (Swing, PlayerCommand…)."),
         )
         .setting(
             Setting::list("incoming", "Incoming", &[])
+                .of(crate::setting::Ids::Packets)
                 .help("Packets from the server the game never sees (SetHeldSlot, SetEntityMotion…)."),
         )
 }

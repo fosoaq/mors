@@ -538,19 +538,20 @@ impl<'a, H: Clone> Ui<'a, H> {
                 self.rect([x, r[1] + 9.0, 1.5, r[3] - 18.0], 0.0, INK);
             }
         } else {
-            // The end stays in sight while typing; a field not in use shows the start.
-            let w = self.width(&shown, font);
+            // The caret stays in sight while typing; a field not in use shows the start.
             let own = self.clip;
             if own.is_none() {
                 self.clip([x, r[1], room, r[3]]);
             }
-            let from = if f.focused && w > room - 3.0 { x + room - 3.0 - w } else { x };
-            if f.all && f.focused {
-                self.rect([from, r[1] + 8.0, w, r[3] - 16.0], 3.0, fade(self.cx.accent, 0.35));
+            let at = self.width(&f.shown_to(f.caret()), font);
+            let from = if f.focused && at > room - 3.0 { x + room - 3.0 - at } else { x };
+            if let Some((a, b)) = f.selection().filter(|_| f.focused) {
+                let (sa, sb) = (self.width(&f.shown_to(a), font), self.width(&f.shown_to(b), font));
+                self.rect([from + sa, r[1] + 8.0, sb - sa, r[3] - 16.0], 3.0, fade(self.cx.accent, 0.35));
             }
             self.text([from.round(), (r[1] + (r[3] - font.line()) / 2.0).round()], &shown, font, INK);
-            if caret && !f.all {
-                self.rect([from + w + 1.0, r[1] + 9.0, 1.5, r[3] - 18.0], 0.0, INK);
+            if caret && f.selection().is_none() {
+                self.rect([from + at + 1.0, r[1] + 9.0, 1.5, r[3] - 18.0], 0.0, INK);
             }
             if own.is_none() {
                 self.unclip();
@@ -681,21 +682,76 @@ pub const ESCAPE: &str = "key.keyboard.escape";
 pub const ENTER: &str = "key.keyboard.enter";
 pub const BACKSPACE: &str = "key.keyboard.backspace";
 pub const DELETE: &str = "key.keyboard.delete";
+pub const LEFT: &str = "key.keyboard.left";
+pub const RIGHT: &str = "key.keyboard.right";
+pub const HOME: &str = "key.keyboard.home";
+pub const END: &str = "key.keyboard.end";
 
-/// One line of typed text.
+/// The modifier keys held with a key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub shift: bool,
+    /// Option on a Mac.
+    pub alt: bool,
+    pub ctrl: bool,
+    /// Command on a Mac.
+    pub sup: bool,
+}
+
+impl Mods {
+    /// The key of a shortcut (Command on a Mac, Ctrl elsewhere).
+    pub fn command(self) -> bool {
+        self.ctrl || self.sup
+    }
+
+    /// Moves and erases by a word: Option on a Mac, Ctrl elsewhere.
+    fn word(self) -> bool {
+        self.alt || self.ctrl
+    }
+}
+
+/// What a field did with a key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Edit {
+    /// Not a key of a text field.
+    Ignored,
+    Done,
+    /// The text the clipboard should now hold (Copy, Cut).
+    Copy(String),
+}
+
+/// One line of typed text with a caret and a selection, edited like any text field of the system.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Field {
     pub text: String,
     pub focused: bool,
     /// Shown as dots.
     pub secret: bool,
-    /// Everything is selected: what is typed next replaces it.
-    pub all: bool,
+    /// The caret as a count of characters from the start; none: after the last one.
+    caret: Option<usize>,
+    /// Where the selection began: it runs from here to the caret.
+    anchor: Option<usize>,
+}
+
+/// What a character is to a word's edge: a blank, a letter or digit, or a sign.
+fn class(c: char) -> u8 {
+    if c.is_whitespace() {
+        0
+    } else if c.is_alphanumeric() || c == '_' {
+        1
+    } else {
+        2
+    }
 }
 
 impl Field {
     pub fn new(text: &str) -> Field {
         Field { text: text.to_owned(), ..Field::default() }
+    }
+
+    /// An empty field that has the keys.
+    pub fn focused() -> Field {
+        Field { focused: true, ..Field::default() }
     }
 
     pub fn secret(text: &str) -> Field {
@@ -706,39 +762,206 @@ impl Field {
         if self.secret { "•".repeat(self.text.chars().count()) } else { self.text.clone() }
     }
 
+    fn len(&self) -> usize {
+        self.text.chars().count()
+    }
+
+    /// The caret's place, in characters.
+    pub fn caret(&self) -> usize {
+        self.caret.map_or(self.len(), |c| c.min(self.len()))
+    }
+
+    /// The selected characters, from and to (empty: none).
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let (a, c) = (self.anchor?.min(self.len()), self.caret());
+        (a != c).then(|| (a.min(c), a.max(c)))
+    }
+
+    /// The start of what is shown up to the `n`th character.
+    pub fn shown_to(&self, n: usize) -> String {
+        if self.secret { "•".repeat(n) } else { self.text.chars().take(n).collect() }
+    }
+
+    fn byte(&self, n: usize) -> usize {
+        self.text.char_indices().nth(n).map_or(self.text.len(), |(b, _)| b)
+    }
+
+    fn put_caret(&mut self, at: usize, extend: bool) {
+        if extend {
+            let from = self.caret();
+            self.anchor.get_or_insert(from);
+        } else {
+            self.anchor = None;
+        }
+        self.set_caret(at);
+    }
+
+    /// The caret at `at`; at the end it is none, so text another part appends is still after it.
+    fn set_caret(&mut self, at: usize) {
+        self.caret = (at < self.len()).then_some(at);
+    }
+
+    /// The selection gone; whether there was one.
+    fn clear_selected(&mut self) -> bool {
+        let Some((from, to)) = self.selection() else {
+            self.anchor = None;
+            return false;
+        };
+        let (a, b) = (self.byte(from), self.byte(to));
+        self.text.replace_range(a..b, "");
+        self.set_caret(from);
+        self.anchor = None;
+        true
+    }
+
+    fn insert(&mut self, text: &str) {
+        self.clear_selected();
+        let at = self.caret();
+        let b = self.byte(at);
+        self.text.insert_str(b, text);
+        self.set_caret(at + text.chars().count());
+    }
+
     pub fn char(&mut self, c: char) {
         if !c.is_control() {
-            self.clear_selected();
-            self.text.push(c);
+            self.insert(c.encode_utf8(&mut [0; 4]));
         }
     }
 
     /// Pasted text: its line breaks gone.
     pub fn paste(&mut self, text: &str) {
-        self.clear_selected();
-        self.text.extend(text.trim().chars().filter(|c| !c.is_control()));
+        let clean: String = text.trim().chars().filter(|c| !c.is_control()).collect();
+        self.insert(&clean);
     }
 
     pub fn select_all(&mut self) {
-        self.all = !self.text.is_empty();
+        self.anchor = (self.len() > 0).then_some(0);
+        self.caret = None;
     }
 
-    fn clear_selected(&mut self) {
-        if std::mem::take(&mut self.all) {
-            self.text.clear();
-        }
+    /// Nothing selected; the caret stays.
+    pub fn deselect(&mut self) {
+        self.anchor = None;
     }
 
-    /// Whether the key was the field's.
-    pub fn key(&mut self, key: &str) -> bool {
-        match key {
-            BACKSPACE | DELETE if self.all => self.clear_selected(),
-            BACKSPACE => {
-                self.text.pop();
+    /// The caret after the last character, nothing selected.
+    pub fn to_end(&mut self) {
+        self.anchor = None;
+        self.caret = None;
+    }
+
+    /// Where a word's edge is, going `back` or on from the caret.
+    fn edge(&self, back: bool) -> usize {
+        let chars: Vec<char> = self.text.chars().collect();
+        let mut i = self.caret();
+        if back {
+            while i > 0 && class(chars[i - 1]) == 0 {
+                i -= 1;
             }
-            _ => return false,
+            if i > 0 {
+                let k = class(chars[i - 1]);
+                while i > 0 && class(chars[i - 1]) == k {
+                    i -= 1;
+                }
+            }
+        } else {
+            while i < chars.len() && class(chars[i]) == 0 {
+                i += 1;
+            }
+            if i < chars.len() {
+                let k = class(chars[i]);
+                while i < chars.len() && class(chars[i]) == k {
+                    i += 1;
+                }
+            }
         }
-        true
+        i
+    }
+
+    /// Where Left or Right (by a word or the whole line with the modifiers) takes the caret.
+    fn step(&self, back: bool, m: Mods) -> usize {
+        let at = self.caret();
+        if m.sup {
+            if back { 0 } else { self.len() }
+        } else if m.word() {
+            self.edge(back)
+        } else if back {
+            at.saturating_sub(1)
+        } else {
+            (at + 1).min(self.len())
+        }
+    }
+
+    /// A key with its modifiers: moves the caret, selects, erases, copies. Paste is the game's (it holds the
+    /// clipboard): it calls `paste`.
+    pub fn edit(&mut self, key: &str, m: Mods) -> Edit {
+        let letter = key.strip_prefix("key.keyboard.").filter(|k| k.len() == 1);
+        if m.command() && !m.alt {
+            match letter {
+                Some("a") => {
+                    self.select_all();
+                    return Edit::Done;
+                }
+                Some("c" | "x") => {
+                    let cut = letter == Some("x");
+                    let Some((from, to)) = self.selection().filter(|_| !self.secret) else { return Edit::Done };
+                    let text: String = self.text.chars().skip(from).take(to - from).collect();
+                    if cut {
+                        self.clear_selected();
+                    }
+                    return Edit::Copy(text);
+                }
+                Some("v") => return Edit::Done,
+                _ => {}
+            }
+        }
+        match key {
+            BACKSPACE | DELETE => {
+                if !self.clear_selected() {
+                    let back = key == BACKSPACE;
+                    let to = if m.sup && back {
+                        0
+                    } else if m.sup {
+                        self.len()
+                    } else if m.word() {
+                        self.edge(back)
+                    } else if back {
+                        self.caret().saturating_sub(1)
+                    } else {
+                        (self.caret() + 1).min(self.len())
+                    };
+                    let at = self.caret();
+                    let (a, b) = (self.byte(at.min(to)), self.byte(at.max(to)));
+                    self.text.replace_range(a..b, "");
+                    self.set_caret(at.min(to));
+                }
+            }
+            LEFT | RIGHT => {
+                let back = key == LEFT;
+                match self.selection() {
+                    Some((from, to)) if !m.shift && !m.word() && !m.sup => {
+                        self.anchor = None;
+                        self.set_caret(if back { from } else { to });
+                    }
+                    _ => self.put_caret(self.step(back, m), m.shift),
+                }
+            }
+            HOME => self.put_caret(0, m.shift),
+            END => self.put_caret(self.len(), m.shift),
+            _ => return Edit::Ignored,
+        }
+        Edit::Done
+    }
+
+    /// Whether Backspace or Delete (no modifier) was the field's: for the fields that only ever grow at their end
+    /// (the windows' lists). The rest go through `edit`.
+    pub fn key(&mut self, key: &str) -> bool {
+        matches!(key, BACKSPACE | DELETE) && self.edit(key, Mods::default()) != Edit::Ignored
+    }
+
+    /// Everything is selected.
+    pub fn all_selected(&self) -> bool {
+        self.selection() == Some((0, self.len()))
     }
 }
 
@@ -817,6 +1040,46 @@ pub mod tests {
         f.char('z');
         assert_eq!(f.text, "z");
         assert_eq!(Field::secret("héy").shown(), "•••");
+    }
+
+    #[test]
+    fn a_field_moves_its_caret_selects_and_erases_by_word_and_line() {
+        let option = Mods { alt: true, ..Mods::default() };
+        let command = Mods { sup: true, ..Mods::default() };
+        let shift = Mods { shift: true, ..Mods::default() };
+        let mut f = Field::new("one two  three");
+        assert_eq!(f.edit(BACKSPACE, option), Edit::Done);
+        assert_eq!(f.text, "one two  ", "a word back from the end");
+        f.edit(BACKSPACE, option);
+        assert_eq!(f.text, "one ");
+        f.edit(LEFT, option);
+        assert_eq!(f.caret(), 0);
+        f.edit(RIGHT, option);
+        assert_eq!(f.caret(), 3, "to the end of the word");
+        f.edit(END, shift);
+        assert_eq!((f.selection(), f.all_selected()), (Some((3, 4)), false));
+        f.edit(DELETE, Mods::default());
+        assert_eq!(f.text, "one", "Delete erases the selection");
+        f.edit(HOME, Mods::default());
+        f.edit(DELETE, option);
+        assert_eq!(f.text, "", "Option+Delete erases a word on");
+        let mut f = Field::new("a b");
+        f.edit(LEFT, Mods::default());
+        f.edit(BACKSPACE, command);
+        assert_eq!(f.text, "b", "Command+Backspace erases to the start");
+        f.edit("key.keyboard.a", command);
+        assert!(f.all_selected());
+        assert_eq!(f.edit("key.keyboard.x", command), Edit::Copy("b".into()));
+        assert_eq!(f.text, "");
+        // A secret field copies nothing; é is one character.
+        let mut s = Field::secret("héy");
+        s.select_all();
+        assert_eq!(s.edit("key.keyboard.c", command), Edit::Done);
+        s.to_end();
+        s.edit(LEFT, Mods::default());
+        s.char('!');
+        assert_eq!(s.text, "hé!y");
+        assert_eq!(s.shown_to(2), "••");
     }
 
     #[test]
