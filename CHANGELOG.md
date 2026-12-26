@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.26.0
+
 ### New
 - **Game font**: a new Title Screen setting. Minecraft keeps the game's own font on its screens, chat and text, while Mors' menus, windows and HUD stay in the Font you chose. Switching fonts is now instant, with no resource reload.
 - **Module lists**: every list setting offers all of its kind to choose from: mobs (Auto Nametag, Auto Breed, Flamethrower, No Interact, No Mining Trace), sounds (Sound Blocker), packet names (Packet Logger and Canceller), modules (Auto Disable), and every block and item list.
