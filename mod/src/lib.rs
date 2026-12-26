@@ -99,14 +99,6 @@ pub fn look() -> bool {
     core::runtime::with(|rt| !rt.registry.panicked() && rt.registry.bool(core::modules::title_screen::ID, "screens"))
 }
 
-/// Tracks whether `key.sprint` is already physically held so OS key-repeat events on Windows/Linux
-/// do not toggle sprint on/off repeatedly when Toggle Sprint is enabled.
-static SPRINT_KEY_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub fn clear_sprint_key_held() {
-    SPRINT_KEY_HELD.store(false, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// Skins waiting to become textures: the name, 64 × 64 RGBA pixels.
 static UPLOADS: std::sync::Mutex<Vec<(String, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
 
@@ -247,21 +239,6 @@ impl mod_api::Hooks for Mod {
         _host: &dyn mod_api::ClientHost,
         _event: &mut mod_api::ScreenCharTypedPreEvent<'_>,
     ) -> mod_api::Flow {
-        mod_api::Flow::Continue
-    }
-    fn key_mapping_pre(
-        &self,
-        host: &mut dyn mod_api::ClientHost,
-        event: &mut mod_api::KeyMappingPreEvent,
-    ) -> mod_api::Flow {
-        use std::sync::atomic::Ordering;
-        if event.mapping == "key.sprint" {
-            if !event.pressed {
-                SPRINT_KEY_HELD.store(false, Ordering::Relaxed);
-            } else if SPRINT_KEY_HELD.swap(true, Ordering::Relaxed) && host.input_options().toggle_sprint {
-                return mod_api::Flow::Cancel;
-            }
-        }
         mod_api::Flow::Continue
     }
     fn menu_background(&self, _host: &dyn mod_api::ClientHost, _event: &mut mod_api::MenuBackgroundEvent<'_>) {}

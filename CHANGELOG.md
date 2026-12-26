@@ -5,8 +5,6 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
-## 0.26.0
-
 ### New
 - **Game font**: a new Title Screen setting. Minecraft keeps the game's own font on its screens, chat and text, while Mors' menus, windows and HUD stay in the Font you chose. Switching fonts is now instant, with no resource reload.
 - **Module lists**: every list setting offers all of its kind to choose from: mobs (Auto Nametag, Auto Breed, Flamethrower, No Interact, No Mining Trace), sounds (Sound Blocker), packet names (Packet Logger and Canceller), modules (Auto Disable), and every block and item list.
@@ -17,6 +15,11 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ### Fixed
 - **Menu**: the letter of a key chosen as a module's bind is no longer typed into the search.
+
+## 0.25.3
+
+### Fixed
+- **Sprint**: pressing forward twice starts a sprint again, and the sprint goes on after the sprint key is let go, as in Horizon without Mors. Baritone no longer holds the game's sprint off while it is not walking a path.
 
 ## 0.25.2
 

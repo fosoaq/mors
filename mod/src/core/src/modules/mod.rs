@@ -798,5 +798,4 @@ pub struct States {
     pub enchant_reveal: enchant_reveal::State,
     pub inventory_sweep: inventory_sweep::Sweep,
     pub chat_log: chat_log::State,
-    pub sprint_tap: sprint::DoubleTap,
 }
