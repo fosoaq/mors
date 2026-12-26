@@ -5,6 +5,11 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.25.3
+
+### Fixed
+- **Sprint**: pressing forward twice starts a sprint again, and the sprint goes on after the sprint key is let go, as in Horizon without Mors. Baritone no longer holds the game's sprint off while it is not walking a path.
+
 ## 0.25.2
 
 ### Fixed
