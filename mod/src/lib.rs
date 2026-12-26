@@ -86,20 +86,17 @@ pub fn font(r: &core::Registry) -> &'static str {
     core::kit::font_file(&r.info(i).settings[j].show(&r.state(i).values[j]))
 }
 
-/// Whether the game's own text keeps the game's font (Game font says Minecraft).
-pub fn game_font_is_minecraft(r: &core::Registry) -> bool {
+/// The font that stands for the game's own text (`minecraft:default`): one of Mors' own, by its id, or none when
+/// the game keeps its font (Game font says Minecraft, or the game's screens are not Mors').
+pub fn game_font(r: &core::Registry) -> Option<String> {
     use core::modules::title_screen as t;
-    !r.panicked() && r.bool(t::ID, "screens") && r.choice(t::ID, "game_font") == "Minecraft"
+    let ours = !r.panicked() && r.bool(t::ID, "screens") && r.choice(t::ID, "game_font") != "Minecraft";
+    ours.then(|| format!("mors:{}_game", font(r)))
 }
 
-/// What the game's own screens look like: the font's file name (none: the game's own), and whether they have
-/// Mors' look at all.
-pub fn look() -> (String, bool) {
-    core::runtime::with(|rt| {
-        let r = &rt.registry;
-        let font = if game_font_is_minecraft(r) { String::new() } else { font(r).to_owned() };
-        (font, !r.panicked() && r.bool(core::modules::title_screen::ID, "screens"))
-    })
+/// Whether the game's own screens have Mors' look (its panorama and buttons), a built-in resource pack.
+pub fn look() -> bool {
+    core::runtime::with(|rt| !rt.registry.panicked() && rt.registry.bool(core::modules::title_screen::ID, "screens"))
 }
 
 /// Tracks whether `key.sprint` is already physically held so OS key-repeat events on Windows/Linux
@@ -168,7 +165,7 @@ impl mod_api::Hooks for Mod {
         };
         let _ = host.request_title(request);
     }
-    // Mors' look for the game's own screens (panorama, buttons, font), a built-in resource pack
+    // Mors' look for the game's own screens (panorama, buttons), a built-in resource pack
     // under the player's own. Discovery runs at startup and at each resource reload.
     fn add_pack_finders(&self, _side: mod_api::HostSide<'_>, event: &mut mod_api::AddPackFindersEvent<'_>) {
         use mod_api::{PackPosition, PackRegistration, PackType};
@@ -181,13 +178,11 @@ impl mod_api::Hooks for Mod {
                 rt.tick(shared(), 0)
             }
         });
-        let (font, wanted) = look();
-        if !wanted {
+        if !look() {
             return;
         }
-        // No font file: the game keeps its own font.
-        let font = (!font.is_empty()).then(|| format!("font_{font}"));
-        for name in ["look".to_owned()].into_iter().chain(font) {
+        // The font is no pack: `game_font` makes one of Mors' fonts stand for the game's own.
+        for name in ["look"] {
             let Ok(location) = mod_api::Identifier::parse(&format!("mors:assets/mors/resourcepacks/{name}")) else {
                 continue;
             };

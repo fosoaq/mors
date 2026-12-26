@@ -4,7 +4,7 @@
 use crate::game::Game;
 use ::mors::core::gui::{Draw, Outcome};
 use ::mors::core::hud_layout::{Layout, Mode};
-use ::mors::core::modules::{click_gui, hud, title_screen};
+use ::mors::core::modules::{click_gui, hud};
 use ::mors::core::paint;
 use ::mors::core::runtime;
 use horizon_client::hud::HudBatch;
@@ -144,13 +144,9 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 /// once the chat has gone; what windows asked for is done; a profile picked in the menu comes on;
 /// the HUD's layout is saved after an edit; a new font goes to the game's own screens.
 pub(in crate::game) fn frame(game: &mut Game<'_>) {
-    // Under Mors' look no text of the game's has a shadow: in its own screens and its HUD alike.
-    // The game's own font keeps its shadow: it is drawn for it.
-    let plain = runtime::with(|rt| {
-        !rt.registry.panicked()
-            && rt.registry.bool(title_screen::ID, "screens")
-            && !::mors::game_font_is_minecraft(&rt.registry)
-    });
+    // Under Mors' look and font no text of the game's has a shadow: in its own screens and its HUD alike. The
+    // game's own font keeps its shadow: it is drawn for it.
+    let plain = runtime::with(|rt| ::mors::game_font(&rt.registry).is_some());
     horizon_client::hud::set_text_shadows(!plain);
     if runtime::with(|rt| std::mem::take(&mut rt.modules.gui.close_asked)) {
         if ours(game) {
@@ -235,15 +231,16 @@ pub(in crate::game) fn frame(game: &mut Game<'_>) {
     font(game);
 }
 
-/// The font or the look of the game's own screens changed: the built-in packs go on anew with a
-/// resource reload.
+/// The look of the game's own screens changed: the built-in pack goes on anew with a resource reload. The font is
+/// no pack: it stands for the game's own right away (a reload makes a new `Font`, so it is set each frame).
 fn font(game: &mut Game<'_>) {
-    thread_local!(static LAST: std::cell::RefCell<Option<(String, bool)>> = const { std::cell::RefCell::new(None) });
-    let now = ::mors::look();
-    let changed = LAST.with_borrow_mut(|last| last.replace(now.clone()).is_some_and(|l| l != now));
-    if changed {
+    thread_local!(static LAST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) });
+    let look = ::mors::look();
+    if LAST.replace(Some(look)).is_some_and(|last| last != look) {
         game.pending_pack_reload = true;
     }
+    let alias = runtime::with(|rt| ::mors::game_font(&rt.registry));
+    game.gui.atlas.font.set_default_alias(alias.as_deref());
 }
 
 /// `.hud`: the editor, once the chat screen it was typed in has closed.

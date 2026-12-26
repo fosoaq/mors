@@ -1110,7 +1110,7 @@ pub mod tests {
             for f in [
                 format!("font/{file}_medium_10.json"),
                 format!("font/{file}_bold_40.json"),
-                format!("resourcepacks/font_{file}/pack.mcmeta"),
+                format!("font/{file}_game.json"),
             ] {
                 assert!(std::path::Path::new(assets).join(&f).exists(), "{f}");
             }
