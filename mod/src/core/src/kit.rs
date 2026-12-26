@@ -710,6 +710,34 @@ impl Mods {
     }
 }
 
+thread_local! {
+    /// The modifiers held with the key the UI is handling now, and what Copy or Cut left for the clipboard. Keys
+    /// come one at a time on the UI thread: the game sets the first before it hands a key to a window, and takes
+    /// the second after, so no window needs to pass them on.
+    static MODS: std::cell::Cell<Mods> = const { std::cell::Cell::new(Mods { shift: false, alt: false, ctrl: false, sup: false }) };
+    static COPIED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The game says which modifiers are held with the key it is about to hand over.
+pub fn set_mods(mods: Mods) {
+    MODS.set(mods);
+}
+
+/// The modifiers held with the key being handled.
+pub fn mods() -> Mods {
+    MODS.get()
+}
+
+/// Leaves `text` for the clipboard.
+pub fn put_copied(text: String) {
+    COPIED.set(Some(text));
+}
+
+/// What a field copied or cut since the last call: for the game to put on the clipboard.
+pub fn take_copied() -> Option<String> {
+    COPIED.take()
+}
+
 /// What a field did with a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Edit {
@@ -953,10 +981,23 @@ impl Field {
         Edit::Done
     }
 
-    /// Whether Backspace or Delete (no modifier) was the field's: for the fields that only ever grow at their end
-    /// (the windows' lists). The rest go through `edit`.
+    /// Whether the key was the field's, with the modifiers the game says are held (`mods`): the system's text
+    /// editing. A copy goes to `take_copied`.
     pub fn key(&mut self, key: &str) -> bool {
-        matches!(key, BACKSPACE | DELETE) && self.edit(key, Mods::default()) != Edit::Ignored
+        match self.edit(key, mods()) {
+            Edit::Ignored => false,
+            Edit::Done => true,
+            Edit::Copy(text) => {
+                put_copied(text);
+                true
+            }
+        }
+    }
+
+    /// The same for a field that only grows and shrinks at its end (its drawing has no caret to move): erasing
+    /// by character, word or line, and nothing else.
+    pub fn key_at_end(&mut self, key: &str) -> bool {
+        matches!(key, BACKSPACE | DELETE) && self.edit(key, mods()) != Edit::Ignored
     }
 
     /// Everything is selected.
@@ -1080,6 +1121,23 @@ pub mod tests {
         s.char('!');
         assert_eq!(s.text, "hé!y");
         assert_eq!(s.shown_to(2), "••");
+    }
+
+    #[test]
+    fn the_games_modifiers_and_the_clipboard_reach_every_field() {
+        let mut f = Field::new("one two");
+        set_mods(Mods { alt: true, ..Mods::default() });
+        assert!(f.key(BACKSPACE));
+        assert_eq!(f.text, "one ");
+        let mut end_only = Field::new("a b");
+        assert!(end_only.key_at_end(BACKSPACE) && !end_only.key_at_end(LEFT));
+        assert_eq!(end_only.text, "a ");
+        set_mods(Mods { sup: true, ..Mods::default() });
+        f.key("key.keyboard.a");
+        assert!(f.key("key.keyboard.c"));
+        assert_eq!(take_copied().as_deref(), Some("one "));
+        assert_eq!(take_copied(), None);
+        set_mods(Mods::default());
     }
 
     #[test]

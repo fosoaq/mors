@@ -12,7 +12,7 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 - **Module lists**: every list setting offers all of its kind to choose from: mobs (Auto Nametag, Auto Breed, Flamethrower, No Interact, No Mining Trace), sounds (Sound Blocker), packet names (Packet Logger and Canceller), modules (Auto Disable), and every block and item list.
 
 ### Improved
-- **Menu search and fields**: the search and the text settings take the system shortcuts: select all, copy, cut, paste, arrows, Home and End, Shift to select, and Option or Ctrl to move and erase by a word (Command to the start or end of the line).
+- **Text fields**: the menu's search and settings, the Accounts, Proxies and Profiles windows and the pickers take the system shortcuts: select all, copy, cut, paste, arrows, Home and End, Shift to select, and Option or Ctrl to move and erase by a word (Command to the start or end of the line).
 - **Menu**: lists of free text (names, chat lines) keep what you type as you typed it.
 
 ### Fixed

@@ -403,10 +403,11 @@ impl Window {
                 return acts;
             }
             _ => {
-                if let Some(slot) = focus
-                    && part.field(slot).is_some_and(|f| f.key(key))
-                {
-                    part.typed(slot);
+                if let Some(slot) = focus {
+                    let many = part.many_lines(slot);
+                    if part.field(slot).is_some_and(|f| if many { f.key_at_end(key) } else { f.key(key) }) {
+                        part.typed(slot);
+                    }
                 }
             }
         }

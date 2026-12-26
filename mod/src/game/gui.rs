@@ -829,6 +829,21 @@ pub(in crate::game) fn key(
     repeat: bool,
     canceled: &mut bool,
 ) {
+    // Every text field of Mors edits with the system's shortcuts: the modifiers go to the kit, what Copy and Cut
+    // left comes back to the clipboard.
+    ::mors::core::kit::set_mods(::mors::core::kit::Mods {
+        shift: game.modifiers.shift_key(),
+        alt: game.modifiers.alt_key(),
+        ctrl: game.modifiers.control_key(),
+        sup: game.modifiers.super_key(),
+    });
+    key_in(game, screen, key, repeat, canceled);
+    if let Some(text) = ::mors::core::kit::take_copied() {
+        game.clipboard.set_text(&text);
+    }
+}
+
+fn key_in(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, key: &str, repeat: bool, canceled: &mut bool) {
     if !title_overlay(game) {
         if crate::game::mors_title::is_title(screen.id) {
             crate::game::mors_title::key(key, canceled);
@@ -840,12 +855,6 @@ pub(in crate::game) fn key(
     }
     let shift = game.modifiers.shift_key();
     let command = game.modifiers.control_key() || game.modifiers.super_key();
-    let mods = ::mors::core::kit::Mods {
-        shift,
-        alt: game.modifiers.alt_key(),
-        ctrl: game.modifiers.control_key(),
-        sup: game.modifiers.super_key(),
-    };
     let paste = command && key == "key.keyboard.v";
     // Held Backspace, Delete and arrows repeat; other keys act once.
     let repeats = ["backspace", "delete", "left", "right", "up", "down"]
@@ -941,14 +950,9 @@ pub(in crate::game) fn key(
             Outcome { used: true, ..out }
         } else {
             rt.modules.gui.shift = shift;
-            rt.modules.gui.mods = mods;
             rt.modules.gui.key(&mut rt.registry, key)
         }
     });
-    // Copy and Cut in a field of the menu.
-    if let Some(text) = runtime::try_with(|rt| rt.modules.gui.copied.take()).flatten() {
-        game.clipboard.set_text(&text);
-    }
 }
 
 pub(in crate::game) fn typed(game: &Game<'_>, c: char, canceled: &mut bool) {

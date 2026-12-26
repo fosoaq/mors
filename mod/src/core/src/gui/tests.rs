@@ -1,5 +1,5 @@
 use super::*;
-use crate::kit::tests::fixed;
+use crate::kit::{Mods, tests::fixed};
 use crate::setting::{Ids, Setting};
 
 const ACCENT: kit::Argb = 0xFFFF_9A4D;
@@ -111,7 +111,7 @@ fn the_character_of_a_bind_key_is_not_typed_into_the_search() {
 fn the_search_takes_the_systems_shortcuts() {
     let (mut g, mut r) = gui_and_registry();
     let key = |g: &mut ClickGui, r: &mut Registry, k: &str, mods: Mods| {
-        g.mods = mods;
+        kit::set_mods(mods);
         g.key(r, k)
     };
     let command = Mods { sup: true, ..Mods::default() };
@@ -123,12 +123,12 @@ fn the_search_takes_the_systems_shortcuts() {
     assert_eq!(g.search.text, "one ", "Option+Backspace erases a word");
     key(&mut g, &mut r, "key.keyboard.a", command);
     key(&mut g, &mut r, "key.keyboard.c", command);
-    assert_eq!(g.copied.take().as_deref(), Some("one "), "Command+C copies the selection");
+    assert_eq!(kit::take_copied().as_deref(), Some("one "), "Command+C copies the selection");
     g.paste("fly");
     assert_eq!(g.search.text, "fly", "a paste replaces what is selected");
     key(&mut g, &mut r, "key.keyboard.a", command);
     key(&mut g, &mut r, "key.keyboard.x", command);
-    assert_eq!((g.search.text.as_str(), g.copied.take().as_deref()), ("", Some("fly")), "Command+X cuts");
+    assert_eq!((g.search.text.as_str(), kit::take_copied().as_deref()), ("", Some("fly")), "Command+X cuts");
     g.paste("abc def");
     key(&mut g, &mut r, "key.keyboard.backspace", command);
     assert_eq!(g.search.text, "", "Command+Backspace erases up to the start");

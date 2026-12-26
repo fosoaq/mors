@@ -17,8 +17,8 @@ use crate::snap::Snap;
 use crate::{
     bind::{Bind, BindMode},
     kit::{
-        self, Align, Ctx, DIM, Edit, FAINT, Field, HOVER, INK, Look, Mods, POP, Rect, S3, SOFT, Scroll, bold, ease,
-        fade, medium,
+        self, Align, Ctx, DIM, Edit, FAINT, Field, HOVER, INK, Look, POP, Rect, S3, SOFT, Scroll, bold, ease, fade,
+        medium,
     },
     matching,
     module::Category,
@@ -216,10 +216,6 @@ pub struct ClickGui {
     pub editing: bool,
     /// Shift is held (the game sets it): free moves, fine sliders.
     pub shift: bool,
-    /// The modifier keys held (the game sets them): the text fields' shortcuts.
-    pub mods: Mods,
-    /// Text a Copy or Cut put aside: the game takes it to the clipboard.
-    pub copied: Option<String>,
     /// A key was just chosen as a bind: the character that key types is not for the search.
     swallow_char: bool,
     /// Ids the game knows, to choose from in lists of blocks, items, mobs and sounds.
@@ -301,8 +297,6 @@ impl ClickGui {
             close_asked: false,
             editing: false,
             shift: false,
-            mods: Mods::default(),
-            copied: None,
             swallow_char: false,
             known_blocks: Vec::new(),
             known_items: Vec::new(),
@@ -1038,7 +1032,7 @@ impl ClickGui {
     pub fn key(&mut self, r: &mut Registry, key: &str) -> Outcome {
         // A new key: the character the last bind key typed is over.
         self.swallow_char = false;
-        let mods = self.mods;
+        let mods = kit::mods();
         match &mut self.typing {
             Some(Typing::Bind(i)) => {
                 let i = *i;
@@ -1058,7 +1052,7 @@ impl ClickGui {
                     kit::ESCAPE => self.typing = None,
                     k => {
                         if let Edit::Copy(text) = field.edit(k, mods) {
-                            self.copied = Some(text);
+                            kit::put_copied(text);
                         }
                     }
                 }
@@ -1086,7 +1080,7 @@ impl ClickGui {
                 };
                 match field.edit(key, mods) {
                     Edit::Ignored => return Outcome::default(),
-                    Edit::Copy(text) => self.copied = Some(text),
+                    Edit::Copy(text) => kit::put_copied(text),
                     Edit::Done => {}
                 }
             }
