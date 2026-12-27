@@ -6,6 +6,10 @@
 //! An enabled module's text turns accent (its row keeps its colour); left click toggles, right
 //! click or the chevron unfolds. Panels and tools snap to each other and the screen's edges while
 //! dragged (Shift moves freely); their places are kept relative to the nearest edge.
+//!
+//! Parts lie in layers: the one pressed comes to the front. One that lies over another is filled in, so
+//! the two do not show through each other, and takes the pointer from what it covers. A panel's list
+//! ends above a tool that stands under its head, as it does at the screen's edge.
 
 mod places;
 mod rows;
@@ -54,6 +58,8 @@ const TOP: f32 = 84.0;
 /// Kept free under the panels.
 const FOOT: f32 = 20.0;
 const ANIM_MS: f32 = 140.0;
+/// How fast a panel's list shortens to a tool in its way, or grows back (the time constant).
+const SQUEEZE_MS: f32 = 70.0;
 /// How long the menu takes to come, and from how far under its place.
 const APPEAR_MS: f32 = 200.0;
 const RISE: f32 = 12.0;
@@ -69,7 +75,7 @@ const MARK: &str = "# mors-gui 2";
 type Ui<'a> = kit::Ui<'a, Hit>;
 
 /// Something that moves: a panel (by its category's place in `Category::ALL`) or a tool.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Part {
     Panel(usize),
     Logo,
@@ -88,11 +94,25 @@ impl Part {
     }
 }
 
+/// What a panel is laid out against.
+#[derive(Clone, Copy)]
+struct PanelCtx<'a> {
+    screen: [f32; 2],
+    slots: &'a places::Slots,
+    /// The panel's place among those shown, for `slots`.
+    n: usize,
+    searching: bool,
+    /// The tools' rects: logo, search, buttons.
+    tools: &'a [Rect; 3],
+}
+
 /// What a frame put where, for the clicks after it.
 #[derive(Clone, Debug, PartialEq)]
 enum Hit {
     /// A plate that moves when dragged.
     Drag(Part),
+    /// A panel's body: nothing, but it covers what lies under it.
+    Plate,
     Search,
     EditHud,
     ResetLayout,
@@ -158,6 +178,8 @@ enum Anim {
     Switch(usize, usize),
     /// The plate under the module pointed at.
     Hover(usize),
+    /// How far a part's plate is filled in, while it lies over another.
+    Solid(Part),
 }
 
 /// A button went down on something that can be dragged: a click if it comes up near where it
@@ -182,6 +204,12 @@ pub struct Panel {
 pub struct ClickGui {
     pub panels: Vec<Panel>,
     tools: [Option<Place>; 3],
+    /// Back to front: the last is drawn over the rest and pointed at first. A press brings a part to the front.
+    z: Vec<Part>,
+    /// How much shorter each panel's list is than its room, for a tool in its way (eased), by panel.
+    squeeze: HashMap<usize, f32>,
+    /// The height a panel would have with no tool in its way, where a tool shortens it, by panel.
+    reach: HashMap<usize, f32>,
     /// Modules whose settings are unfolded.
     expanded: HashSet<usize>,
     /// Setting groups unfolded, and colour pickers open.
@@ -193,6 +221,8 @@ pub struct ClickGui {
     window: Option<Window>,
     press: Option<Press>,
     slide: Option<(Hit, f32)>,
+    /// What a slider being dragged holds for a setting that is set on release, and whose.
+    held_value: Option<(usize, usize, Value)>,
     hits: Vec<(Rect, Hit)>,
     /// Each part's rect in the last frame, and whether the screen's edge cut it.
     rects: Vec<(Part, Rect, bool)>,
@@ -273,6 +303,12 @@ impl ClickGui {
                 .map(|&category| Panel { category, open: true, place: None, scroll: Scroll::default() })
                 .collect(),
             tools: [None; 3],
+            z: [Part::Logo, Part::Search, Part::Group]
+                .into_iter()
+                .chain((0..Category::ALL.len()).map(Part::Panel))
+                .collect(),
+            squeeze: HashMap::new(),
+            reach: HashMap::new(),
             expanded: HashSet::new(),
             groups: HashSet::new(),
             opened: HashSet::new(),
@@ -282,6 +318,7 @@ impl ClickGui {
             window: None,
             press: None,
             slide: None,
+            held_value: None,
             hits: Vec::new(),
             rects: Vec::new(),
             screen: [1920.0, 1080.0],
@@ -316,6 +353,7 @@ impl ClickGui {
         self.window = None;
         self.press = None;
         self.slide = None;
+        self.held_value = None;
         self.search = Field::default();
         self.guides = [None; 2];
         self.hover = None;
@@ -421,6 +459,18 @@ impl ClickGui {
         self.rects.iter().find(|(p, ..)| *p == part).map(|(_, r, _)| *r)
     }
 
+    /// The part on top at `p`, as the last frame laid them.
+    fn part_at(&self, p: [f32; 2]) -> Option<Part> {
+        self.z.iter().rev().copied().find(|&q| self.rect_of(q).is_some_and(|r| kit::inside(r, p)))
+    }
+
+    fn raise(&mut self, part: Part) {
+        if let Some(n) = self.z.iter().position(|&q| q == part) {
+            let part = self.z.remove(n);
+            self.z.push(part);
+        }
+    }
+
     /// Lays out and returns what to draw this frame.
     pub fn frame(&mut self, r: &Registry, cx: &Ctx<'_>) -> Vec<Draw> {
         let screen = cx.size;
@@ -432,8 +482,7 @@ impl ClickGui {
         // A window or a menu over everything: nothing under it shows as pointed at.
         ui.block(self.popup.is_some() || self.window.is_some());
         let mut rects = Vec::new();
-        self.tools_frame(&mut ui, screen, &mut rects);
-        let tip = self.panels_frame(&mut ui, r, accent, screen, &mut rects);
+        let tip = self.parts_frame(&mut ui, r, accent, screen, &mut rects);
         self.rects = rects;
         for (a, g) in self.guides.iter().enumerate() {
             if let Some(line) = g {
@@ -468,23 +517,93 @@ impl ClickGui {
         ui.draws.into_iter().map(|d| d.faded(come).moved([0.0, ((1.0 - come) * RISE).round()])).collect()
     }
 
-    fn tools_frame(&mut self, ui: &mut Ui<'_>, screen: [f32; 2], rects: &mut Vec<(Part, Rect, bool)>) {
-        let at = |gui: &Self, part: Part, size: [f32; 2]| {
+    /// The tools' places and sizes.
+    fn tool_rects(&self, ui: &Ui<'_>, screen: [f32; 2]) -> [Rect; 3] {
+        let at = |part: Part, size: [f32; 2]| {
             let place =
-                gui.tools[part.tool().unwrap_or(0)].unwrap_or_else(|| Place::of(home(part, size, screen), screen));
+                self.tools[part.tool().unwrap_or(0)].unwrap_or_else(|| Place::of(home(part, size, screen), screen));
             let [x, y] = place.at(size, screen);
             [x, y, size[0], size[1]]
         };
-        // The logo, no plate.
         let lh = (LOGO_W * crate::title::LOGO_RATIO).round();
-        let l = at(self, Part::Logo, [LOGO_W, lh]);
+        let buttons = self.group_buttons(ui);
+        let total = buttons.iter().map(|(t, i, _)| ui.button_width(t, Some(i))).sum::<f32>() + 6.0 * 2.0 + 12.0;
+        [at(Part::Logo, [LOGO_W, lh]), at(Part::Search, [SEARCH_W + 12.0, 48.0]), at(Part::Group, [total, 48.0])]
+    }
+
+    /// The profile, Edit HUD and Reset layout buttons: label, icon, and what a press on them is.
+    fn group_buttons(&self, ui: &Ui<'_>) -> [(String, &'static str, Hit); 3] {
+        let who = if self.profile.is_empty() {
+            "Profile".to_owned()
+        } else {
+            kit::elide(&self.profile, 150.0, medium(15), ui.cx.width)
+        };
+        [
+            (who, "sliders-horizontal", Hit::Profile),
+            ("Edit HUD".to_owned(), "layout-dashboard", Hit::EditHud),
+            ("Reset layout".to_owned(), "rotate-ccw", Hit::ResetLayout),
+        ]
+    }
+
+    /// A part's plate: glass, filled in once it lies over a part drawn before it, so the two do not show through each
+    /// other.
+    fn plate(&mut self, ui: &mut Ui<'_>, part: Part, r: Rect, radius: f32, rects: &[(Part, Rect, bool)]) {
+        let over = rects.iter().any(|(_, back, _)| places::overlap(*back, r));
+        let solid = self.step(Anim::Solid(part), over);
+        ui.glass_over(r, radius, solid);
+    }
+
+    /// Every part, back to front; the module pointed at, if any, with its row.
+    fn parts_frame(
+        &mut self,
+        ui: &mut Ui<'_>,
+        r: &Registry,
+        accent: kit::Argb,
+        screen: [f32; 2],
+        rects: &mut Vec<(Part, Rect, bool)>,
+    ) -> Option<(usize, Rect)> {
+        let tools = self.tool_rects(ui, screen);
+        let searching = !self.search.text.trim().is_empty();
+        let shown: Vec<(usize, Vec<usize>)> = (0..self.panels.len())
+            .filter_map(|p| {
+                let mods = self.modules_of(r, self.panels[p].category);
+                (!(searching && mods.is_empty())).then_some((p, mods))
+            })
+            .collect();
+        let slots = places::slots(shown.len(), screen);
+        self.reach.clear();
+        let mut tip = None;
+        let blocked = self.popup.is_some() || self.window.is_some();
+        let order = self.z.clone();
+        for (rank, part) in order.iter().enumerate() {
+            // What lay over this part in the last frame takes the pointer from it.
+            let covered =
+                order[rank + 1..].iter().any(|&q| self.rect_of(q).is_some_and(|front| kit::inside(front, ui.cx.mouse)));
+            ui.block(blocked || covered);
+            match *part {
+                Part::Logo => self.logo_frame(ui, tools[0], rects),
+                Part::Search => self.search_frame(ui, tools[1], rects),
+                Part::Group => self.group_frame(ui, tools[2], rects),
+                Part::Panel(p) => {
+                    if let Some(n) = shown.iter().position(|(q, _)| *q == p) {
+                        let ctx = PanelCtx { screen, slots: &slots, n, searching, tools: &tools };
+                        self.panel(ui, r, accent, p, &shown[n].1, &ctx, rects, &mut tip);
+                    }
+                }
+            }
+        }
+        tip
+    }
+
+    /// The logo, no plate.
+    fn logo_frame(&mut self, ui: &mut Ui<'_>, l: Rect, rects: &mut Vec<(Part, Rect, bool)>) {
         ui.draws.push(crate::title::picture(crate::title::LOGO, l, 0xFFFF_FFFF));
         ui.hit(l, Hit::Drag(Part::Logo));
         rects.push((Part::Logo, l, false));
+    }
 
-        // The search.
-        let s = at(self, Part::Search, [SEARCH_W + 12.0, 48.0]);
-        ui.glass(s, 14.0);
+    fn search_frame(&mut self, ui: &mut Ui<'_>, s: Rect, rects: &mut Vec<(Part, Rect, bool)>) {
+        self.plate(ui, Part::Search, s, 14.0, rects);
         ui.hit(s, Hit::Drag(Part::Search));
         self.search.focused = self.typing.is_none() && self.window.is_none();
         ui.field(
@@ -495,27 +614,18 @@ impl ClickGui {
             Hit::Search,
         );
         rects.push((Part::Search, s, false));
+    }
 
-        // Profile, Edit HUD, Reset layout.
-        let who = if self.profile.is_empty() {
-            "Profile".to_owned()
-        } else {
-            kit::elide(&self.profile, 150.0, medium(15), ui.cx.width)
-        };
-        let buttons: [(&str, &'static str, Hit); 3] = [
-            (who.as_str(), "sliders-horizontal", Hit::Profile),
-            ("Edit HUD", "layout-dashboard", Hit::EditHud),
-            ("Reset layout", "rotate-ccw", Hit::ResetLayout),
-        ];
+    /// Profile, Edit HUD, Reset layout.
+    fn group_frame(&mut self, ui: &mut Ui<'_>, g: Rect, rects: &mut Vec<(Part, Rect, bool)>) {
+        let buttons = self.group_buttons(ui);
         let widths: Vec<f32> = buttons.iter().map(|(t, i, _)| ui.button_width(t, Some(i))).collect();
-        let total = widths.iter().sum::<f32>() + 6.0 * 2.0 + 12.0;
-        let g = at(self, Part::Group, [total, 48.0]);
-        ui.glass(g, 14.0);
+        self.plate(ui, Part::Group, g, 14.0, rects);
         ui.hit(g, Hit::Drag(Part::Group));
         let mut x = g[0] + 6.0;
         for ((label, icon, hit), w) in buttons.into_iter().zip(widths) {
             let b = [x, g[1] + 6.0, w, 36.0];
-            ui.button(b, label, Some(icon), Look::Quiet, hit.clone());
+            ui.button(b, &label, Some(icon), Look::Quiet, hit.clone());
             if hit == Hit::Profile
                 && let Some(Popup::Profiles(by)) = &mut self.popup
             {
@@ -526,28 +636,21 @@ impl ClickGui {
         rects.push((Part::Group, g, false));
     }
 
-    /// Every panel; the module pointed at, if any, with its row.
-    fn panels_frame(
-        &mut self,
-        ui: &mut Ui<'_>,
-        r: &Registry,
-        accent: kit::Argb,
-        screen: [f32; 2],
-        rects: &mut Vec<(Part, Rect, bool)>,
-    ) -> Option<(usize, Rect)> {
-        let searching = !self.search.text.trim().is_empty();
-        let shown: Vec<(usize, Vec<usize>)> = (0..self.panels.len())
-            .filter_map(|p| {
-                let mods = self.modules_of(r, self.panels[p].category);
-                (!(searching && mods.is_empty())).then_some((p, mods))
-            })
-            .collect();
-        let slots = places::slots(shown.len(), screen);
-        let mut tip = None;
-        for (n, (p, mods)) in shown.iter().enumerate() {
-            self.panel(ui, r, accent, screen, *p, mods, &slots, n, searching, rects, &mut tip);
+    /// How much shorter than its room a panel's list is, `target` being what the tools in its way ask: eased, so a
+    /// tool dragged across does not make the panel jump.
+    fn squeezed(&mut self, p: usize, target: f32) -> f32 {
+        let now = self.squeeze.get(&p).copied().unwrap_or(0.0);
+        let next = if (target - now).abs() < 0.5 {
+            target
+        } else {
+            now + (target - now) * (1.0 - (-self.dt / SQUEEZE_MS).exp())
+        };
+        if next > 0.0 {
+            self.squeeze.insert(p, next);
+        } else {
+            self.squeeze.remove(&p);
         }
-        tip
+        next
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -556,15 +659,13 @@ impl ClickGui {
         ui: &mut Ui<'_>,
         r: &Registry,
         accent: kit::Argb,
-        screen: [f32; 2],
         p: usize,
         mods: &[usize],
-        slots: &places::Slots,
-        n: usize,
-        searching: bool,
+        ctx: &PanelCtx<'_>,
         rects: &mut Vec<(Part, Rect, bool)>,
         tip: &mut Option<(usize, Rect)>,
     ) {
+        let PanelCtx { screen, slots, n, searching, tools } = *ctx;
         let cat = self.panels[p].category;
         let open = self.panels[p].open || searching;
         let t = self.step(Anim::Panel(p), open);
@@ -590,19 +691,32 @@ impl ClickGui {
             Some(pl) => pl.at([W, kept], screen),
             None => slots.at.get(n).copied().unwrap_or([places::GAP, TOP]),
         };
-        let cap = match (place, slots.high) {
+        let room = match (place, slots.high) {
             (None, Some(high)) => high,
             _ => screen[1] - y - FOOT,
         }
         .max(least);
+        // A tool that stands under the head, in the panel's way, ends the list above it, as the screen's edge does.
+        let before = tools
+            .iter()
+            .filter(|tool| tool[0] < x + W && tool[0] + tool[2] > x && tool[1] >= y + HEADER)
+            .map(|tool| tool[1] - places::GAP - y)
+            .fold(room, f32::min)
+            .max(least);
+        let cap = room - self.squeezed(p, room - before);
+        let free_h = (HEADER + total).min(room);
         let full_h = (HEADER + total).min(cap);
         let h = HEADER + (full_h - HEADER) * t;
+        if full_h + 0.5 < free_h {
+            self.reach.insert(p, HEADER + (free_h - HEADER) * t);
+        }
         let cut = y + full_h >= screen[1] - FOOT - 0.5;
         let panel = [x, y, W, h];
-        rects.push((Part::Panel(p), panel, cut));
 
         // Header.
-        ui.glass(panel, 12.0);
+        self.plate(ui, Part::Panel(p), panel, 12.0, rects);
+        rects.push((Part::Panel(p), panel, cut));
+        ui.hit(panel, Hit::Plate);
         let head = [x, y, W, HEADER];
         ui.hit(head, Hit::Drag(Part::Panel(p)));
         ui.icon(category_icon(cat), [x + 11.0, y + 10.0], 16.0, accent);
@@ -796,6 +910,12 @@ impl ClickGui {
         if self.window.is_some() {
             return self.press_window(r, hit, button);
         }
+        // What is pressed comes to the front: a part half under another is made out by grabbing it.
+        if button < 2
+            && let Some(part) = self.part_at(p)
+        {
+            self.raise(part);
+        }
         if !matches!((&hit, &self.typing), (Some(Hit::Setting(i, j)), Some(Typing::Text { i: ti, j: tj, .. })) if (i, j) == (ti, tj))
         {
             self.commit(r);
@@ -905,11 +1025,22 @@ impl ClickGui {
         let Hit::Slider { i, j, part, x0, x1 } = *hit else { return };
         let span = (x1 - x0).max(1.0);
         let f = match (self.shift, &self.slide) {
-            (true, Some((_, last))) => rows::fraction(r, i, j, part) + (x - last) * 0.1 / span,
+            (true, Some((_, last))) => {
+                let held = self.held_value.as_ref().filter(|(hi, hj, _)| (*hi, *hj) == (i, j)).map(|(.., v)| v);
+                let now = match held {
+                    Some(v) => rows::fraction_of(&r.info(i).settings[j].kind, v, part),
+                    None => rows::fraction(r, i, j, part),
+                };
+                now + (x - last) * 0.1 / span
+            }
             _ => (x - x0) / span,
         };
         if let Some(v) = rows::slid(r, i, j, part, f) {
-            let _ = r.set_value(i, j, v);
+            if r.info(i).settings[j].on_release {
+                self.held_value = Some((i, j, v));
+            } else {
+                let _ = r.set_value(i, j, v);
+            }
         }
     }
 
@@ -954,7 +1085,18 @@ impl ClickGui {
             self.snap.clear();
             ([want[0], want[1]], [None; 2])
         } else {
-            let others: Vec<Rect> = self.rects.iter().filter(|(q, ..)| *q != part).map(|(_, rr, _)| *rr).collect();
+            // A panel a tool shortens counts as tall as it would be without it: it is the tool that moves.
+            let others: Vec<Rect> = self
+                .rects
+                .iter()
+                .filter(|(q, ..)| *q != part)
+                .map(|(q, rr, _)| match q {
+                    Part::Panel(n) if part.tool().is_some() => {
+                        self.reach.get(n).map_or(*rr, |h| [rr[0], rr[1], rr[2], *h])
+                    }
+                    _ => *rr,
+                })
+                .collect();
             match part {
                 Part::Panel(_) => self.snap.apply_column(want, screen, places::GAP, places::GAP, &others),
                 _ => self.snap.apply(want, screen, places::GAP, places::GAP, &others),
@@ -971,8 +1113,11 @@ impl ClickGui {
         self.moved = true;
     }
 
-    pub fn release(&mut self) -> Outcome {
+    pub fn release(&mut self, r: &mut Registry) -> Outcome {
         let mut used = self.slide.take().is_some();
+        if let Some((i, j, v)) = self.held_value.take() {
+            let _ = r.set_value(i, j, v);
+        }
         self.guides = [None; 2];
         self.snap.clear();
         if let Some(press) = self.press.take() {
@@ -1015,11 +1160,7 @@ impl ClickGui {
                 let _ = r.set_value(i, j, value);
             }
             _ => {
-                let panel = self.rects.iter().rev().find_map(|(q, rr, _)| match q {
-                    Part::Panel(n) if kit::inside(*rr, p) => Some(*n),
-                    _ => None,
-                });
-                if let Some(n) = panel {
+                if let Some(Part::Panel(n)) = self.part_at(p) {
                     self.panels[n].scroll.wheel(delta);
                 }
             }

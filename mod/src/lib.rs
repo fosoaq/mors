@@ -78,20 +78,12 @@ pub fn shared() -> &'static core::share::Shared {
     })
 }
 
-/// The chosen font's file name.
-pub fn font(r: &core::Registry) -> &'static str {
-    use core::modules::title_screen;
-    let Some(i) = r.index(title_screen::ID) else { return "inter" };
-    let Some(j) = r.info(i).index_of("typeface") else { return "inter" };
-    core::kit::font_file(&r.info(i).settings[j].show(&r.state(i).values[j]))
-}
-
-/// The font that stands for the game's own text (`minecraft:default`): one of Mors' own, by its id, or none when
-/// the game keeps its font (Game font says Minecraft, or the game's screens are not Mors').
+/// The font that stands for the game's own text (`minecraft:default`): Mors' own, by its id, or none when the game
+/// keeps its font (Game font says Minecraft, or the game's screens are not Mors').
 pub fn game_font(r: &core::Registry) -> Option<String> {
     use core::modules::title_screen as t;
     let ours = !r.panicked() && r.bool(t::ID, "screens") && r.choice(t::ID, "game_font") != "Minecraft";
-    ours.then(|| format!("mors:{}_game", font(r)))
+    ours.then(|| format!("mors:{}_game", core::kit::FONT))
 }
 
 /// Whether the game's own screens have Mors' look (its panorama and buttons), a built-in resource pack.

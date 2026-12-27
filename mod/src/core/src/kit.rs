@@ -39,27 +39,8 @@ pub enum Weight {
     Bold,
 }
 
-/// The fonts to choose from: as shown, and as their files are named (`assets/mors/font`,
-/// `resourcepacks/font_*`).
-pub const FONTS: [(&str, &str); 9] = [
-    ("Inter", "inter"),
-    ("Onest", "onest"),
-    ("Manrope", "manrope"),
-    ("Golos Text", "golostext"),
-    ("Geologica", "geologica"),
-    ("Rubik", "rubik"),
-    ("Unbounded", "unbounded"),
-    ("Exo 2", "exo2"),
-    ("Montserrat", "montserrat"),
-];
-/// `FONTS`' shown names, for the setting.
-pub const FONT_NAMES: &[&str] =
-    &["Inter", "Onest", "Manrope", "Golos Text", "Geologica", "Rubik", "Unbounded", "Exo 2", "Montserrat"];
-
-/// The file name of the font shown as `name`.
-pub fn font_file(name: &str) -> &'static str {
-    FONTS.iter().find(|(shown, _)| *shown == name).map_or("inter", |(_, file)| file)
-}
+/// Mors' one font, as its files are named (`assets/mors/font`).
+pub const FONT: &str = "onest";
 
 /// A size of the menus' font, in design pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -394,8 +375,19 @@ impl<'a, H: Clone> Ui<'a, H> {
 
     /// A panel over the world: blurred behind, tinted, with its hairline.
     pub fn glass(&mut self, r: Rect, radius: f32) {
-        self.draws.push(Draw::Frost { r, radius, alpha: 1.0 });
+        self.glass_over(r, radius, 0.0);
+    }
+
+    /// The same, filled in `solid` (0..1) of the way with the raised shade: a plate that lies over another one,
+    /// so what is under it does not show through.
+    pub fn glass_over(&mut self, r: Rect, radius: f32, solid: f32) {
+        if solid < 1.0 {
+            self.draws.push(Draw::Frost { r, radius, alpha: 1.0 });
+        }
         self.rect(r, radius, GLASS);
+        if solid > 0.0 {
+            self.rect(r, radius, fade(S1, solid));
+        }
         self.rim(r, radius);
     }
 
@@ -1160,18 +1152,28 @@ pub mod tests {
     }
 
     #[test]
-    fn every_font_shown_has_its_files() {
-        assert_eq!(FONTS.map(|f| f.0).as_slice(), FONT_NAMES);
-        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/mors");
-        for (name, file) in FONTS {
-            assert_eq!(font_file(name), file);
-            for f in [
-                format!("font/{file}_medium_10.json"),
-                format!("font/{file}_bold_40.json"),
-                format!("font/{file}_game.json"),
-            ] {
-                assert!(std::path::Path::new(assets).join(&f).exists(), "{f}");
-            }
+    fn the_font_has_its_files() {
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/mors/font");
+        for f in [
+            format!("{FONT}_medium_10.json"),
+            format!("{FONT}_medium_56.json"),
+            format!("{FONT}_bold_10.json"),
+            format!("{FONT}_bold_56.json"),
+            format!("{FONT}_game.json"),
+            format!("{FONT}_medium.ttf"),
+            format!("{FONT}_bold.ttf"),
+            format!("licences/{FONT}.txt"),
+        ] {
+            assert!(std::path::Path::new(assets).join(&f).exists(), "{f}");
+        }
+    }
+
+    #[test]
+    fn no_other_font_is_left_in_the_assets() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/mors/font");
+        for e in std::fs::read_dir(dir).unwrap() {
+            let name = e.unwrap().file_name().into_string().unwrap();
+            assert!(name == "licences" || name.starts_with(FONT), "{name}");
         }
     }
 

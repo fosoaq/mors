@@ -81,11 +81,14 @@ pub struct Setting {
     pub visible: Option<Visible>,
     /// A list of this kind of ids (none: free text, names or lines).
     pub ids: Option<Ids>,
+    /// A slider in the menu sets it once let go: it changes how the menu itself is drawn, which would move the
+    /// slider from under the pointer.
+    pub on_release: bool,
 }
 
 impl Setting {
     fn new(id: &'static str, name: &'static str, kind: Kind, default: Value) -> Setting {
-        Setting { id, name, help: "", group: "", kind, default, visible: None, ids: None }
+        Setting { id, name, help: "", group: "", kind, default, visible: None, ids: None, on_release: false }
     }
 
     pub fn bool(id: &'static str, name: &'static str, default: bool) -> Setting {
@@ -160,6 +163,12 @@ impl Setting {
     /// A list of ids of this kind: its window offers every one of them.
     pub fn of(mut self, ids: Ids) -> Setting {
         self.ids = Some(ids);
+        self
+    }
+
+    /// A slider sets this once it is let go.
+    pub fn on_release(mut self) -> Setting {
+        self.on_release = true;
         self
     }
 

@@ -306,21 +306,21 @@ fn item(game: &Game<'_>, batch: &mut HudBatch, stack: &horizon_client::items::It
 /// a glyph's pixels are the screen's own, so text is as sharp as it can be at any GUI scale.
 const FACES: std::ops::RangeInclusive<u32> = 10..=56;
 
-thread_local! {
-    /// The chosen font's file name, read once a frame.
-    static FONT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("inter") };
-}
-
-/// `text` in the chosen font's face for `px` screen pixels, and the face's size.
+/// `text` in the font's face for `px` screen pixels, and the face's size.
 fn face(text: &str, px: f32, weight: ::mors::core::kit::Weight) -> (horizon_client::text::Text, f32) {
     use horizon_client::text::{Style, Text};
     let px = (px.round().max(1.0) as u32).clamp(*FACES.start(), *FACES.end());
-    let font = FONT.get();
     let kind = match weight {
         ::mors::core::kit::Weight::Medium => "medium",
         ::mors::core::kit::Weight::Bold => "bold",
     };
-    (Text::styled(text, Style { font: Some(format!("mors:{font}_{kind}_{px}")), ..Style::default() }), px as f32)
+    (
+        Text::styled(
+            text,
+            Style { font: Some(format!("mors:{}_{kind}_{px}", ::mors::core::kit::FONT)), ..Style::default() },
+        ),
+        px as f32,
+    )
 }
 
 /// How much a face's own pixels are scaled to stand `size` GUI pixels high. A face asked for at
@@ -385,10 +385,7 @@ pub(in crate::game) fn with_kit_sized(
         let (t, px) = face(text, size * fit.k * scale, font.weight);
         game.gui.atlas.font.width_text(&t) * face_scale(size * fit.k, px, scale) / fit.k
     };
-    let (accent, font) =
-        runtime::with(|rt| (::mors::core::kit::argb(rt.registry.color(hud::ID, "accent")), ::mors::font(&rt.registry)));
-    let accent = accent | 0xFF00_0000;
-    FONT.set(font);
+    let accent = runtime::with(|rt| ::mors::core::kit::argb(rt.registry.color(hud::ID, "accent"))) | 0xFF00_0000;
     let cx = Ctx { size: fit.size, mouse: mouse.map(|v| v / fit.k), now_ms: now_ms(), accent, width: &width };
     let draws = f(&cx, 1.0 / fit.k);
     draw_all(game, batch, draws.into_iter().map(|d| d.scaled(fit.k)).collect());
@@ -744,7 +741,7 @@ pub(in crate::game) fn released(game: &Game<'_>, canceled: &mut bool) {
             let layout = rt.modules.hud_layout.get_or_insert_with(Layout::default);
             rt.modules.hud_editor.release(layout)
         } else {
-            rt.modules.gui.release()
+            rt.modules.gui.release(&mut rt.registry)
         }
     });
 }
