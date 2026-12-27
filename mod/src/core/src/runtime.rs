@@ -11,7 +11,7 @@ use crate::{
 };
 use std::sync::Mutex;
 
-pub const VERSION: &str = "0.26.0";
+pub const VERSION: &str = "0.27.0";
 
 /// Ticks after the last change before the profile is written (a second).
 const SAVE_AFTER: u32 = 20;

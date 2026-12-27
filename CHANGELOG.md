@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.27.0
+
 ### Improved
 - **Menu**: panels, the search, the logo and the buttons that lie over each other no longer show through each other. The one you press comes to the front, and one that covers another is filled in; the one behind keeps its glass, and the pointer reaches only what is on top.
 - **Menu**: a panel's list ends above the search or the buttons when you put them under it, so it no longer runs below them to the bottom of the screen, and it grows back when they move away.
