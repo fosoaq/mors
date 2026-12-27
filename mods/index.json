@@ -31,16 +31,16 @@
     {
       "id": "horizonmatica",
       "name": "Horizonmatica",
-      "version": "0.8.2",
+      "version": "0.9.0",
       "repo": "fosoaq/horizonmatica",
-      "tag": "v0.8.2",
-      "file": "horizonmatica-0.8.2.hmod",
-      "size": 260936,
-      "sha256": "303c87e9813029f01d7248510b6936b705857dde3acb217474a4ea14f44bfdcb",
-      "published": "2026-12-22T21:14:34Z",
+      "tag": "v0.9.0",
+      "file": "horizonmatica-0.9.0.hmod",
+      "size": 262064,
+      "sha256": "31b095836af686c247e3e774113951a9a2c5e518009f6d6a29da37cd2913334e",
+      "published": "2026-12-27T21:37:57Z",
       "summary": "Litematica for Horizon: load .litematic schematics, render ghost blocks, verify builds, list materials and print block by block.",
       "description": "Horizonmatica brings Litematica-style schematic workflows to Mors on Horizon 26.3.\n\n- Load and position .litematic schematics with layer-by-layer ghost-block rendering\n- Live build verifier highlighting missing, wrong-state and extra blocks\n- Complete material list and HUD progress overlay\n- Block-by-block survival printer tuned for Mors' Horizon fork",
-      "changelog": "Horizonmatica now works on the Horizon build that Mors 0.23.1 runs on (19 December); Game version: the printer, the verifier and the material list work on the Horizon build of 19 December again. Plain Horizon on the Nightly of 13 December stays on 0.8.1",
+      "changelog": "Dig mode shows only the blocks to break, and the overlay now follows the camera, so a freecam shows real blocks far from your body; Dig mode: `/hm dig` (also in Display) shows only the extra blocks, the ones in the world where the schematic wants air, marked in pink through everything and however far. Missing and wrong blocks are left out until it is off. Made for building underground: pick a layer, dig what is pink, switch it off to see what to place; Highlight extra blocks: `/hm highlight extra` and an Extra button next to Missing and Wrong in the Materials tab mark the blocks to break witho",
       "authors": [
         "fosoaq",
         "keksi2k"
