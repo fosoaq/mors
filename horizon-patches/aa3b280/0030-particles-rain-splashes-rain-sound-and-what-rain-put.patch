@@ -1,0 +1,29 @@
+From 3e35a524c792e74a17615411471887dadf8fbebb Mon Sep 17 00:00:00 2001
+From: fosoaq <68387943+fosoaq@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 15:47:47 +0200
+Subject: [PATCH] particles: rain splashes, rain sound and what rain puts out
+ follow the weather the frame draws
+
+A client mod's sky_environment answer changed the rain the frame draws, but the splashes, the rain sound and animate_tick's raining_at still read the world's level. Gameplay keeps the world's level.
+---
+ crates/horizon-client/src/game/interface/render_tick.rs | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/crates/horizon-client/src/game/interface/render_tick.rs b/crates/horizon-client/src/game/interface/render_tick.rs
+index ded4d5ee7b..3851188be6 100644
+--- a/crates/horizon-client/src/game/interface/render_tick.rs
++++ b/crates/horizon-client/src/game/interface/render_tick.rs
+@@ -706,7 +706,9 @@ impl Game<'_> {
+         if let Some(e) = eye {
+             self.particles.camera = e;
+         }
+-        let (rain, _) = self.weather_levels(1.0);
++        // The rain the frame draws (a client mod's `sky_environment` answer included): the splashes,
++        // the rain sound and what rain puts out are visuals; gameplay keeps the world's level.
++        let (rain, _) = self.view_weather(1.0);
+         // `tick_weather_effects`: asked once per client tick before vanilla's
+         // rain splashes and ambient rain sound, even when dry or Horizon Weather
+         // is off, so a mod can drive its own weather effects.
+-- 
+2.54.0 (Apple Git-157)
+
