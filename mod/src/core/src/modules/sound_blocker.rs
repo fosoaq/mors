@@ -14,6 +14,7 @@ pub fn info() -> Info {
             "Sounds",
             &["entity.generic.explode", "entity.wither.spawn", "entity.ender_dragon.death"],
         )
+        .of(crate::setting::Ids::Sounds)
         .help("Sound ids or parts of them (block.anvil, ambient.cave…)."),
     )
 }

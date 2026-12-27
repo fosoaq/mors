@@ -19,7 +19,11 @@ pub fn info() -> Info {
             Setting::bool("close", "Close when done", true)
                 .help("Closes the chest once empty or the inventory is full."),
         )
-        .setting(Setting::list("skip", "Leave items", &[]).help("Item ids left in the chest."))
+        .setting(
+            Setting::list("skip", "Leave items", &[])
+                .of(crate::setting::Ids::Items)
+                .help("Item ids left in the chest."),
+        )
 }
 
 /// What the stealer remembers of the open chest.

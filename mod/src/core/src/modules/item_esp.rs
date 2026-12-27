@@ -17,7 +17,11 @@ pub fn info() -> Info {
         .setting(Setting::bool("names", "Names", true).help("The item's name and count over it."))
         .setting(Setting::float("range", "Range", 64.0, 8.0, 256.0, 8.0).unit(" m"))
         .setting(Setting::int("fill", "Fill", 40, 0, 255))
-        .setting(Setting::list("only", "Only items", &[]).help("Item ids shown (empty: every item)."))
+        .setting(
+            Setting::list("only", "Only items", &[])
+                .of(crate::setting::Ids::Items)
+                .help("Item ids shown (empty: every item)."),
+        )
 }
 
 /// A dropped item where this frame draws it.

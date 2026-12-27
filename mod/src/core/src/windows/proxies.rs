@@ -458,13 +458,13 @@ impl ProxiesWindow {
                     0.0
                 } else {
                     let shown = masked(line);
-                    if f.all && focused {
+                    if f.all_selected() && focused {
                         let wide = ui.width(&shown, font).min(row[2]);
                         ui.rect([row[0], row[1], wide, step], 3.0, kit::fade(ui.cx.accent, 0.35));
                     }
                     ui.line(row, &shown, font, INK, Align::Left)
                 };
-                if caret && !f.all && from + n + 1 == lines.len() {
+                if caret && !f.all_selected() && from + n + 1 == lines.len() {
                     ui.rect([row[0] + end + 1.0, row[1] + 2.0, 1.5, step - 4.0], 0.0, INK);
                 }
             }

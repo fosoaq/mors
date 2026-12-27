@@ -13,6 +13,7 @@ pub fn info() -> Info {
         .setting(Setting::bool("pickaxe", "Only with a pickaxe", true))
         .setting(
             Setting::list("keep", "Still targeted", &[])
+                .of(crate::setting::Ids::Mobs)
                 .help("Entity ids your crosshair still meets (minecraft:villager…)."),
         )
 }

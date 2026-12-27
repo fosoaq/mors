@@ -16,20 +16,23 @@ pub fn info() -> Info {
         .setting(Setting::bool("under", "Under the bed", true))
         .setting(Setting::bool("sneak", "Only while sneaking", false))
         .setting(Setting::int("per_tick", "Blocks per tick", 2, 1, 8))
-        .setting(Setting::list(
-            "blocks",
-            "Blocks",
-            &[
-                "obsidian",
-                "crying_obsidian",
-                "end_stone",
-                "blackstone",
-                "cobblestone",
-                "stone",
-                "oak_planks",
-                "white_wool",
-            ],
-        ))
+        .setting(
+            Setting::list(
+                "blocks",
+                "Blocks",
+                &[
+                    "obsidian",
+                    "crying_obsidian",
+                    "end_stone",
+                    "blackstone",
+                    "cobblestone",
+                    "stone",
+                    "oak_planks",
+                    "white_wool",
+                ],
+            )
+            .of(crate::setting::Ids::Blocks),
+        )
 }
 
 /// The cells of the shell around a bed's two cells, `layers` thick (by Manhattan distance), the

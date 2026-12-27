@@ -15,6 +15,7 @@ pub fn info() -> Info {
     Info::new(ID, "Infinity Miner", Category::World, "Mines the blocks you list on its own (needs the Baritone mod).")
         .setting(
             Setting::list("blocks", "Blocks", &["diamond_ore", "deepslate_diamond_ore"])
+                .of(crate::setting::Ids::Blocks)
                 .help("What to mine (block ids)."),
         )
         .setting(Setting::bool("by_seed", "Ores by seed", true).help(
@@ -23,11 +24,14 @@ pub fn info() -> Info {
         .setting(Setting::bool("repair", "Repair the tool", true).help(
             "When the pickaxe is worn, mine the repair blocks for experience until it is mended (needs Mending).",
         ))
-        .setting(Setting::list(
-            "repair_blocks",
-            "Repair blocks",
-            &["coal_ore", "deepslate_coal_ore", "redstone_ore", "deepslate_redstone_ore", "nether_quartz_ore"],
-        ))
+        .setting(
+            Setting::list(
+                "repair_blocks",
+                "Repair blocks",
+                &["coal_ore", "deepslate_coal_ore", "redstone_ore", "deepslate_redstone_ore", "nether_quartz_ore"],
+            )
+            .of(crate::setting::Ids::Blocks),
+        )
         .setting(Setting::int("repair_below", "Repair below", 20, 1, 99).unit("%"))
         .setting(Setting::int("mine_above", "Mine again above", 70, 1, 99).unit("%"))
         .setting(Setting::choice("when_full", "When the inventory is full", &["Stop", "Walk home", "Log out"], "Stop"))

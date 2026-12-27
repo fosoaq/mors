@@ -10,23 +10,26 @@ pub const ID: &str = "auto_smelter";
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Smelter", Category::World, "Feeds and empties the furnace you open.")
-        .setting(Setting::list("fuel", "Fuel", &["coal", "charcoal", "coal_block"]))
-        .setting(Setting::list(
-            "smelt",
-            "Smelt",
-            &[
-                "raw_iron",
-                "raw_gold",
-                "raw_copper",
-                "iron_ore",
-                "gold_ore",
-                "copper_ore",
-                "deepslate_iron_ore",
-                "deepslate_gold_ore",
-                "deepslate_copper_ore",
-                "ancient_debris",
-            ],
-        ))
+        .setting(Setting::list("fuel", "Fuel", &["coal", "charcoal", "coal_block"]).of(crate::setting::Ids::Items))
+        .setting(
+            Setting::list(
+                "smelt",
+                "Smelt",
+                &[
+                    "raw_iron",
+                    "raw_gold",
+                    "raw_copper",
+                    "iron_ore",
+                    "gold_ore",
+                    "copper_ore",
+                    "deepslate_iron_ore",
+                    "deepslate_gold_ore",
+                    "deepslate_copper_ore",
+                    "ancient_debris",
+                ],
+            )
+            .of(crate::setting::Ids::Items),
+        )
         .setting(Setting::bool("off", "Off when out of items", false))
         .setting(Setting::bool("close", "Close when done", false))
 }

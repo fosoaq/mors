@@ -19,6 +19,7 @@ pub fn info() -> Info {
                 "Platform blocks",
                 &["obsidian", "cobblestone", "stone", "netherrack", "dirt", "oak_planks"],
             )
+            .of(crate::setting::Ids::Blocks)
             .shown_when("mode", &["platform"]),
         )
         .setting(Setting::int("per_tick", "Blocks per tick", 2, 1, 8))

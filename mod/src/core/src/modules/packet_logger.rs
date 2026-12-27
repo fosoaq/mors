@@ -13,12 +13,19 @@ pub fn info() -> Info {
         .safe()
         .setting(Setting::bool("incoming", "Incoming", true))
         .setting(Setting::bool("outgoing", "Outgoing", true))
-        .setting(Setting::list("only", "Only", &[]).help("Packet names to keep (MovePlayerPos…); empty: all."))
-        .setting(Setting::list(
-            "skip",
-            "Leave out",
-            &["KeepAlive", "MovePlayerPos", "MovePlayerPosRot", "MovePlayerRot", "ClientTickEnd"],
-        ))
+        .setting(
+            Setting::list("only", "Only", &[])
+                .of(crate::setting::Ids::Packets)
+                .help("Packet names to keep (MovePlayerPos…); empty: all."),
+        )
+        .setting(
+            Setting::list(
+                "skip",
+                "Leave out",
+                &["KeepAlive", "MovePlayerPos", "MovePlayerPosRot", "MovePlayerRot", "ClientTickEnd"],
+            )
+            .of(crate::setting::Ids::Packets),
+        )
 }
 
 /// The packet's name from its debug text (`SetTime(SetTime { .. })` → `SetTime`).

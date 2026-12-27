@@ -17,7 +17,9 @@ pub fn info() -> Info {
             Setting::bool("unstackable", "Unstackables", true)
                 .help("A used-up tool or potion is replaced by the same kind."),
         )
-        .setting(Setting::list("skip", "Leave items", &[]).help("Item ids never refilled."))
+        .setting(
+            Setting::list("skip", "Leave items", &[]).of(crate::setting::Ids::Items).help("Item ids never refilled."),
+        )
 }
 
 /// A hotbar slot as Auto Replenish sees it.

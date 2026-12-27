@@ -12,11 +12,14 @@ pub const BOTTOM: &[&str] = &["full", "single", "none"];
 
 pub fn info() -> Info {
     Info::new(ID, "Auto Trap", Category::Combat, "Traps the nearest player in obsidian.")
-        .setting(Setting::list(
-            "blocks",
-            "Blocks",
-            &["minecraft:obsidian", "minecraft:crying_obsidian", "minecraft:cobblestone"],
-        ))
+        .setting(
+            Setting::list(
+                "blocks",
+                "Blocks",
+                &["minecraft:obsidian", "minecraft:crying_obsidian", "minecraft:cobblestone"],
+            )
+            .of(crate::setting::Ids::Blocks),
+        )
         .setting(Setting::float("range", "Range", 4.5, 1.0, 6.0, 0.5).unit("blocks"))
         .setting(
             Setting::choice("top", "Top", TOP, "full").help("Full: the head ring and the roof. Top: only the roof."),

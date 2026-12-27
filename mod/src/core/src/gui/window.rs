@@ -7,7 +7,7 @@ use crate::{
     kit::{self, Align, DIM, Field, INK, Look, S2, S3, Scroll, bold, medium},
     matching,
     registry::Registry,
-    setting::Value,
+    setting::{Ids, Value},
 };
 use std::collections::HashSet;
 
@@ -28,7 +28,7 @@ pub(super) struct Window {
 
 impl Window {
     pub(super) fn new(i: usize, j: usize) -> Window {
-        Window { i, j, search: Field { focused: true, ..Field::default() }, chosen: false, scroll: Scroll::default() }
+        Window { i, j, search: Field::focused(), chosen: false, scroll: Scroll::default() }
     }
 }
 
@@ -65,9 +65,23 @@ fn chosen_of(r: &Registry, i: usize, j: usize) -> &[String] {
     }
 }
 
-/// What the typed text would be as an entry.
-fn typed_id(text: &str) -> String {
-    plain(text.trim()).to_lowercase().replace(' ', "_")
+/// What the typed text would be as an entry: an id of the game in its lower case with underscores, a packet's
+/// name as it is, a free line (a name, a message) untouched.
+fn typed_id(text: &str, ids: Option<Ids>) -> String {
+    let text = text.trim();
+    match ids {
+        None => text.to_owned(),
+        Some(Ids::Packets) => text.replace(' ', ""),
+        Some(_) => plain(text).to_lowercase().replace(' ', "_"),
+    }
+}
+
+/// An entry as the list shows it.
+fn label(id: &str, ids: Option<Ids>) -> String {
+    match ids {
+        Some(Ids::Sounds | Ids::Packets) | None => id.to_owned(),
+        _ => nice(id),
+    }
 }
 
 /// Puts `id` in the list, or takes it out when it is there.
@@ -87,14 +101,15 @@ impl ClickGui {
     /// Every entry the window can show, in a fixed order (known, defaults, the rest chosen).
     fn entries<'a>(&'a self, r: &'a Registry, i: usize, j: usize) -> Vec<&'a str> {
         let s = &r.info(i).settings[j];
-        let known: Vec<&'a str> = if s.id.contains("enchant") {
-            crate::modules::villager_roller::NAMES.to_vec()
-        } else if s.id.contains("block") {
-            self.known_blocks.iter().map(String::as_str).collect()
-        } else if s.id.contains("item") {
-            self.known_items.iter().map(String::as_str).collect()
-        } else {
-            Vec::new()
+        let known: Vec<&'a str> = match s.ids {
+            Some(Ids::Blocks) => self.known_blocks.iter().map(String::as_str).collect(),
+            Some(Ids::Items) => self.known_items.iter().map(String::as_str).collect(),
+            Some(Ids::Mobs) => self.known_mobs.iter().map(String::as_str).collect(),
+            Some(Ids::Sounds) => self.known_sounds.iter().map(String::as_str).collect(),
+            Some(Ids::Enchantments) => crate::modules::villager_roller::NAMES.to_vec(),
+            Some(Ids::Packets) => crate::packet_names::ALL.to_vec(),
+            Some(Ids::Modules) => r.infos().map(|(_, m)| m.id).collect(),
+            None => Vec::new(),
         };
         let default: &[String] = match &s.default {
             Value::List(v) => v,
@@ -153,16 +168,20 @@ impl ClickGui {
             Top::Win(Hit::Clear),
         );
 
-        let is_enchant = s.id.contains("enchant");
+        let (ids, is_enchant) = (s.ids, s.ids == Some(Ids::Enchantments));
         let all = self.entries(r, i, j);
         let query = win.search.text.trim().to_lowercase();
-        let typed = typed_id(&query);
+        let typed = typed_id(win.search.text.as_str(), ids);
         let offer = !typed.is_empty() && !all.iter().any(|id| plain(id) == typed);
         let shown: Vec<&str> = all
             .iter()
             .copied()
             .filter(|id| !win.chosen || chosen.iter().any(|c| plain(c) == plain(id)))
-            .filter(|id| query.is_empty() || matching::score(&query, plain(id)).is_some() || plain(id).contains(&typed))
+            .filter(|id| {
+                query.is_empty()
+                    || matching::score(&query, plain(id)).is_some()
+                    || plain(id).to_lowercase().contains(&typed.to_lowercase())
+            })
             .collect();
         let lead = usize::from(offer);
         let list = [x + 22.0, y + 160.0, w - 44.0, h - 160.0 - 22.0];
@@ -199,18 +218,32 @@ impl ClickGui {
             }
             let id = shown[n - lead];
             let on = chosen.iter().any(|c| plain(c) == plain(id));
-            let icon_id = if is_enchant {
-                "minecraft:enchanted_book".to_owned()
-            } else if id.contains(':') {
-                id.to_owned()
-            } else {
-                format!("minecraft:{id}")
+            let full = if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") };
+            let stack = match ids {
+                Some(Ids::Enchantments) => Some("minecraft:enchanted_book".to_owned()),
+                Some(Ids::Blocks | Ids::Items) => Some(full),
+                // A mob is shown by its spawn egg, when the game has one.
+                Some(Ids::Mobs) => Some(format!("{full}_spawn_egg"))
+                    .filter(|egg| self.known_items.iter().any(|i| *i == *egg || format!("minecraft:{i}") == *egg)),
+                _ => None,
             };
-            ui.draws.push(kit::Draw::Stack { id: icon_id, at: [rr[0] + 10.0, rr[1] + 7.0], size: 24.0 });
+            match (stack, ids) {
+                (Some(id), _) => ui.draws.push(kit::Draw::Stack { id, at: [rr[0] + 10.0, rr[1] + 7.0], size: 24.0 }),
+                (None, ids) => {
+                    let icon = match ids {
+                        Some(Ids::Sounds) => "volume-2",
+                        Some(Ids::Packets) => "network",
+                        Some(Ids::Modules) => "puzzle",
+                        Some(Ids::Mobs) => "user",
+                        _ => "pencil",
+                    };
+                    ui.icon_in([rr[0] + 10.0, rr[1], 24.0, ROW], icon, 17.0, DIM);
+                }
+            }
             let right_pad = if is_enchant { 116.0 } else { 64.0 };
             ui.line(
                 [rr[0] + 46.0, rr[1], rr[2] - 46.0 - right_pad, ROW],
-                &nice(id),
+                &label(id, ids),
                 medium(15),
                 if on || over { INK } else { kit::SOFT },
                 Align::Left,
@@ -259,7 +292,8 @@ impl ClickGui {
     pub(super) fn add_typed(&mut self, r: &mut Registry) {
         let Some(win) = &self.window else { return };
         let (i, j) = (win.i, win.j);
-        let typed = typed_id(&win.search.text);
+        let ids = r.info(i).settings[j].ids;
+        let typed = typed_id(&win.search.text, ids);
         if !typed.is_empty()
             && !chosen_of(r, i, j).iter().any(|c| plain(c) == typed)
             && !self.entries(r, i, j).iter().any(|id| plain(id) == typed)

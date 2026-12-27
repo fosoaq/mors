@@ -46,7 +46,7 @@ pub fn info() -> Info {
             Setting::choice("priority", "Priority", PRIORITY, "worth")
                 .help("Worth: nutrition + saturation. Best fit: minimizes hunger waste. Saturation / hunger."),
         )
-        .setting(Setting::list("blacklist", "Never eat", BLACKLIST))
+        .setting(Setting::list("blacklist", "Never eat", BLACKLIST).of(crate::setting::Ids::Items))
 }
 
 impl Settings {

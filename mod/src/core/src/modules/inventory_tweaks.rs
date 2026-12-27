@@ -24,6 +24,7 @@ pub fn info() -> Info {
     .setting(Setting::bool("no_creative", "Not in creative", true).group("Sorting"))
     .setting(
         Setting::list("drop", "Auto drop items", &[])
+            .of(crate::setting::Ids::Items)
             .help("Item ids thrown out as soon as they are picked up.")
             .group("Auto drop"),
     )

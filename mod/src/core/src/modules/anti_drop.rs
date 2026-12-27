@@ -16,6 +16,7 @@ pub fn info() -> Info {
                 "Items",
                 &["totem_of_undying", "netherite_sword", "elytra", "enchanted_golden_apple"],
             )
+            .of(crate::setting::Ids::Items)
             .help("Item ids (diamond_sword, minecraft:elytra…)."),
         )
         .setting(Setting::bool("all", "Every item", false).help("Nothing drops at all."))

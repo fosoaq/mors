@@ -35,7 +35,9 @@ pub fn info() -> Info {
         .setting(Setting::choice("sort", "Sort", SORTS, "closest"))
         .setting(Setting::choice("list", "List mode", LISTS, "off"))
         .setting(
-            Setting::list("blocks", "Blocks", &[]).help("Block ids for the white- or blacklist (minecraft:stone…)."),
+            Setting::list("blocks", "Blocks", &[])
+                .of(crate::setting::Ids::Blocks)
+                .help("Block ids for the white- or blacklist (minecraft:stone…)."),
         )
         .setting(Setting::bool("swing", "Swing", true))
         .setting(

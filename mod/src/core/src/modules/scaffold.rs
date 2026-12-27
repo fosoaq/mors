@@ -13,7 +13,11 @@ pub const LISTS: &[&str] = &["off", "whitelist", "blacklist"];
 pub fn info() -> Info {
     Info::new(ID, "Scaffold", Category::World, "Places blocks under your feet as you walk.")
         .setting(Setting::choice("list", "List mode", LISTS, "off"))
-        .setting(Setting::list("blocks", "Blocks", &[]).help("Block ids for the white- or blacklist."))
+        .setting(
+            Setting::list("blocks", "Blocks", &[])
+                .of(crate::setting::Ids::Blocks)
+                .help("Block ids for the white- or blacklist."),
+        )
         .setting(Setting::int("extend", "Extend", 0, 0, 5).unit("blocks").help("Places this far ahead along the walk."))
         .setting(Setting::bool("tower", "Tower", true).help("With Keep Y, holding jump still builds up."))
         .setting(Setting::bool("keep_y", "Keep Y", false).help("Stays at the height it started (jumping bridges)."))

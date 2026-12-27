@@ -151,7 +151,7 @@ impl SeedEspPicker {
     pub fn new() -> Self {
         Self {
             tab: PickerTab::Esp(Tab::Structures),
-            search: Field { focused: true, ..Field::default() },
+            search: Field::focused(),
             only_chosen: false,
             list_mode: [false; 6],
             sources_open: false,
@@ -1449,7 +1449,7 @@ impl SeedEspPicker {
             }
             Hit::ClearSearch => {
                 self.search.text.clear();
-                self.search.all = false;
+                self.search.deselect();
                 self.scroll.at = 0.0;
                 vec![EspAct::PlayClick]
             }

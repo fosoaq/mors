@@ -327,7 +327,7 @@ impl Window {
             Hit::Field(slot) => {
                 part.shell().focus = Some(slot);
                 if let Some(f) = part.field(slot) {
-                    f.all = false;
+                    f.deselect();
                 }
             }
             Hit::More => part.shell().menu = true,
@@ -403,10 +403,11 @@ impl Window {
                 return acts;
             }
             _ => {
-                if let Some(slot) = focus
-                    && part.field(slot).is_some_and(|f| f.key(key))
-                {
-                    part.typed(slot);
+                if let Some(slot) = focus {
+                    let many = part.many_lines(slot);
+                    if part.field(slot).is_some_and(|f| if many { f.key_at_end(key) } else { f.key(key) }) {
+                        part.typed(slot);
+                    }
                 }
             }
         }
@@ -418,7 +419,7 @@ impl Window {
         let Some(slot) = part.shell().focus.filter(|_| !c.is_control()) else { return };
         let limit = part.limit(slot);
         if let Some(f) = part.field(slot)
-            && (f.all || f.text.chars().count() < limit)
+            && (f.all_selected() || f.text.chars().count() < limit)
         {
             f.char(c);
             part.typed(slot);
@@ -450,9 +451,10 @@ impl Window {
 }
 
 fn replace_selected(f: &mut Field) {
-    if std::mem::take(&mut f.all) {
+    if f.all_selected() {
         f.text.clear();
     }
+    f.to_end();
 }
 
 /// The field that has the keys let go of.
@@ -460,7 +462,7 @@ fn leave(part: &mut dyn Part) -> Vec<Act> {
     match part.shell().focus.take() {
         Some(slot) => {
             if let Some(f) = part.field(slot) {
-                f.all = false;
+                f.deselect();
             }
             part.leave(slot)
         }
@@ -502,7 +504,7 @@ fn escape(part: &mut dyn Part) -> Vec<Act> {
             part.shell().search.text.clear();
         }
         if let Some(f) = part.field(slot) {
-            f.all = false;
+            f.deselect();
         }
         part.revert(slot);
         return Vec::new();
@@ -543,7 +545,8 @@ impl Shell {
     }
 
     fn draw_field(&self, ui: &mut Ui<Hit>, r: Rect, icon: Option<&'static str>, f: &Field, hint: &str, slot: Slot) {
-        let mut f = Field { focused: self.focus == Some(slot), ..f.clone() };
+        let mut f = f.clone();
+        f.focused = self.focus == Some(slot);
         // A token is thousands of characters: as dots, the first of them are as good as all.
         if f.secret
             && let Some((cut, _)) = f.text.char_indices().nth(80)

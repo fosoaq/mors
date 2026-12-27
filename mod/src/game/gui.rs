@@ -4,7 +4,7 @@
 use crate::game::Game;
 use ::mors::core::gui::{Draw, Outcome};
 use ::mors::core::hud_layout::{Layout, Mode};
-use ::mors::core::modules::{click_gui, hud, title_screen};
+use ::mors::core::modules::{click_gui, hud};
 use ::mors::core::paint;
 use ::mors::core::runtime;
 use horizon_client::hud::HudBatch;
@@ -52,6 +52,9 @@ pub(in crate::game) fn prepare(game: &Game<'_>, editing: bool) {
     let blocks = game.block_names();
     let mut items: Vec<String> = game.res.items().items.keys().map(ToString::to_string).collect();
     items.sort();
+    let mut mobs: Vec<String> = game.res.mob_types().keys().cloned().collect();
+    mobs.sort();
+    let sounds = game.audio.event_names();
     crate::game::mors_hud::ensure_layout();
     EDITOR_ALONE.set(editing);
     let profiles = ::mors::shared().profiles().unwrap_or_default();
@@ -64,6 +67,8 @@ pub(in crate::game) fn prepare(game: &Game<'_>, editing: bool) {
         }
         gui.known_blocks = blocks;
         gui.known_items = items;
+        gui.known_mobs = mobs;
+        gui.known_sounds = sounds;
         gui.profiles = profiles.into_iter().map(|p| p.name).collect();
         gui.profile = on;
         gui.opened_now();
@@ -139,8 +144,9 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 /// once the chat has gone; what windows asked for is done; a profile picked in the menu comes on;
 /// the HUD's layout is saved after an edit; a new font goes to the game's own screens.
 pub(in crate::game) fn frame(game: &mut Game<'_>) {
-    // Under Mors' look no text of the game's has a shadow: in its own screens and its HUD alike.
-    let plain = runtime::with(|rt| !rt.registry.panicked() && rt.registry.bool(title_screen::ID, "screens"));
+    // Under Mors' look and font no text of the game's has a shadow: in its own screens and its HUD alike. The
+    // game's own font keeps its shadow: it is drawn for it.
+    let plain = runtime::with(|rt| ::mors::game_font(&rt.registry).is_some());
     horizon_client::hud::set_text_shadows(!plain);
     if runtime::with(|rt| std::mem::take(&mut rt.modules.gui.close_asked)) {
         if ours(game) {
@@ -225,15 +231,16 @@ pub(in crate::game) fn frame(game: &mut Game<'_>) {
     font(game);
 }
 
-/// The font or the look of the game's own screens changed: the built-in packs go on anew with a
-/// resource reload.
+/// The look of the game's own screens changed: the built-in pack goes on anew with a resource reload. The font is
+/// no pack: it stands for the game's own right away (a reload makes a new `Font`, so it is set each frame).
 fn font(game: &mut Game<'_>) {
-    thread_local!(static LAST: std::cell::RefCell<Option<(String, bool)>> = const { std::cell::RefCell::new(None) });
-    let now = ::mors::look();
-    let changed = LAST.with_borrow_mut(|last| last.replace(now.clone()).is_some_and(|l| l != now));
-    if changed {
+    thread_local!(static LAST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) });
+    let look = ::mors::look();
+    if LAST.replace(Some(look)).is_some_and(|last| last != look) {
         game.pending_pack_reload = true;
     }
+    let alias = runtime::with(|rt| ::mors::game_font(&rt.registry));
+    game.gui.atlas.font.set_default_alias(alias.as_deref());
 }
 
 /// `.hud`: the editor, once the chat screen it was typed in has closed.
@@ -822,6 +829,21 @@ pub(in crate::game) fn key(
     repeat: bool,
     canceled: &mut bool,
 ) {
+    // Every text field of Mors edits with the system's shortcuts: the modifiers go to the kit, what Copy and Cut
+    // left comes back to the clipboard.
+    ::mors::core::kit::set_mods(::mors::core::kit::Mods {
+        shift: game.modifiers.shift_key(),
+        alt: game.modifiers.alt_key(),
+        ctrl: game.modifiers.control_key(),
+        sup: game.modifiers.super_key(),
+    });
+    key_in(game, screen, key, repeat, canceled);
+    if let Some(text) = ::mors::core::kit::take_copied() {
+        game.clipboard.set_text(&text);
+    }
+}
+
+fn key_in(game: &Game<'_>, screen: &mod_api::ScreenView<'_>, key: &str, repeat: bool, canceled: &mut bool) {
     if !title_overlay(game) {
         if crate::game::mors_title::is_title(screen.id) {
             crate::game::mors_title::key(key, canceled);
@@ -834,9 +856,10 @@ pub(in crate::game) fn key(
     let shift = game.modifiers.shift_key();
     let command = game.modifiers.control_key() || game.modifiers.super_key();
     let paste = command && key == "key.keyboard.v";
-    // Held Backspace and arrows repeat; other keys act once.
-    let repeats =
-        ["backspace", "left", "right", "up", "down"].iter().any(|k| key.strip_prefix("key.keyboard.") == Some(*k));
+    // Held Backspace, Delete and arrows repeat; other keys act once.
+    let repeats = ["backspace", "delete", "left", "right", "up", "down"]
+        .iter()
+        .any(|k| key.strip_prefix("key.keyboard.") == Some(*k));
     if window_open(game) {
         if paste {
             let text = game.clipboard.text();

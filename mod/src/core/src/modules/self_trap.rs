@@ -10,11 +10,14 @@ pub const ID: &str = "self_trap";
 
 pub fn info() -> Info {
     Info::new(ID, "Self Trap", Category::Combat, "Boxes you in with obsidian.")
-        .setting(Setting::list(
-            "blocks",
-            "Blocks",
-            &["minecraft:obsidian", "minecraft:crying_obsidian", "minecraft:cobblestone"],
-        ))
+        .setting(
+            Setting::list(
+                "blocks",
+                "Blocks",
+                &["minecraft:obsidian", "minecraft:crying_obsidian", "minecraft:cobblestone"],
+            )
+            .of(crate::setting::Ids::Blocks),
+        )
         .setting(Setting::choice("top", "Top", crate::modules::auto_trap::TOP, "full"))
         .setting(Setting::choice("bottom", "Bottom", crate::modules::auto_trap::BOTTOM, "full"))
         .setting(Setting::int("per_tick", "Blocks per tick", 2, 1, 8))

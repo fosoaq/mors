@@ -253,9 +253,14 @@ pub fn info() -> Info {
     )
     .setting(
         Setting::list("enchantments", "Enchantments", &["mending"])
+            .of(crate::setting::Ids::Enchantments)
             .help("Enchanted books or enchanted gear to stop on."),
     )
-    .setting(Setting::list("items", "Trade items", &[]).help("Any item the villager sells or buys to stop on."))
+    .setting(
+        Setting::list("items", "Trade items", &[])
+            .of(crate::setting::Ids::Items)
+            .help("Any item the villager sells or buys to stop on."),
+    )
     .setting(
         Setting::choice("workstation", "Workstation", WORKSTATION_CHOICES, "Auto")
             .help("Job block to replace; Auto detects from the villager, crosshair, or hotbar."),

@@ -36,6 +36,7 @@ pub fn info() -> Info {
         .safe()
         .setting(
             Setting::list("blocks", "Storage", DEFAULT_BLOCKS)
+                .of(crate::setting::Ids::Blocks)
                 .help("Block ids; every colour of shulker box counts as shulker_box."),
         )
         .setting(Setting::bool("carts", "Minecarts", true).help("Chest and hopper minecarts."))

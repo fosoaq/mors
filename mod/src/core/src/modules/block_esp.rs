@@ -21,7 +21,11 @@ pub const DEFAULT_BLOCKS: &[&str] =
 
 pub fn info() -> Info {
     Info::new(ID, "Block ESP", Category::Render, "Boxes chosen blocks (ores, spawners, debris) through walls.")
-        .setting(Setting::list("blocks", "Blocks", DEFAULT_BLOCKS).help("Block ids, with or without minecraft:."))
+        .setting(
+            Setting::list("blocks", "Blocks", DEFAULT_BLOCKS)
+                .of(crate::setting::Ids::Blocks)
+                .help("Block ids, with or without minecraft:."),
+        )
         .setting(Setting::float("range", "Range", 128.0, 16.0, 512.0, 16.0).unit(" m"))
         .setting(Setting::int("max", "Most boxes", 1024, 64, 8192).help("The nearest ones are drawn."))
         .setting(Setting::bool("join", "Join neighbours", true).help("Touching blocks of one kind share a box."))

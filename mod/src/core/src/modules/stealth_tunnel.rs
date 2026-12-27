@@ -2073,7 +2073,7 @@ impl WaypointPicker {
             entries,
             current,
             keep_y,
-            search: Field { focused: true, ..Field::default() },
+            search: Field::focused(),
             scroll: Scroll::default(),
             hits: Vec::new(),
             shown: Vec::new(),
@@ -2198,7 +2198,7 @@ impl WaypointPicker {
             }
             Hit::ClearSearch => {
                 self.search.text.clear();
-                self.search.all = false;
+                self.search.deselect();
                 Vec::new()
             }
             Hit::Row(idx) => {

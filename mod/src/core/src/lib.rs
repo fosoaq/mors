@@ -14,6 +14,7 @@ pub mod memory;
 pub mod module;
 pub mod modules;
 pub mod moves;
+pub mod packet_names;
 pub mod paint;
 pub mod profile;
 pub mod proxy;

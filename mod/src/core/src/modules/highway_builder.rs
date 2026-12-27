@@ -21,13 +21,16 @@ pub fn info() -> Info {
             Setting::choice("floor", "Floor", &["fill", "replace"], "fill")
                 .help("Replace: every floor block one of the list."),
         )
-        .setting(Setting::list(
-            "blocks",
-            "Blocks",
-            &["obsidian", "crying_obsidian", "cobblestone", "cobbled_deepslate", "netherrack", "stone", "dirt"],
-        ))
+        .setting(
+            Setting::list(
+                "blocks",
+                "Blocks",
+                &["obsidian", "crying_obsidian", "cobblestone", "cobbled_deepslate", "netherrack", "stone", "dirt"],
+            )
+            .of(crate::setting::Ids::Blocks),
+        )
         .setting(Setting::bool("railings", "Railings", true))
-        .setting(Setting::bool("above_rails", "Mine above railings", true).shown_when("railings", &["true"]))
+        .setting(Setting::bool("above_rails", "Mine above railings", true).shown_when("railings", &["on"]))
         .setting(Setting::bool("liquids", "Plug liquids", true))
         .setting(Setting::int("per_tick", "Blocks placed a tick", 1, 1, 4))
         .setting(
