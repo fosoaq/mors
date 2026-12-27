@@ -17,6 +17,7 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ### Fixed
 - **Menu**: the letter of a key chosen as a module's bind is no longer typed into the search.
+- **Settings**: Game font (Title Screen), Ghost look and the seed ore settings (Xray) and Mine above railings (Highway Builder) were never shown in the menu; they appear now.
 
 ## 0.25.3
 

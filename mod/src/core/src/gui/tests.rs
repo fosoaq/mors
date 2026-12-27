@@ -571,6 +571,29 @@ fn every_list_of_ids_names_its_kind_and_the_free_ones_are_known() {
 }
 
 #[test]
+fn a_setting_shown_when_another_has_a_value_it_can_have() {
+    // A switch shows as on or off, a choice as one of its options: `shown_when("flag", &["true"])` would never
+    // show its setting.
+    let r = Registry::new(crate::modules::all());
+    for (_, info) in r.infos() {
+        for s in &info.settings {
+            let Some(when) = &s.visible else { continue };
+            let Some(k) = info.index_of(when.setting) else {
+                panic!("{}.{}: shown when {}, which does not exist", info.id, s.id, when.setting)
+            };
+            for want in when.any_of {
+                let can = match &info.settings[k].kind {
+                    Kind::Bool => ["on", "off"].iter().any(|v| v.eq_ignore_ascii_case(want)),
+                    Kind::Choice(options) | Kind::Multi(options) => options.iter().any(|o| o.eq_ignore_ascii_case(want)),
+                    _ => true,
+                };
+                assert!(can, "{}.{}: {} is never {want:?}", info.id, s.id, when.setting);
+            }
+        }
+    }
+}
+
+#[test]
 fn mobs_sounds_packets_and_modules_are_offered_in_their_lists() {
     let (mut g, mut r) = gui_and_registry();
     g.known_mobs = vec!["minecraft:zz_mob".into()];

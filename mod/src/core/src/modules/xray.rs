@@ -90,13 +90,13 @@ pub fn info() -> Info {
         .setting(Setting::choice("fluids", "Fluids shown", FLUIDS, "none").help("Which fluids stay drawn."))
         .setting(Setting::bool("fullbright", "Fullbright", true).help("Lights what is left, deep underground too."))
         .setting(Setting::bool("ghost", "Ghost terrain", false).help("The hidden terrain stays faintly drawn where it meets air or water, so caves and the surface stay readable."))
-        .setting(Setting::choice("ghost_look", "Ghost look", &["blocks", "glass"], "blocks").shown_when("ghost", &["true"]).help("Blocks: their own textures, see-through. Glass: a clear glass shell in a colour."))
+        .setting(Setting::choice("ghost_look", "Ghost look", &["blocks", "glass"], "blocks").shown_when("ghost", &["on"]).help("Blocks: their own textures, see-through. Glass: a clear glass shell in a colour."))
         .setting(Setting::int("ghost_opacity", "Ghost opacity", 25, 5, 100).unit("%").shown_when("ghost_look", &["blocks"]))
         .setting(Setting::color("ghost_color", "Ghost colour", 0xb4c8ffff).shown_when("ghost_look", &["glass"]))
         .setting(Setting::bool("exposed_only", "Exposed only", false).help("Shows a chosen block only where it touches air, water or another see-through block."))
         .setting(Setting::bool("by_seed", "Ores by seed", false).help("Boxes where the world seed puts ores, also those a server hides. Needs the seed (Seed Cracker)."))
-        .setting(Setting::list("seed_blocks", "Seed ores", crate::seed_ores::DEFAULT_ORES).of(crate::setting::Ids::Blocks).shown_when("by_seed", &["true"]))
-        .setting(Setting::int("seed_range", "Seed range", 6, 2, 12).unit("chunks").shown_when("by_seed", &["true"]))
+        .setting(Setting::list("seed_blocks", "Seed ores", crate::seed_ores::DEFAULT_ORES).of(crate::setting::Ids::Blocks).shown_when("by_seed", &["on"]))
+        .setting(Setting::int("seed_range", "Seed range", 6, 2, 12).unit("chunks").shown_when("by_seed", &["on"]))
 }
 
 /// `minecraft:` added to an id that has no namespace, lower case.

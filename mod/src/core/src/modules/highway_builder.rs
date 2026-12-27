@@ -30,7 +30,7 @@ pub fn info() -> Info {
             .of(crate::setting::Ids::Blocks),
         )
         .setting(Setting::bool("railings", "Railings", true))
-        .setting(Setting::bool("above_rails", "Mine above railings", true).shown_when("railings", &["true"]))
+        .setting(Setting::bool("above_rails", "Mine above railings", true).shown_when("railings", &["on"]))
         .setting(Setting::bool("liquids", "Plug liquids", true))
         .setting(Setting::int("per_tick", "Blocks placed a tick", 1, 1, 4))
         .setting(

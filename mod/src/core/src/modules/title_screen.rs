@@ -30,7 +30,7 @@ pub fn info() -> Info {
     .setting(
         Setting::choice("game_font", "Game font", GAME_FONTS, "Mors")
             .help("Minecraft: the game's own screens, chat and text keep the game's font; Mors' own stay in Font.")
-            .shown_when("screens", &["true"]),
+            .shown_when("screens", &["on"]),
     )
     .setting(Setting::bool("morse", "Morse sound", true).help("\"MORS\" in Morse code as the menu first opens."))
     .setting(
