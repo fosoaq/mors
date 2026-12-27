@@ -584,7 +584,9 @@ fn a_setting_shown_when_another_has_a_value_it_can_have() {
             for want in when.any_of {
                 let can = match &info.settings[k].kind {
                     Kind::Bool => ["on", "off"].iter().any(|v| v.eq_ignore_ascii_case(want)),
-                    Kind::Choice(options) | Kind::Multi(options) => options.iter().any(|o| o.eq_ignore_ascii_case(want)),
+                    Kind::Choice(options) | Kind::Multi(options) => {
+                        options.iter().any(|o| o.eq_ignore_ascii_case(want))
+                    }
                     _ => true,
                 };
                 assert!(can, "{}.{}: {} is never {want:?}", info.id, s.id, when.setting);
