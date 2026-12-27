@@ -936,5 +936,6 @@
   "Updating · {n}%": "Обновляем · {n}%",
   "Updating…": "Обновляем…",
   "What this update brings": "Что в этом обновлении",
-  "You can restart once the launcher finishes the step it is on.": "Перезапустить можно, когда лаунчер закончит текущий шаг."
+  "You can restart once the launcher finishes the step it is on.": "Перезапустить можно, когда лаунчер закончит текущий шаг.",
+  "Native mods can use your microphone for voice chat when you enable it.": "Нативные моды могут использовать микрофон для голосового чата, когда вы это включите."
 }

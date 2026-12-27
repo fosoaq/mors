@@ -485,12 +485,12 @@ impl Cli {
             return Err("Minecraft's files are not prepared yet. Try Play again after preparation.".into());
         }
         let program_name = if cfg!(windows) { "horizon-client.exe" } else { "horizon-client" };
+        // On a Mac the game starts from its app (Mors' name and icon in the Dock and Cmd+Tab); the bare
+        // program only when the app can't be made.
         #[cfg(target_os = "macos")]
-        let program = version_dir.join("Horizon.app/Contents/MacOS/Horizon");
+        let program = crate::brand::app_program(&version_dir).unwrap_or_else(|_| version_dir.join(program_name));
         #[cfg(not(target_os = "macos"))]
         let program = version_dir.join(program_name);
-        #[cfg(target_os = "macos")]
-        let program = if program.is_file() { program } else { version_dir.join(program_name) };
         if !program.is_file() {
             return Err("The installed game program is missing. Reinstall Mors and try again.".into());
         }

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- On a Mac, a game started with a token or cookie account is Mors again in the Dock, in Cmd+Tab and in the menu bar, with Mors' icon, not "horizon-client" with the terminal's icon.
+
 ## 0.9.10
 
 - With a proxy on, the count of players in Horizon is now asked through it too, so your own address no longer reaches Horizon's server for it. Server pings already went through the proxy.

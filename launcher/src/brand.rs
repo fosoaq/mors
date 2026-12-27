@@ -30,6 +30,159 @@ fn string_of(text: &str, key: &str, value: &str) -> String {
     format!("{}{}{}", &text[..open], value, &text[close..])
 }
 
+/// The bundle's name in a version's folder, the one Horizon's launcher program makes too.
+#[cfg(unix)]
+pub const APP: &str = "Horizon.app";
+
+/// The game, then horizon-ctl, which the game looks for beside itself.
+#[cfg(unix)]
+const PROGRAMS: [&str; 2] = ["horizon-client", "horizon-ctl"];
+
+#[cfg(unix)]
+const MIC_DESCRIPTION: &str = "Native mods can use your microphone for voice chat when you enable it.";
+
+/// The `Info.plist` of the game's app: what Horizon's launcher program writes, with Mors' name and
+/// identifier and the icon file the bundle holds.
+#[cfg(unix)]
+fn app_plist() -> String {
+    let mic = crate::i18n::tr(MIC_DESCRIPTION).replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>{NAME}</string>
+	<key>CFBundleExecutable</key>
+	<string>{exe}</string>
+	<key>CFBundleIconFile</key>
+	<string>horizon</string>
+	<key>CFBundleIdentifier</key>
+	<string>{IDENTIFIER}</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>{NAME}</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.games</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>{mic}</string>
+</dict>
+</plist>
+"#,
+        exe = PROGRAMS[0]
+    )
+}
+
+/// The game's app in `version` (a version's folder), made as Mors plays it: Mors' name and icon,
+/// the programs inside hard links to the version's own (the bundle takes no disk space and the
+/// signature of the programs stays). Returns the game's program inside it. This is what Horizon's
+/// launcher program does for a game it starts; a game Mors starts itself (a token account) needs it
+/// here, or macOS shows the bare program: "horizon-client" and the terminal's icon.
+#[cfg(unix)]
+pub fn app_program(version: &Path) -> std::io::Result<std::path::PathBuf> {
+    use std::fs;
+    let contents = version.join(APP).join("Contents");
+    let programs = contents.join("MacOS");
+    fs::create_dir_all(&programs)?;
+    fs::create_dir_all(contents.join("Resources"))?;
+    write_if_changed(&contents.join("Info.plist"), app_plist().as_bytes())?;
+    write_if_changed(&contents.join("Resources/horizon.icns"), ICON)?;
+    for (i, name) in PROGRAMS.into_iter().enumerate() {
+        let (from, to) = (version.join(name), programs.join(name));
+        // Releases before horizon-ctl shipped have only the game.
+        if i > 0 && !from.exists() {
+            continue;
+        }
+        if !same_file(&from, &to) {
+            let _ = fs::remove_file(&to);
+            fs::hard_link(&from, &to)?;
+        }
+    }
+    // The companions the game reads beside its own program.
+    for name in ["native-mods.json", "horizon-wasm-std.wasm"] {
+        let (from, to) = (version.join(name), programs.join(name));
+        if from.is_file() {
+            if !same_file(&from, &to) {
+                link_over(&to, |temp| fs::hard_link(fs::canonicalize(&from)?, temp))?;
+            }
+        } else {
+            remove_if_present(&to)?;
+        }
+    }
+    for name in ["native-data", "native-content", "horizon-native-mods"] {
+        let to = programs.join(name);
+        let target = Path::new("../../..").join(name);
+        if version.join(name).is_dir() {
+            match fs::symlink_metadata(&to) {
+                Ok(m) if m.file_type().is_symlink() && fs::read_link(&to)? == target => {}
+                Ok(m) if !m.file_type().is_symlink() => return Err(std::io::ErrorKind::AlreadyExists.into()),
+                _ => link_over(&to, |temp| std::os::unix::fs::symlink(&target, temp))?,
+            }
+        } else if fs::symlink_metadata(&to).is_ok_and(|m| m.file_type().is_symlink()) {
+            remove_if_present(&to)?;
+        }
+    }
+    // The libraries of the game and of each mod, and no retired ones.
+    for entry in fs::read_dir(version)?.flatten() {
+        if entry.file_name().to_string_lossy().ends_with(".dylib") {
+            let to = programs.join(entry.file_name());
+            if !same_file(&entry.path(), &to) {
+                link_over(&to, |temp| fs::hard_link(entry.path(), temp))?;
+            }
+        }
+    }
+    for entry in fs::read_dir(&programs)?.flatten() {
+        if entry.file_name().to_string_lossy().ends_with(".dylib") && !version.join(entry.file_name()).exists() {
+            remove_if_present(&entry.path())?;
+        }
+    }
+    Ok(programs.join(PROGRAMS[0]))
+}
+
+#[cfg(unix)]
+fn remove_if_present(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+/// A fresh link renamed over `to`: a link already there is never written through.
+#[cfg(unix)]
+fn link_over(to: &Path, link: impl FnOnce(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let temp = to.with_extension(format!("{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    link(&temp)?;
+    let result = std::fs::rename(&temp, to);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
+#[cfg(unix)]
+fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if std::fs::read(path).ok().as_deref() != Some(bytes) {
+        std::fs::write(path, bytes)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
 /// Gives the game app at `app` (`…/Horizon.app`) Mors' name and icon, once. Off a Mac, or when
 /// anything is odd, it does nothing: the game is only called by another name then.
 pub fn game_app(app: &Path) {
@@ -67,6 +220,53 @@ mod tests {
     use super::*;
 
     const PLIST: &str = "<dict><key>CFBundleDisplayName</key>\n\t<string>Horizon</string>\n<key>CFBundleIdentifier</key><string>dev.horizon.game</string><key>CFBundleName</key><string>Horizon</string><key>X</key><string>Horizon</string></dict>";
+
+    #[cfg(unix)]
+    #[test]
+    fn the_app_plist_is_mors_and_names_the_program_it_holds() {
+        let plist = app_plist();
+        for (key, want) in [
+            ("CFBundleName", NAME),
+            ("CFBundleDisplayName", NAME),
+            ("CFBundleIdentifier", IDENTIFIER),
+            ("CFBundleExecutable", "horizon-client"),
+        ] {
+            assert!(plist.contains(&format!("<key>{key}</key>\n\t<string>{want}</string>")), "{key}");
+        }
+        // What the game's app already is needs no change.
+        assert_eq!(super::plist(&plist), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_app_of_a_version_holds_its_programs_as_links_and_the_icon_of_mors() {
+        use std::os::unix::fs::MetadataExt;
+        let version = std::env::temp_dir().join(format!("mors-brand-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&version);
+        std::fs::create_dir_all(version.join("native-data")).unwrap();
+        for name in ["horizon-client", "horizon-ctl", "native-mods.json", "libmors.dylib"] {
+            std::fs::write(version.join(name), name).unwrap();
+        }
+        let program = app_program(&version).unwrap();
+        assert_eq!(program, version.join("Horizon.app/Contents/MacOS/horizon-client"));
+        let macos = version.join("Horizon.app/Contents/MacOS");
+        for name in ["horizon-client", "horizon-ctl", "native-mods.json", "libmors.dylib"] {
+            let (a, b) = (std::fs::metadata(version.join(name)).unwrap(), std::fs::metadata(macos.join(name)).unwrap());
+            assert_eq!(a.ino(), b.ino(), "{name} is the version's own file");
+        }
+        assert_eq!(std::fs::read_link(macos.join("native-data")).unwrap(), Path::new("../../../native-data"));
+        assert_eq!(std::fs::read(version.join("Horizon.app/Contents/Resources/horizon.icns")).unwrap(), ICON);
+        let plist = std::fs::read_to_string(version.join("Horizon.app/Contents/Info.plist")).unwrap();
+        assert_eq!(super::plist(&plist), None, "named Mors from the start");
+        // Again with a retired library and a replaced program: the bundle follows, nothing fails.
+        std::fs::remove_file(version.join("libmors.dylib")).unwrap();
+        std::fs::remove_file(version.join("horizon-client")).unwrap();
+        std::fs::write(version.join("horizon-client"), "new").unwrap();
+        app_program(&version).unwrap();
+        assert!(!macos.join("libmors.dylib").exists());
+        assert_eq!(std::fs::read(macos.join("horizon-client")).unwrap(), b"new");
+        let _ = std::fs::remove_dir_all(&version);
+    }
 
     #[test]
     fn the_name_and_identifier_change_nothing_else_does() {
