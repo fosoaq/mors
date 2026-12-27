@@ -5,6 +5,11 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.27.2
+
+### Fixed
+- **Ambience**: with Weather set to clear, the rain splashes on the ground and the rain sound are gone too, and with rain or thunder chosen in clear weather they appear as in real rain. No Render's Weather hides them as well.
+
 ## 0.27.1
 
 ### Improved
