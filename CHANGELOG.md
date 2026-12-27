@@ -5,6 +5,14 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+### Improved
+- **Menu**: panels, the search, the logo and the buttons that lie over each other no longer show through each other. The one you press comes to the front, and one that covers another is filled in; the one behind keeps its glass, and the pointer reaches only what is on top.
+- **Menu**: a panel's list ends above the search or the buttons when you put them under it, so it no longer runs below them to the bottom of the screen, and it grows back when they move away.
+- **Font**: Onest is the one font of Mors' menus, windows and HUD, for everyone. The Font setting in Title Screen is gone, and a font chosen before is no longer used. Game font stays.
+
+### Fixed
+- **Click GUI**: dragging the Size slider no longer makes the menu jump between its smallest and largest size. The menu keeps its size while you drag and takes the new one when you let go.
+
 ## 0.26.0
 
 ### New

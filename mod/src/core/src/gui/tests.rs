@@ -174,14 +174,14 @@ fn a_press_that_moves_less_than_four_pixels_is_a_click() {
     let at = spot(&g, &Hit::EditHud);
     g.press(&mut r, at, 0);
     g.drag(&mut r, [at[0] + 2.0, at[1] + 1.0]);
-    g.release();
+    g.release(&mut r);
     assert!(g.editing, "a small move is a click");
     assert!(g.tools[2].is_none());
 
     g.editing = false;
     g.press(&mut r, at, 0);
     g.drag(&mut r, [at[0] - 120.0, at[1] + 200.0]);
-    g.release();
+    g.release(&mut r);
     assert!(!g.editing, "no click after a drag");
     assert!(g.tools[2].is_some() && g.moved, "the group was moved");
 }
@@ -197,7 +197,7 @@ fn parts_snap_to_the_screen_and_to_each_other_and_shift_moves_freely() {
     g.press(&mut r, head, 0);
     g.drag(&mut r, [14.0 + grab[0], 300.0 + grab[1]]);
     assert!(g.guides[0].is_some(), "a guide shows while pulled");
-    g.release();
+    g.release(&mut r);
     assert!(g.guides == [None; 2], "and goes with the button");
     frame(&mut g, &r);
     assert_eq!(g.rect_of(Part::Panel(1)).unwrap()[0], 10.0);
@@ -207,7 +207,7 @@ fn parts_snap_to_the_screen_and_to_each_other_and_shift_moves_freely() {
     let head = spot(&g, &Hit::Drag(Part::Panel(1)));
     g.press(&mut r, head, 0);
     g.drag(&mut r, [head[0] + 4.0, head[1] + 5.0]);
-    g.release();
+    g.release(&mut r);
     frame(&mut g, &r);
     assert_eq!(g.rect_of(Part::Panel(1)).unwrap()[0], 14.0);
     g.shift = false;
@@ -219,7 +219,7 @@ fn parts_snap_to_the_screen_and_to_each_other_and_shift_moves_freely() {
     let want_x = other[0] + other[2] + 13.0;
     g.press(&mut r, head, 0);
     g.drag(&mut r, [head[0] + want_x - me[0], head[1] + (other[1] - me[1])]);
-    g.release();
+    g.release(&mut r);
     frame(&mut g, &r);
     assert_eq!(g.rect_of(Part::Panel(1)).unwrap()[0], other[0] + other[2] + places::GAP);
 }
@@ -233,7 +233,7 @@ fn tools_keep_their_corner_when_the_window_changes() {
     g.press(&mut r, logo, 0);
     // Dropped in the lower right corner, 30 px from each edge.
     g.drag(&mut r, [1920.0 - 30.0 - rect[2] + (logo[0] - rect[0]), 1080.0 - 30.0 - rect[3] + (logo[1] - rect[1])]);
-    g.release();
+    g.release(&mut r);
     frame_at(&mut g, &r, [1920.0, 1080.0], [-5.0; 2], 100);
     let a = g.rect_of(Part::Logo).unwrap();
     frame_at(&mut g, &r, [1280.0, 720.0], [-5.0; 2], 200);
@@ -253,12 +253,12 @@ fn reset_layout_puts_everything_back() {
     let head = spot(&g, &Hit::Drag(Part::Panel(0)));
     g.press(&mut r, head, 0);
     g.drag(&mut r, [head[0] + 300.0, head[1] + 90.0]);
-    g.release();
+    g.release(&mut r);
     frame(&mut g, &r);
     assert_ne!(g.rect_of(Part::Panel(0)).unwrap(), before);
     let at = spot(&g, &Hit::ResetLayout);
     g.press(&mut r, at, 0);
-    g.release();
+    g.release(&mut r);
     frame(&mut g, &r);
     assert_eq!(g.rect_of(Part::Panel(0)).unwrap(), before);
     assert!(g.panels.iter().all(|p| p.place.is_none()));
@@ -271,7 +271,7 @@ fn places_are_saved_and_the_old_format_is_dropped() {
     let head = spot(&g, &Hit::Drag(Part::Panel(3)));
     g.press(&mut r, head, 0);
     g.drag(&mut r, [head[0] + 120.0, head[1] + 60.0]);
-    g.release();
+    g.release(&mut r);
     let fold = spot(&g, &Hit::Fold(2));
     g.press(&mut r, fold, 0);
     frame(&mut g, &r);
@@ -309,7 +309,7 @@ fn a_setting_that_differs_resets_to_its_default() {
     g.press(&mut r, [rect[0] + rect[2] - 1.0, rect[1] + 8.0], 0);
     g.drag(&mut r, [rect[0] + rect[2] + 60.0, rect[1] + 8.0]);
     assert_eq!(r.state(i).values[j], Value::Float(max), "dragged past the end: the most");
-    assert!(g.release().used);
+    assert!(g.release(&mut r).used);
     frame(&mut g, &r);
     let at = spot(&g, &Hit::Reset(i, j));
     g.press(&mut r, at, 0);
@@ -501,7 +501,7 @@ fn a_profile_is_picked_from_a_menu() {
     frame(&mut g, &r);
     let at = spot(&g, &Hit::Profile);
     g.press(&mut r, at, 0);
-    g.release();
+    g.release(&mut r);
     assert!(matches!(g.popup, Some(Popup::Profiles(_))));
     frame(&mut g, &r);
     let pick = spot(&g, &Hit::Pick(1));
@@ -622,4 +622,183 @@ fn mobs_sounds_packets_and_modules_are_offered_in_their_lists() {
         g.window = None;
         g.search = Field::default();
     }
+}
+
+/// Parts to lay over each other: panel `front` put `by` from `back`'s top left.
+fn lay_over(g: &mut ClickGui, back: usize, front: usize, by: [f32; 2]) {
+    let b = g.rect_of(Part::Panel(back)).unwrap();
+    let rect = [b[0] + by[0], b[1] + by[1], W, 300.0];
+    g.panels[front].place = Some(Place::hung(rect, g.screen));
+}
+
+fn solid(g: &ClickGui, part: Part) -> f32 {
+    g.anim.get(&Anim::Solid(part)).copied().unwrap_or(0.0)
+}
+
+fn settle(g: &mut ClickGui, r: &Registry) {
+    for _ in 0..12 {
+        frame(g, r);
+    }
+}
+
+#[test]
+fn a_panel_over_another_is_filled_in_and_the_one_grabbed_comes_to_the_front() {
+    let (mut g, mut r) = gui_and_registry();
+    settle(&mut g, &r);
+    assert!((0..7).all(|p| solid(&g, Part::Panel(p)) == 0.0), "side by side, all of them glass");
+    lay_over(&mut g, 0, 1, [60.0, 100.0]);
+    settle(&mut g, &r);
+    assert_eq!(solid(&g, Part::Panel(1)), 1.0, "the one in front is filled in");
+    assert_eq!(solid(&g, Part::Panel(0)), 0.0, "the one behind stays glass");
+    let back = g.rect_of(Part::Panel(0)).unwrap();
+
+    // Over both, the pointer is the front one's.
+    let both = [back[0] + 100.0, back[1] + 100.0 + HEADER / 2.0];
+    assert_eq!(g.hit_at(both), Some(Hit::Drag(Part::Panel(1))));
+    // Over a row of both, only the front one's module is pointed at.
+    let row = [back[0] + 100.0, back[1] + 100.0 + HEADER + ROW * 1.5];
+    frame_at(&mut g, &r, [1920.0, 1080.0], row, 5000);
+    let (pointed, _) = g.hover.expect("a module is pointed at");
+    assert_eq!(panel_of(&r, pointed), 1, "not the one under");
+
+    // Grabbing the back one by its head, where it shows: it comes to the front and is filled in instead.
+    let head = [back[0] + 20.0, back[1] + HEADER / 2.0];
+    assert_eq!(g.hit_at(head), Some(Hit::Drag(Part::Panel(0))));
+    g.press(&mut r, head, 0);
+    g.release(&mut r);
+    assert_eq!(g.z.last(), Some(&Part::Panel(0)));
+    settle(&mut g, &r);
+    assert_eq!(solid(&g, Part::Panel(0)), 1.0);
+    assert_eq!(solid(&g, Part::Panel(1)), 0.0);
+    assert!(
+        !matches!(g.hit_at(both), Some(Hit::Drag(Part::Panel(1)))),
+        "the point is the front one's now, whose rows lie there"
+    );
+    assert_eq!(g.part_at(both), Some(Part::Panel(0)));
+}
+
+#[test]
+fn what_is_pressed_comes_to_the_front_and_the_wheel_scrolls_what_is_on_top() {
+    let (mut g, mut r) = gui_and_registry();
+    settle(&mut g, &r);
+    lay_over(&mut g, 0, 1, [60.0, 100.0]);
+    settle(&mut g, &r);
+    let back = g.rect_of(Part::Panel(0)).unwrap();
+    let both = [back[0] + 100.0, back[1] + 200.0];
+    let a = g.panels[0].scroll.at;
+    g.scroll(&mut r, both, -3.0);
+    assert_eq!(g.panels[0].scroll.at, a, "not the panel under");
+    // A row of the back panel, where it shows, is a click on it and brings it to the front.
+    let row = [back[0] + 10.0, back[1] + HEADER + ROW * 2.5];
+    assert!(matches!(g.hit_at(row), Some(Hit::Module(_))));
+    g.press(&mut r, row, 0);
+    assert_eq!(g.z.last(), Some(&Part::Panel(0)));
+}
+
+#[test]
+fn a_list_goes_no_lower_than_a_tool_under_its_head() {
+    let (mut g, r) = gui_and_registry();
+    settle(&mut g, &r);
+    let tall = (0..7).max_by(|&a, &b| {
+        let bottom = |p: usize| g.rect_of(Part::Panel(p)).map_or(0.0, |rr| rr[1] + rr[3]);
+        bottom(a).total_cmp(&bottom(b))
+    });
+    let tall = tall.unwrap();
+    let panel = g.rect_of(Part::Panel(tall)).unwrap();
+    assert!(panel[1] + panel[3] > 1000.0, "it runs to the bottom of the screen");
+    let neighbour = g.rect_of(Part::Panel(if tall == 0 { 1 } else { 0 })).unwrap();
+
+    // The search put at the bottom, under that panel.
+    let search = g.rect_of(Part::Search).unwrap();
+    let at = [panel[0] + 6.0, 1080.0 - 10.0 - search[3], search[2], search[3]];
+    g.tools[1] = Some(Place::of(at, g.screen));
+    settle(&mut g, &r);
+    let cut = g.rect_of(Part::Panel(tall)).unwrap();
+    assert!(cut[1] + cut[3] <= at[1] - places::GAP + 0.5, "the list ends above the search: {cut:?} {at:?}");
+    assert!(cut[3] >= HEADER + ROW * 3.0, "and is still a list");
+    assert!(!places::overlap(cut, g.rect_of(Part::Search).unwrap()));
+    let beside = g.rect_of(Part::Panel(if tall == 0 { 1 } else { 0 })).unwrap();
+    assert_eq!(beside[3], neighbour[3], "a panel that is not above it is as tall as before");
+
+    // The way it ends is gone with the search.
+    g.tools[1] = None;
+    settle(&mut g, &r);
+    assert_eq!(g.rect_of(Part::Panel(tall)).unwrap()[3], panel[3]);
+    assert!(g.reach.is_empty());
+}
+
+#[test]
+fn the_list_eases_to_a_tool_in_its_way_instead_of_jumping() {
+    let (mut g, r) = gui_and_registry();
+    settle(&mut g, &r);
+    let panel = g.rect_of(Part::Panel(0)).unwrap();
+    let search = g.rect_of(Part::Search).unwrap();
+    g.tools[1] = Some(Place::of([panel[0], 800.0, search[2], search[3]], g.screen));
+    frame(&mut g, &r);
+    let first = g.rect_of(Part::Panel(0)).unwrap()[3];
+    settle(&mut g, &r);
+    let last = g.rect_of(Part::Panel(0)).unwrap()[3];
+    assert!(first > last + 20.0 && first < panel[3], "one frame goes part of the way: {first} then {last}");
+}
+
+#[test]
+fn a_tool_dragged_over_a_panel_is_not_held_back_by_the_panel_it_shortens() {
+    let (mut g, mut r) = gui_and_registry();
+    settle(&mut g, &r);
+    let panel = g.rect_of(Part::Panel(0)).unwrap();
+    let search = g.rect_of(Part::Search).unwrap();
+    g.tools[1] = Some(Place::of([panel[0] + 4.0, 900.0, search[2], search[3]], g.screen));
+    settle(&mut g, &r);
+    let grab = spot(&g, &Hit::Drag(Part::Search));
+    let start = g.rect_of(Part::Search).unwrap()[1];
+    g.press(&mut r, [grab[0], grab[1]], 0);
+    let mut y = start;
+    for step in 1..=6 {
+        // A few pixels at a time, as a slow hand moves: the search follows every one.
+        g.drag(&mut r, [grab[0] + 40.0, grab[1] - 3.0 * step as f32]);
+        frame(&mut g, &r);
+        let now = g.rect_of(Part::Search).unwrap()[1];
+        assert!(now < y, "step {step}: {now} is not above {y}");
+        y = now;
+    }
+    g.release(&mut r);
+}
+
+#[test]
+fn a_menu_size_is_set_when_the_slider_is_let_go() {
+    let (mut g, mut r) = gui_and_registry();
+    let i = r.index(crate::modules::click_gui::ID).unwrap();
+    let j = r.info(i).index_of("size").unwrap();
+    assert!(r.info(i).settings[j].on_release);
+    let hit = Hit::Slider { i, j, part: 0, x0: 100.0, x1: 300.0 };
+    g.slide = Some((hit.clone(), 100.0));
+    g.slide_to(&mut r, &hit, 300.0);
+    assert_eq!(r.state(i).values[j], Value::Int(100), "the menu keeps its size under the pointer");
+    assert_eq!(g.held_value, Some((i, j, Value::Int(150))));
+    g.release(&mut r);
+    assert_eq!(r.state(i).values[j], Value::Int(150), "and takes the new one when let go");
+    assert!(g.held_value.is_none());
+}
+
+#[test]
+fn a_tool_over_a_panel_is_filled_in_too() {
+    let (mut g, mut r) = gui_and_registry();
+    settle(&mut g, &r);
+    let panel = g.rect_of(Part::Panel(6)).unwrap();
+    let search = g.rect_of(Part::Search).unwrap();
+    // Over the panel's head: the search stands in the panel's way only under it, so both keep their size.
+    g.tools[1] = Some(Place::of([panel[0] + 4.0, panel[1] + 4.0, search[2], search[3]], g.screen));
+    settle(&mut g, &r);
+    assert_eq!(g.rect_of(Part::Panel(6)).unwrap()[3], panel[3], "the list is as long as it was");
+    assert_eq!(solid(&g, Part::Panel(6)), 1.0, "the panel is in front of the tools until one is pressed");
+    assert_eq!(solid(&g, Part::Search), 0.0);
+    // Pressed where the panel leaves it free, the search comes up and is filled in.
+    let free = g.rect_of(Part::Search).unwrap();
+    let at = [free[0] + free[2] - 4.0, free[1] + free[3] - 4.0];
+    assert_eq!(g.hit_at(at), Some(Hit::Drag(Part::Search)), "{free:?} {panel:?}");
+    g.press(&mut r, at, 0);
+    g.release(&mut r);
+    settle(&mut g, &r);
+    assert_eq!(solid(&g, Part::Search), 1.0);
+    assert_eq!(solid(&g, Part::Panel(6)), 0.0);
 }

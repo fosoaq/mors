@@ -31,6 +31,9 @@ const MOVED: &[((&str, &str), (&str, &str))] = &[
     (("villager_roller", "wanted"), ("villager_roller", "enchantments")),
 ];
 
+/// Settings that are gone for good: a line for one is dropped when a profile is saved over (and ignored when read).
+const GONE: &[(&str, &str)] = &[("title_screen", "typeface")];
+
 /// A profile's name as a file takes it.
 pub use crate::share::valid_name;
 
@@ -118,7 +121,11 @@ pub fn save_over(r: &Registry, old: &str) -> String {
         let mut words = line.split(' ');
         let (verb, id, setting) = (words.next().unwrap_or(""), words.next().unwrap_or(""), words.next().unwrap_or(""));
         let strange = match r.index(id) {
-            _ if verb == "friend" || is_secret(id, setting) || MOVED.iter().any(|(from, _)| *from == (id, setting)) => {
+            _ if verb == "friend"
+                || is_secret(id, setting)
+                || GONE.contains(&(id, setting))
+                || MOVED.iter().any(|(from, _)| *from == (id, setting)) =>
+            {
                 false
             }
             None => matches!(verb, "on" | "off" | "hide" | "show" | "bind" | "set"),
@@ -326,6 +333,18 @@ mod tests {
         r.take_changes();
         load(&mut r, &text.replace("4.5", "5.0"));
         assert_eq!(r.take_changes().len(), 1, "it stayed on");
+    }
+
+    #[test]
+    fn the_font_choice_of_an_older_version_is_ignored_and_dropped() {
+        let mut r = Registry::new(crate::modules::all());
+        let old = "set title_screen typeface Rubik\nset title_screen screens off\n";
+        let warnings = load(&mut r, &format!("{HEADER}\n{old}"));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let i = r.index("title_screen").unwrap();
+        assert!(r.info(i).index_of("typeface").is_none(), "there is no font to choose");
+        assert!(!r.bool("title_screen", "screens"), "the rest of the line's profile still loads");
+        assert_eq!(save_over(&r, old), "set title_screen screens off\n");
     }
 
     #[test]

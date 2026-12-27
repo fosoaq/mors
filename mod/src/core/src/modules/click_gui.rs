@@ -15,6 +15,7 @@ pub fn info() -> Info {
             Setting::int("size", "Size", 100, 70, 150)
                 .step(5.0)
                 .unit("%")
+                .on_release()
                 .help("How large the menu, the HUD editor and the other Mors screens are drawn."),
         )
 }

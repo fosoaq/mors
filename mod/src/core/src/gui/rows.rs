@@ -102,7 +102,12 @@ pub(super) fn rgba([h, s, v, a]: [f32; 4]) -> u32 {
 
 /// Where a slider's knob stands, 0..1 (`part` 0: the value; 1..=4: a colour's H, S, V, A).
 pub(super) fn fraction(r: &Registry, i: usize, j: usize, part: u8) -> f32 {
-    match (&r.info(i).settings[j].kind, &r.state(i).values[j]) {
+    fraction_of(&r.info(i).settings[j].kind, &r.state(i).values[j], part)
+}
+
+/// The same for a value that is not the registry's yet.
+pub(super) fn fraction_of(kind: &Kind, value: &Value, part: u8) -> f32 {
+    match (kind, value) {
         (Kind::Int { min, max, .. }, Value::Int(n)) => (*n - min) as f32 / (*max - min).max(1) as f32,
         (Kind::Float { min, max, .. }, Value::Float(n)) => ((n - min) / (max - min).max(f64::EPSILON)) as f32,
         (Kind::Color, Value::Color(c)) if part >= 1 => hsv(*c)[part as usize - 1],
@@ -134,14 +139,14 @@ pub(super) fn slid(r: &Registry, i: usize, j: usize, part: u8, f: f32) -> Option
 }
 
 /// A number setting's value as shown, with its unit.
-fn shown_number(r: &Registry, i: usize, j: usize) -> String {
+fn shown_number(r: &Registry, i: usize, j: usize, value: &Value) -> String {
     let s = &r.info(i).settings[j];
     let unit = match s.kind {
         Kind::Int { unit, .. } | Kind::Float { unit, .. } => unit,
         _ => "",
     };
     let sep = if unit.is_empty() || unit == "%" || unit == "°" { "" } else { " " };
-    format!("{}{sep}{unit}", s.show(&r.state(i).values[j]))
+    format!("{}{sep}{unit}", s.show(value))
 }
 
 fn chip_places(names: &[&str], w: f32, width: &dyn Fn(&str, kit::Font) -> f32) -> Vec<(String, Rect)> {
@@ -281,14 +286,19 @@ impl ClickGui {
             }
             Row::Slider(i, j) => {
                 let s = &r.info(i).settings[j];
-                let text = shown_number(r, i, j);
+                // A slider being dragged for a setting that is set on release shows where it is held.
+                let value = match &self.held_value {
+                    Some((hi, hj, v)) if (*hi, *hj) == (i, j) => v.clone(),
+                    _ => r.state(i).values[j].clone(),
+                };
+                let text = shown_number(r, i, j, &value);
                 let tw = ui.width(&text, medium(13));
                 ui.line([x, y, w - tw - 26.0, 22.0], s.name, medium(13), name_ink, Align::Left);
                 ui.line([x + w - tw, y, tw + 1.0, 22.0], &text, medium(13), INK, Align::Left);
                 self.reset_icon(ui, r, i, j, [x + w - tw - 22.0, y], accent);
                 ui.slider(
                     [x, y + 24.0, w, 18.0],
-                    fraction(r, i, j, 0),
+                    fraction_of(&s.kind, &value, 0),
                     Hit::Slider { i, j, part: 0, x0: x, x1: x + w },
                 );
             }

@@ -94,7 +94,8 @@ pub fn slots(panels: usize, screen: [f32; 2]) -> Slots {
     Slots { at, high: (rows > 1).then_some(high) }
 }
 
-#[cfg(test)]
+/// Whether two parts share more than a hairline.
 pub fn overlap(a: Rect, b: Rect) -> bool {
-    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+    const HAIR: f32 = 0.5;
+    a[0] + HAIR < b[0] + b[2] && b[0] + HAIR < a[0] + a[2] && a[1] + HAIR < b[1] + b[3] && b[1] + HAIR < a[1] + a[3]
 }
