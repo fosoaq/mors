@@ -5,6 +5,12 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+### Improved
+- **Menu**: a list of free text (Spammer's lines, Anti AFK messages, names, servers) opens as a field with an Add button and a row per entry with a button that removes it, so a new line no longer has to be typed into a search. In the module's settings the list shows its first entry and how many follow.
+
+### Fixed
+- **Spammer**: its repeated lines were hidden from the chat by Better Chat's Anti spam, so only the first one showed. They stay in the chat now.
+
 ## 0.27.0
 
 ### Improved
