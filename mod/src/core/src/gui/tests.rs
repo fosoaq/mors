@@ -378,6 +378,46 @@ fn a_list_opens_a_window_with_search_tabs_and_a_typed_id() {
 }
 
 #[test]
+fn a_list_of_lines_is_a_field_with_add_and_a_remove_button_per_entry() {
+    let (mut g, mut r) = gui_and_registry();
+    let i = r.index(crate::modules::spammer::ID).expect("spammer");
+    let j = r.info(i).index_of("lines").expect("lines");
+    let lines = |r: &Registry| match &r.state(i).values[j] {
+        Value::List(v) => v.clone(),
+        _ => unreachable!(),
+    };
+    let at = reveal(&mut g, &r, i, &Hit::Setting(i, j));
+    g.press(&mut r, at, 0);
+    frame(&mut g, &r);
+    // The default line is a row with its own remove button; there is no search or tab.
+    spot(&g, &Hit::Win(window::Hit::Remove("Mors on top".into())));
+    // A typed line joins the list with the Add button, and the field is empty again.
+    for c in "Second line".chars() {
+        g.char(c);
+    }
+    frame(&mut g, &r);
+    let add = spot(&g, &Hit::Win(window::Hit::Add));
+    g.press(&mut r, add, 0);
+    assert_eq!(lines(&r), ["Mors on top", "Second line"]);
+    assert!(g.window.as_ref().is_some_and(|w| w.search.text.is_empty()));
+    // Enter adds too, as typed (a namespace stays), and the same line is not added twice.
+    for _ in 0..2 {
+        for c in "minecraft:Third".chars() {
+            g.char(c);
+        }
+        g.key(&mut r, kit::ENTER);
+    }
+    assert_eq!(lines(&r), ["Mors on top", "Second line", "minecraft:Third"]);
+    // A row's button takes just that line out.
+    frame(&mut g, &r);
+    let gone = spot(&g, &Hit::Win(window::Hit::Remove("Second line".into())));
+    g.press(&mut r, gone, 0);
+    assert_eq!(lines(&r), ["Mors on top", "minecraft:Third"]);
+    // The list in the menu shows the first line and how many follow.
+    assert_eq!(rows::list_summary(&lines(&r), true), "Mors on top +1");
+}
+
+#[test]
 fn the_games_known_blocks_are_offered_in_lists_of_blocks() {
     let (mut g, mut r) = gui_and_registry();
     let (i, j) = find_setting(&r, |s| s.id.contains("block") && matches!(s.kind, Kind::List));

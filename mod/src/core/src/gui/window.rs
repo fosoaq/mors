@@ -1,6 +1,9 @@
 //! The window a list setting opens: a search, All / Chosen, and a row per entry with its icon and a
 //! switch. The entries are what the game knows (blocks, items), the setting's defaults and what is
 //! already chosen; with nothing known, a typed id can still be added.
+//!
+//! A list of free text (lines, names) has nothing to pick from: its window is a field with an Add button
+//! and a row per entry with a button that removes it.
 
 use super::{ClickGui, Hit as Top};
 use crate::{
@@ -44,6 +47,10 @@ pub(super) enum Hit {
     Entry(String),
     /// The typed id, which nothing known matches.
     Typed(String),
+    /// A free-text list: the typed entry joins the list.
+    Add,
+    /// A free-text list: this entry leaves it.
+    Remove(String),
 }
 
 /// An id without its namespace: lists keep the short form.
@@ -82,6 +89,29 @@ fn label(id: &str, ids: Option<Ids>) -> String {
         Some(Ids::Sounds | Ids::Packets) | None => id.to_owned(),
         _ => nice(id),
     }
+}
+
+/// Whether the list holds free text (lines, names) rather than ids the game knows.
+fn is_free(r: &Registry, i: usize, j: usize) -> bool {
+    r.info(i).settings[j].ids.is_none()
+}
+
+/// An entry of a free-text list stays as typed (no namespace stripped); one already there is not added twice.
+fn free_add(r: &mut Registry, i: usize, j: usize, text: &str) -> bool {
+    let text = text.trim();
+    let mut items = chosen_of(r, i, j).to_vec();
+    if text.is_empty() || items.iter().any(|c| c == text) {
+        return false;
+    }
+    items.push(text.to_owned());
+    let _ = r.set_value(i, j, Value::List(items));
+    true
+}
+
+fn free_remove(r: &mut Registry, i: usize, j: usize, text: &str) {
+    let mut items = chosen_of(r, i, j).to_vec();
+    items.retain(|c| c != text);
+    let _ = r.set_value(i, j, Value::List(items));
 }
 
 /// Puts `id` in the list, or takes it out when it is there.
@@ -144,6 +174,11 @@ impl ClickGui {
         ui.hit(close, Top::Win(Hit::Close));
 
         win.search.focused = true;
+        if is_free(r, i, j) {
+            self.free_frame(ui, r, &mut win, [x, y, w, h]);
+            self.window = Some(win);
+            return;
+        }
         ui.field([x + 22.0, y + 64.0, w - 44.0, 40.0], Some("search"), &win.search, "Search", Top::Win(Hit::Search));
         let chosen = chosen_of(r, i, j);
         let chosen_label = if chosen.is_empty() { "Chosen".to_owned() } else { format!("Chosen ({})", chosen.len()) };
@@ -264,6 +299,87 @@ impl ClickGui {
         self.window = Some(win);
     }
 
+    /// The window of a list of free text: the field and its Add button, the count with Reset and Clear, and the
+    /// entries, each with a button that removes it.
+    fn free_frame(&mut self, ui: &mut Ui<'_>, r: &Registry, win: &mut Window, [x, y, w, h]: [f32; 4]) {
+        let (i, j) = (win.i, win.j);
+        let s = &r.info(i).settings[j];
+        let typed = win.search.text.trim().to_owned();
+        let fresh = !typed.is_empty() && !chosen_of(r, i, j).contains(&typed);
+        let aw = ui.button_width("Add", Some("plus"));
+        ui.field(
+            [x + 22.0, y + 64.0, w - 44.0 - aw - 8.0, 40.0],
+            Some("pencil"),
+            &win.search,
+            "New entry",
+            Top::Win(Hit::Search),
+        );
+        ui.button(
+            [x + w - 22.0 - aw, y + 64.0, aw, 40.0],
+            "Add",
+            Some("plus"),
+            if fresh { Look::Main } else { Look::Off },
+            Top::Win(Hit::Add),
+        );
+
+        let chosen = chosen_of(r, i, j);
+        let count = match chosen.len() {
+            0 => "No entries yet".to_owned(),
+            1 => "1 entry".to_owned(),
+            n => format!("{n} entries"),
+        };
+        ui.line([x + 22.0, y + 114.0, 220.0, 34.0], &count, medium(15), DIM, Align::Left);
+        let changed = r.state(i).values[j] != s.default;
+        let rw = ui.button_width("Reset", Some("rotate-ccw"));
+        ui.button(
+            [x + w - 22.0 - rw, y + 114.0, rw, 34.0],
+            "Reset",
+            Some("rotate-ccw"),
+            if changed { Look::Plain } else { Look::Off },
+            Top::Win(Hit::Reset),
+        );
+        let cw = ui.button_width("Clear", Some("trash-2"));
+        ui.button(
+            [x + w - 22.0 - rw - 8.0 - cw, y + 114.0, cw, 34.0],
+            "Clear",
+            Some("trash-2"),
+            if chosen.is_empty() { Look::Off } else { Look::Bad },
+            Top::Win(Hit::Clear),
+        );
+
+        let list = [x + 22.0, y + 160.0, w - 44.0, h - 160.0 - 22.0];
+        let off = win.scroll.lay(chosen.len() as f32 * ROW, list[3]);
+        ui.clip(list);
+        if chosen.is_empty() {
+            ui.line([list[0], list[1] + 20.0, list[2], 24.0], "Nothing here", medium(15), DIM, Align::Middle);
+        }
+        let first = (-off / ROW).floor().max(0.0) as usize;
+        let last = ((list[3] - off) / ROW).ceil().max(0.0) as usize;
+        for (n, text) in chosen.iter().enumerate().take(last + 1).skip(first) {
+            let rr = [list[0], list[1] + off + n as f32 * ROW, list[2] - 10.0, ROW];
+            let over = ui.hover(rr);
+            if over {
+                ui.rect(rr, 8.0, S2);
+            }
+            ui.line(
+                [rr[0] + 12.0, rr[1], rr[2] - 64.0, ROW],
+                text,
+                medium(15),
+                if over { INK } else { kit::SOFT },
+                Align::Left,
+            );
+            let gone = [rr[0] + rr[2] - 38.0, rr[1] + 3.0, 32.0, ROW - 6.0];
+            let on_gone = ui.hover(gone);
+            if on_gone {
+                ui.rect(gone, 8.0, S3);
+            }
+            ui.icon_in(gone, "x", 15.0, if on_gone { INK } else { DIM });
+            ui.hit(gone, Top::Win(Hit::Remove(text.clone())));
+        }
+        ui.unclip();
+        ui.scrollbar(list, &win.scroll);
+    }
+
     /// A press while the window is open; the shade closes it.
     pub(super) fn press_window(&mut self, r: &mut Registry, hit: Option<Top>, button: u8) -> super::Outcome {
         let Some(win) = self.window.as_mut() else { return super::Outcome::default() };
@@ -271,6 +387,12 @@ impl ClickGui {
         match hit {
             Some(Top::Win(Hit::Entry(id))) if button == 0 => toggle(r, i, j, &id),
             Some(Top::Win(Hit::Typed(id))) if button == 0 => toggle(r, i, j, &id),
+            Some(Top::Win(Hit::Add)) if button == 0 => {
+                if free_add(r, i, j, &win.search.text) {
+                    win.search = Field::focused();
+                }
+            }
+            Some(Top::Win(Hit::Remove(text))) if button == 0 => free_remove(r, i, j, &text),
             Some(Top::Win(Hit::Tab(chosen))) => {
                 win.chosen = chosen;
                 win.scroll.at = 0.0;
@@ -292,6 +414,15 @@ impl ClickGui {
     pub(super) fn add_typed(&mut self, r: &mut Registry) {
         let Some(win) = &self.window else { return };
         let (i, j) = (win.i, win.j);
+        if is_free(r, i, j) {
+            let text = win.search.text.clone();
+            if free_add(r, i, j, &text)
+                && let Some(win) = self.window.as_mut()
+            {
+                win.search = Field::focused();
+            }
+            return;
+        }
         let ids = r.info(i).settings[j].ids;
         let typed = typed_id(&win.search.text, ids);
         if !typed.is_empty()
