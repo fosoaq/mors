@@ -630,15 +630,20 @@ impl mod_api::Hooks for Mod {
                     r.bool(bc::ID, "timestamps").then(|| rt.modules.clock.clone()),
                     r.bool(bc::ID, "anti_spam").then(|| r.int(bc::ID, "depth") as usize),
                     r.list(bc::ID, "filter").to_vec(),
+                    // Spammer's repeats are meant: they stay in the chat.
+                    r.is_on(mors_core::modules::spammer::ID)
+                        .then(|| r.list(mors_core::modules::spammer::ID, "lines").to_vec()),
                 )
             })
         });
-        let Some(Some((stamp, depth, filter))) = opts else { return mod_api::Flow::Continue };
+        let Some(Some((stamp, depth, filter, spammer))) = opts else { return mod_api::Flow::Continue };
         // The API's text can't be read part by part; its debug form holds every literal and key.
         if !filter.is_empty() && bc::filtered(&filter, &format!("{:?}", event.message)) {
             return mod_api::Flow::Cancel;
         }
-        if let Some(depth) = depth {
+        let own = spammer
+            .is_some_and(|lines| mors_core::modules::spammer::is_own_line(&lines, &format!("{:?}", event.message)));
+        if let Some(depth) = depth.filter(|_| !own) {
             let repeated = RECENT_CHAT.with_borrow_mut(|recent| {
                 if recent.iter().any(|t| t == &*event.message) {
                     return true;

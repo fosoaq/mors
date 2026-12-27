@@ -29,3 +29,22 @@ pub fn next(count: usize, n: u64, random: bool, seed: u64) -> usize {
         n as usize % count
     }
 }
+
+/// Whether `text` (a chat line as the client got it, in its debug form) holds a line Spammer sends:
+/// its own repeats are what it is for, so Better Chat's anti spam leaves them in the chat.
+pub fn is_own_line(lines: &[String], text: &str) -> bool {
+    lines.iter().map(|l| l.trim()).any(|l| !l.is_empty() && text.contains(l))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_it_sends_comes_back_as_its_own_and_other_talk_does_not() {
+        let lines = vec!["Mors on top".to_owned(), "  ".to_owned()];
+        assert!(is_own_line(&lines, "Literal(\"<Me> Mors on top\")"));
+        assert!(!is_own_line(&lines, "Literal(\"<Other> hello\")"));
+        assert!(!is_own_line(&[], "anything"));
+    }
+}

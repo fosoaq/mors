@@ -139,6 +139,22 @@ pub(super) fn slid(r: &Registry, i: usize, j: usize, part: u8, f: f32) -> Option
 }
 
 /// A number setting's value as shown, with its unit.
+/// What a list setting shows in the menu: how many are chosen; a list of free text shows its first entry
+/// and how many more follow.
+pub(super) fn list_summary(items: &[String], free: bool) -> String {
+    match (items.first(), free) {
+        (None, _) => "none".to_owned(),
+        (Some(first), true) => {
+            let mut short: String = first.chars().take(13).collect();
+            if first.chars().count() > 13 {
+                short.push('\u{2026}');
+            }
+            if items.len() > 1 { format!("{short} +{}", items.len() - 1) } else { short }
+        }
+        _ => format!("{} chosen", items.len()),
+    }
+}
+
 fn shown_number(r: &Registry, i: usize, j: usize, value: &Value) -> String {
     let s = &r.info(i).settings[j];
     let unit = match s.kind {
@@ -386,7 +402,7 @@ impl ClickGui {
                         b[0]
                     }
                     (Kind::List, Value::List(items)) => {
-                        let text = if items.is_empty() { "none".to_owned() } else { format!("{} chosen", items.len()) };
+                        let text = list_summary(items, s.ids.is_none());
                         self.drop_box(ui, [x, y, w], &text, "chevron-right", false)[0]
                     }
                     (Kind::Action(label), _) => self.drop_box(ui, [x, y, w], label, "chevron-right", false)[0],
