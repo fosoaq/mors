@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 0.9.11
+
 - On a Mac, a game started with a token or cookie account is Mors again in the Dock, in Cmd+Tab and in the menu bar, with Mors' icon, not "horizon-client" with the terminal's icon.
 
 ## 0.9.10
