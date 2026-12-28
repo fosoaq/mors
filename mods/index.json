@@ -56,6 +56,33 @@
         "building"
       ],
       "horizon": "aa3b2806e9b0b857774d1360fae760c90649a315"
+    },
+    {
+      "id": "meridian",
+      "name": "Meridian",
+      "version": "0.1.0",
+      "repo": "fosoaq/meridian",
+      "tag": "v0.1.0",
+      "file": "meridian-0.1.0.hmod",
+      "size": 90952,
+      "sha256": "ddd5cddb6f560d9fd2aa14cacb1d28527b7ad92d36f5bdcd24d7f78997e9f970",
+      "published": "2026-12-28T21:34:13Z",
+      "summary": "A minimap and a world map for Horizon.",
+      "description": "A minimap and a world map for Horizon.",
+      "changelog": "Meridian 0.1.0; What's new:; Minimap in the top right corner: it turns with you or keeps north up, square or round, four sizes, zoom with `=` and `-`; World map on `M`: smooth zoom towards the cursor, drag with a little drift, arrow keys or `W A S D`, `Space` to come back to you. The line at the bottom shows the block, height and biome under the cursor; Blocks are drawn from the colour of their own texture, tinted as the game tints them, with relief lit by the sun and the sky. Water lies over its floor and shows sand and weed in the shallows; Caves and the Nether: the map turns to a slice of t",
+      "authors": [
+        "fosoaq"
+      ],
+      "license": "LGPL-3.0-or-later",
+      "credits": "",
+      "homepage": "https://github.com/fosoaq/meridian",
+      "issues": "https://github.com/fosoaq/meridian/issues",
+      "icon": "mods/icons/meridian.png",
+      "icon_sha256": "aa4aad197c4e3155d49978c005d0f7bffa741e89a150061ec12d56adb2117e2c",
+      "categories": [
+        "utility"
+      ],
+      "horizon": "3e35a524c792e74a17615411471887dadf8fbebb"
     }
   ]
 }
