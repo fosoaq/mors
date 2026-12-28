@@ -85,6 +85,9 @@ jobs:
   game:
     name: ${{ matrix.platform }}
     needs: plan
+    # The release key lives in the environment `release`, which only main may use. Only adding the mod tools to a
+    # published release signs again; every other run, a pull request's included, has no key.
+    environment: ${{ inputs.sdk_only && inputs.tag != '' && 'release' || '' }}
     runs-on: ${{ matrix.runner }}
     # The most GitHub gives a job is 360 minutes.
     timeout-minutes: ${{ matrix.timeout }}
