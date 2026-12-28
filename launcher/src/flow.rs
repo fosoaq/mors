@@ -352,6 +352,7 @@ fn ask_newest(home: &Home) -> Newest {
     let tag = github::latest_tag(&name)?;
     if tag == kept.tag {
         if let Ok(manifest) = kept.verified() {
+            note_ready(home, &tag, &manifest);
             let home = home.clone();
             std::thread::spawn(move || {
                 if github::fetch_named(&kept.tag, &name).is_ok_and(|now| now != kept.manifest.as_bytes()) {
@@ -370,7 +371,18 @@ fn ask_newest(home: &Home) -> Newest {
 fn keep(home: &Home, known: Known) -> Newest {
     let manifest = known.verified()?;
     known.write(home);
+    note_ready(home, &known.tag, &manifest);
     Ok((manifest.release(&known.tag), manifest))
+}
+
+/// The ready builds a release's signed manifest names, put into the record of the version installed from it: a mod
+/// released after Mors was gets its ready build added to the release's manifest later, and the record the install
+/// made would not know it.
+pub(crate) fn note_ready(home: &Home, tag: &str, manifest: &manifest::Manifest) {
+    let mut state = home.load();
+    if state.note_ready(tag, &manifest.build, &manifest.prebuilt) {
+        let _ = home.save(&state);
+    }
 }
 
 fn text(bytes: Vec<u8>, what: &str) -> Result<String, String> {

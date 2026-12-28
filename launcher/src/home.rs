@@ -193,6 +193,20 @@ impl State {
         self.client.iter().chain(&self.kept)
     }
 
+    /// Notes the ready builds the signed manifest of the release `release` names now, for the installed version made
+    /// from it: a mod that came out after the release got its ready build added to the release later. Whether
+    /// anything changed.
+    pub fn note_ready(&mut self, release: &str, build: &str, ready: &[crate::manifest::PrebuiltBuild]) -> bool {
+        let mut changed = false;
+        for c in self.client.iter_mut().chain(self.kept.iter_mut()) {
+            if c.release == release && c.build == build && c.ready != ready {
+                c.ready = ready.to_vec();
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// With no version in use, the highest one kept becomes it.
     pub fn promote(&mut self) {
         if self.client.is_some() {
@@ -292,6 +306,37 @@ mod tests {
         assert_eq!(state.installed().map(|c| c.version.as_str()).collect::<Vec<_>>(), ["0.10.0", "0.9.0"]);
         assert_eq!(home.load(), state);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_ready_builds_of_a_release_are_noted_for_the_version_made_from_it() {
+        use crate::manifest::{FileRef, PrebuiltBuild, PrebuiltMod};
+        let one = |release: &str, build: &str| ClientInstalled {
+            release: release.into(),
+            version: "0.30.0".into(),
+            horizon: String::new(),
+            base: "b".into(),
+            build: build.into(),
+            sha256: String::new(),
+            ready: Vec::new(),
+        };
+        let row = PrebuiltBuild {
+            mods: vec![PrebuiltMod { id: "emi".into(), version: "0.7.0".into(), sha256: "ab".into() }],
+            archive: FileRef { file: "mors-mods-emi.tar.gz".into(), size: 7, sha256: "cd".into() },
+        };
+        let mut state = State {
+            client: Some(one("mors-v0.30.0", "native-1")),
+            kept: vec![one("mors-v0.29.0", "native-0")],
+            ..State::default()
+        };
+        // Another release, or another build of the same tag, is not this one.
+        assert!(!state.note_ready("mors-v0.30.0", "native-other", std::slice::from_ref(&row)));
+        assert!(!state.note_ready("mors-v0.31.0", "native-1", std::slice::from_ref(&row)));
+        assert!(state.note_ready("mors-v0.30.0", "native-1", std::slice::from_ref(&row)));
+        assert_eq!(state.client.as_ref().unwrap().ready, std::slice::from_ref(&row));
+        assert!(state.kept[0].ready.is_empty());
+        // The same list again changes nothing.
+        assert!(!state.note_ready("mors-v0.30.0", "native-1", std::slice::from_ref(&row)));
     }
 
     #[test]

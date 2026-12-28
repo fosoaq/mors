@@ -7,6 +7,11 @@
 # The macOS artifact holds the whole package (the client, horizon-ctl, horizon-server) to try in the game on a Mac.
 # The launcher apps come from launcher.yml, as in a release.
 #
+# With `ready_of` (ready-update.yml calls it so) only the ready builds of an already published release are made again,
+# when a first-party mod came out after it: the release's own build is taken from the release (checked against its
+# signed manifest), the release's client and Baritone are compiled with the feed's mods as at the release, and the
+# archives wait as this run's artifacts for ready-update.yml to put into the manifests and sign them.
+#
 # The base needs no Minecraft files and no Java: the exporters and the wasm std are platform independent and come
 # built on a Mac (`deps`), as Horizon's own CI builds them once.
 #
@@ -38,6 +43,10 @@ on:
         description: "The launcher too"
         type: boolean
         default: false
+      ready_of:
+        description: "Only the ready builds of the published release `ready_of` (mors-vX.Y.Z), kept as artifacts"
+        required: false
+        default: ""
 
   workflow_call:
     inputs:
@@ -57,6 +66,10 @@ on:
         type: boolean
         required: false
         default: false
+      ready_of:
+        type: string
+        required: false
+        default: ""
 
 permissions:
   # A new pin's base is kept in the `deps` release for the next runs, and a tag's files go to its release.
@@ -77,7 +90,8 @@ jobs:
         env:
           PLATFORMS: ${{ inputs.platforms }}
         run: |
-          matrix=$(jq -c --arg p "${PLATFORMS:-all}" '[.[] | select($p == "all" or .platform == $p)]' .github/game-platforms.json)
+          # "all", or the systems wanted, comma separated.
+          matrix=$(jq -c --arg p "${PLATFORMS:-all}" '[.[] | . as $x | select($p == "all" or ($p | split(",") | any(. == $x.platform)))]' .github/game-platforms.json)
           [ "$matrix" != "[]" ] || { echo "::error::no system called '$PLATFORMS'"; exit 1; }
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "$matrix" | jq -r '.[].platform'
@@ -127,6 +141,15 @@ jobs:
         with:
           # No token left in .git/config for the build's code to read.
           persist-credentials: false
+
+      # The tooling is this checkout's (main's); what the release was built from is put over it.
+      - name: The release's own files
+        if: inputs.ready_of != ''
+        env:
+          TAG: ${{ inputs.ready_of }}
+        run: |
+          .github/scripts/release_sources.sh check "$TAG"
+          .github/scripts/release_sources.sh put "$TAG"
 
       - name: The pin
         id: pin
@@ -217,6 +240,12 @@ jobs:
             echo "cached=false" >> "$GITHUB_OUTPUT"; echo "No base at this pin yet: building it (once)."
           fi
 
+      - name: The release's base is kept
+        if: inputs.ready_of != '' && steps.deps.outputs.cached != 'true'
+        run: |
+          echo "::error::no base is kept at this pin: a release's ready builds are made from the base its build made"
+          exit 1
+
       - name: Rust, and mors-release
         env:
           TOOLCHAIN: ${{ format('{0}{1}', env.RUST, matrix.toolchain_suffix) }}
@@ -266,7 +295,7 @@ jobs:
       # (launcher/src/brand.rs). A pin that renames a key or the icon would show "horizon-client" in the Dock: the
       # launcher's test runs on the fork's own app at this pin, so such a pin stops here, in an hour, not at a player.
       - name: The fork's game app at the pin becomes Mors'
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && inputs.ready_of == ''
         env:
           MORS_FORK_GAME_APP_RS: ${{ matrix.wm }}/horizon/launcher/src/game_app.rs
         run: |
@@ -459,6 +488,7 @@ jobs:
       - name: Mors and Baritone built on the developer base
         if: ${{ !inputs.sdk_only }}
         env:
+          READY_OF: ${{ inputs.ready_of }}
           HORIZON_LAUNCHER_DEVELOPER_SDK: ${{ matrix.wm }}/sdk
           LAUNCHER_BIN: ${{ matrix.launcher_bin }}
           HORIZON: ${{ steps.pin.outputs.horizon }}
@@ -471,6 +501,8 @@ jobs:
           # make the launcher ask GitHub which is newer).
           mixins=$(sed -n 's/^mixins = "\(.*\)"/\1/p' mod/horizon-mod.toml | head -1)
           sed -i.bak -e "s/^horizon = \".*\"/horizon = \"$HORIZON\"/" -e "s/^mixins = \".*\"/mixins = \"$mixins\"/" "$W/stage/baritone/horizon-mod.toml" && rm "$W/stage/baritone/horizon-mod.toml.bak"
+          # A published release's own build is not made again: the next step takes it from the release.
+          [ -z "$READY_OF" ] || exit 0
           "$L" native-build "$WM/stage" --version "$BASE" --trust-native-code 2>&1 | tee "$W/build.log" || {
             echo "== native build failed; its log:"; tail -120 "$W/hl/native/build.log" || true
             echo "== every error, with its place:"; grep -A9 -E '^error' "$W/hl/native/build.log" | grep -v '^--$' | cut -c1-300 || true; exit 1; }
@@ -492,6 +524,35 @@ jobs:
             launcher/packaging/macos/check_program.sh "$PROMISED" "${files[@]}"
             codesign --verify "${files[@]}"
           fi
+
+      # The ready builds of a published release are laid over the build it shipped, not over one made here: the
+      # libraries are not reproducible, and the player's launcher lays them over the shipped build. It is taken from the
+      # release itself, as the launcher takes it: the signed manifest names the package, checked by its SHA-256.
+      - name: The release's own build, as published
+        if: inputs.ready_of != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.ready_of }}
+          HORIZON: ${{ steps.pin.outputs.horizon }}
+        run: |
+          mors_release="$W/target-launcher/release/mors-release$EXE"
+          mkdir -p "$W/given" "$W/hl"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$WM/given" -p "manifest-$PLATFORM.json" -p "manifest-$PLATFORM.json.minisig"
+          # Only a manifest the release key signed, for this tag and platform, is believed.
+          "$mors_release" verify "$WM/given"
+          m="$WM/given/manifest-$PLATFORM.json"
+          [ "$(jq -r .version "$m")" = "${TAG#mors-v}" ] && [ "$(jq -r .platform "$m")" = "$PLATFORM" ] || { echo "::error::the manifest is not $PLATFORM ${TAG#mors-v}"; exit 1; }
+          [ "$(jq -r .horizon "$m")" = "$HORIZON" ] || { echo "::error::the release is not at the pin $HORIZON"; exit 1; }
+          package=$(jq -r .package.file "$m")
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$WM/given" -p "$package"
+          (cd "$W/given" && printf '%s  %s\n' "$(jq -r .package.sha256 "$m")" "$package" | "$GITHUB_WORKSPACE/.github/scripts/sha256.sh" -c -)
+          tar -xzf "$W/given/$package" -C "$W/hl"
+          rm "$W/given/$package"
+          build=$(jq -r .build "$m")
+          [ -f "$W/hl/versions/$build/.installed" ] || { echo "::error::the package holds no complete $build"; exit 1; }
+          echo "BUILD=$build" >> "$GITHUB_ENV"
+          echo "VERSIONS=$W/hl/versions" >> "$GITHUB_ENV"
+          echo "The release's own build: $build"
 
       # A player who turns EMI or Horizonmatica on would wait for the mod tools (hundreds of megabytes) and a compile.
       # So the game is built once more with all of the feed's native mods in it, and only what differs from the build
@@ -551,7 +612,7 @@ jobs:
 
       # Unsigned: the key is only where nothing is built (release.yml).
       - name: The package
-        if: ${{ !inputs.sdk_only }}
+        if: ${{ !inputs.sdk_only && inputs.ready_of == '' }}
         env:
           CLI_APP: ${{ matrix.cli_app }}
           MIXINS_DIR: ${{ steps.mixins.outputs.dir }}
@@ -567,15 +628,29 @@ jobs:
             --sdk "$WM/sdk" --developer "$(mixed "$VERSIONS/$BASE")" --mixins "$(mixed "$MIXINS_DIR")"
           ls -la "$W/dist"
 
+      # Not signed here either: ready-update.yml's last job puts them into the release's manifests and signs.
+      - name: The ready builds, kept for the signing job
+        if: ${{ inputs.ready_of != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ready-${{ matrix.platform }}
+          path: |
+            ${{ matrix.wm }}/dist/mors-mods-*.tar.gz
+            ${{ matrix.wm }}/ready/*.entry.json
+          # A build that did not compile leaves nothing: this leg fails, the others still go on.
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
       - name: Attach to the release
-        if: ${{ !inputs.sdk_only && inputs.tag != '' }}
+        if: ${{ !inputs.sdk_only && inputs.tag != '' && inputs.ready_of == '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$W"/dist/*
 
       - name: Keep a trial build for a day
-        if: ${{ !inputs.sdk_only && inputs.tag == '' }}
+        if: ${{ !inputs.sdk_only && inputs.tag == '' && inputs.ready_of == '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mors-${{ matrix.platform }}
