@@ -3,16 +3,16 @@
     {
       "id": "emi",
       "name": "EMI",
-      "version": "0.8.1",
+      "version": "0.8.2",
       "repo": "fosoaq/emi-horizon",
-      "tag": "v0.8.1",
-      "file": "emi-0.8.1.hmod",
-      "size": 273229,
-      "sha256": "ea82268e8af083fd3bca379608a5b7ea79bd65146a134438a5058c0678837c4a",
-      "published": "2026-12-28T22:27:43Z",
+      "tag": "v0.8.2",
+      "file": "emi-0.8.2.hmod",
+      "size": 273299,
+      "sha256": "5158c01b30045f514eef2e577cea797808550de31c81c443b83b307261cf985e",
+      "published": "2026-12-28T22:53:25Z",
       "summary": "Item and recipe viewer for Horizon: crafting trees, favourites, recipe fill, loot tables and fluid recipes.",
       "description": "EMI for Horizon brings a fast item, tag and recipe browser tailored for Mors and Horizon 26.3.\n\n- Interactive Recipe Tree (BoM) with batch snapping and alternative recipe resolution\n- Left-hand Favourites sidebar and searchable Creative Mode item panel\n- One-click ingredient transfer (+) for Crafting, Furnace, Smoker, Blast Furnace, Stonecutter, Smithing and Brewing\n- Fluids, fuel burn times, composter chances, block/mob/chest loot tables and item tags\n- Rebindable keys under Options > Controls > EMI and 12 built-in translations",
-      "changelog": "Recipe tree zoom: headers, batch count, Total Cost, Leftovers, and stack counts now scale smoothly together when zooming in or out; Compact microfont counts: crafting steps in the Favorites sidebar show status-colored microfont badges, and fluid slots display compact volume amounts inside the slot; Crafting mode counters: long progress labels in the Recipe Tree now shrink automatically to fit inside their slot without overlapping adjacent items",
+      "changelog": "Multiplayer joining: EMI no longer blocks joining Horizon servers that do not have EMI installed",
       "authors": [
         "fosoaq"
       ],
