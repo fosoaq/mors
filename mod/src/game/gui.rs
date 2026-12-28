@@ -396,7 +396,10 @@ pub(in crate::game) fn with_kit_sized(
 pub(in crate::game) fn apply_language() {
     let choice = runtime::with(|rt| {
         let r = &rt.registry;
-        let option = r.index(click_gui::ID).and_then(|i| r.info(i).index_of("language")).map(|_| r.choice(click_gui::ID, "language"));
+        let option = r
+            .index(click_gui::ID)
+            .and_then(|i| r.info(i).index_of("language"))
+            .map(|_| r.choice(click_gui::ID, "language"));
         ::mors::core::lang::CHOICES.iter().position(|c| Some(*c) == option).unwrap_or(0)
     });
     ::mors::core::lang::set_russian(::mors::core::lang::resolve(choice, &horizon_client_core::lang::code()));

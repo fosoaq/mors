@@ -1,4 +1,4 @@
-//! The client's words: English in the code, Russian from `lang/ru.json` (English text → translation).
+//! The client's words: English in the code, Russian from `mod/assets/mors/lang/ru_ru.json` (English text → translation).
 //! Whatever has no translation shows its English, so a new module is usable before anyone translates it.
 //! Commands, profiles, binds and saved settings keep the English ids and values: only what is drawn changes.
 //!
@@ -14,7 +14,7 @@ use std::{
     },
 };
 
-static RU: &str = include_str!("../lang/ru.json");
+static RU: &str = include_str!("../../../assets/mors/lang/ru_ru.json");
 static RUSSIAN: AtomicBool = AtomicBool::new(false);
 
 /// The Language setting's choices, in this order (`resolve` reads the index).
@@ -277,7 +277,7 @@ mod tests {
             })
             .map(|(who, t)| format!("{who}: {t:?}"))
             .collect();
-        assert!(missing.is_empty(), "no Russian for (add it to lang/ru.json):\n{}", missing.join("\n"));
+        assert!(missing.is_empty(), "no Russian for (add it to mod/assets/mors/lang/ru_ru.json):\n{}", missing.join("\n"));
         // What the screens draw outside the modules is checked by the screens' own tests; a module's own text
         // that was reworded leaves its old key behind, found here by the sign every module text shares: it is
         // a key that no screen and no module uses. The screens' words are the ones in CHROME.
@@ -285,7 +285,7 @@ mod tests {
             .map(|(k, _)| k)
             .filter(|k| !used.contains(k) && !CHROME.contains(k) && !k.contains('|'))
             .collect();
-        assert!(stale.is_empty(), "in lang/ru.json but in no module and not in CHROME: {stale:?}");
+        assert!(stale.is_empty(), "in ru_ru.json but in no module and not in CHROME: {stale:?}");
     }
 
     /// The words the menu and its windows draw themselves (not a module's), each translated in `ru.json`.
