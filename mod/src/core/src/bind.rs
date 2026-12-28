@@ -34,10 +34,10 @@ impl Bind {
     /// As the menus show it: `R Shift`, `Mouse 4 (hold)`, `None`.
     pub fn label(&self) -> String {
         match &self.key {
-            None => "None".into(),
+            None => crate::lang::tr("None").into_owned(),
             Some(key) => match self.mode {
                 BindMode::Toggle => label(key),
-                BindMode::Hold => format!("{} (hold)", label(key)),
+                BindMode::Hold => crate::lang::trf("{key} (hold)", &[("key", &label(key))]),
             },
         }
     }
@@ -127,10 +127,10 @@ pub fn label(full: &str) -> String {
     }
     if let Some(n) = s.strip_prefix("mouse") {
         return match n {
-            "1" => "Left click".into(),
-            "2" => "Right click".into(),
-            "3" => "Middle click".into(),
-            n => format!("Mouse {n}"),
+            "1" => crate::lang::tr("Left click").into_owned(),
+            "2" => crate::lang::tr("Right click").into_owned(),
+            "3" => crate::lang::tr("Middle click").into_owned(),
+            n => crate::lang::trf("Mouse {n}", &[("n", n)]),
         };
     }
     if let Some(n) = s.strip_prefix("kp") {

@@ -386,9 +386,20 @@ pub(in crate::game) fn with_kit_sized(
         game.gui.atlas.font.width_text(&t) * face_scale(size * fit.k, px, scale) / fit.k
     };
     let accent = runtime::with(|rt| ::mors::core::kit::argb(rt.registry.color(hud::ID, "accent"))) | 0xFF00_0000;
+    apply_language();
     let cx = Ctx { size: fit.size, mouse: mouse.map(|v| v / fit.k), now_ms: now_ms(), accent, width: &width };
     let draws = f(&cx, 1.0 / fit.k);
     draw_all(game, batch, draws.into_iter().map(|d| d.scaled(fit.k)).collect());
+}
+
+/// The words of Mors' screens: the Language setting, whose Auto follows the game's own language.
+pub(in crate::game) fn apply_language() {
+    let choice = runtime::with(|rt| {
+        let r = &rt.registry;
+        let option = r.index(click_gui::ID).and_then(|i| r.info(i).index_of("language")).map(|_| r.choice(click_gui::ID, "language"));
+        ::mors::core::lang::CHOICES.iter().position(|c| Some(*c) == option).unwrap_or(0)
+    });
+    ::mors::core::lang::set_russian(::mors::core::lang::resolve(choice, &horizon_client_core::lang::code()));
 }
 
 thread_local! {

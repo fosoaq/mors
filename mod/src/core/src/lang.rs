@@ -1,0 +1,327 @@
+//! The client's words: English in the code, Russian from `lang/ru.json` (English text → translation).
+//! Whatever has no translation shows its English, so a new module is usable before anyone translates it.
+//! Commands, profiles, binds and saved settings keep the English ids and values: only what is drawn changes.
+//!
+//! A key may carry its context after `|` ("Add|a list's button"): the English is the part before it.
+//! The table is JSON like the launcher's `lang/ru.json`, read here with std alone (the core has no dependencies).
+
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+static RU: &str = include_str!("../lang/ru.json");
+static RUSSIAN: AtomicBool = AtomicBool::new(false);
+
+/// The Language setting's choices, in this order (`resolve` reads the index).
+pub const CHOICES: [&str; 3] = ["Auto", "English", "Русский"];
+
+fn table() -> &'static HashMap<String, String> {
+    static T: OnceLock<HashMap<String, String>> = OnceLock::new();
+    T.get_or_init(|| parse(RU).unwrap_or_default())
+}
+
+/// Every key of the Russian table, with its translation (for the tests that keep it whole).
+pub fn entries() -> impl Iterator<Item = (&'static str, &'static str)> {
+    table().iter().map(|(k, v)| (k.as_str(), v.as_str()))
+}
+
+/// Whether the choice (an index of [`CHOICES`]) means Russian: Auto follows the game's language `code`
+/// (`ru_ru`), anything else is the choice itself.
+pub fn resolve(choice: usize, game_code: &str) -> bool {
+    match choice {
+        1 => false,
+        2 => true,
+        _ => game_code.to_ascii_lowercase().starts_with("ru"),
+    }
+}
+
+pub fn set_russian(on: bool) {
+    RUSSIAN.store(on, Ordering::Relaxed);
+}
+
+pub fn is_russian() -> bool {
+    RUSSIAN.load(Ordering::Relaxed)
+}
+
+/// `text` in the client's language.
+pub fn tr(text: &str) -> Cow<'_, str> {
+    tr_in(is_russian(), text)
+}
+
+/// `text` in Russian when `russian`, else its English (without the context after `|`).
+pub fn tr_in(russian: bool, text: &str) -> Cow<'_, str> {
+    let plain = text.split('|').next().unwrap_or(text);
+    if !russian {
+        return Cow::Borrowed(plain);
+    }
+    table().get(text).map_or(Cow::Borrowed(plain), |t| Cow::Borrowed(t.as_str()))
+}
+
+/// A count with its noun: `one` for 1, else `other` (both with `{n}`). Russian has three forms, kept in the
+/// table as `other|one`, `other|few` (2 to 4) and `other` itself (the rest); a missing one shows the English.
+pub fn trn(n: usize, one: &str, other: &str) -> String {
+    trn_in(is_russian(), n, one, other)
+}
+
+pub fn trn_in(russian: bool, n: usize, one: &str, other: &str) -> String {
+    let count = n.to_string();
+    let text = if russian && table().contains_key(other) {
+        let form = match (n % 10, n % 100) {
+            (_, 11..=14) => other.to_owned(),
+            (1, _) => format!("{other}|one"),
+            (2..=4, _) => format!("{other}|few"),
+            _ => other.to_owned(),
+        };
+        table().get(&form).or_else(|| table().get(other)).cloned().unwrap_or_default()
+    } else if n == 1 {
+        one.to_owned()
+    } else {
+        other.to_owned()
+    };
+    text.replace("{n}", &count)
+}
+
+/// `text` translated, then each `{name}` replaced.
+pub fn trf(text: &str, args: &[(&str, &str)]) -> String {
+    let mut out = tr(text).into_owned();
+    for (k, v) in args {
+        out = out.replace(&format!("{{{k}}}"), v);
+    }
+    out
+}
+
+/// A flat JSON object of strings: `{"English": "Русский", ...}`.
+fn parse(text: &str) -> Option<HashMap<String, String>> {
+    let mut chars = text.chars().peekable();
+    let mut out = HashMap::new();
+    let skip = |c: &mut std::iter::Peekable<std::str::Chars<'_>>| {
+        while c.peek().is_some_and(|c| c.is_whitespace()) {
+            c.next();
+        }
+    };
+    skip(&mut chars);
+    if chars.next()? != '{' {
+        return None;
+    }
+    loop {
+        skip(&mut chars);
+        match chars.peek()? {
+            '}' => return Some(out),
+            ',' => {
+                chars.next();
+                continue;
+            }
+            _ => {}
+        }
+        let key = string(&mut chars)?;
+        skip(&mut chars);
+        if chars.next()? != ':' {
+            return None;
+        }
+        skip(&mut chars);
+        let value = string(&mut chars)?;
+        out.insert(key, value);
+    }
+}
+
+fn string(c: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<String> {
+    if c.next()? != '"' {
+        return None;
+    }
+    let mut s = String::new();
+    loop {
+        match c.next()? {
+            '"' => return Some(s),
+            '\\' => match c.next()? {
+                'n' => s.push('\n'),
+                't' => s.push('\t'),
+                'u' => {
+                    let hex: String = (0..4).filter_map(|_| c.next()).collect();
+                    s.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                }
+                other => s.push(other),
+            },
+            ch => s.push(ch),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_launchers_json_shape() {
+        let t = parse(r#"{ "Range": "Дальность", "a\"b": "x\ny\u0041", "Add|a button": "Добавить" }"#).unwrap();
+        assert_eq!(t["Range"], "Дальность");
+        assert_eq!(t["a\"b"], "x\nyA");
+        assert_eq!(t["Add|a button"], "Добавить");
+        assert!(parse("[1]").is_none());
+        assert!(parse(r#"{"a": "b""#).is_none());
+    }
+
+    #[test]
+    fn a_missing_translation_shows_the_english_without_its_context() {
+        assert_eq!(tr_in(true, "No such text|ctx"), "No such text");
+        assert_eq!(tr_in(false, "Range"), "Range");
+    }
+
+    #[test]
+    fn counts_take_the_russian_form_of_their_number() {
+        // The table of a test is the real one: this key is in it for the list windows.
+        let form = |n| trn_in(true, n, "{n} entry", "{n} entries");
+        assert_eq!(form(1), "1 запись");
+        assert_eq!(form(2), "2 записи");
+        assert_eq!(form(5), "5 записей");
+        assert_eq!(form(11), "11 записей");
+        assert_eq!(form(21), "21 запись");
+        assert_eq!(form(112), "112 записей");
+        assert_eq!(trn_in(false, 1, "{n} entry", "{n} entries"), "1 entry");
+        assert_eq!(trn_in(false, 3, "{n} entry", "{n} entries"), "3 entries");
+    }
+
+    #[test]
+    fn the_choice_follows_the_game_or_is_itself() {
+        assert!(resolve(0, "ru_ru"));
+        assert!(resolve(0, "RU_RU"));
+        assert!(!resolve(0, "en_us"));
+        assert!(!resolve(1, "ru_ru"));
+        assert!(resolve(2, "en_us"));
+    }
+
+    #[test]
+    fn the_russian_table_is_whole() {
+        assert!(entries().count() > 0, "ru.json does not read");
+        for (key, ru) in entries() {
+            let english = key.split('|').next().unwrap();
+            assert!(!ru.trim().is_empty(), "{key}: empty");
+            // Every {placeholder} of the English must be in the translation, and no other.
+            fn holes(s: &str) -> Vec<&str> {
+                let mut v: Vec<&str> = s.split('{').skip(1).filter_map(|p| p.split('}').next()).collect();
+                v.sort_unstable();
+                v
+            }
+            assert_eq!(holes(english), holes(ru), "{key}: placeholders differ");
+            // Russian in the player's form of address: «вы», never «ты».
+            for bad in [" ты ", " тебя ", " тебе ", " твой ", " твоя ", " твои ", " твоё "] {
+                assert!(!format!(" {} ", ru.to_lowercase()).contains(bad), "{key}: «ты» form, use «вы»");
+            }
+        }
+    }
+
+    /// Every text the menu draws from the modules: the categories, each module's name and description, each
+    /// setting's name, group, unit, action label and options. Their translations are kept whole by
+    /// `the_modules_of_the_finished_categories_are_translated`.
+    fn module_texts(only: Option<crate::module::Category>) -> Vec<(String, &'static str)> {
+        use crate::{module::Category, setting::Kind};
+        let mut out: Vec<(String, &'static str)> = Vec::new();
+        let mut add = |who: &str, text: &'static str| {
+            if !text.is_empty() {
+                out.push((who.to_owned(), text));
+            }
+        };
+        for c in Category::ALL {
+            if only.is_none() {
+                add("category", c.name());
+            }
+        }
+        for info in crate::modules::all() {
+            if only.is_some_and(|c| c != info.category) {
+                continue;
+            }
+            add(info.id, info.name);
+            add(info.id, info.help);
+            for s in &info.settings {
+                add(info.id, s.name);
+                add(info.id, s.group);
+                match &s.kind {
+                    Kind::Int { unit, .. } | Kind::Float { unit, .. } => add(info.id, unit),
+                    Kind::Action(label) => add(info.id, label),
+                    Kind::Choice(options) | Kind::Multi(options) => options.iter().for_each(|o| add(info.id, o)),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
+    /// Writes what has no translation yet, one English text a line, to the file named by MORS_DUMP_LANG
+    /// (`cargo test dump_missing -- --ignored`): the list a translator starts from.
+    #[test]
+    #[ignore]
+    fn dump_missing() {
+        let path = std::env::var("MORS_DUMP_LANG").expect("MORS_DUMP_LANG names the file to write");
+        let mut seen = std::collections::BTreeSet::new();
+        for (_, text) in module_texts(None) {
+            if !table().contains_key(text) {
+                seen.insert(text);
+            }
+        }
+        std::fs::write(path, seen.into_iter().collect::<Vec<_>>().join("\n")).unwrap();
+    }
+
+    /// A module added without its Russian shows English there, so the test fails until it has some: every text
+    /// of every module that holds a word (two letters in a row) must be in the table. And a text no module has any more must go.
+    #[test]
+    fn the_modules_are_translated_and_the_table_has_no_stale_module_text() {
+        let used: std::collections::HashSet<&str> = module_texts(None).into_iter().map(|(_, t)| t).collect();
+        let missing: Vec<String> = module_texts(None)
+            .into_iter()
+            .filter(|(_, t)| {
+                t.as_bytes().windows(2).any(|w| w.iter().all(u8::is_ascii_alphabetic)) && !table().contains_key(*t)
+            })
+            .map(|(who, t)| format!("{who}: {t:?}"))
+            .collect();
+        assert!(missing.is_empty(), "no Russian for (add it to lang/ru.json):\n{}", missing.join("\n"));
+        // What the screens draw outside the modules is checked by the screens' own tests; a module's own text
+        // that was reworded leaves its old key behind, found here by the sign every module text shares: it is
+        // a key that no screen and no module uses. The screens' words are the ones in CHROME.
+        let stale: Vec<&str> = entries()
+            .map(|(k, _)| k)
+            .filter(|k| !used.contains(k) && !CHROME.contains(k) && !k.contains('|'))
+            .collect();
+        assert!(stale.is_empty(), "in lang/ru.json but in no module and not in CHROME: {stale:?}");
+    }
+
+    /// The words the menu and its windows draw themselves (not a module's), each translated in `ru.json`.
+    const CHROME: &[&str] = &[
+        "Profile",
+        "Edit HUD",
+        "Reset layout",
+        "Search modules and settings",
+        "press a key…",
+        "Key bind",
+        "None",
+        "{key} (hold)",
+        "Left click",
+        "Right click",
+        "Middle click",
+        "Mouse {n}",
+        "Search",
+        "Chosen",
+        "Chosen ({n})",
+        "All",
+        "Reset",
+        "Clear",
+        "Nothing chosen yet",
+        "Nothing here",
+        "Add {name}",
+        "Max {n}",
+        "Add",
+        "New entry",
+        "No entries yet",
+        "{n} entries",
+    ];
+
+    #[test]
+    fn the_menus_own_words_are_translated() {
+        for text in CHROME {
+            assert!(table().contains_key(*text), "{text:?} has no Russian");
+        }
+    }
+}

@@ -17,6 +17,7 @@ mod rows;
 mod tests;
 mod window;
 
+use crate::lang::tr;
 use crate::snap::Snap;
 use crate::{
     bind::{Bind, BindMode},
@@ -427,10 +428,14 @@ impl ClickGui {
             return true;
         }
         let info = r.info(i);
-        matching::score(q, info.name).is_some()
+        // The English id, name and help are found whatever the language, and so is what is shown.
+        let shown = |text: &str| matching::score(q, text).is_some() || matching::score(q, &tr(text)).is_some();
+        let help = q.to_lowercase();
+        shown(info.name)
             || matching::score(q, info.id).is_some()
-            || info.help.to_lowercase().contains(&q.to_lowercase())
-            || info.settings.iter().any(|s| matching::score(q, s.name).is_some())
+            || info.help.to_lowercase().contains(&help)
+            || tr(info.help).to_lowercase().contains(&help)
+            || info.settings.iter().any(|s| shown(s.name))
     }
 
     fn modules_of(&self, r: &Registry, c: Category) -> Vec<usize> {
@@ -439,7 +444,7 @@ impl ClickGui {
             .filter(|(i, info)| info.category == c && !r.state(*i).hidden && self.matches(r, *i))
             .map(|(i, _)| i)
             .collect();
-        v.sort_by_key(|&i| r.info(i).name);
+        v.sort_by_cached_key(|&i| tr(r.info(i).name).to_lowercase());
         v
     }
 
@@ -534,14 +539,14 @@ impl ClickGui {
     /// The profile, Edit HUD and Reset layout buttons: label, icon, and what a press on them is.
     fn group_buttons(&self, ui: &Ui<'_>) -> [(String, &'static str, Hit); 3] {
         let who = if self.profile.is_empty() {
-            "Profile".to_owned()
+            tr("Profile").into_owned()
         } else {
             kit::elide(&self.profile, 150.0, medium(15), ui.cx.width)
         };
         [
             (who, "sliders-horizontal", Hit::Profile),
-            ("Edit HUD".to_owned(), "layout-dashboard", Hit::EditHud),
-            ("Reset layout".to_owned(), "rotate-ccw", Hit::ResetLayout),
+            (tr("Edit HUD").into_owned(), "layout-dashboard", Hit::EditHud),
+            (tr("Reset layout").into_owned(), "rotate-ccw", Hit::ResetLayout),
         ]
     }
 
@@ -610,7 +615,7 @@ impl ClickGui {
             [s[0] + 6.0, s[1] + 6.0, SEARCH_W, 36.0],
             Some("search"),
             &self.search,
-            "Search modules and settings",
+            &tr("Search modules and settings"),
             Hit::Search,
         );
         rects.push((Part::Search, s, false));
@@ -720,8 +725,8 @@ impl ClickGui {
         let head = [x, y, W, HEADER];
         ui.hit(head, Hit::Drag(Part::Panel(p)));
         ui.icon(category_icon(cat), [x + 11.0, y + 10.0], 16.0, accent);
-        let name = cat.name();
-        let nw = ui.text([x + 36.0, y + (HEADER - bold(15).line()) / 2.0], name, bold(15), INK);
+        let name = tr(cat.name());
+        let nw = ui.text([x + 36.0, y + (HEADER - bold(15).line()) / 2.0], &name, bold(15), INK);
         let on = mods.iter().filter(|&&i| r.state(i).on).count();
         ui.text(
             [x + 36.0 + nw + 8.0, y + (HEADER - medium(12).line()) / 2.0 + 1.0],
@@ -826,7 +831,7 @@ impl ClickGui {
         } else {
             SOFT
         };
-        ui.line([row[0] + 11.0, row[1], name_w, ROW], info.name, medium(14), ink, Align::Left);
+        ui.line([row[0] + 11.0, row[1], name_w, ROW], &tr(info.name), medium(14), ink, Align::Left);
         if let Some(b) = bind {
             ui.text([chevron[0] - 4.0 - bw, row[1] + (ROW - medium(12).line()) / 2.0], &b, medium(12), DIM);
         }
@@ -856,12 +861,12 @@ impl ClickGui {
             self.hover = Some((i, now));
         }
         let since = self.hover.map_or(now, |(_, s)| s);
-        let help = r.info(i).help;
+        let help = tr(r.info(i).help);
         if now.saturating_sub(since) < TIP_AFTER_MS || help.is_empty() {
             return;
         }
         let font = medium(13);
-        let lines = kit::wrap(help, 250.0, font, ui.cx.width);
+        let lines = kit::wrap(&help, 250.0, font, ui.cx.width);
         let tw = lines.iter().map(|l| ui.width(l, font)).fold(0.0, f32::max) + 24.0;
         let step = font.line() + 2.0;
         let th = lines.len() as f32 * step + 16.0;
