@@ -420,7 +420,8 @@ mod tests {
         let bytes = EMBEDDED_INDEX.as_bytes();
         let sig = include_str!("../../mods/index.json.minisig");
         let verified = verify_index(bytes, sig, manifest::PUBLIC_KEY).unwrap();
-        assert_eq!(verified.mods.len(), 2);
+        // EMI and Horizonmatica lead the feed; mods added after them do not break this.
+        assert!(verified.mods.len() >= 2);
         let mut tampered = bytes.to_vec();
         tampered[20] ^= 1;
         assert!(verify_index(&tampered, sig, manifest::PUBLIC_KEY).is_err());
@@ -429,7 +430,7 @@ mod tests {
     #[test]
     fn embedded_index_entries_are_valid_and_searchable() {
         let idx = embedded();
-        assert_eq!(idx.mods.len(), 2);
+        assert!(idx.mods.len() >= 2);
         assert!(idx.mods.iter().all(Entry::valid));
         assert!(idx.mods[0].matches("", None));
         assert!(idx.mods[0].matches("recipe", None));
