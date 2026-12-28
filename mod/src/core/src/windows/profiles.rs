@@ -6,6 +6,7 @@ use super::{
     keep_selected, plate, row_plate, time_ago,
 };
 use crate::kit::{Align, BAD, Ctx, DIM, Draw, Field, INK, Look, Rect, S1, S2, S3, SOFT, Ui, bold, medium};
+use crate::lang::{tr, trf};
 use crate::profile;
 use crate::registry::Registry;
 use crate::share::Profile;
@@ -222,7 +223,7 @@ impl ProfilesWindow {
         match (p.from_mors, p.changed) {
             (true, false) => "From Mors",
             (true, true) => "From Mors, changed by you",
-            _ => "Yours",
+            _ => "Yours|profile",
         }
     }
 
@@ -311,9 +312,9 @@ impl ProfilesWindow {
         let wide = inner[2]
             > title
                 + 40.0
-                + ui.button_width("Open folder", Some("folder-open"))
-                + ui.button_width("Import", Some("download"))
-                + ui.button_width("New", Some("plus"))
+                + ui.button_width(&tr("Open folder"), Some("folder-open"))
+                + ui.button_width(&tr("Import"), Some("download"))
+                + ui.button_width(&tr("New"), Some("plus"))
                 + 20.0;
         let label = |s: &'static str| if wide { s } else { "" };
         let add = button_left_of(ui, right, inner[1], label("New"), Some("plus"), Look::Main, Hit::Add);
@@ -345,7 +346,7 @@ impl ProfilesWindow {
         }
         let x = r[0] + 12.0;
         ui.line([x, r[1] + 9.0, room, 21.0], &p.name, medium(16), INK, Align::Left);
-        ui.line([x, r[1] + 30.0, room, 19.0], Self::about(p), medium(14), DIM, Align::Left);
+        ui.line([x, r[1] + 30.0, room, 19.0], &tr(Self::about(p)), medium(14), DIM, Align::Left);
     }
 
     /// What is inside, from `top`; how high it is. Drawn into a scratch `Ui` to measure.
@@ -356,15 +357,16 @@ impl ProfilesWindow {
     fn body(&self, ui: &mut Ui<Hit>, x: f32, top: f32, w: f32, view: Rect, p: &Profile, s: &Summary, hud: f32) -> f32 {
         let mut y = top;
         let label = |ui: &mut Ui<Hit>, y: f32, text: &str| {
-            ui.line([x, y, w, 18.0], text, medium(14), DIM, Align::Left);
+            ui.line([x, y, w, 18.0], &tr(text), medium(14), DIM, Align::Left);
             26.0
         };
         y += label(ui, y, "On keys");
         if s.keys.is_empty() {
-            y += ui.paragraph([x, y], w, "No keys are set. Bind them in the module menu.", medium(15), DIM) + 8.0;
+            y += ui.paragraph([x, y], w, &tr("No keys are set. Bind them in the module menu."), medium(15), DIM) + 8.0;
         } else {
             let (mut cx, mut cy) = (x, y);
             for (name, key) in &s.keys {
+                let name = &*tr(name);
                 let chip = ui.width(key, medium(14)) + 18.0;
                 let item = chip + 9.0 + ui.width(name, medium(15));
                 if cx > x && cx + item > x + w {
@@ -381,7 +383,7 @@ impl ProfilesWindow {
         y += 14.0;
         y += label(ui, y, "Always on");
         if s.on.is_empty() {
-            y += ui.paragraph([x, y], w, "Nothing is on until you turn it on.", medium(15), DIM) + 8.0;
+            y += ui.paragraph([x, y], w, &tr("Nothing is on until you turn it on."), medium(15), DIM) + 8.0;
         } else {
             let shown = if self.expanded { s.on.len() } else { s.on.len().min(SHOWN) };
             let (mut cx, mut cy) = (x, y);
@@ -406,10 +408,10 @@ impl ProfilesWindow {
                 cx += cw + 8.0;
             };
             for name in &s.on[..shown] {
-                chip(ui, name, None);
+                chip(ui, &tr(name), None);
             }
             if shown < s.on.len() {
-                chip(ui, &format!("and {} more", s.on.len() - shown), Some(Hit::AllModules));
+                chip(ui, &trf("and {n} more", &[("n", &(s.on.len() - shown).to_string())]), Some(Hit::AllModules));
             }
             y = cy + 36.0;
         }
@@ -417,8 +419,8 @@ impl ProfilesWindow {
         // Each option: its words, and its control at the right (below when it is narrow).
         let narrow = w < 470.0;
         let words = |ui: &mut Ui<Hit>, y: f32, room: f32, title: &str, sub: &str| {
-            ui.line([x, y, room, 21.0], title, medium(15), INK, Align::Left);
-            ui.line([x, y + 22.0, room, 19.0], sub, medium(14), DIM, Align::Left);
+            ui.line([x, y, room, 21.0], &tr(title), medium(15), INK, Align::Left);
+            ui.line([x, y + 22.0, room, 19.0], &tr(sub), medium(14), DIM, Align::Left);
         };
         let room = if narrow { w } else { w - 250.0 };
         words(ui, y, room, "Turns on by itself on a server", "Back to the previous one when you leave");
@@ -426,7 +428,7 @@ impl ProfilesWindow {
         self.shell.field_in(ui, view, field, &self.servers, "Server address", Slot::Side(SERVERS));
         y += if narrow { 48.0 + H + 4.0 } else { 52.0 };
         if let Some(why) = &self.servers_error {
-            y += ui.paragraph([x, y], w, why, medium(14), BAD) + 4.0;
+            y += ui.paragraph([x, y], w, &tr(why), medium(14), BAD) + 4.0;
         }
         y += 14.0;
         words(ui, y, w - 60.0, "Own HUD layout", "Off: the HUD is the same in every profile");
@@ -455,7 +457,7 @@ impl ProfilesWindow {
             room = b[0] - 12.0;
         }
         ui.line([x, y, (room - x).max(40.0), H], &p.name, bold(22), INK, Align::Left);
-        ui.line([x, y + H + 2.0, w, 20.0], Self::about(&p), medium(14), DIM, Align::Left);
+        ui.line([x, y + H + 2.0, w, 20.0], &tr(Self::about(&p)), medium(14), DIM, Align::Left);
         let head = y + H + 2.0 + 20.0 + 14.0;
         let view = [x, head, w, (r[1] + r[3] - pad - head).max(0.0)];
         let hud = {
@@ -490,14 +492,14 @@ impl ProfilesWindow {
             ("A copy of the profile in use, under a name of its own.", "Make")
         };
         dialog(ui, 460.0, title, &|ui, at, w| {
-            let mut y = at[1] + ui.paragraph([at[0], at[1]], w, text, medium(15), DIM) + 12.0;
+            let mut y = at[1] + ui.paragraph([at[0], at[1]], w, &tr(text), medium(15), DIM) + 12.0;
             self.shell.draw_field(ui, [at[0], y, w, H], None, f, "Name", Slot::Dialog(0));
             y += H + 8.0;
             if let Some(why) = error {
-                y += ui.paragraph([at[0], y], w, why, medium(14), BAD) + 4.0;
+                y += ui.paragraph([at[0], y], w, &tr(why), medium(14), BAD) + 4.0;
             }
             y += 8.0;
-            ui.button([at[0], y, w, H], yes, None, Look::Main, Hit::DialogOk);
+            ui.button([at[0], y, w, H], &tr(yes), None, Look::Main, Hit::DialogOk);
             y + H - at[1]
         });
     }
@@ -510,7 +512,7 @@ impl ProfilesWindow {
                 return ui.paragraph(
                     at,
                     w,
-                    "There are none yet. Each time you change this profile, the one before is kept.",
+                    &tr("There are none yet. Each time you change this profile, the one before is kept."),
                     medium(15),
                     DIM,
                 );
@@ -528,7 +530,7 @@ impl ProfilesWindow {
                     INK,
                     Align::Left,
                 );
-                ui.line([r[0], r[1], w - 12.0, r[3]], "Restore", medium(14), DIM, Align::Right);
+                ui.line([r[0], r[1], w - 12.0, r[3]], &tr("Restore"), medium(14), DIM, Align::Right);
             }
             list.len().min(VERSIONS) as f32 * 40.0
         });
@@ -564,12 +566,15 @@ impl Part for ProfilesWindow {
         }
         match &self.dialog {
             Some(Dialog::Name { from, field, error }) => self.draw_name(&mut ui, from, field, error),
-            Some(Dialog::Delete(n)) => {
-                confirm(&mut ui, &format!("Delete {n}?"), "The file goes, and its earlier versions with it.", "Delete")
-            }
+            Some(Dialog::Delete(n)) => confirm(
+                &mut ui,
+                &trf("Delete {name}?", &[("name", n)]),
+                "The file goes, and its earlier versions with it.",
+                "Delete",
+            ),
             Some(Dialog::Reset(n)) => confirm(
                 &mut ui,
-                &format!("Back to Mors\u{2019} version of {n}?"),
+                &trf("Back to Mors\u{2019} version of {name}?", &[("name", n)]),
                 "Your changes to it are undone. They stay among its earlier versions.",
                 "Go back",
             ),
@@ -579,10 +584,10 @@ impl Part for ProfilesWindow {
         if self.shell.menu
             && let Some(p) = self.chosen()
         {
-            let rows: Vec<_> = Self::more_rows(p)
-                .into_iter()
-                .map(|(icon, words, what)| (icon, words, matches!(what, More::Delete)))
-                .collect();
+            let words: Vec<_> =
+                Self::more_rows(p).into_iter().map(|(icon, words, what)| (icon, tr(words), what)).collect();
+            let rows: Vec<_> =
+                words.iter().map(|(icon, words, what)| (*icon, &**words, matches!(what, More::Delete))).collect();
             self.shell.draw_menu(&mut ui, self.more, &rows);
         }
         self.shell.draw_toast(&mut ui, win);

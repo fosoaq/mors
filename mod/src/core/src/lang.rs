@@ -45,7 +45,29 @@ pub fn set_russian(on: bool) {
 }
 
 pub fn is_russian() -> bool {
+    #[cfg(test)]
+    if let Some(forced) = tests_force::get() {
+        return forced;
+    }
     RUSSIAN.load(Ordering::Relaxed)
+}
+
+/// A language for this thread alone, so a test can draw in Russian while the others, running beside it, stay English.
+#[cfg(test)]
+pub mod tests_force {
+    use std::cell::Cell;
+
+    thread_local! {
+        static FORCED: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    pub fn get() -> Option<bool> {
+        FORCED.with(Cell::get)
+    }
+
+    pub fn set(russian: Option<bool>) {
+        FORCED.with(|f| f.set(russian));
+    }
 }
 
 /// `text` in the client's language.
@@ -287,9 +309,29 @@ mod tests {
         // a key that no screen and no module uses. The screens' words are the ones in CHROME.
         let stale: Vec<&str> = entries()
             .map(|(k, _)| k)
-            .filter(|k| !used.contains(k) && !CHROME.contains(k) && !k.contains('|'))
+            .filter(|k| !used.contains(k) && !CHROME.contains(k) && !k.contains('|') && !in_sources(k))
             .collect();
         assert!(stale.is_empty(), "in ru_ru.json but in no module and not in CHROME: {stale:?}");
+    }
+
+    /// The files whose literals the windows and their messages are made of: a table key found in none of them
+    /// (as a Rust string) is one nobody asks for any more.
+    const SOURCES: &[&str] = &[
+        include_str!("windows/mod.rs"),
+        include_str!("windows/accounts.rs"),
+        include_str!("windows/proxies.rs"),
+        include_str!("windows/profiles.rs"),
+        include_str!("share.rs"),
+        include_str!("share/files.rs"),
+        include_str!("share/profiles.rs"),
+        include_str!("../../game/windows.rs"),
+    ];
+
+    fn in_sources(key: &str) -> bool {
+        let escaped = key.replace('\\', "\\\\").replace('"', "\\\"");
+        let plain = format!("\"{escaped}\"");
+        let unicode = format!("\"{}\"", escaped.replace('\u{2019}', "\\u{2019}"));
+        SOURCES.iter().any(|s| s.contains(&plain) || s.contains(&unicode))
     }
 
     /// The words the menu and its windows draw themselves (not a module's), each translated in `ru.json`.

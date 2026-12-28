@@ -5,6 +5,7 @@ use super::{
     heading, keep_selected, plate, row_plate, time_left,
 };
 use crate::kit::{self, Align, BAD, Ctx, DIM, Draw, Field, INK, Look, Rect, S1, Ui, bold, medium};
+use crate::lang::{tr, trf};
 use crate::share::{Account, AccountKind, Accounts};
 
 const FILTERS: [&str; 4] = ["All", "Microsoft", "Tokens", "Offline"];
@@ -88,10 +89,10 @@ fn valid_name(name: &str) -> bool {
 fn input(text: &str) -> Result<String, String> {
     let text = text.trim();
     if text.is_empty() {
-        return Err("Paste a token or cookie header first.".into());
+        return Err(tr("Paste a token or cookie header first.").into_owned());
     }
     if text.len() > 64 * 1024 || text.contains('\0') {
-        return Err("That token or cookie header is too large.".into());
+        return Err(tr("That token or cookie header is too large.").into_owned());
     }
     Ok(text.to_owned())
 }
@@ -151,7 +152,7 @@ impl AccountsWindow {
         self.shell.busy = None;
         match result {
             Ok(name) => {
-                self.shell.say(&format!("Added {name}"), true);
+                self.shell.say(&trf("Added {name}", &[("name", &name)]), true);
                 if matches!(&self.dialog, Some(Dialog::Add(a)) if Some(a.way) == way) {
                     self.dialog = None;
                     self.shell.focus = None;
@@ -173,7 +174,10 @@ impl AccountsWindow {
         self.waiting = None;
         self.shell.busy = None;
         if let Some(Dialog::Add(a)) = &mut self.dialog {
-            a.error = Some("Microsoft did not accept this token with the supported sign-in apps. Sign in again or paste a newer token.".into());
+            a.error = Some(
+                tr("Microsoft did not accept this token with the supported sign-in apps. Sign in again or paste a newer token.")
+                    .into_owned(),
+            );
         } else {
             self.shell.say("Microsoft did not accept this token with the supported sign-in apps.", false);
         }
@@ -210,10 +214,10 @@ impl AccountsWindow {
         let left =
             a.expires.filter(|_| a.kind == AccountKind::Access).map(|t| time_left(t.saturating_sub(self.shell.now)));
         if self.over(a) {
-            let w = ui.line(r, &format!("{kind}, "), font, DIM, Align::Left);
-            ui.line([r[0] + w, r[1], r[2] - w, r[3]], "expired", font, BAD, Align::Left);
+            let w = ui.line(r, &format!("{}, ", tr(kind)), font, DIM, Align::Left);
+            ui.line([r[0] + w, r[1], r[2] - w, r[3]], &tr("expired"), font, BAD, Align::Left);
         } else {
-            let text = left.map_or(kind.to_owned(), |l| format!("{kind}, {l}"));
+            let text = left.map_or(tr(kind).into_owned(), |l| format!("{}, {l}", tr(kind)));
             ui.line(r, &text, font, DIM, Align::Left);
         }
     }
@@ -298,14 +302,14 @@ impl AccountsWindow {
             Way::Offline => {
                 let name = a.name.text.trim();
                 if !valid_name(name) {
-                    Err("A name is 3 to 16 letters, digits or _.".into())
+                    Err(tr("A name is 3 to 16 letters, digits or _.").into_owned())
                 } else if self
                     .data
                     .list
                     .iter()
                     .any(|x| x.kind == AccountKind::Offline && x.name.eq_ignore_ascii_case(name))
                 {
-                    Err(format!("{name} is in the list already."))
+                    Err(trf("{name} is in the list already.", &[("name", name)]))
                 } else {
                     Ok(Act::AddOffline { name: name.to_owned() })
                 }
@@ -329,7 +333,9 @@ impl AccountsWindow {
         let right = inner[0] + inner[2];
         let title = heading(ui, inner, "Accounts");
         let add = button_left_of(ui, right, inner[1], "Add account", Some("plus"), Look::Main, Hit::Add);
-        let picks = choices_width(ui, &FILTERS);
+        let filters: Vec<String> = FILTERS.iter().map(|f| tr(f).into_owned()).collect();
+        let filters: Vec<&str> = filters.iter().map(String::as_str).collect();
+        let picks = choices_width(ui, &filters);
         let search = (inner[2] - title - add[2] - picks - 40.0).min(230.0);
         let (y, right) = if search >= 120.0 { (inner[1], add[0] - 10.0) } else { (inner[1] + H + 10.0, right) };
         let (picks, search) = if search >= 120.0 {
@@ -338,7 +344,7 @@ impl AccountsWindow {
             let picks = picks.min(inner[2] * 0.66);
             (picks, inner[2] - picks - 10.0)
         };
-        ui.choices([right - search - 10.0 - picks, y, picks, H], &FILTERS, self.filter, true, Hit::Pick);
+        ui.choices([right - search - 10.0 - picks, y, picks, H], &filters, self.filter, true, Hit::Pick);
         self.shell.draw_field(
             ui,
             [right - search, y, search, H],
@@ -388,23 +394,25 @@ impl AccountsWindow {
         let main = [x, foot, w - H - 8.0, H];
         if self.over(a) {
             let label = if a.kind == AccountKind::Microsoft { "Sign in again" } else { "New token" };
-            ui.button(main, label, None, Look::Main, Hit::NewToken);
+            ui.button(main, &tr(label), None, Look::Main, Hit::NewToken);
         } else if self.is_current(a) {
             current(ui, [main[0], main[1], main[2] - 8.0, H]);
         } else {
-            ui.button(main, "Use", None, Look::Main, Hit::Use(a.id.clone()));
+            ui.button(main, &tr("Use"), None, Look::Main, Hit::Use(a.id.clone()));
         }
         more
     }
 
     fn draw_add(&self, ui: &mut Ui<Hit>, a: &Add) {
-        let names: Vec<&str> = WAYS.iter().map(|w| w.1).collect();
+        let names: Vec<String> = WAYS.iter().map(|w| tr(w.1).into_owned()).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let way = WAYS.iter().position(|w| w.0 == a.way).unwrap_or(0);
         dialog(ui, 500.0, "Add account", &|ui, at, w| {
             let [x, mut y] = at;
             ui.choices([x, y, w, H], &names, way, true, Hit::Way);
             y += H + 20.0;
-            let note = |ui: &mut Ui<Hit>, y: f32, text: &str| ui.paragraph([x, y], w, text, medium(15), DIM) + 14.0;
+            let note =
+                |ui: &mut Ui<Hit>, y: f32, text: &str| ui.paragraph([x, y], w, &tr(text), medium(15), DIM) + 14.0;
             let mut label = "Add";
             match a.way {
                 Way::Microsoft => match &self.code {
@@ -412,7 +420,7 @@ impl AccountsWindow {
                         y += note(ui, y, "Finish in the browser. This window closes by itself.");
                         let words = ui.line(
                             [x, y, w - H - 12.0, H],
-                            "If the page asks for a code: ",
+                            &tr("If the page asks for a code: "),
                             medium(15),
                             DIM,
                             Align::Left,
@@ -489,7 +497,7 @@ impl AccountsWindow {
                 }
             }
             if let Some(why) = &a.error {
-                y += ui.paragraph([x, y], w, why, medium(15), BAD) + 14.0;
+                y += ui.paragraph([x, y], w, &tr(why), medium(15), BAD) + 14.0;
             }
             let waits = match self.waiting {
                 None => None,
@@ -499,10 +507,14 @@ impl AccountsWindow {
                 Some(_) => Some("Checking the token"),
             };
             match waits {
-                Some(words) => {
-                    ui.button([x, y, w, H], self.shell.busy.as_deref().unwrap_or(words), None, Look::Off, Hit::DialogOk)
-                }
-                None => ui.button([x, y, w, H], label, None, Look::Main, Hit::DialogOk),
+                Some(words) => ui.button(
+                    [x, y, w, H],
+                    &self.shell.busy.clone().unwrap_or_else(|| tr(words).into_owned()),
+                    None,
+                    Look::Off,
+                    Hit::DialogOk,
+                ),
+                None => ui.button([x, y, w, H], &tr(label), None, Look::Main, Hit::DialogOk),
             }
             y + H - at[1]
         });
@@ -557,14 +569,15 @@ impl Part for AccountsWindow {
                         AccountKind::Offline => "It goes from the launcher too.",
                         _ => "Its token is deleted, in the launcher too. To use it again you need a token.",
                     };
-                    confirm(&mut ui, &format!("Remove {}?", a.name), text, "Remove");
+                    confirm(&mut ui, &trf("Remove {name}?", &[("name", &a.name)]), text, "Remove");
                 }
             }
             None => {}
         }
         if let (true, Some(by)) = (self.shell.menu, more) {
+            let words: Vec<_> = self.more().into_iter().map(|(icon, words, what)| (icon, tr(words), what)).collect();
             let rows: Vec<_> =
-                self.more().into_iter().map(|(icon, words, what)| (icon, words, what == More::Remove)).collect();
+                words.iter().map(|(icon, words, what)| (*icon, &**words, *what == More::Remove)).collect();
             self.shell.draw_menu(&mut ui, by, &rows);
         }
         // The dialog's button tells what is being done.

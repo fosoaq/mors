@@ -15,6 +15,7 @@ use crate::kit::{
     self, Align, Argb, BAD, BG, Ctx, DIM, Draw, ENTER, ESCAPE, Field, GOOD, INK, Look, POP, Rect, S1, Scroll, Ui, bold,
     ease, fade, medium, wrap,
 };
+use crate::lang::{tr, trf, trn};
 use crate::proxy::Proxy;
 use std::fmt;
 
@@ -298,7 +299,7 @@ impl Window {
 
     /// What is being done right now ("Checking 3 of 5"), until `say` or none.
     pub fn busy(&mut self, text: Option<&str>) {
-        self.part().shell().busy = text.filter(|t| !t.is_empty()).map(str::to_owned);
+        self.part().shell().busy = text.filter(|t| !t.is_empty()).map(|t| tr(t).into_owned());
     }
 
     /// Whether a text field has the keys.
@@ -535,7 +536,7 @@ fn tab(part: &mut dyn Part, back: bool) -> Vec<Act> {
 impl Shell {
     fn say(&mut self, text: &str, good: bool) {
         self.busy = None;
-        self.toast = (!text.is_empty()).then(|| Toast { text: text.to_owned(), good, since: None });
+        self.toast = (!text.is_empty()).then(|| Toast { text: tr(text).into_owned(), good, since: None });
     }
 
     /// Whether what is typed into the search is in one of `texts`.
@@ -553,7 +554,7 @@ impl Shell {
         {
             f.text.truncate(cut);
         }
-        ui.field(r, icon, &f, hint, Hit::Field(slot));
+        ui.field(r, icon, &f, &tr(hint), Hit::Field(slot));
     }
 
     /// A field with its words above; how high both are.
@@ -572,7 +573,7 @@ impl Shell {
         slot: Slot,
         view: Option<Rect>,
     ) -> f32 {
-        ui.line([at[0], at[1], w, 18.0], label, medium(14), DIM, Align::Left);
+        ui.line([at[0], at[1], w, 18.0], &tr(label), medium(14), DIM, Align::Left);
         let r = [at[0], at[1] + 23.0, w, H];
         match view {
             Some(view) => self.field_in(ui, view, r, f, hint, slot),
@@ -669,7 +670,7 @@ fn plate(ui: &mut Ui<Hit>, w: f32, h: f32) -> (Rect, Rect) {
 
 /// The window's name at the bar's left end; how wide it is.
 fn heading(ui: &mut Ui<Hit>, inner: Rect, text: &str) -> f32 {
-    ui.line([inner[0], inner[1], inner[2], H], text, bold(22), INK, Align::Left)
+    ui.line([inner[0], inner[1], inner[2], H], &tr(text), bold(22), INK, Align::Left)
 }
 
 /// A button whose right end is `right`; its rect.
@@ -682,9 +683,10 @@ fn button_left_of(
     look: Look,
     hit: Hit,
 ) -> Rect {
-    let w = if label.is_empty() { H } else { ui.button_width(label, icon) };
+    let label = tr(label);
+    let w = if label.is_empty() { H } else { ui.button_width(&label, icon) };
     let r = [right - w, y, w, H];
-    ui.button(r, label, icon, look, hit);
+    ui.button(r, &label, icon, look, hit);
     r
 }
 
@@ -696,7 +698,7 @@ fn choices_width(ui: &Ui<Hit>, names: &[&str]) -> f32 {
 /// "Current" with its check, at the right end of `r`; how wide it is.
 fn current(ui: &mut Ui<Hit>, r: Rect) -> f32 {
     let accent = ui.cx.accent;
-    let w = ui.line(r, "Current", medium(15), accent, Align::Right);
+    let w = ui.line(r, &tr("Current"), medium(15), accent, Align::Right);
     ui.icon_in([r[0] + r[2] - w - 24.0, r[1], 17.0, r[3]], "check", 17.0, accent);
     w + 24.0
 }
@@ -713,7 +715,7 @@ fn row_plate(ui: &mut Ui<Hit>, r: Rect, selected: bool) {
 fn empty(ui: &mut Ui<Hit>, view: Rect, text: &str, button: Option<(&str, Hit)>) {
     let w = view[2].min(420.0);
     let font = medium(15);
-    let lines = wrap(text, w, font, ui.cx.width);
+    let lines = wrap(&tr(text), w, font, ui.cx.width);
     let step = font.line() + 2.0;
     let tall = lines.len() as f32 * step + if button.is_some() { 16.0 + H } else { 0.0 };
     let mut y = (view[1] + ((view[3] - tall) / 2.0).max(0.0)).round();
@@ -722,8 +724,9 @@ fn empty(ui: &mut Ui<Hit>, view: Rect, text: &str, button: Option<(&str, Hit)>) 
         y += step;
     }
     if let Some((label, hit)) = button {
-        let w = ui.button_width(label, Some("plus"));
-        ui.button([(view[0] + (view[2] - w) / 2.0).round(), y + 16.0, w, H], label, Some("plus"), Look::Main, hit);
+        let label = tr(label);
+        let w = ui.button_width(&label, Some("plus"));
+        ui.button([(view[0] + (view[2] - w) / 2.0).round(), y + 16.0, w, H], &label, Some("plus"), Look::Main, hit);
     }
 }
 
@@ -738,7 +741,7 @@ fn dialog(ui: &mut Ui<Hit>, w: f32, title: &str, body: &dyn Fn(&mut Ui<Hit>, [f3
     let (x, y) = (((sw - w) / 2.0).round(), ((sh - tall) / 2.0).max(8.0).round());
     ui.rect([x, y, w, tall], 18.0, DIALOG);
     ui.hit([x, y, w, tall], Hit::Body);
-    ui.line([x + 22.0, y + 22.0, w - 88.0, H], title, bold(22), INK, Align::Left);
+    ui.line([x + 22.0, y + 22.0, w - 88.0, H], &tr(title), bold(22), INK, Align::Left);
     ui.button([x + w - 22.0 - H, y + 22.0, H, H], "", Some("x"), Look::Quiet, Hit::DialogClose);
     body(ui, [x + 22.0, y + 74.0], w - 44.0);
 }
@@ -746,10 +749,10 @@ fn dialog(ui: &mut Ui<Hit>, w: f32, title: &str, body: &dyn Fn(&mut Ui<Hit>, [f3
 /// Asks before something is taken away. Only a click says yes: Enter is pressed too easily.
 fn confirm(ui: &mut Ui<Hit>, title: &str, text: &str, yes: &str) {
     dialog(ui, 440.0, title, &|ui, at, w| {
-        let h = ui.paragraph(at, w, text, medium(15), DIM) + 16.0;
+        let h = ui.paragraph(at, w, &tr(text), medium(15), DIM) + 16.0;
         let half = ((w - 8.0) / 2.0).floor();
-        ui.button([at[0], at[1] + h, half, H], "Cancel", None, Look::Plain, Hit::DialogClose);
-        ui.button([at[0] + w - half, at[1] + h, half, H], yes, None, Look::Bad, Hit::DialogOk);
+        ui.button([at[0], at[1] + h, half, H], &tr("Cancel"), None, Look::Plain, Hit::DialogClose);
+        ui.button([at[0] + w - half, at[1] + h, half, H], &tr(yes), None, Look::Bad, Hit::DialogOk);
         h + H
     });
 }
@@ -788,24 +791,25 @@ impl Slide {
 /// "14 h left".
 fn time_left(secs: u64) -> String {
     match secs {
-        0..60 => "less than a minute left".into(),
-        60..3600 => format!("{} min left", secs / 60),
-        3600..172_800 => format!("{} h left", secs / 3600),
-        _ => format!("{} days left", secs / 86_400),
+        0..60 => tr("less than a minute left").into_owned(),
+        60..3600 => trf("{n} min left", &[("n", &(secs / 60).to_string())]),
+        3600..172_800 => trf("{n} h left", &[("n", &(secs / 3600).to_string())]),
+        _ => trn((secs / 86_400) as usize, "{n} day left", "{n} days left"),
     }
 }
 
 /// "3 h 12 min ago": no clock time, as nothing here knows the time zone.
 fn time_ago(secs: u64) -> String {
     let (d, h, m) = (secs / 86_400, secs / 3600 % 24, secs / 60 % 60);
-    let days = |d: u64| if d == 1 { "1 day".to_owned() } else { format!("{d} days") };
-    match (d, h, m) {
-        (0, 0, 0) => "Just now".into(),
-        (0, 0, m) => format!("{m} min ago"),
-        (0, h, 0) => format!("{h} h ago"),
-        (0, h, m) => format!("{h} h {m} min ago"),
-        (1..7, 1.., _) => format!("{} {h} h ago", days(d)),
-        _ => format!("{} ago", days(d)),
+    let days = trn(d as usize, "{n} day", "{n} days");
+    let (h, m) = (h.to_string(), m.to_string());
+    match (d, h.as_str(), m.as_str()) {
+        (0, "0", "0") => tr("Just now").into_owned(),
+        (0, "0", m) => trf("{m} min ago", &[("m", m)]),
+        (0, h, "0") => trf("{h} h ago", &[("h", h)]),
+        (0, h, m) => trf("{h} h {m} min ago", &[("h", h), ("m", m)]),
+        (1..7, h, _) if h != "0" => trf("{days} {h} h ago", &[("days", &days), ("h", h)]),
+        _ => trf("{days} ago", &[("days", &days)]),
     }
 }
 

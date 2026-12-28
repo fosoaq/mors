@@ -224,7 +224,7 @@ fn seconds(t: SystemTime) -> u64 {
 }
 
 fn no_profile(name: &str) -> String {
-    format!("No profile {name}.")
+    crate::lang::trf("No profile {name}.", &[("name", name)])
 }
 
 impl Shared {
@@ -587,7 +587,7 @@ impl Shared {
         let text = self.text_of(from)?;
         let respelled = from.to_lowercase() == to.to_lowercase();
         if !respelled && self.taken(to) {
-            return Err(format!("There is a profile {to} already."));
+            return Err(crate::lang::trf("There is a profile {name} already.", &[("name", to)]));
         }
         let secrets = self.content(from)?.unwrap_or_default().secrets;
         // The new one whole before the old one goes: whenever this stops, nothing is lost.
@@ -746,7 +746,7 @@ impl Shared {
     /// player changed or deleted stays so.
     pub fn take_from_mors(&self, name: &str, text: &str) -> Result<bool, String> {
         if !valid_name(name) {
-            return Err(format!("{name} is no name for a profile."));
+            return Err(crate::lang::trf("{name} is no name for a profile.", &[("name", name)]));
         }
         let new = taken_apart(readable(text)?).0;
         let _lock = self.lock(WAIT)?;
