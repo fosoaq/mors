@@ -142,7 +142,7 @@ impl Launcher {
         if !self.mods.auto_built.insert(format!("{build}:{}", pending.join(","))) {
             return;
         }
-        self.start_build(false, cx);
+        self.start_build(false, true, cx);
     }
 
     /// The mods the build holds that the next one would take out: turned off, or their file is gone.
@@ -228,12 +228,13 @@ impl Launcher {
             title: tr(title).into_owned(),
             note,
             yes: if then_play { tr("Build and play").into_owned() } else { tr("Build").into_owned() },
-            act: std::rc::Rc::new(move |this, cx| this.start_build(then_play, cx)),
+            act: std::rc::Rc::new(move |this, cx| this.start_build(then_play, false, cx)),
             calm: true,
         });
     }
 
-    fn start_build(&mut self, then_play: bool, cx: &mut Context<Self>) {
+    /// `ready_only`: the build the launcher makes by itself, which is only ever a ready build (never a compile).
+    fn start_build(&mut self, then_play: bool, ready_only: bool, cx: &mut Context<Self>) {
         if self.nb.running {
             return;
         }
@@ -283,7 +284,8 @@ impl Launcher {
                 .background_executor()
                 .spawn(async move {
                     let mut out = std::fs::File::create(&file).ok();
-                    let result = native::build(&home, &cli, &mut |u| {
+                    let make = if ready_only { native::build_ready } else { native::build };
+                    let result = make(&home, &cli, &mut |u| {
                         if let (Update::Line(l), Some(f)) = (&u, out.as_mut()) {
                             let _ = writeln!(f, "{l}");
                         }
