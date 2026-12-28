@@ -5,7 +5,9 @@
 #                                  mixins tool, same patches and official build label), so this checkout's inputs
 #                                  (the exporters, the kept base) are the release's own; else says why and exits 1
 #   release_sources.sh put TAG     puts the release's client, its patches, its official build label and its Baritone
-#                                  commit into the checkout; the tooling (workflows, scripts, the launcher) stays main's
+#                                  commit (checked out) into the checkout; the tooling (workflows, scripts, the
+#                                  launcher) stays main's. Only after the launcher's tools are built: the launcher
+#                                  depends on the client's core crate, and its lock file is main's
 #
 # Both refuse a tag whose commit is not on main: a release is made from main, so a tag pointing anywhere else is not
 # a release of ours, and what is built from it is signed with the release key. Run in the root of a checkout made with
@@ -43,6 +45,7 @@ case "$cmd" in
     baritone=$(git ls-tree "$tag" mods/baritone | awk '$2 == "commit" {print $3}')
     [ -n "$baritone" ] || { echo "::error::$tag holds no Baritone commit"; exit 1; }
     git update-index --add --cacheinfo "160000,$baritone,mods/baritone"
+    git submodule update --init --depth 1 mods/baritone
     echo "$tag: client $(sed -n 's/^version = "\(.*\)"/\1/p' mod/horizon-mod.toml | head -1), Baritone $baritone"
     ;;
   *) echo "usage: release_sources.sh check|put TAG" >&2; exit 2 ;;

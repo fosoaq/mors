@@ -142,21 +142,23 @@ jobs:
           # No token left in .git/config for the build's code to read.
           persist-credentials: false
 
-      # The tooling is this checkout's (main's); what the release was built from is put over it.
-      - name: The release's own files
+      # The release is at this checkout's pin (its client is put over main's later, once the launcher's tools are built).
+      - name: The release is at the pin
         if: inputs.ready_of != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.ready_of }}
-        run: |
-          .github/scripts/release_sources.sh check "$TAG"
-          .github/scripts/release_sources.sh put "$TAG"
+        run: .github/scripts/release_sources.sh check "$TAG"
 
       - name: The pin
         id: pin
+        env:
+          READY_OF: ${{ inputs.ready_of }}
         run: |
           horizon=$(sed -n 's/^horizon = "\(.*\)"/\1/p' mod/horizon-mod.toml)
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' mod/horizon-mod.toml | head -1)
+          # A release's ready builds are its own version's, whatever main's client says now.
+          [ -z "$READY_OF" ] || version=${READY_OF#mors-v}
           [ -n "$horizon" ] && [ -n "$version" ]
           # The fork = upstream Horizon + Mors' hook commits (horizon-patches/<upstream short>/),
           # applied here, so a build shows what differs from Horizon. Exporters, the wasm std and the
@@ -259,6 +261,15 @@ jobs:
           echo "$version"
           grep -Fxq "host: $HOST" <<< "$version"
           (cd launcher && CARGO_TARGET_DIR="$WM/target-launcher" cargo build --release --locked --no-default-features --bin mors-release)
+
+      # The tooling is this checkout's (main's), built above; what the release was built from is put over it. The
+      # launcher's lock names main's client core, so this is after it.
+      - name: The release's own client and Baritone
+        if: inputs.ready_of != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.ready_of }}
+        run: .github/scripts/release_sources.sh put "$TAG"
 
       - name: Horizon at the pin (horizon-rust/horizon + horizon-patches)
         env:
