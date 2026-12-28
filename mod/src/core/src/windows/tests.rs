@@ -649,3 +649,380 @@ fn time_words_are_plain() {
     assert_eq!(time_left(30), "less than a minute left");
     assert_eq!(time_left(5 * 3600), "5 h left");
 }
+
+// ---- Russian
+
+/// What the windows draw as text.
+fn texts(w: &mut Window) -> Vec<String> {
+    look(w)
+        .into_iter()
+        .filter_map(|d| match d {
+            Draw::Type { text, .. } | Draw::Text { text, .. } | Draw::Label { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+fn row(id: &str) -> Hit {
+    Hit::Row(id.into())
+}
+
+/// Every state of the three windows that has words of its own: the lists, each dialog, each menu, each message.
+type Scene = (&'static str, Box<dyn Fn() -> Window>);
+
+fn scenes() -> Vec<Scene> {
+    fn then(mut w: Window, hits: &[Hit]) -> Window {
+        for h in hits {
+            press(&mut w, h.clone());
+        }
+        w
+    }
+    let mut v: Vec<Scene> = Vec::new();
+    v.push(("accounts", Box::new(accounts_window)));
+    v.push(("accounts, an access token", Box::new(move || then(accounts_window(), &[row("test:Bravo")]))));
+    v.push(("accounts, menu", Box::new(move || then(accounts_window(), &[Hit::More]))));
+    v.push((
+        "accounts, remove a Microsoft one",
+        Box::new(move || then(accounts_window(), &[Hit::More, Hit::MenuRow(3)])),
+    ));
+    v.push((
+        "accounts, remove a token",
+        Box::new(move || then(accounts_window(), &[row("test:Bravo"), Hit::More, Hit::MenuRow(3)])),
+    ));
+    v.push((
+        "accounts, remove an offline one",
+        Box::new(move || then(accounts_window(), &[row("test:Charlie"), Hit::More, Hit::MenuRow(1)])),
+    ));
+    v.push(("accounts, add: Microsoft", Box::new(|| then(accounts_window(), &[Hit::Add]))));
+    v.push(("accounts, add: a token", Box::new(|| then(accounts_window(), &[Hit::Add, Hit::Way(1)]))));
+    v.push((
+        "accounts, add: a token, nothing pasted",
+        Box::new(|| then(accounts_window(), &[Hit::Add, Hit::Way(1), Hit::DialogOk])),
+    ));
+    v.push(("accounts, add: offline", Box::new(|| then(accounts_window(), &[Hit::Add, Hit::Way(2)]))));
+    v.push((
+        "accounts, add: offline, short",
+        Box::new(|| {
+            let mut w = then(accounts_window(), &[Hit::Add, Hit::Way(2)]);
+            type_text(&mut w, "ab");
+            then(w, &[Hit::DialogOk])
+        }),
+    ));
+    v.push((
+        "accounts, add: offline, taken",
+        Box::new(|| {
+            let mut w = then(accounts_window(), &[Hit::Add, Hit::Way(2)]);
+            type_text(&mut w, "Charlie");
+            then(w, &[Hit::DialogOk])
+        }),
+    ));
+    v.push(("accounts, add: Microsoft, waiting", Box::new(|| then(accounts_window(), &[Hit::Add, Hit::DialogOk]))));
+    v.push((
+        "accounts, add: Microsoft, code",
+        Box::new(|| {
+            let mut w = then(accounts_window(), &[Hit::Add, Hit::DialogOk]);
+            let Window::Accounts(a) = &mut w else { unreachable!() };
+            a.sign_in_code("https://example.test/link", "H7KQ4NDP");
+            then(w, &[Hit::CopyCode])
+        }),
+    ));
+    v.push((
+        "accounts, token refused",
+        Box::new(|| {
+            let mut w = then(accounts_window(), &[Hit::Add, Hit::Way(1)]);
+            let Window::Accounts(a) = &mut w else { unreachable!() };
+            a.refresh_needs_app();
+            w
+        }),
+    ));
+    v.push((
+        "accounts, added",
+        Box::new(|| {
+            let mut w = accounts_window();
+            let Window::Accounts(a) = &mut w else { unreachable!() };
+            a.sign_in_done(Ok("Delta".into()));
+            w
+        }),
+    ));
+    v.push((
+        "accounts, ended",
+        Box::new(|| {
+            let mut data = accounts();
+            data.list[0].ended = true;
+            data.list[1].expires = Some(100);
+            let mut w: Window = AccountsWindow::new(data, false).into();
+            w.set_now(100_000);
+            then(w, &[row("test:Bravo")])
+        }),
+    ));
+    v.push((
+        "accounts, a token with time",
+        Box::new(|| {
+            let mut data = accounts();
+            data.list[1].expires = Some(100_000 + 5 * 3600);
+            let mut w: Window = AccountsWindow::new(data, false).into();
+            w.set_now(100_000);
+            w
+        }),
+    ));
+    v.push(("accounts, empty", Box::new(|| AccountsWindow::new(Accounts::default(), false).into())));
+    v.push((
+        "accounts, no match",
+        Box::new(|| {
+            let mut w = then(accounts_window(), &[Hit::Field(Slot::Search)]);
+            type_text(&mut w, "zzz");
+            w
+        }),
+    ));
+    v.push((
+        "accounts, no such kind",
+        Box::new(|| {
+            let mut data = accounts();
+            data.list.retain(|a| a.kind == AccountKind::Microsoft);
+            let w: Window = AccountsWindow::new(data, false).into();
+            then(w, &[Hit::Pick(3)])
+        }),
+    ));
+
+    v.push(("proxies", Box::new(proxies_window)));
+    v.push(("proxies, a new one", Box::new(|| then(proxies_window(), &[Hit::Add, Hit::MenuRow(0)]))));
+    v.push((
+        "proxies, a new one, empty",
+        Box::new(|| then(proxies_window(), &[Hit::Add, Hit::MenuRow(0), Hit::DialogOk])),
+    ));
+    v.push(("proxies, menu", Box::new(|| then(proxies_window(), &[Hit::Add]))));
+    v.push(("proxies, remove", Box::new(|| then(proxies_window(), &[Hit::Remove]))));
+    v.push(("proxies, remove one not in use", Box::new(|| then(proxies_window(), &[row("p2"), Hit::Remove]))));
+    v.push(("proxies, a list", Box::new(|| then(proxies_window(), &[Hit::Add, Hit::MenuRow(2)]))));
+    v.push((
+        "proxies, a list, typed",
+        Box::new(|| {
+            let mut w = then(proxies_window(), &[Hit::Add, Hit::MenuRow(2)]);
+            type_text(&mut w, "a.example.net:1080");
+            w.key(ENTER, false, true);
+            type_text(&mut w, "nonsense");
+            w
+        }),
+    ));
+    v.push((
+        "proxies, a list, one",
+        Box::new(|| {
+            let mut w = then(proxies_window(), &[Hit::Add, Hit::MenuRow(2)]);
+            type_text(&mut w, "a.example.net:1080");
+            w
+        }),
+    ));
+    v.push((
+        "proxies, a bad port",
+        Box::new(|| {
+            let mut w = then(proxies_window(), &[Hit::Field(Slot::Side(1))]);
+            let Window::Proxies(p) = &mut w else { unreachable!() };
+            p.edit.as_mut().unwrap().fields[1].select_all();
+            type_text(&mut w, "99999");
+            w.key(ENTER, false, false);
+            w
+        }),
+    ));
+    v.push((
+        "proxies, an address that is none",
+        Box::new(|| {
+            let mut w = then(proxies_window(), &[Hit::Field(Slot::Side(0))]);
+            let Window::Proxies(p) = &mut w else { unreachable!() };
+            p.edit.as_mut().unwrap().fields[0].select_all();
+            type_text(&mut w, "bad/host");
+            w.key(ENTER, false, false);
+            w
+        }),
+    ));
+    v.push((
+        "proxies, no answer, none in use",
+        Box::new(|| {
+            let mut data = proxies();
+            data.current = None;
+            data.list[1].checked = Some(Checked::NoAnswer);
+            ProxiesWindow::new(data).into()
+        }),
+    ));
+    v.push((
+        "proxies, off",
+        Box::new(|| {
+            let mut data = proxies();
+            data.on = false;
+            ProxiesWindow::new(data).into()
+        }),
+    ));
+    v.push(("proxies, empty", Box::new(|| ProxiesWindow::new(Proxies::default()).into())));
+    v.push((
+        "proxies, no match",
+        Box::new(|| {
+            let mut w = then(proxies_window(), &[Hit::Field(Slot::Search)]);
+            type_text(&mut w, "zzz");
+            w
+        }),
+    ));
+    v.push((
+        "proxies, in the list already",
+        Box::new(|| {
+            let mut w = then(proxies_window(), &[Hit::Add, Hit::MenuRow(0)]);
+            w.paste("proxy-two.example.net:3128");
+            then(w, &[Hit::DialogOk])
+        }),
+    ));
+
+    v.push(("profiles", Box::new(profiles_window)));
+    v.push(("profiles, one from Mors", Box::new(move || then(profiles_window(), &[row("mors-pvp")]))));
+    v.push((
+        "profiles, one from Mors changed",
+        Box::new(|| {
+            let mut data = profiles();
+            data[0].changed = true;
+            data[0].own_hud = true;
+            let w: Window = ProfilesWindow::new(data).into();
+            then(w, &[row("mors-pvp")])
+        }),
+    ));
+    v.push((
+        "profiles, menu of one from Mors",
+        Box::new(move || then(profiles_window(), &[row("mors-pvp"), Hit::More])),
+    ));
+    v.push((
+        "profiles, menu of a changed one from Mors",
+        Box::new(|| {
+            let mut data = profiles();
+            data[0].changed = true;
+            let w: Window = ProfilesWindow::new(data).into();
+            then(w, &[row("mors-pvp"), Hit::More])
+        }),
+    ));
+    v.push(("profiles, menu", Box::new(|| then(profiles_window(), &[Hit::More]))));
+    v.push(("profiles, new", Box::new(|| then(profiles_window(), &[Hit::Add]))));
+    v.push((
+        "profiles, new, taken",
+        Box::new(|| {
+            let mut w = then(profiles_window(), &[Hit::Add]);
+            let Window::Profiles(p) = &mut w else { unreachable!() };
+            let Some(ProfDialog::Name { field, .. }) = &mut p.dialog else { panic!("closed") };
+            field.text = "other".into();
+            then(w, &[Hit::DialogOk])
+        }),
+    ));
+    v.push((
+        "profiles, new, a bad name",
+        Box::new(|| {
+            let mut w = then(profiles_window(), &[Hit::Add]);
+            let Window::Profiles(p) = &mut w else { unreachable!() };
+            let Some(ProfDialog::Name { field, .. }) = &mut p.dialog else { panic!("closed") };
+            field.text = "a/b".into();
+            then(w, &[Hit::DialogOk])
+        }),
+    ));
+    v.push(("profiles, rename", Box::new(|| then(profiles_window(), &[Hit::More, Hit::MenuRow(0)]))));
+    v.push(("profiles, delete", Box::new(|| then(profiles_window(), &[Hit::More, Hit::MenuRow(3)]))));
+    v.push((
+        "profiles, back to Mors",
+        Box::new(|| {
+            let mut data = profiles();
+            data[0].changed = true;
+            let w: Window = ProfilesWindow::new(data).into();
+            then(w, &[row("mors-pvp"), Hit::More, Hit::MenuRow(2)])
+        }),
+    ));
+    v.push(("profiles, no versions", Box::new(|| then(profiles_window(), &[Hit::More, Hit::MenuRow(2)]))));
+    v.push((
+        "profiles, versions",
+        Box::new(|| {
+            let mut w = then(profiles_window(), &[Hit::More, Hit::MenuRow(2)]);
+            w.set_now(1_000_000);
+            let Window::Profiles(p) = &mut w else { unreachable!() };
+            p.set_versions("mine", vec![999_990, 998_000, 990_000, 900_000, 600_000]);
+            w
+        }),
+    ));
+    v.push((
+        "profiles, servers wrong",
+        Box::new(|| {
+            let mut w = then(profiles_window(), &[Hit::Field(Slot::Side(0))]);
+            type_text(&mut w, "http://bad/path");
+            w.key(ENTER, false, false);
+            w
+        }),
+    ));
+    v.push((
+        "profiles, many modules",
+        Box::new(|| {
+            let mut w = profiles_window();
+            let Window::Profiles(p) = &mut w else { unreachable!() };
+            p.sums[1].on = (0..40).map(|i| format!("Module {i}")).collect();
+            w
+        }),
+    ));
+    v.push((
+        "profiles, no keys, nothing on",
+        Box::new(|| {
+            let mut w = profiles_window();
+            let Window::Profiles(p) = &mut w else { unreachable!() };
+            p.sums[1] = Summary::default();
+            w
+        }),
+    ));
+    v.push(("profiles, empty", Box::new(|| ProfilesWindow::new(Vec::new()).into())));
+    v
+}
+
+#[test]
+fn every_text_of_the_windows_has_its_russian() {
+    // What a scene holds that is not ours to translate: the names the tests gave, hosts, the brands.
+    const DATA: &[&str] = &[
+        "Alpha",
+        "Bravo",
+        "Charlie",
+        "Delta",
+        "Microsoft",
+        "example",
+        "mors-pvp",
+        "mine",
+        "other",
+        "SOCKS",
+        "HTTP",
+        "Mors",
+        "Module",
+        "UUID",
+        "H7KQ",
+        "host:port",
+        "Offline",
+        "socks5",
+        "proxy",
+        "Zoom",
+        "Kill Aura",
+        "play.",
+        "Access token",
+        "Refresh token",
+        "user",
+        "zzz",
+        "bad/host",
+        "R Shift",
+        "ESP",
+        "HUD",
+        "http://",
+    ];
+    let word = |t: &str| t.as_bytes().windows(3).any(|w| w.iter().all(u8::is_ascii_alphabetic));
+    let mut missing = Vec::new();
+    for (name, scene) in scenes() {
+        let render = |russian: bool| {
+            crate::lang::tests_force::set(Some(russian));
+            let mut w = scene();
+            let t = texts(&mut w);
+            crate::lang::tests_force::set(None);
+            t
+        };
+        let english = render(false);
+        for t in render(true) {
+            if word(&t) && english.contains(&t) && !DATA.iter().any(|d| t.contains(d)) {
+                missing.push(format!("{name}: {t:?}"));
+            }
+        }
+    }
+    missing.sort();
+    missing.dedup();
+    assert!(missing.is_empty(), "no Russian for:\n{}", missing.join("\n"));
+}

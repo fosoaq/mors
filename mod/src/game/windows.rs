@@ -4,6 +4,7 @@
 // account and the proxy that folder names, whichever program changed them, and loads the faces and
 // skins drawn. Added as `game::mors_windows`.
 use crate::game::Game;
+use ::mors::core::lang::trf;
 use ::mors::core::share::{Account, AccountKind, Accounts, Checked, LAUNCHER_ENV, Shared};
 use ::mors::core::windows::{AccountsWindow, Act, ProfilesWindow, ProxiesWindow, Window};
 use ::mors::core::{kit, proxy, runtime, status};
@@ -397,9 +398,8 @@ pub(in crate::game) fn act(game: &mut Game<'_>, acts: Vec<Act>) {
                 let r = s.export_profile(&n).and_then(|text| {
                     std::fs::create_dir_all(&to).and_then(|()| std::fs::write(&file, text)).map_err(|e| e.to_string())
                 });
-                if change(r, &format!("{n}.mors is in {}", to.file_name().unwrap_or_default().to_string_lossy()))
-                    .is_some()
-                {
+                let folder_name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                if change(r, &trf("{name}.mors is in {folder}", &[("name", &n), ("folder", &folder_name)])).is_some() {
                     folder(&to);
                 }
             }
@@ -467,7 +467,7 @@ fn add_proxies(found: Vec<proxy::Proxy>) {
             first.get_or_insert(id);
         }
     });
-    change(r, &if n == 1 { "Added".to_owned() } else { format!("Added {n}") });
+    change(r, &if n == 1 { "Added".to_owned() } else { trf("Added {n}", &[("n", &n.to_string())]) });
     if let Some(id) = first {
         window(|w| {
             if let Window::Proxies(w) = w {
@@ -511,9 +511,11 @@ fn check_proxies(only: Option<String>) {
         }
         let n = answered.into_inner();
         reply(match (all, last.into_inner().unwrap_or_else(|e| e.into_inner())) {
-            (1, Some(Checked::Answers { ms })) => Reply::Say(format!("Answers in {ms} ms"), true),
+            (1, Some(Checked::Answers { ms })) => {
+                Reply::Say(trf("Answers in {ms} ms", &[("ms", &ms.to_string())]), true)
+            }
             (1, _) => Reply::Say("No answer".into(), false),
-            _ => Reply::Say(format!("{n} of {all} answer"), n > 0),
+            _ => Reply::Say(trf("{n} of {all} answer", &[("n", &n.to_string()), ("all", &all.to_string())]), n > 0),
         });
     });
 }

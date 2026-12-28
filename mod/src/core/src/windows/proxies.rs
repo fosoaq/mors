@@ -7,6 +7,7 @@ use super::{
 use crate::kit::{
     self, Align, BAD, Ctx, DIM, Draw, FAINT, Field, INK, Look, Rect, S1, S2, S3, Scroll, Ui, WARN, medium,
 };
+use crate::lang::{tr, trf, trn};
 use crate::proxy::{Kind, Proxy};
 use crate::share::{Checked, Proxies, ProxyEntry};
 use std::net::Ipv6Addr;
@@ -133,15 +134,20 @@ impl Edit {
         let [host, port, user, password] = &self.fields;
         let host = host.text.trim().trim_start_matches('[').trim_end_matches(']');
         if host.is_empty() {
-            return Err("Enter the address.".into());
+            return Err(tr("Enter the address.").into_owned());
         }
         if host.contains(|c: char| c.is_whitespace() || "/@".contains(c))
             || (host.contains(':') && host.parse::<Ipv6Addr>().is_err())
         {
-            return Err("An address is a name or an IP, such as proxy.example.net.".into());
+            return Err(tr("An address is a name or an IP, such as proxy.example.net.").into_owned());
         }
-        let port =
-            port.text.trim().parse::<u16>().ok().filter(|p| *p > 0).ok_or("The port is a number from 1 to 65535.")?;
+        let port = port
+            .text
+            .trim()
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p > 0)
+            .ok_or_else(|| tr("The port is a number from 1 to 65535.").into_owned())?;
         let p = Proxy {
             kind: self.kind,
             host: host.to_owned(),
@@ -151,10 +157,10 @@ impl Edit {
         };
         // Kept as a line of text: what does not come back from it the same would be lost.
         if Proxy::parse(&p.url()).as_ref() != Ok(&p) {
-            return Err(
-                "The login or the password cannot be kept: no spaces, no colon in the login, 255 characters at most."
-                    .into(),
-            );
+            return Err(tr(
+                "The login or the password cannot be kept: no spaces, no colon in the login, 255 characters at most.",
+            )
+            .into_owned());
         }
         Ok(p)
     }
@@ -332,14 +338,15 @@ impl ProxiesWindow {
         let x = inner[0] + title + 16.0;
         ui.switch([x, inner[1] + 9.0], at, Hit::Power);
         let words = match (self.data.on, self.data.current.as_deref().and_then(|c| self.entry(c))) {
-            (true, Some(_)) => "Servers, pings and sign-in go through it",
-            (true, None) => "On, but none is chosen: press Use on one",
-            (false, _) => "Off: everything connects directly",
+            (true, Some(_)) => tr("Servers, pings and sign-in go through it"),
+            (true, None) => tr("On, but none is chosen: press Use on one"),
+            (false, _) => tr("Off: everything connects directly"),
         };
         let x = x + 40.0;
-        let words_w = ui.width(words, medium(15));
+        let words_w = ui.width(&words, medium(15));
         let checks = if self.data.list.is_empty() { Look::Off } else { Look::Plain };
-        let buttons = ui.button_width("Add", Some("plus")) + ui.button_width("Check all", Some("refresh-cw")) + 20.0;
+        let buttons =
+            ui.button_width(&tr("Add"), Some("plus")) + ui.button_width(&tr("Check all"), Some("refresh-cw")) + 20.0;
         let search = (right - x - words_w - 10.0 - buttons).min(190.0);
         let one = search >= 110.0;
         let y = if one { inner[1] } else { inner[1] + H + 10.0 };
@@ -349,7 +356,7 @@ impl ProxiesWindow {
             if one { [check[0] - 10.0 - search, y, search, H] } else { [inner[0], y, check[0] - 10.0 - inner[0], H] };
         self.shell.draw_field(ui, field, Some("search"), &self.shell.search, "Search", Slot::Search);
         let end = if one { field[0] - 10.0 } else { right };
-        ui.line([x, inner[1], (end - x).max(0.0), H], words, medium(15), DIM, Align::Left);
+        ui.line([x, inner[1], (end - x).max(0.0), H], &words, medium(15), DIM, Align::Left);
         (y + H + 18.0, add)
     }
 
@@ -366,10 +373,10 @@ impl ProxiesWindow {
         let ping = [right - 96.0 - 14.0 - 84.0, r[1], 84.0, ROW];
         match e.checked {
             Some(Checked::Answers { ms }) => {
-                ui.line(ping, &format!("{ms} ms"), medium(15), quality(ms), Align::Right);
+                ui.line(ping, &trf("{ms} ms", &[("ms", &ms.to_string())]), medium(15), quality(ms), Align::Right);
             }
             Some(Checked::NoAnswer) => {
-                ui.line(ping, "No answer", medium(15), BAD, Align::Right);
+                ui.line(ping, &tr("No answer"), medium(15), BAD, Align::Right);
             }
             None => {}
         }
@@ -399,10 +406,10 @@ impl ProxiesWindow {
         let view = [x, r[1] + 20.0, w, (foot - 14.0 - r[1] - 20.0).max(0.0)];
         let Some(e) = (if drafting { self.draft.as_ref() } else { self.edit.as_ref() }) else { return };
         let (note, ink) = match &e.error {
-            Some(why) => (why.as_str(), BAD),
-            None => ("If it does not answer, nothing is sent. Mors never falls back to your own address.", DIM),
+            Some(why) => (tr(why), BAD),
+            None => (tr("If it does not answer, nothing is sent. Mors never falls back to your own address."), DIM),
         };
-        let note_h = kit::wrap(note, w, medium(14), ui.cx.width).len() as f32 * 20.0;
+        let note_h = kit::wrap(&note, w, medium(14), ui.cx.width).len() as f32 * 20.0;
         let content = 52.0 + 3.0 * 71.0 + note_h;
         let mut scroll = self.shell.side;
         let top = view[1] + scroll.lay(content, view[3]);
@@ -424,16 +431,16 @@ impl ProxiesWindow {
         y += 71.0;
         // At the foot when there is room, as what is under the fields.
         let y = if e.error.is_some() { y } else { y.max(view[1] + view[3] - note_h) };
-        ui.paragraph([x, y], w, note, medium(14), ink);
+        ui.paragraph([x, y], w, &note, medium(14), ink);
         ui.unclip();
         ui.scrollbar([view[0], view[1], view[2] + 8.0, view[3]], &scroll);
         self.shell.side = scroll;
         self.shell.panes.push((view, Pane::Side));
         let w = view[2];
         if drafting {
-            ui.button([x, foot, w - H - 8.0, H], "Add", None, Look::Main, Hit::DialogOk);
+            ui.button([x, foot, w - H - 8.0, H], &tr("Add"), None, Look::Main, Hit::DialogOk);
         } else {
-            ui.button([x, foot, w - H - 8.0, H], "Check", None, Look::Plain, Hit::Check);
+            ui.button([x, foot, w - H - 8.0, H], &tr("Check"), None, Look::Plain, Hit::Check);
         }
         ui.button([x + w - H, foot, H, H], "", Some("trash-2"), Look::Bad, Hit::Remove);
     }
@@ -454,7 +461,7 @@ impl ProxiesWindow {
             for (n, line) in lines[from..].iter().enumerate() {
                 let row = [r[0] + 12.0, r[1] + 9.0 + n as f32 * step, w - 24.0, step];
                 let end = if f.text.is_empty() {
-                    ui.line(row, "One on a line: socks5://name:password@host:port", font, FAINT, Align::Left);
+                    ui.line(row, &tr("One on a line: socks5://name:password@host:port"), font, FAINT, Align::Left);
                     0.0
                 } else {
                     let shown = masked(line);
@@ -471,20 +478,22 @@ impl ProxiesWindow {
             ui.unclip();
             ui.hit(r, Hit::Field(Slot::Dialog(0)));
             let mut y = r[1] + r[3] + 12.0;
-            let many =
-                |n: usize, one: &str, more: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {more}") };
+            let proxies = |n: usize| trn(n, "{n} proxy", "{n} proxies");
             let (text, ink) = match (list.len(), bad) {
-                (0, 0) => ("Also reads host:port and host:port:name:password.".to_owned(), DIM),
-                (n, 0) => (format!("{} found", many(n, "proxy", "proxies")), DIM),
+                (0, 0) => (tr("Also reads host:port and host:port:name:password.").into_owned(), DIM),
+                (n, 0) => (trf("{what} found", &[("what", &proxies(n))]), DIM),
                 (n, bad) => (
-                    format!("{} found, {} not understood", many(n, "proxy", "proxies"), many(bad, "line", "lines")),
+                    trf(
+                        "{what} found, {bad} not understood",
+                        &[("what", &proxies(n)), ("bad", &trn(bad, "{n} line", "{n} lines"))],
+                    ),
                     WARN,
                 ),
             };
             ui.line([at[0], y, w, 22.0], &text, font, ink, Align::Left);
             y += 22.0 + 16.0;
             let look = if list.is_empty() { Look::Off } else { Look::Main };
-            ui.button([at[0], y, w, H], "Add", None, look, Hit::DialogOk);
+            ui.button([at[0], y, w, H], &tr("Add"), None, look, Hit::DialogOk);
             y + H - at[1]
         });
     }
@@ -528,10 +537,16 @@ impl Part for ProxiesWindow {
                 if i < first {
                     row_plate(&mut ui, r, self.drafting());
                     ui.hit(r, Hit::Row(DRAFT.into()));
-                    ui.line([r[0] + 12.0, r[1] + 9.0, r[2] - 24.0, 21.0], "New proxy", medium(16), INK, Align::Left);
+                    ui.line(
+                        [r[0] + 12.0, r[1] + 9.0, r[2] - 24.0, 21.0],
+                        &tr("New proxy"),
+                        medium(16),
+                        INK,
+                        Align::Left,
+                    );
                     ui.line(
                         [r[0] + 12.0, r[1] + 30.0, r[2] - 24.0, 19.0],
-                        "Not added yet",
+                        &tr("Not added yet"),
                         medium(14),
                         DIM,
                         Align::Left,
@@ -553,18 +568,15 @@ impl Part for ProxiesWindow {
                     } else {
                         "It goes from the launcher too."
                     };
-                    confirm(&mut ui, &format!("Remove {}?", e.proxy.host), text, "Remove");
+                    confirm(&mut ui, &trf("Remove {name}?", &[("name", &e.proxy.host)]), text, "Remove");
                 }
             }
             Some(Dialog::Many(f)) => self.draw_many(&mut ui, f),
             None => {}
         }
         if self.shell.menu {
-            let rows = [
-                ("plus", "One proxy", false),
-                ("copy", "From the clipboard", false),
-                ("pencil", "Write or paste a list", false),
-            ];
+            let words = [tr("One proxy"), tr("From the clipboard"), tr("Write or paste a list")];
+            let rows = [("plus", &*words[0], false), ("copy", &*words[1], false), ("pencil", &*words[2], false)];
             self.shell.draw_menu(&mut ui, add, &rows);
         }
         self.shell.draw_toast(&mut ui, win);

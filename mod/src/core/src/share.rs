@@ -422,7 +422,10 @@ impl Shared {
                 "The proxy assigned to this account is gone from the list. Choose another or switch it to direct.",
             )?;
             if kept.lost.contains(&entry.id) {
-                return Err(format!("The password of proxy {} is missing. Type it again.", entry.proxy.address()));
+                return Err(crate::lang::trf(
+                    "The password of proxy {address} is missing. Type it again.",
+                    &[("address", &entry.proxy.address())],
+                ));
             }
             return Ok(Some(entry));
         }
@@ -547,7 +550,10 @@ fn resolve_global_proxy_entry(proxies: Proxies, kept: &Kept) -> Result<Option<Pr
         .find(|p| p.id == current)
         .ok_or("The chosen proxy is gone from the list. Choose another or turn it off.")?;
     if kept.lost.contains(&entry.id) {
-        return Err(format!("The password of proxy {} is missing. Type it again.", entry.proxy.address()));
+        return Err(crate::lang::trf(
+            "The password of proxy {address} is missing. Type it again.",
+            &[("address", &entry.proxy.address())],
+        ));
     }
     Ok(Some(entry))
 }
