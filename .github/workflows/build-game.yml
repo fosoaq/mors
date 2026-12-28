@@ -507,6 +507,7 @@ jobs:
       - name: Ready builds with the first-party mods
         if: ${{ !inputs.sdk_only }}
         env:
+          HORIZON_LAUNCHER_DEVELOPER_SDK: ${{ matrix.wm }}/sdk
           HORIZON: ${{ steps.pin.outputs.horizon }}
           VERSION: ${{ steps.pin.outputs.version }}
           LAUNCHER_BIN: ${{ matrix.launcher_bin }}
