@@ -5,6 +5,9 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+### Improved
+- **EMI and Horizonmatica**: each release carries one ready build with both, a few megabytes, in place of one for each combination. Build in the launcher takes it for whichever you turned on.
+
 ## 0.29.0
 
 ### Improved

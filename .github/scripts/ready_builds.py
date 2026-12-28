@@ -4,8 +4,8 @@
   ready_builds.py fetch INDEX DIR      downloads each native mod of the signed feed (INDEX, mods/index.json) from its
                                        release into DIR, checked against the feed's size and SHA-256, and writes
                                        DIR/ready.json (id, version, sha256, file of each)
-  ready_builds.py sets DIR/ready.json  the sets of mods to build, one line each: ids joined by commas, every
-                                       non-empty combination (a player may turn any of them on)
+  ready_builds.py sets DIR/ready.json  the one set to build: every native mod of the feed, ids joined by commas
+                                       (a player's mods that are not turned on rest in it, see launcher/src/prebuilt.rs)
   ready_builds.py stage DIR IDS PIN MIXINS STAGE
                                        unpacks the mods IDS (comma separated) of DIR into STAGE/<id>, pinned to the
                                        game commit PIN and the mixins tool MIXINS, as Mors and Baritone are
@@ -14,7 +14,6 @@
 
 Reads GitHub with `gh` (GH_TOKEN)."""
 import hashlib
-import itertools
 import json
 import re
 import subprocess
@@ -22,10 +21,6 @@ import sys
 import tomllib
 import zipfile
 from pathlib import Path
-
-# Every combination is a build per system: more mods than this need a decision, not a silent 2^n.
-MOST = 3
-
 
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -53,15 +48,13 @@ def fetch(index, out):
         # A content or WebAssembly mod needs no build.
         if "native" in info:
             ready.append({"id": m["id"], "version": m["version"], "sha256": m["sha256"], "file": m["file"]})
-    if len(ready) > MOST:
-        sys.exit(f"{len(ready)} native mods in the feed: every combination is a build, raise MOST on purpose")
     (out / "ready.json").write_text(json.dumps(ready))
     return ready
 
 
 def sets(ready):
-    ids = sorted(m["id"] for m in ready)
-    return [",".join(c) for n in range(1, len(ids) + 1) for c in itertools.combinations(ids, n)]
+    """One build holds every native mod of the feed; a mod the player has not turned on rests in it."""
+    return [",".join(sorted(m["id"] for m in ready))] if ready else []
 
 
 def repin(text, pin, mixins):

@@ -505,6 +505,16 @@ pub fn add_native(cli: &Cli, file: &Path) -> Result<Vec<String>, String> {
     let home = cli.native_home();
     fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     let to = home.join(&name);
+    // A mod new to the folder starts on: a switch left from an earlier life (or the one a ready build rested it
+    // with) would keep it out of the next build.
+    let fresh = !fs::read_dir(&home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| crate::native::read(&e.path()).is_ok_and(|p| p.native && p.id == id));
+    if fresh {
+        clear_switch(&cli.instance_home(), &id)?;
+    }
     if to.exists() {
         let same = fs::read(&to).ok().zip(fs::read(file).ok()).is_some_and(|(a, b)| a == b);
         let same_mod = crate::native::read(&to).is_ok_and(|p| p.id == id);
@@ -667,6 +677,15 @@ mod tests {
         // Core built-in mods cannot be added as loose `.hmod` files.
         hmod(&from.join("baritone.hmod"), "id = \"baritone\"\n[native]\n");
         assert!(add_native(&cli, &from.join("baritone.hmod")).is_err());
+        // A mod new to the folder starts on, whatever switch was left for it (a ready build rests the mods
+        // the player did not have); one already there keeps its switch.
+        set_line(&cli.instance_home(), "newcomer", Some(false)).unwrap();
+        hmod(&from.join("newcomer.hmod"), "id = \"newcomer\"\n[native]\n");
+        add_native(&cli, &from.join("newcomer.hmod")).unwrap();
+        assert!(!disabled_ids(&cli.instance_home()).contains("newcomer"));
+        set_line(&cli.instance_home(), "newcomer", Some(false)).unwrap();
+        add_native(&cli, &from.join("newcomer.hmod")).unwrap();
+        assert!(disabled_ids(&cli.instance_home()).contains("newcomer"));
         let _ = fs::remove_dir_all(&dir);
     }
 
