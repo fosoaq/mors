@@ -3,16 +3,16 @@
     {
       "id": "emi",
       "name": "EMI",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "repo": "fosoaq/emi-horizon",
-      "tag": "v0.6.0",
-      "file": "emi-0.6.0.hmod",
-      "size": 223743,
-      "sha256": "798b5e19c21ff897d8afdd9663aa3bcf22218c3d4486d99c0ede4c5871609824",
-      "published": "2026-12-28T02:32:02Z",
+      "tag": "v0.7.0",
+      "file": "emi-0.7.0.hmod",
+      "size": 246003,
+      "sha256": "70f624e2e76a8a65d9bca265fe5853cad9b4a659b169d7988d15f49b5cc04f44",
+      "published": "2026-12-28T09:52:07Z",
       "summary": "Item and recipe viewer for Horizon: crafting trees, favourites, recipe fill, loot tables and fluid recipes.",
       "description": "EMI for Horizon brings a fast item, tag and recipe browser tailored for Mors and Horizon 26.3.\n\n- Interactive Recipe Tree (BoM) with batch snapping and alternative recipe resolution\n- Left-hand Favourites sidebar and searchable Creative Mode item panel\n- One-click ingredient transfer (+) for Crafting, Furnace, Smoker, Blast Furnace, Stonecutter, Smithing and Brewing\n- Fluids, fuel burn times, composter chances, block/mob/chest loot tables and item tags\n- Rebindable keys under Options > Controls > EMI and 12 built-in translations",
-      "changelog": "Visual parity with upstream EMI across sidebars, recipe views, Recipe Tree, and settings; Sidebars and inventory controls: uses EMI's own interface textures for the corner EMI and Recipe Tree buttons, page arrows, sidebar type icons, Vanilla nine-patch frame, Modern checkerboard grid, dashed subpanel divider, and chess pieces; Recipe screen: now opens vertically centered over the blurred world without the inventory visible behind it, framed with EMI's nine-patch tabs, headers, recessed workstation strips, slot widgets, and flanking sidebars; Recipe Tree: opens on a full-screen dark canvas with",
+      "changelog": "Client commands: added `/emi view recipe`, `/emi view tree`, `/emi tree goal`, and `/emi tree resolution`; Disabled toast: toggling EMI off with Ctrl+O now shows the vanilla notification toast reminding you how to turn it back on; Extra shortcuts and toggles: added Copy ID, Set default recipe, Miscraft prevention, Craft-to-cursor and Craft-to-inventory binds, inventory search highlight styles (Dim, Outline, None), EMI button anchoring and offsets, and recipe screenshot button support; Configuration screen: enum options such as Cheat Mode now open their own selection screen (Always, Never, Crea",
       "authors": [
         "fosoaq"
       ],
