@@ -3,16 +3,16 @@
     {
       "id": "emi",
       "name": "EMI",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "repo": "fosoaq/emi-horizon",
-      "tag": "v0.8.0",
-      "file": "emi-0.8.0.hmod",
-      "size": 268727,
-      "sha256": "61c117dc9c03e0bade109533771c17b845356bed4cf4156252f0e2d653f6b3c0",
-      "published": "2026-12-28T13:26:51Z",
+      "tag": "v0.8.1",
+      "file": "emi-0.8.1.hmod",
+      "size": 273229,
+      "sha256": "ea82268e8af083fd3bca379608a5b7ea79bd65146a134438a5058c0678837c4a",
+      "published": "2026-12-28T22:27:43Z",
       "summary": "Item and recipe viewer for Horizon: crafting trees, favourites, recipe fill, loot tables and fluid recipes.",
       "description": "EMI for Horizon brings a fast item, tag and recipe browser tailored for Mors and Horizon 26.3.\n\n- Interactive Recipe Tree (BoM) with batch snapping and alternative recipe resolution\n- Left-hand Favourites sidebar and searchable Creative Mode item panel\n- One-click ingredient transfer (+) for Crafting, Furnace, Smoker, Blast Furnace, Stonecutter, Smithing and Brewing\n- Fluids, fuel burn times, composter chances, block/mob/chest loot tables and item tags\n- Rebindable keys under Options > Controls > EMI and 12 built-in translations",
-      "changelog": "EMI for Horizon 0.8.0; What's new:; Resource-pack JSON loaders: full support for `emi/aliases`, `emi/index/stacks`, `emi/recipe/defaults`, `emi/tag/exclusions`, `emi/category/properties`, `emi/recipe/filters`, and `emi/recipe/additions` (`emi:info`, `emi:world_interaction`) via Horizon's client reload pipeline; Status effect layout (`effect_location`): all 6 upstream modes (`Top` default, `LeftCompressed`, `RightCompressed`, `Left`, `Right`, `Hidden`), including EMI's centered top status effect bar with vanilla nine-slice cards and hover tooltips; Cropped recipe screenshots: clicking a recipe'",
+      "changelog": "Recipe tree zoom: headers, batch count, Total Cost, Leftovers, and stack counts now scale smoothly together when zooming in or out; Compact microfont counts: crafting steps in the Favorites sidebar show status-colored microfont badges, and fluid slots display compact volume amounts inside the slot; Crafting mode counters: long progress labels in the Recipe Tree now shrink automatically to fit inside their slot without overlapping adjacent items",
       "authors": [
         "fosoaq"
       ],
