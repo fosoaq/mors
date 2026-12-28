@@ -44,6 +44,27 @@ pub struct Manifest {
     /// Native mods that come with this release (older releases have none): put in the player's native mods folder once, for the next Build.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mods: Vec<BundledMod>,
+    /// Builds of this release with first-party native mods in them, made ahead of time (older releases have none):
+    /// the player who turns those mods on gets the ready files instead of a compile.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prebuilt: Vec<PrebuiltBuild>,
+}
+
+/// A build of the release with some first-party native mods in it: only the files that differ from the release's own
+/// build (their libraries and `native-mods.json`'s rows), in one archive.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PrebuiltBuild {
+    /// Exactly these mods are in it, each as the `.hmod` it was built from.
+    pub mods: Vec<PrebuiltMod>,
+    pub archive: FileRef,
+}
+
+/// A mod in a ready build: the `.hmod` it was compiled from, by version and by the SHA-256 of the file.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PrebuiltMod {
+    pub id: String,
+    pub version: String,
+    pub sha256: String,
 }
 
 /// A native mod the release brings: its `.hmod` and whether it starts turned on.
@@ -86,22 +107,28 @@ impl Manifest {
             .into_iter()
             .chain(self.launcher.iter().map(|l| &l.archive))
             .chain(self.sdk.iter().map(|s| &s.archive))
-            .chain(self.mods.iter().map(|m| &m.archive));
-        crate::github::Release {
-            tag_name: tag.to_owned(),
-            assets: files
-                .map(|f| crate::github::Asset {
-                    id: 0,
-                    name: f.file.clone(),
-                    size: f.size,
-                    browser_download_url: crate::github::asset_url(tag, &f.file),
-                })
-                .collect(),
-            body: None,
-            published_at: None,
-            prerelease: false,
-            draft: false,
-        }
+            .chain(self.mods.iter().map(|m| &m.archive))
+            .chain(self.prebuilt.iter().map(|p| &p.archive));
+        release_of(tag, files)
+    }
+}
+
+/// The release tagged `tag`, as far as `files` name its assets.
+pub fn release_of<'a>(tag: &str, files: impl Iterator<Item = &'a FileRef>) -> crate::github::Release {
+    crate::github::Release {
+        tag_name: tag.to_owned(),
+        assets: files
+            .map(|f| crate::github::Asset {
+                id: 0,
+                name: f.file.clone(),
+                size: f.size,
+                browser_download_url: crate::github::asset_url(tag, &f.file),
+            })
+            .collect(),
+        body: None,
+        published_at: None,
+        prerelease: false,
+        draft: false,
     }
 }
 
@@ -179,6 +206,7 @@ mod tests {
             launcher: None,
             sdk: None,
             mods: Vec::new(),
+            prebuilt: Vec::new(),
         })
         .unwrap()
     }
@@ -195,5 +223,18 @@ mod tests {
         changed[10] ^= 1;
         assert!(verify(&changed, &sig, &key).is_err());
         assert!(verify(&bytes, &sig, PUBLIC_KEY).is_err());
+    }
+
+    #[test]
+    fn a_manifest_without_ready_builds_reads_and_one_with_them_names_their_archives() {
+        let mut m: Manifest = serde_json::from_slice(&sample()).unwrap();
+        assert!(m.prebuilt.is_empty() && !String::from_utf8(sample()).unwrap().contains("prebuilt"));
+        m.prebuilt.push(PrebuiltBuild {
+            mods: vec![PrebuiltMod { id: "emi".into(), version: "0.6.0".into(), sha256: "ab".into() }],
+            archive: FileRef { file: "mors-mods-emi.tar.gz".into(), size: 7, sha256: "cd".into() },
+        });
+        let back: Manifest = serde_json::from_slice(&serde_json::to_vec(&m).unwrap()).unwrap();
+        assert_eq!(back, m);
+        assert!(m.release("mors-v0.1.0").asset("mors-mods-emi.tar.gz").is_ok());
     }
 }

@@ -118,6 +118,8 @@ jobs:
         run: python3 -I .github/scripts/official_nightly_test.py
       - name: The deps cleanup
         run: python3 -I .github/scripts/deps_cleanup_test.py
+      - name: The ready builds of the first-party mods
+        run: python3 -I .github/scripts/ready_builds_test.py
 
   game:
     needs: changes

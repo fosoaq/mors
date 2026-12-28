@@ -224,6 +224,7 @@ mod tests {
             base: "base".into(),
             build: build.into(),
             sha256: String::new(),
+            ready: Vec::new(),
         };
         home.save(&State { client: Some(one("2", "now")), kept: vec![one("1", "before")], ..State::default() })
             .unwrap();

@@ -30,6 +30,7 @@ pub mod mods;
 pub mod native;
 pub mod net;
 pub mod old_token;
+pub mod prebuilt;
 pub mod profiles;
 pub mod proxies;
 pub mod registry;

@@ -22,9 +22,17 @@
 //!       A release's manifests as downloaded into DIR (each with its .minisig), checked as the
 //!       launcher checks them; with DIR/assets.json (`gh api repos/…/releases/tags/TAG`) every
 //!       file they name must be on the release with that size and checksum.
+//!   mors-release prebuilt-pack --versions DIR --stock TAG --build TAG --mods ID:VERSION:SHA256,... --version VER
+//!                              --out DIR --entries DIR
+//!       A build with first-party mods in it (`--build`, made by Horizon's launcher program) against the release's
+//!       own build `--stock`: only the files that differ, in `mors-mods-....tar.gz` in `--out`, and the manifest row
+//!       for it in `--entries`. `package --ready DIR` and `add-prebuilt` read the rows.
+//!   mors-release add-prebuilt --manifest FILE --entries DIR --archives DIR --out DIR
+//!       The ready builds whose rows are in `--entries` (their archives in `--archives`), put into a release's
+//!       manifest (everything else kept) and signed again.
 //!   mors-release package --versions DIR --build TAG --base-name NAME --cli-app PATH
 //!                        --cli-version VER --version VER --out DIR [--no-sign yes]
-//!                        [--launcher-app PATH --launcher-version VER]
+//!                        [--launcher-app PATH --launcher-version VER] [--ready DIR]
 //!       From a Horizon launcher's versions folder: the native build TAG (Mors in it) and its
 //!       developer base, the base renamed NAME (a Nightly-style tag). Writes the package, the
 //!       archive of Horizon's own signed launcher program, the manifest and its signature.
@@ -32,7 +40,7 @@
 use mors_launcher::{
     archive::{self, Folder},
     github::sha256_file,
-    manifest::{self, Cli, FileRef, Manifest},
+    manifest::{self, Cli, FileRef, Manifest, PrebuiltBuild, PrebuiltMod},
 };
 use sha2::Digest;
 use std::{
@@ -58,6 +66,8 @@ fn main() {
         Some("sdk-pack") => sdk_pack(&flags(&args[1..])),
         Some("add-sdk") => add_sdk(&flags(&args[1..])),
         Some("add-mods") => add_mods(&flags(&args[1..])),
+        Some("prebuilt-pack") => prebuilt_pack(&flags(&args[1..])),
+        Some("add-prebuilt") => add_prebuilt(&flags(&args[1..])),
         Some("verify") => verify(Path::new(args.get(1).map(String::as_str).unwrap_or("."))),
         Some("sign-profiles") => sign_profiles(Path::new(args.get(1).map(String::as_str).unwrap_or("profiles"))),
         Some("sign-mods") => sign_mods(Path::new(args.get(1).map(String::as_str).unwrap_or("mods"))),
@@ -485,6 +495,10 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
         launcher,
         sdk,
         mods: bundled_mods(flags, &out)?,
+        prebuilt: match flags.get("ready") {
+            Some(dir) => ready_builds(Path::new(dir), &out)?,
+            None => Vec::new(),
+        },
     };
     let (manifest_path, signature_path) = write_signed(&manifest, &out, flags.get("no-sign").is_some())?;
     for path in [&package, &cli_archive, &manifest_path].into_iter().chain(signature_path.as_ref()) {
@@ -552,6 +566,105 @@ fn add_mods(flags: &HashMap<String, String>) -> Result<(), String> {
     let (manifest_path, signature_path) = write_signed(&m, &out, flags.get("no-sign").is_some())?;
     for path in m.mods.iter().map(|b| out.join(&b.archive.file)).chain([manifest_path]).chain(signature_path) {
         println!("{}  {}", fs::metadata(&path).map(|m| m.len()).unwrap_or(0), path.display());
+    }
+    Ok(())
+}
+
+/// `--mods ID:VERSION:SHA256,...`: the mods a ready build holds, each as the `.hmod` it was compiled from.
+fn prebuilt_mods(list: &str) -> Result<Vec<PrebuiltMod>, String> {
+    let mods: Vec<PrebuiltMod> = list
+        .split(',')
+        .filter(|i| !i.is_empty())
+        .map(|item| {
+            let parts: Vec<&str> = item.split(':').collect();
+            match parts[..] {
+                [id, version, sha256] if sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                    Ok(PrebuiltMod { id: id.into(), version: version.into(), sha256: sha256.to_lowercase() })
+                }
+                _ => Err(format!("--mods wants ID:VERSION:SHA256, not {item:?}")),
+            }
+        })
+        .collect::<Result<_, _>>()?;
+    if mods.is_empty() {
+        return Err("--mods names no mod".into());
+    }
+    Ok(mods)
+}
+
+/// `prebuilt-pack`: the archive of a build with first-party mods in it, and its manifest row.
+fn prebuilt_pack(flags: &HashMap<String, String>) -> Result<(), String> {
+    let versions = PathBuf::from(need(flags, "versions")?);
+    let (stock, build) = (need(flags, "stock")?, need(flags, "build")?);
+    let version = need(flags, "version")?;
+    let out = PathBuf::from(need(flags, "out")?);
+    let entries = PathBuf::from(need(flags, "entries")?);
+    let mut mods = prebuilt_mods(need(flags, "mods")?)?;
+    mods.sort_by(|a, b| a.id.cmp(&b.id));
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&entries).map_err(|e| e.to_string())?;
+    let record: serde_json::Value = serde_json::from_slice(
+        &fs::read(versions.join(build).join("native-mods.json")).map_err(|e| format!("native-mods.json: {e}"))?,
+    )
+    .map_err(|e| e.to_string())?;
+    // Each mod is in the build, at the version its `.hmod` says.
+    for m in &mods {
+        let held = record["mods"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|r| r["id"] == m.id.as_str() && r["version"] == m.version.as_str());
+        if !held {
+            return Err(format!("the build {build} does not hold {} {}", m.id, m.version));
+        }
+    }
+    let horizon = record["horizon"].as_str().ok_or("native-mods.json names no horizon")?;
+    let short = &horizon[..7.min(horizon.len())];
+    let ids: Vec<&str> = mods.iter().map(|m| m.id.as_str()).collect();
+    let archive_path =
+        out.join(format!("mors-mods-{}-{version}-{short}-{}.tar.gz", ids.join("+"), manifest::platform()));
+    mors_launcher::prebuilt::pack(&versions.join(stock), &versions.join(build), &archive_path)?;
+    let entry = PrebuiltBuild { mods, archive: file_ref(&archive_path)? };
+    let entry_path = entries.join(format!("{}.entry.json", entry.archive.file.trim_end_matches(".tar.gz")));
+    fs::write(&entry_path, serde_json::to_vec_pretty(&entry).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    println!("{}  {}", entry.archive.size, archive_path.display());
+    Ok(())
+}
+
+/// The ready builds whose rows (`*.entry.json`) are in `dir`, their archives in `archives`, as the manifest lists
+/// them, in a fixed order.
+fn ready_builds(dir: &Path, archives: &Path) -> Result<Vec<PrebuiltBuild>, String> {
+    let mut rows: Vec<PrebuiltBuild> = Vec::new();
+    for e in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".entry.json") {
+            continue;
+        }
+        let row: PrebuiltBuild = serde_json::from_slice(&fs::read(e.path()).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("{name}: {e}"))?;
+        // The archive the row names must be beside it, as the row says.
+        let archive = archives.join(&row.archive.file);
+        if file_ref(&archive)? != row.archive {
+            return Err(format!("{name}: {} is not the file the row names", row.archive.file));
+        }
+        rows.push(row);
+    }
+    rows.sort_by(|a, b| a.archive.file.cmp(&b.archive.file));
+    Ok(rows)
+}
+
+/// `add-prebuilt --manifest FILE --entries DIR --out DIR`: the ready builds put into a release's manifest, signed again.
+fn add_prebuilt(flags: &HashMap<String, String>) -> Result<(), String> {
+    let given = PathBuf::from(need(flags, "manifest")?);
+    let entries = PathBuf::from(need(flags, "entries")?);
+    let archives = PathBuf::from(need(flags, "archives")?);
+    let out = PathBuf::from(need(flags, "out")?);
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let mut m: Manifest = serde_json::from_slice(&fs::read(&given).map_err(|e| format!("{}: {e}", given.display()))?)
+        .map_err(|e| format!("the manifest does not read: {e}"))?;
+    m.prebuilt = ready_builds(&entries, &archives)?;
+    let (manifest_path, signature_path) = write_signed(&m, &out, flags.get("no-sign").is_some())?;
+    for path in [Some(&manifest_path), signature_path.as_ref()].into_iter().flatten() {
+        println!("{}  {}", fs::metadata(path).map(|m| m.len()).unwrap_or(0), path.display());
     }
     Ok(())
 }
@@ -771,7 +884,7 @@ fn verify(dir: &Path) -> Result<(), String> {
             m.launcher.as_ref().map(|l| &l.archive),
             m.sdk.as_ref().map(|s| &s.archive),
         ];
-        for file in files.into_iter().flatten() {
+        for file in files.into_iter().flatten().chain(m.prebuilt.iter().map(|p| &p.archive)) {
             let Some(assets) = &assets else { continue };
             let asset = assets["assets"]
                 .as_array()

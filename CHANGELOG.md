@@ -5,6 +5,11 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.29.0
+
+### Improved
+- **EMI and Horizonmatica**: every Mors release now carries the game built with them, one file for each combination you can turn on. Build in the launcher takes it in a moment instead of downloading the mod tools and compiling.
+
 ## 0.28.0
 
 The menu speaks Russian.
