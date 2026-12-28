@@ -563,6 +563,7 @@ impl Launcher {
         this.pid = this.sessions.first().map(|s| s.pid);
         this.since = this.playing.then(Instant::now);
         this.mods.first_party = mors_launcher::first_party::cached(&this.home);
+        this.mods.ready = flow::ready_noted(&this.home);
         this.open_from_env();
         if this.mods.find {
             this.mods_search(cx);
@@ -1249,13 +1250,11 @@ impl Launcher {
                 self.update_fresh |= new && self.answered;
                 self.launcher_offer(offer, cx);
             }
-            Event::FirstPartyMods { index, updated } => {
+            Event::FirstPartyMods { index, updated, ready } => {
                 self.mods.first_party = index;
+                self.mods.ready = ready;
                 if !updated.is_empty() {
-                    self.toast(trf(
-                        "Updated {mods}. Press Build and play to add the update to the game.",
-                        &[("mods", &updated.join(", "))],
-                    ));
+                    self.toast(trf("Updated {mods}.", &[("mods", &updated.join(", "))]));
                 }
                 self.mods_reload(cx);
             }

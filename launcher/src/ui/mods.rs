@@ -138,6 +138,11 @@ pub struct ModsState {
     pub registry_reading: bool,
     /// Mors' signed first-party optional mods (`EMI`, `Horizonmatica`, …), pinned at the top of Discover → Mods.
     pub first_party: mors_launcher::first_party::Index,
+    /// The ready builds of the installed Mors: a first-party mod is shown, installed and switched on only once one of
+    /// them holds its version (nothing is listed for a release before 0.29.0: all are).
+    pub ready: Vec<mors_launcher::manifest::PrebuiltBuild>,
+    /// The mods an automatic build was started for (so a build that failed is not tried again at once).
+    pub auto_built: HashSet<String>,
 }
 
 impl Default for ModsState {
@@ -185,6 +190,8 @@ impl Default for ModsState {
             registry: None,
             registry_reading: false,
             first_party: mors_launcher::first_party::embedded(),
+            ready: Vec::new(),
+            auto_built: HashSet::new(),
         }
     }
 }
@@ -341,6 +348,7 @@ impl Launcher {
                     }
                     Err(e) => this.toast(e),
                 }
+                this.auto_build_ready(cx);
                 cx.notify();
             });
         })
@@ -670,6 +678,11 @@ impl Launcher {
             return;
         };
         let first_party = hit.id.strip_prefix("mors:").and_then(|id| self.first_party_entry(id));
+        // Never a version that is not built yet (it is not listed either; this is for a page opened before).
+        if first_party.as_ref().is_some_and(|fp| !mors_launcher::first_party::offered(&self.mods.ready, fp)) {
+            self.toast(tr("This version is being prepared and comes in a few minutes.").into_owned());
+            return;
+        }
         let entry = if first_party.is_some() {
             None
         } else {
@@ -1575,7 +1588,7 @@ impl Launcher {
                     )
                     .child(text(12., DIM).whitespace_nowrap().overflow_hidden().text_ellipsis().child(note)),
             )
-            .child(status(if failed.is_some() { (t("Failed to build"), BAD) } else if waiting { (t("Needs a build"), FAINT) } else if item.on { (t("On"), GOOD) } else { (t("Off"), FAINT) }))
+            .child(status(if failed.is_some() { (t("Failed to build"), BAD) } else if waiting && self.nb.running && is_first_party { (t("Getting ready"), FAINT) } else if waiting { (t("Needs a build"), FAINT) } else if item.on { (t("On"), GOOD) } else { (t("Off"), FAINT) }))
             .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(switch(format!("sw-{key}"), item.on).on_click(
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -1964,7 +1977,14 @@ impl Launcher {
         // both Horizon and Modrinth when on page 1 and matching the search / category filter.
         let pinned_entries: Vec<mors_launcher::first_party::Entry> = if kind == CKind::Mod && self.mods.page == 0 {
             let cat = if horizon { None } else { self.mods.category.as_deref() };
-            self.mods.first_party.mods.iter().filter(|e| e.matches(&self.mods_query.text, cat)).cloned().collect()
+            self.mods
+                .first_party
+                .mods
+                .iter()
+                .filter(|e| mors_launcher::first_party::offered(&self.mods.ready, e))
+                .filter(|e| e.matches(&self.mods_query.text, cat))
+                .cloned()
+                .collect()
         } else {
             Vec::new()
         };
