@@ -5,6 +5,13 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.30.1
+
+A fix in the launcher; the game is the same as in 0.30.0.
+
+### Improved
+- **EMI and Horizonmatica**: a new version of either now gets its ready build on the Mors release soon after it comes out, so Build takes it in a moment without waiting for the next Mors release.
+
 ## 0.30.0
 
 ### Improved
