@@ -146,6 +146,7 @@ jobs:
       - name: The release's own files
         if: inputs.ready_of != ''
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.ready_of }}
         run: |
           .github/scripts/release_sources.sh check "$TAG"

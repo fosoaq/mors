@@ -117,9 +117,7 @@ jobs:
       run:
         shell: bash
     env:
-      GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.plan.outputs.tag }}
-      REHEARSAL: ${{ inputs.rehearsal && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -152,6 +150,8 @@ jobs:
       - name: The manifests with the new rows, signed
         # The signing key is read by this step only. Without the release's (a rehearsal), the one-time key's.
         env:
+          # The token only where `gh` is called: the step that builds mors-release holds neither it nor a key.
+          GH_TOKEN: ${{ github.token }}
           MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY || env.REHEARSAL_SIGN_KEY }}
           MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD || env.REHEARSAL_SIGN_PASSWORD }}
         run: |
@@ -185,6 +185,8 @@ jobs:
 
       - name: Upload, check
         if: ${{ !inputs.rehearsal }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
           # Names carry the start of the archive's checksum: one that is on the release already is the same file.
