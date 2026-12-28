@@ -31,16 +31,16 @@
     {
       "id": "horizonmatica",
       "name": "Horizonmatica",
-      "version": "0.10.0",
+      "version": "0.10.1",
       "repo": "fosoaq/horizonmatica",
-      "tag": "v0.10.0",
-      "file": "horizonmatica-0.10.0.hmod",
-      "size": 297418,
-      "sha256": "01f430257f25e6f6b645617b686f9eb291a3a09d0862e017c252db9b890a95dc",
-      "published": "2026-12-28T10:55:03Z",
+      "tag": "v0.10.1",
+      "file": "horizonmatica-0.10.1.hmod",
+      "size": 309247,
+      "sha256": "bd0a6e0cebfe1a195d9e4d58d3fc265637fc70855b768226c375f074edb0754a",
+      "published": "2026-12-28T11:11:46Z",
       "summary": "Litematica for Horizon: load .litematic schematics, render ghost blocks, verify builds, list materials and print block by block.",
       "description": "Horizonmatica brings Litematica-style schematic workflows to Mors on Horizon 26.3.\n\n- Load and position .litematic schematics with layer-by-layer ghost-block rendering\n- Live build verifier highlighting missing, wrong-state and extra blocks\n- Complete material list and HUD progress overlay\n- Block-by-block survival printer tuned for Mors' Horizon fork",
-      "changelog": "Horizonmatica now follows keksi2k's original: this release is its 0.5.6 with the extras of the earlier releases here on top. The menu is a screen of its own (M), every key is bound in Options › Controls, the settings are also on the mod's page in Options › Mods, and the mod speaks English, French, German and Spanish. Your settings and remembered placements carry over; Menu: a screen of its own with tabs, opened with M; the old one borrowed the Debug Options screen; Keys: every action is a key mapping of the game, bound in Options › Controls; Languages: French, German and Spanish besides Englis",
+      "changelog": "Horizonmatica speaks Russian: switch the game's language to Russian and the menu, the HUD, the chat, the settings in Options › Mods and the keys in Options › Controls follow; Languages: Russian, besides English, French, German and Spanish",
       "authors": [
         "keksi2k",
         "fosoaq"
