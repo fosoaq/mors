@@ -353,6 +353,20 @@ mod tests {
         assert!(find(&ready, &[]).is_none());
     }
 
+    /// By hand, on a release's files: `MORS_READY_VERSIONS` (the versions folder holding the release's build),
+    /// `MORS_READY_STOCK` (its name) and `MORS_READY_ARCHIVE` (a ready build's archive). Makes the build there.
+    #[test]
+    #[ignore]
+    fn assemble_a_ready_build_of_a_release() {
+        let get = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
+        let (versions, stock, archive) =
+            (get("MORS_READY_VERSIONS"), get("MORS_READY_STOCK"), get("MORS_READY_ARCHIVE"));
+        let sha = sha256_file(Path::new(&archive)).unwrap();
+        let name = name("3e35a524c792e74a17615411471887dadf8fbebb", &sha);
+        assemble(Path::new(&versions), &stock, Path::new(&archive), &name).unwrap();
+        println!("made {name}");
+    }
+
     #[test]
     fn only_plain_paths_pass() {
         for ok in ["a", "a/b.rs", "libemi.dylib"] {
