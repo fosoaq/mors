@@ -262,6 +262,19 @@ jobs:
             ! grep -q -- '-D warnings' tools/prebuilt_game.py || { echo "::error::-D warnings still in prebuilt_game.py"; exit 1; }
           fi
 
+      # The game's name and icon on a Mac come from the app Horizon's launcher program makes, which Mors rewrites
+      # (launcher/src/brand.rs). A pin that renames a key or the icon would show "horizon-client" in the Dock: the
+      # launcher's test runs on the fork's own app at this pin, so such a pin stops here, in an hour, not at a player.
+      - name: The fork's game app at the pin becomes Mors'
+        if: runner.os != 'Windows'
+        env:
+          MORS_FORK_GAME_APP_RS: ${{ matrix.wm }}/horizon/launcher/src/game_app.rs
+        run: |
+          cd launcher
+          CARGO_TARGET_DIR="$WM/target-launcher" cargo test --locked --no-default-features --lib the_forks_game_app_at_the_pin_becomes_mors 2>&1 | tee "$RUNNER_TEMP/brand.log"
+          # A test renamed away would run nothing and pass.
+          grep -q '^test result: ok. 1 passed' "$RUNNER_TEMP/brand.log"
+
       - name: The kept base
         if: steps.deps.outputs.cached == 'true'
         env:
