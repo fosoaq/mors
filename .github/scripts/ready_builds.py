@@ -102,6 +102,8 @@ def mods_arg(ready, ids):
 
 
 def main(argv):
+    # Bash reads what is printed: no carriage returns on Windows.
+    sys.stdout.reconfigure(newline="\n")
     match argv:
         case ["fetch", index, out]:
             fetch(index, out)
