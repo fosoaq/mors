@@ -32,6 +32,32 @@ class Sets(unittest.TestCase):
         self.assertEqual(rb.sets([]), [])
 
 
+class Pending(unittest.TestCase):
+    EMI = {"id": "emi", "version": "0.7.0", "sha256": "a" * 64}
+    HM = {"id": "horizonmatica", "version": "0.9.0", "sha256": "b" * 64}
+
+    def manifest(self, platform, *builds):
+        return {"platform": platform, "prebuilt": [{"mods": list(b), "archive": {}} for b in builds]}
+
+    def test_a_platform_with_a_build_holding_every_mod_as_the_same_file_has_nothing_pending(self):
+        ready = [self.EMI, self.HM]
+        self.assertEqual(rb.pending(ready, [self.manifest("linux-x64", [self.HM, self.EMI])]), [])
+        self.assertEqual(rb.pending(ready, [self.manifest("linux-x64", [self.EMI, self.HM, {"id": "x", "version": "1", "sha256": "c" * 64}])]), [])
+
+    def test_a_newer_mod_or_another_file_or_no_build_is_pending(self):
+        ready = [self.EMI, self.HM]
+        old = dict(self.EMI, version="0.6.0", sha256="d" * 64)
+        self.assertEqual(rb.pending(ready, [self.manifest("macos-arm64", [old, self.HM])]), ["macos-arm64"])
+        self.assertEqual(rb.pending(ready, [self.manifest("macos-arm64", [dict(self.EMI, sha256="e" * 64), self.HM])]), ["macos-arm64"])
+        self.assertEqual(rb.pending(ready, [self.manifest("windows-x64"), {"platform": "linux-x64"}]), ["windows-x64", "linux-x64"])
+
+    def test_each_platform_is_told_apart_and_no_native_mod_means_nothing_to_do(self):
+        ready = [self.EMI]
+        manifests = [self.manifest("macos-arm64", [self.EMI]), self.manifest("linux-x64", [])]
+        self.assertEqual(rb.pending(ready, manifests), ["linux-x64"])
+        self.assertEqual(rb.pending([], manifests), [])
+
+
 class Stage(unittest.TestCase):
     def test_repin_touches_only_the_native_pin_and_mixins(self):
         text = 'horizon = "keep"\n[native]\nhorizon = "old"\r\nmixins = "old"\ngame = "26.3"\n[other]\nmixins = "keep"\n'

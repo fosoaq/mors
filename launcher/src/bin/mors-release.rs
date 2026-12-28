@@ -619,10 +619,16 @@ fn prebuilt_pack(flags: &HashMap<String, String>) -> Result<(), String> {
     }
     let horizon = record["horizon"].as_str().ok_or("native-mods.json names no horizon")?;
     let short = &horizon[..7.min(horizon.len())];
-    let ids: Vec<&str> = mods.iter().map(|m| m.id.as_str()).collect();
-    let archive_path =
-        out.join(format!("mors-mods-{}-{version}-{short}-{}.tar.gz", ids.join("+"), manifest::platform()));
-    mors_launcher::prebuilt::pack(&versions.join(stock), &versions.join(build), &archive_path)?;
+    // The mods' versions and the start of the archive's checksum are in the name: a release gets new ready builds
+    // later (a mod came out), and an archive a manifest still names is never overwritten. The libraries are not
+    // reproducible, so the same mods built twice are two archives with two names.
+    let named: Vec<String> = mods.iter().map(|m| format!("{}-{}", m.id, m.version)).collect();
+    let stem = format!("mors-mods-{}-{version}-{short}-{}", named.join("+"), manifest::platform());
+    let packed = out.join(format!("{stem}.tar.gz.partial"));
+    mors_launcher::prebuilt::pack(&versions.join(stock), &versions.join(build), &packed)?;
+    let digest = file_ref(&packed)?.sha256;
+    let archive_path = out.join(format!("{stem}-{}.tar.gz", &digest[..8]));
+    fs::rename(&packed, &archive_path).map_err(|e| e.to_string())?;
     let entry = PrebuiltBuild { mods, archive: file_ref(&archive_path)? };
     let entry_path = entries.join(format!("{}.entry.json", entry.archive.file.trim_end_matches(".tar.gz")));
     fs::write(&entry_path, serde_json::to_vec_pretty(&entry).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;

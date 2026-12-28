@@ -631,20 +631,22 @@ fn ready_build(
     }
     let Some(wanted) = held_files(&cli.native_home(), ids) else { return Ok(None) };
     let (tx, rx) = async_channel::unbounded();
-    // What the release has ready: as the install noted it, else as the signed manifest says now.
-    let release;
-    let ready = if client.ready.is_empty() {
-        match crate::flow::chosen(home, &tx, Some(&client.release)) {
-            Ok((r, m)) if m.build == client.build => {
-                release = r;
-                m.prebuilt
+    // What the release has ready: as the install noted it, and when that holds no build for these mods (or noted none),
+    // as the release's signed manifest says now: a mod that came out after Mors did gets its ready build added to the
+    // manifest later.
+    let mut ready = client.ready.clone();
+    let mut release = None;
+    if crate::prebuilt::find(&ready, &wanted).is_none() {
+        if let Ok((r, m)) = crate::flow::chosen(home, &tx, Some(&client.release)) {
+            if m.build == client.build {
+                crate::flow::note_ready(home, &client.release, &m);
+                release = Some(r);
+                ready = m.prebuilt;
             }
-            _ => return Ok(None),
         }
-    } else {
-        release = crate::manifest::release_of(&client.release, client.ready.iter().map(|b| &b.archive));
-        client.ready.clone()
-    };
+    }
+    let release =
+        release.unwrap_or_else(|| crate::manifest::release_of(&client.release, ready.iter().map(|b| &b.archive)));
     let Some(found) = crate::prebuilt::find(&ready, &wanted) else { return Ok(None) };
     if !stock_here {
         return Ok(None);

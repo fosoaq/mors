@@ -11,6 +11,10 @@
                                        game commit PIN and the mixins tool MIXINS, as Mors and Baritone are
   ready_builds.py mods DIR/ready.json IDS
                                        IDS as `mors-release prebuilt-pack --mods` wants them: id:version:sha256,...
+  ready_builds.py pending DIR/ready.json MANIFEST...
+                                       the platforms of those release manifests (manifest-<platform>.json) that have
+                                       no ready build with every mod of ready.json as the same version and file,
+                                       one a line: what a release still needs after a mod came out
 
 Reads GitHub with `gh` (GH_TOKEN)."""
 import hashlib
@@ -73,6 +77,20 @@ def repin(text, pin, mixins):
     return "".join(lines)
 
 
+def pending(ready, manifests):
+    """The platforms of `manifests` (parsed release manifests) with no ready build holding every mod in `ready`."""
+    wanted = {(m["id"], m["version"], m["sha256"].lower()) for m in ready}
+    out = []
+    for manifest in manifests:
+        held = [
+            {(m["id"], m["version"], m["sha256"].lower()) for m in build.get("mods", [])}
+            for build in manifest.get("prebuilt", [])
+        ]
+        if wanted and not any(wanted <= have for have in held):
+            out.append(manifest["platform"])
+    return out
+
+
 def stage(directory, ids, pin, mixins, into):
     ready = {m["id"]: m for m in json.loads((Path(directory) / "ready.json").read_text())}
     for mod_id in ids.split(","):
@@ -104,6 +122,8 @@ def main(argv):
             print("\n".join(sets(json.loads(Path(ready).read_text()))))
         case ["stage", directory, ids, pin, mixins, into]:
             stage(directory, ids, pin, mixins, into)
+        case ["pending", ready, *manifests]:
+            print("\n".join(pending(json.loads(Path(ready).read_text()), [json.loads(Path(m).read_text()) for m in manifests])))
         case ["mods", ready, ids]:
             print(mods_arg(json.loads(Path(ready).read_text()), ids))
         case _:

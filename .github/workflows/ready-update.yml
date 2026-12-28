@@ -1,0 +1,204 @@
+# Keeps the latest Mors release's ready builds (the first-party mods compiled ahead of time, see build-game.yml) in step
+# with the signed mods feed. A release makes them from the mods the feed holds on that day; a mod that comes out later
+# would send every player who has it to a compile of their own (the mod tools, 430 MB, and minutes) until the next Mors.
+# So when the feed changes, or a release is finished, this looks at the latest release's manifests, and for each system
+# that has no ready build with every mod of the feed, as the same file:
+#   1. build-game.yml (`ready_of`) makes it from the release's own sources and its published build, no key;
+#   2. the last job puts the new archives on the release and their rows into its manifests, signed again with the
+#      release key (the archives first, the manifests last: a manifest never names a file that is not there).
+# The launcher reads the manifest of the release it installed again (not only the list the install noted), so players of
+# a release already installed find the new rows too.
+#
+# By hand (Actions -> ready-update -> Run workflow): on main it brings the latest release up to date; with `rehearsal`
+# it builds and signs with a one-time key and publishes nothing, for an older release too (`tag`).
+name: ready-update
+
+on:
+  push:
+    branches: [main]
+    paths: [mods/index.json]
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      rehearsal:
+        description: "Build, sign and check, publish nothing"
+        type: boolean
+        default: false
+      tag:
+        description: "A rehearsal only: the release to look at (mors-vX.Y.Z); empty = the latest"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  # One at a time; a rehearsal waits for nothing and holds nothing up.
+  group: ${{ inputs.rehearsal && format('ready-update-rehearsal-{0}', github.run_id) || 'ready-update' }}
+  cancel-in-progress: false
+
+env:
+  RUST: "1.99.1"
+  PLATFORMS: "macos-arm64 linux-x64 windows-x64"
+
+jobs:
+  plan:
+    # A release the run of `release` did not publish (it failed) has nothing new to look at, and the others look.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      go: ${{ steps.plan.outputs.go }}
+      tag: ${{ steps.plan.outputs.tag }}
+      platforms: ${{ steps.plan.outputs.platforms }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What the latest release lacks
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASKED: ${{ inputs.tag }}
+          REHEARSAL: ${{ inputs.rehearsal && 'true' || 'false' }}
+        run: |
+          go=false; platforms=""
+          tag=$(gh release list --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName')
+          if [ -n "$ASKED" ]; then
+            [ "$REHEARSAL" = true ] || { echo "::error::only a rehearsal looks at another release than the latest"; exit 1; }
+            tag=$ASKED
+          fi
+          [ -n "$tag" ] || { echo "::error::no release"; exit 1; }
+          mkdir -p dl feed
+          gh release download "$tag" -D dl -p 'manifest-*.json'
+          # The feed's native mods, each from its release, checked against the signed feed.
+          python3 -I .github/scripts/ready_builds.py fetch mods/index.json feed
+          platforms=$(python3 -I .github/scripts/ready_builds.py pending feed/ready.json dl/manifest-*.json | paste -sd, -)
+          if [ -z "$platforms" ]; then
+            echo "Every ready build of $tag holds the feed's mods: nothing to do."
+          elif ! why=$(.github/scripts/release_sources.sh check "$tag"); then
+            # Another pin than main's: its base, exporters and inputs are not this checkout's. The next release has them.
+            echo "::notice::$why Its ready builds follow with the next Mors release."
+            platforms=""
+          else
+            go=true
+            echo "$tag lacks ready builds with the feed's mods for: $platforms"
+          fi
+          { echo "go=$go"; echo "tag=$tag"; echo "platforms=$platforms"; } >> "$GITHUB_OUTPUT"
+
+  game:
+    needs: plan
+    if: needs.plan.outputs.go == 'true'
+    uses: ./.github/workflows/build-game.yml
+    with:
+      platforms: ${{ needs.plan.outputs.platforms }}
+      ready_of: ${{ needs.plan.outputs.tag }}
+
+  publish:
+    needs: [plan, game]
+    # A system whose build did not compile has no artifact: the others are still put on the release. The run is red
+    # then (the `game` leg is), so it is seen.
+    if: >-
+      always() && needs.plan.outputs.go == 'true' &&
+      (needs.game.result == 'success' || needs.game.result == 'failure')
+    # The release key lives in this environment, which only main may use: a rehearsal has none, and signs with a
+    # one-time key of its own instead.
+    environment: ${{ !inputs.rehearsal && 'release' || '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: mors-release
+        run: |
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
+          (cd launcher && cargo build --release --locked --no-default-features --bin mors-release)
+
+      - name: A rehearsal's one-time key
+        if: inputs.rehearsal
+        run: |
+          launcher/target/release/mors-release rehearsal-key "$RUNNER_TEMP/rehearsal-key"
+          k="$RUNNER_TEMP/rehearsal-key"
+          {
+            echo "REHEARSAL_SIGN_PASSWORD=$(cat "$k/password")"
+            echo "MORS_REHEARSAL_PUBLIC_KEY<<END_OF_KEY"; cat "$k/public.key"; echo; echo "END_OF_KEY"
+            echo "REHEARSAL_SIGN_KEY<<END_OF_KEY"; cat "$k/secret.key"; echo; echo "END_OF_KEY"
+          } >> "$GITHUB_ENV"
+          rm -r "$k"
+
+      - name: The ready builds the legs made
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: built
+          pattern: ready-*
+
+      - name: The manifests with the new rows, signed
+        # The signing key is read by this step only. Without the release's (a rehearsal), the one-time key's.
+        env:
+          # The token only where `gh` is called: the step that builds mors-release holds neither it nor a key.
+          GH_TOKEN: ${{ github.token }}
+          MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY || env.REHEARSAL_SIGN_KEY }}
+          MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD || env.REHEARSAL_SIGN_PASSWORD }}
+        run: |
+          rel=launcher/target/release/mors-release
+          shopt -s nullglob
+          mkdir -p signed archives
+          made=0
+          for dir in built/ready-*; do
+            p=${dir#built/ready-}
+            # Only a system this repository builds for.
+            grep -Fqw -- "$p" <<< "$PLATFORMS" || { echo "::error::an artifact for '$p'"; exit 1; }
+            mkdir -p "given/$p" "out-$p"
+            gh release download "$TAG" -D "given/$p" -p "manifest-$p.json" -p "manifest-$p.json.minisig"
+            # Only a manifest the release key signed, for this tag and platform, is signed again (a rehearsal
+            # checks the real manifest with the real key, then its own with its own).
+            env -u MORS_REHEARSAL_PUBLIC_KEY $rel verify "given/$p"
+            m="given/$p/manifest-$p.json"
+            [ "$(jq -r .version "$m")" = "${TAG#mors-v}" ] && [ "$(jq -r .platform "$m")" = "$p" ] || { echo "::error::$m is not $p ${TAG#mors-v}"; exit 1; }
+            $rel add-prebuilt --manifest "$m" --entries "$dir/ready" --archives "$dir/dist" --out "out-$p"
+            cp "$dir"/dist/mors-mods-*.tar.gz archives/
+            cp "out-$p/manifest-$p.json" "out-$p/manifest-$p.json.minisig" signed/
+            made=$((made + 1))
+          done
+          [ "$made" -gt 0 ] || { echo "::error::no leg left a ready build"; exit 1; }
+          ls -la archives signed
+
+      - name: The signed manifests, checked as the launcher checks them
+        run: |
+          launcher/target/release/mors-release verify signed
+          for f in signed/manifest-*.json; do [ -s "$f.minisig" ]; done
+
+      - name: Upload, check
+        if: ${{ !inputs.rehearsal }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          # Names carry the start of the archive's checksum: one that is on the release already is the same file.
+          gh release view "$TAG" --json assets -q '.assets[].name' > on-release.txt
+          for f in archives/*.tar.gz; do
+            grep -Fxq -- "$(basename "$f")" on-release.txt && { echo "$(basename "$f") is there already"; continue; }
+            gh release upload "$TAG" "$f"
+          done
+          # The manifests last, each with its signature, in one go: a manifest never names a file that is not there.
+          for f in signed/manifest-*.json; do gh release upload "$TAG" --clobber "$f" "$f.minisig"; done
+          mkdir chk
+          gh release download "$TAG" -D chk -p 'manifest-*'
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > chk/assets.json
+          launcher/target/release/mors-release verify chk
+          echo "$TAG: ready builds updated for $(cd signed && ls manifest-*.json | sed 's/manifest-\(.*\)\.json/\1/' | tr '\n' ' ')"
