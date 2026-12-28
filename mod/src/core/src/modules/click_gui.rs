@@ -18,4 +18,8 @@ pub fn info() -> Info {
                 .on_release()
                 .help("How large the menu, the HUD editor and the other Mors screens are drawn."),
         )
+        .setting(
+            Setting::choice("language", "Language", &crate::lang::CHOICES, "Auto")
+                .help("The words of the menu and the other Mors screens. Auto follows the game's language."),
+        )
 }

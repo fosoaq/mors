@@ -6,6 +6,7 @@
 //! and a row per entry with a button that removes it.
 
 use super::{ClickGui, Hit as Top};
+use crate::lang::tr;
 use crate::{
     kit::{self, Align, DIM, Field, INK, Look, S2, S3, Scroll, bold, medium},
     matching,
@@ -165,7 +166,7 @@ impl ClickGui {
         ui.rect([x, y, w, h], 18.0, 0xFF12_1215);
         ui.hit([x, y, w, h], Top::Win(Hit::Pane));
         let s = &r.info(i).settings[j];
-        ui.text([x + 22.0, y + 22.0], s.name, bold(20), INK);
+        ui.text([x + 22.0, y + 22.0], &tr(s.name), bold(20), INK);
         let close = [x + w - 22.0 - 32.0, y + 16.0, 32.0, 32.0];
         if ui.hover(close) {
             ui.rect(close, 8.0, S3);
@@ -179,25 +180,39 @@ impl ClickGui {
             self.window = Some(win);
             return;
         }
-        ui.field([x + 22.0, y + 64.0, w - 44.0, 40.0], Some("search"), &win.search, "Search", Top::Win(Hit::Search));
+        ui.field(
+            [x + 22.0, y + 64.0, w - 44.0, 40.0],
+            Some("search"),
+            &win.search,
+            &tr("Search"),
+            Top::Win(Hit::Search),
+        );
         let chosen = chosen_of(r, i, j);
-        let chosen_label = if chosen.is_empty() { "Chosen".to_owned() } else { format!("Chosen ({})", chosen.len()) };
-        ui.choices([x + 22.0, y + 114.0, 220.0, 34.0], &["All", &chosen_label], usize::from(win.chosen), false, |n| {
-            Top::Win(Hit::Tab(n == 1))
-        });
+        let chosen_label = if chosen.is_empty() {
+            tr("Chosen").into_owned()
+        } else {
+            crate::lang::trf("Chosen ({n})", &[("n", &chosen.len().to_string())])
+        };
+        ui.choices(
+            [x + 22.0, y + 114.0, 220.0, 34.0],
+            &[&tr("All"), &chosen_label],
+            usize::from(win.chosen),
+            false,
+            |n| Top::Win(Hit::Tab(n == 1)),
+        );
         let changed = r.state(i).values[j] != s.default;
-        let rw = ui.button_width("Reset", Some("rotate-ccw"));
+        let rw = ui.button_width(&tr("Reset"), Some("rotate-ccw"));
         ui.button(
             [x + w - 22.0 - rw, y + 114.0, rw, 34.0],
-            "Reset",
+            &tr("Reset"),
             Some("rotate-ccw"),
             if changed { Look::Plain } else { Look::Off },
             Top::Win(Hit::Reset),
         );
-        let cw = ui.button_width("Clear", Some("trash-2"));
+        let cw = ui.button_width(&tr("Clear"), Some("trash-2"));
         ui.button(
             [x + w - 22.0 - rw - 8.0 - cw, y + 114.0, cw, 34.0],
-            "Clear",
+            &tr("Clear"),
             Some("trash-2"),
             if chosen.is_empty() { Look::Off } else { Look::Bad },
             Top::Win(Hit::Clear),
@@ -225,7 +240,7 @@ impl ClickGui {
         if lead + shown.len() == 0 {
             ui.line(
                 [list[0], list[1] + 20.0, list[2], 24.0],
-                if win.chosen { "Nothing chosen yet" } else { "Nothing here" },
+                &tr(if win.chosen { "Nothing chosen yet" } else { "Nothing here" }),
                 medium(15),
                 DIM,
                 Align::Middle,
@@ -243,7 +258,7 @@ impl ClickGui {
                 ui.icon_in([rr[0] + 10.0, rr[1], 24.0, ROW], "plus", 17.0, ui.cx.accent);
                 ui.line(
                     [rr[0] + 46.0, rr[1], rr[2] - 60.0, ROW],
-                    &format!("Add {typed}"),
+                    &crate::lang::trf("Add {name}", &[("name", &typed)]),
                     medium(15),
                     INK,
                     Align::Left,
@@ -284,7 +299,7 @@ impl ClickGui {
                 Align::Left,
             );
             if is_enchant && let Some(max) = crate::modules::villager_roller::max_enchant_level(id) {
-                let tag = format!("Max {}", crate::modules::villager_roller::roman(max));
+                let tag = crate::lang::trf("Max {n}", &[("n", crate::modules::villager_roller::roman(max))]);
                 ui.line([rr[0] + rr[2] - 110.0, rr[1], 56.0, ROW], &tag, medium(12), DIM, Align::Right);
             }
             ui.switch(
@@ -306,17 +321,17 @@ impl ClickGui {
         let s = &r.info(i).settings[j];
         let typed = win.search.text.trim().to_owned();
         let fresh = !typed.is_empty() && !chosen_of(r, i, j).contains(&typed);
-        let aw = ui.button_width("Add", Some("plus"));
+        let aw = ui.button_width(&tr("Add"), Some("plus"));
         ui.field(
             [x + 22.0, y + 64.0, w - 44.0 - aw - 8.0, 40.0],
             Some("pencil"),
             &win.search,
-            "New entry",
+            &tr("New entry"),
             Top::Win(Hit::Search),
         );
         ui.button(
             [x + w - 22.0 - aw, y + 64.0, aw, 40.0],
-            "Add",
+            &tr("Add"),
             Some("plus"),
             if fresh { Look::Main } else { Look::Off },
             Top::Win(Hit::Add),
@@ -324,24 +339,23 @@ impl ClickGui {
 
         let chosen = chosen_of(r, i, j);
         let count = match chosen.len() {
-            0 => "No entries yet".to_owned(),
-            1 => "1 entry".to_owned(),
-            n => format!("{n} entries"),
+            0 => tr("No entries yet").into_owned(),
+            n => crate::lang::trn(n, "{n} entry", "{n} entries"),
         };
         ui.line([x + 22.0, y + 114.0, 220.0, 34.0], &count, medium(15), DIM, Align::Left);
         let changed = r.state(i).values[j] != s.default;
-        let rw = ui.button_width("Reset", Some("rotate-ccw"));
+        let rw = ui.button_width(&tr("Reset"), Some("rotate-ccw"));
         ui.button(
             [x + w - 22.0 - rw, y + 114.0, rw, 34.0],
-            "Reset",
+            &tr("Reset"),
             Some("rotate-ccw"),
             if changed { Look::Plain } else { Look::Off },
             Top::Win(Hit::Reset),
         );
-        let cw = ui.button_width("Clear", Some("trash-2"));
+        let cw = ui.button_width(&tr("Clear"), Some("trash-2"));
         ui.button(
             [x + w - 22.0 - rw - 8.0 - cw, y + 114.0, cw, 34.0],
-            "Clear",
+            &tr("Clear"),
             Some("trash-2"),
             if chosen.is_empty() { Look::Off } else { Look::Bad },
             Top::Win(Hit::Clear),
@@ -351,7 +365,7 @@ impl ClickGui {
         let off = win.scroll.lay(chosen.len() as f32 * ROW, list[3]);
         ui.clip(list);
         if chosen.is_empty() {
-            ui.line([list[0], list[1] + 20.0, list[2], 24.0], "Nothing here", medium(15), DIM, Align::Middle);
+            ui.line([list[0], list[1] + 20.0, list[2], 24.0], &tr("Nothing here"), medium(15), DIM, Align::Middle);
         }
         let first = (-off / ROW).floor().max(0.0) as usize;
         let last = ((list[3] - off) / ROW).ceil().max(0.0) as usize;

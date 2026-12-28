@@ -5,6 +5,13 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.28.0
+
+The menu speaks Russian.
+
+### New
+- **Language**: a new setting in Click GUI. Auto follows the game's language, or choose English or Russian. In Russian the menu shows every module's name and description, every setting with its options, the categories, the search box and the list windows; whatever is not translated stays in English. Search finds a module by its English or its Russian name.
+
 ## 0.27.2
 
 ### Fixed

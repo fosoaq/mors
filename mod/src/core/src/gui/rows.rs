@@ -1,6 +1,7 @@
 //! The settings under an unfolded module: which rows there are, and how each is drawn.
 
 use super::{ANIM_MS, Anim, ClickGui, Hit, Popup, Typing, W};
+use crate::lang::tr;
 use crate::{
     bind::{self, Bind},
     kit::{self, Align, Argb, Ctx, DIM, FAINT, INK, Rect, S3, S4, SOFT, ease, fade, medium},
@@ -162,7 +163,7 @@ fn shown_number(r: &Registry, i: usize, j: usize, value: &Value) -> String {
         _ => "",
     };
     let sep = if unit.is_empty() || unit == "%" || unit == "°" { "" } else { " " };
-    format!("{}{sep}{unit}", s.show(value))
+    format!("{}{sep}{}", s.show(value), tr(unit))
 }
 
 fn chip_places(names: &[&str], w: f32, width: &dyn Fn(&str, kit::Font) -> f32) -> Vec<(String, Rect)> {
@@ -171,7 +172,7 @@ fn chip_places(names: &[&str], w: f32, width: &dyn Fn(&str, kit::Font) -> f32) -
     names
         .iter()
         .map(|name| {
-            let label = kit::elide(name, w - 16.0, font, width);
+            let label = kit::elide(&tr(name), w - 16.0, font, width);
             let cw = width(&label, font) + 16.0;
             if x + cw > w && x > 0.0 {
                 x = 0.0;
@@ -262,7 +263,7 @@ impl ClickGui {
                 ui.icon(if open { "chevron-down" } else { "chevron-right" }, [x, y + 10.0], 12.0, FAINT);
                 ui.line(
                     [x + 17.0, y + 4.0, w - 17.0, GROUP - 4.0],
-                    g,
+                    &tr(g),
                     medium(13),
                     if over { SOFT } else { FAINT },
                     Align::Left,
@@ -271,7 +272,7 @@ impl ClickGui {
             }
             Row::Label(i, j) => {
                 let s = &r.info(i).settings[j];
-                ui.line([x, y, w - 24.0, LABEL], s.name, medium(13), name_ink, Align::Left);
+                ui.line([x, y, w - 24.0, LABEL], &tr(s.name), medium(13), name_ink, Align::Left);
                 self.reset_icon(ui, r, i, j, [x + w - 20.0, y], accent);
             }
             Row::Chips(i, j, _) => {
@@ -309,7 +310,7 @@ impl ClickGui {
                 };
                 let text = shown_number(r, i, j, &value);
                 let tw = ui.width(&text, medium(13));
-                ui.line([x, y, w - tw - 26.0, 22.0], s.name, medium(13), name_ink, Align::Left);
+                ui.line([x, y, w - tw - 26.0, 22.0], &tr(s.name), medium(13), name_ink, Align::Left);
                 ui.line([x + w - tw, y, tw + 1.0, 22.0], &text, medium(13), INK, Align::Left);
                 self.reset_icon(ui, r, i, j, [x + w - tw - 22.0, y], accent);
                 ui.slider(
@@ -367,10 +368,10 @@ impl ClickGui {
                 let info = r.info(i);
                 let bind = &r.state(i).bind;
                 let text =
-                    if self.typing == Some(Typing::Bind(i)) { "press a key…".to_owned() } else { bind.label() };
+                    if self.typing == Some(Typing::Bind(i)) { tr("press a key…").into_owned() } else { bind.label() };
                 ui.hit(area, Hit::Bind(i));
                 let left = self.value_box(ui, [x, y, w], &text, over, self.typing == Some(Typing::Bind(i)));
-                ui.line([x, y, left - x - 24.0, LINE], "Key bind", medium(13), name_ink, Align::Left);
+                ui.line([x, y, left - x - 24.0, LINE], &tr("Key bind"), medium(13), name_ink, Align::Left);
                 if *bind != default_bind(info) {
                     self.reset_button(ui, [left - 22.0, y], BIND, i, accent);
                 }
@@ -395,9 +396,9 @@ impl ClickGui {
                         sr[0]
                     }
                     (Kind::Choice(options), Value::Choice(n)) => {
-                        let text = options.get(*n).copied().unwrap_or("?");
+                        let text = tr(options.get(*n).copied().unwrap_or("?"));
                         let open = matches!(self.popup, Some(Popup::Choice { i: pi, j: pj, .. }) if (pi, pj) == (i, j));
-                        let b = self.drop_box(ui, [x, y, w], text, "chevron-down", open);
+                        let b = self.drop_box(ui, [x, y, w], &text, "chevron-down", open);
                         self.anchor_choice(i, j, b);
                         b[0]
                     }
@@ -405,14 +406,14 @@ impl ClickGui {
                         let text = list_summary(items, s.ids.is_none());
                         self.drop_box(ui, [x, y, w], &text, "chevron-right", false)[0]
                     }
-                    (Kind::Action(label), _) => self.drop_box(ui, [x, y, w], label, "chevron-right", false)[0],
+                    (Kind::Action(label), _) => self.drop_box(ui, [x, y, w], &tr(label), "chevron-right", false)[0],
                     (Kind::Text { .. }, Value::Text(t)) => match self.editing_text(i, j).cloned() {
                         Some(f) => self.edit_box(ui, [x, y, w], &f),
                         None => self.value_box(ui, [x, y, w], t, over, false),
                     },
                     _ => x + w,
                 };
-                ui.line([x, y, left - x - 24.0, LINE], s.name, medium(13), name_ink, Align::Left);
+                ui.line([x, y, left - x - 24.0, LINE], &tr(s.name), medium(13), name_ink, Align::Left);
                 self.reset_icon(ui, r, i, j, [left - 22.0, y], accent);
             }
         }
@@ -489,7 +490,7 @@ impl ClickGui {
         let (Kind::Choice(options), Value::Choice(now)) = (&r.info(i).settings[j].kind, &r.state(i).values[j]) else {
             return;
         };
-        let widest = options.iter().map(|o| ui.width(o, medium(13))).fold(0.0, f32::max);
+        let widest = options.iter().map(|o| ui.width(&tr(o), medium(13))).fold(0.0, f32::max);
         let w = (widest + 50.0).max(by[2]);
         let tall = options.len() as f32 * 26.0 + 8.0;
         let screen = ui.cx.size;
@@ -504,7 +505,7 @@ impl ClickGui {
             }
             ui.line(
                 [rr[0] + 10.0, rr[1], rr[2] - 34.0, rr[3]],
-                name,
+                &tr(name),
                 medium(13),
                 if k == *now { INK } else { SOFT },
                 Align::Left,

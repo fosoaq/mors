@@ -36,7 +36,7 @@ server, a game mode). A link to how another client does it is fine in the issue;
 
    A change to how a module plays should also be tried in the game: building the client needs the Horizon fork's
    developer base (README, "Building the client").
-4. Write everything in English; only the Russian translations (`ru_ru`, `launcher/lang/ru.json`) are Russian.
+4. Write everything in English; only the Russian translations (`ru_ru`, `launcher/lang/ru.json`, `mod/assets/mors/lang/ru_ru.json`) are Russian.
 
 ### Commit messages and the changelog
 

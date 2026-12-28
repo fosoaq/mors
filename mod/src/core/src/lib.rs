@@ -8,6 +8,7 @@ pub mod figure;
 pub mod gui;
 pub mod hud_layout;
 pub mod kit;
+pub mod lang;
 pub mod live;
 pub mod matching;
 pub mod memory;
