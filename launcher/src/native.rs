@@ -498,19 +498,39 @@ pub fn compile_words(lines: &[String]) -> String {
 /// Builds the native mods of the instance beside Mors, fetching the mod tools first when they are
 /// not on the computer. `report` hears every step.
 pub fn build(home: &Home, cli: &crate::cli::Cli, report: &mut dyn FnMut(Update)) -> Result<Report, String> {
+    build_as(home, cli, false, report)
+}
+
+/// The build the launcher makes by itself, without a question: only a ready build (files the signed manifest names,
+/// no mod tools, no compile). Anything that would compile native code stops here with an error and waits for the
+/// player, who is asked first (Build).
+pub fn build_ready(home: &Home, cli: &crate::cli::Cli, report: &mut dyn FnMut(Update)) -> Result<Report, String> {
+    build_as(home, cli, true, report)
+}
+
+fn build_as(
+    home: &Home,
+    cli: &crate::cli::Cli,
+    ready_only: bool,
+    report: &mut dyn FnMut(Update),
+) -> Result<Report, String> {
     let client = home.load().client.ok_or("Mors is not installed.")?;
-    // Refresh signed first-party mods so any installed one (e.g. EMI) builds at its latest version.
-    match crate::first_party::sync_installed(home, Some(cli)) {
-        Ok((_, updated)) if !updated.is_empty() => {
-            report(Update::Line(format!("Updated before building: {}.", updated.join(", "))));
+    if !ready_only {
+        // Refresh signed first-party mods so any installed one (e.g. EMI) builds at its latest version.
+        match crate::first_party::sync_installed(home, Some(cli)) {
+            Ok((_, updated)) if !updated.is_empty() => {
+                report(Update::Line(format!("Updated before building: {}.", updated.join(", "))));
+            }
+            Ok(_) => {}
+            Err(e) => report(Update::Line(format!("Could not check Mors' mod updates: {e}"))),
         }
-        Ok(_) => {}
-        Err(e) => report(Update::Line(format!("Could not check Mors' mod updates: {e}"))),
     }
     let ids = wanted(cli);
     match ready_build(home, cli, &client, &ids, report) {
         Ok(Some(done)) => return Ok(done),
+        Ok(None) if ready_only => return Err("There is no ready build for your mods: press Build.".into()),
         Ok(None) => {}
+        Err(e) if ready_only => return Err(format!("The ready build did not work out ({e}): press Build.")),
         Err(e) => report(Update::Line(format!("The ready build did not work out ({e}); building it here instead."))),
     }
     if !sdk_present(home, &client.horizon) {

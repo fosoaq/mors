@@ -314,8 +314,43 @@ pub fn installed_versions(folder: &Path) -> HashMap<String, String> {
     map
 }
 
+/// Whether a ready build holds `entry`: the same version, built from the same file.
+pub fn covered(ready: &[manifest::PrebuiltBuild], entry: &Entry) -> bool {
+    ready.iter().any(|b| {
+        b.mods
+            .iter()
+            .any(|m| m.id == entry.id && m.version == entry.version && m.sha256.eq_ignore_ascii_case(&entry.sha256))
+    })
+}
+
+/// Whether the player may have `entry` now. The installed Mors release lists its ready builds (`ready`, not empty:
+/// releases before 0.29.0 list none): a version is the player's only once one of them holds it, so a mod is never
+/// seen, downloaded or switched on before it is built. Until then the player keeps the version they have.
+pub fn offered(ready: &[manifest::PrebuiltBuild], entry: &Entry) -> bool {
+    ready.is_empty() || covered(ready, entry)
+}
+
+/// The ready builds of the installed release as of now: the list its record holds, and when the feed names a mod
+/// that list does not hold, the release's signed manifest, read again (a mod that came out after Mors did gets its
+/// ready build added to the manifest later; the record keeps the new list).
+pub fn ready_now(home: &Home, index: &Index) -> Vec<manifest::PrebuiltBuild> {
+    let Some(client) = home.load().client else { return Vec::new() };
+    if client.ready.is_empty() || index.mods.iter().all(|e| covered(&client.ready, e)) {
+        return client.ready;
+    }
+    let (tx, _rx) = async_channel::unbounded();
+    match crate::flow::chosen(home, &tx, Some(&client.release)) {
+        Ok((_, m)) if m.build == client.build => {
+            crate::flow::note_ready(home, &client.release, &m);
+            m.prebuilt
+        }
+        _ => client.ready,
+    }
+}
+
 /// Refreshes the signed first-party mods index and auto-downloads newer `.hmod` versions in the
-/// background ONLY for first-party mods the player currently has installed in `horizon-native-mods/`.
+/// background ONLY for first-party mods the player currently has installed in `horizon-native-mods/`,
+/// and only those a ready build of the installed Mors already holds ([`offered`]).
 /// Returns the refreshed index and the display names (`"EMI 0.4.1"`) of any updated mods.
 pub fn sync_installed(home: &Home, cli: Option<&Cli>) -> Result<(Index, Vec<String>), String> {
     if let Some(cli) = cli {
@@ -330,12 +365,13 @@ pub fn sync_installed(home: &Home, cli: Option<&Cli>) -> Result<(Index, Vec<Stri
         return Ok((index, Vec::new()));
     };
     let have = installed_versions(&cli.native_home());
+    let ready = ready_now(home, &index);
     let mut updated = Vec::new();
     for entry in &index.mods {
         let Some(current) = have.get(&entry.id) else {
             continue;
         };
-        if native::newer(&entry.version, current) != std::cmp::Ordering::Greater {
+        if native::newer(&entry.version, current) != std::cmp::Ordering::Greater || !offered(&ready, entry) {
             continue;
         }
         let file = download(home, entry, &mut |_, _| {})?;
@@ -357,6 +393,26 @@ mod tests {
         z.start_file("horizon-mod.toml", zip::write::SimpleFileOptions::default()).unwrap();
         write!(z, "id = \"{id}\"\nname = \"{id}\"\nversion = \"{version}\"\n[native]\n").unwrap();
         z.finish().unwrap();
+    }
+
+    fn built_with(id: &str, version: &str, sha256: &str) -> manifest::PrebuiltBuild {
+        manifest::PrebuiltBuild {
+            mods: vec![manifest::PrebuiltMod { id: id.into(), version: version.into(), sha256: sha256.into() }],
+            archive: manifest::FileRef { file: "a.tar.gz".into(), size: 1, sha256: "cd".into() },
+        }
+    }
+
+    #[test]
+    fn a_version_is_the_players_only_once_a_ready_build_holds_that_file() {
+        let entry = Entry { id: "emi".into(), version: "0.7.0".into(), sha256: "AB".into(), ..Entry::default() };
+        // No list (an older release): everything is offered, as before.
+        assert!(offered(&[], &entry));
+        // The build of the release holds the older one only: not offered yet.
+        assert!(!offered(&[built_with("emi", "0.6.0", "ab")], &entry));
+        // The same version from another file is another mod.
+        assert!(!offered(&[built_with("emi", "0.7.0", "ef")], &entry));
+        assert!(offered(&[built_with("emi", "0.7.0", "ab")], &entry));
+        assert!(!offered(&[built_with("horizonmatica", "0.7.0", "ab")], &entry));
     }
 
     #[test]

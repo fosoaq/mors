@@ -111,7 +111,13 @@ pub enum Event {
     /// The newest release names a newer launcher, or none.
     Launcher(Option<Box<crate::selfupdate::Offer>>),
     /// Mors' signed first-party optional mods index, and any installed ones updated in the background.
-    FirstPartyMods { index: crate::first_party::Index, updated: Vec<String> },
+    /// The signed list of Mors' own mods, those downloaded just now, and the ready builds of the installed Mors (a
+    /// mod is offered only once one of them holds it).
+    FirstPartyMods {
+        index: crate::first_party::Index,
+        updated: Vec<String>,
+        ready: Vec<crate::manifest::PrebuiltBuild>,
+    },
     /// The step is over.
     Done(Result<(), String>),
 }
@@ -138,7 +144,14 @@ pub fn look(home: &Home, tx: &Tx) {
         let start = accounts::token_for_start(&net::shared().accounts().unwrap_or_default()).map(|a| a.name.clone());
         say(tx, Event::Account(start));
     }
-    say(tx, Event::FirstPartyMods { index: crate::first_party::cached(home), updated: Vec::new() });
+    say(
+        tx,
+        Event::FirstPartyMods {
+            index: crate::first_party::cached(home),
+            updated: Vec::new(),
+            ready: ready_noted(home),
+        },
+    );
     say(tx, Event::Done(Ok(())));
 }
 
@@ -255,7 +268,7 @@ pub fn refresh(home: &Home, tx: &Tx) {
     let result = std::thread::scope(|s| {
         let mods = s.spawn(|| {
             if let Ok((index, updated)) = crate::first_party::sync_installed(home, local_cli.as_ref()) {
-                say(tx, Event::FirstPartyMods { index, updated });
+                say(tx, Event::FirstPartyMods { index, updated, ready: ready_noted(home) });
             }
         });
         let list = github::releases(home).map(|l| say(tx, Event::Releases(l)));
@@ -373,6 +386,11 @@ fn keep(home: &Home, known: Known) -> Newest {
     known.write(home);
     note_ready(home, &known.tag, &manifest);
     Ok((manifest.release(&known.tag), manifest))
+}
+
+/// The ready builds the record of the installed Mors holds.
+pub fn ready_noted(home: &Home) -> Vec<manifest::PrebuiltBuild> {
+    home.load().client.map(|c| c.ready).unwrap_or_default()
 }
 
 /// The ready builds a release's signed manifest names, put into the record of the version installed from it: a mod

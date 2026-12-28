@@ -1,5 +1,9 @@
 ## Unreleased
 
+## 0.9.15
+
+- EMI and Horizonmatica show up only when they are ready. A new version appears in Discover and downloads once Mors has the game built with it, a few minutes after it comes out, and then goes into the game by itself: no Build to press for them. The same goes for a mod you turn on and for a new Mors. Before, a new version of an installed mod could arrive unbuilt and wait for a Build.
+
 ## 0.9.14
 
 - Build takes ready files for a new version of EMI or Horizonmatica that came out after your Mors release, with no mod tools and no compile. Before, such a version was built on your computer until the next Mors release. The launcher now reads the release's list of ready builds again when the one it noted at install has none for your mods.
