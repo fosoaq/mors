@@ -277,4 +277,45 @@ mod tests {
         assert!(out.contains("<key>X</key><string>Horizon</string>"));
         assert_eq!(plist(&out), None);
     }
+
+    /// The value of `<key>K</key><string>V</string>` (whitespace between the two allowed).
+    fn value_of(text: &str, key: &str) -> Option<String> {
+        let marker = format!("<key>{key}</key>");
+        let rest = text[text.find(&marker)? + marker.len()..].trim_start().strip_prefix("<string>")?;
+        Some(rest[..rest.find("</string>")?].to_owned())
+    }
+
+    /// The game's app that Horizon's own launcher program makes (a Microsoft account's game) becomes Mors' by
+    /// `plist` and `game_app`. CI points MORS_FORK_GAME_APP_RS at the fork's `launcher/src/game_app.rs` at the pin
+    /// (build-game.yml), so a pin that renames a key, the icon or the program fails here and not in a player's Dock.
+    /// Without it (an ordinary `cargo test`) there is nothing to check.
+    #[test]
+    fn the_forks_game_app_at_the_pin_becomes_mors() {
+        let Some(path) = std::env::var_os("MORS_FORK_GAME_APP_RS") else { return };
+        let source = std::fs::read_to_string(&path).expect("the fork's launcher/src/game_app.rs");
+        let open = "const INFO_PLIST: &str = r#\"";
+        let start = source.find(open).expect("the fork's game_app.rs has no INFO_PLIST") + open.len();
+        let info = &source[start..start + source[start..].find("\"#;").expect("INFO_PLIST does not end")];
+        let renamed = plist(info).expect("the fork's Info.plist needs Mors' name, so it must hold the keys");
+        for (key, want) in [("CFBundleDisplayName", NAME), ("CFBundleName", NAME), ("CFBundleIdentifier", IDENTIFIER)] {
+            assert_eq!(value_of(&renamed, key).as_deref(), Some(want), "{key} is not Mors' after `plist`");
+        }
+        assert_eq!(plist(&renamed), None);
+        // The program inside, and the icon file `game_app` finds by its extension in Resources.
+        assert_eq!(value_of(info, "CFBundleExecutable").as_deref(), Some("horizon-client"));
+        let icon = value_of(info, "CFBundleIconFile").expect("the fork's app names no icon");
+        assert!(source.contains(&format!("Resources/{icon}.icns")), "the fork no longer writes Resources/{icon}.icns");
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let app = std::env::temp_dir().join(format!("mors-brand-fork-{}/Horizon.app", std::process::id()));
+        let _ = std::fs::remove_dir_all(&app);
+        std::fs::create_dir_all(app.join("Contents/Resources")).unwrap();
+        std::fs::write(app.join("Contents/Info.plist"), info).unwrap();
+        std::fs::write(app.join(format!("Contents/Resources/{icon}.icns")), b"Horizon's icon").unwrap();
+        game_app(&app);
+        assert_eq!(std::fs::read_to_string(app.join("Contents/Info.plist")).unwrap(), renamed);
+        assert_eq!(std::fs::read(app.join(format!("Contents/Resources/{icon}.icns"))).unwrap(), ICON);
+        let _ = std::fs::remove_dir_all(app.parent().unwrap());
+    }
 }
