@@ -277,7 +277,11 @@ mod tests {
             })
             .map(|(who, t)| format!("{who}: {t:?}"))
             .collect();
-        assert!(missing.is_empty(), "no Russian for (add it to mod/assets/mors/lang/ru_ru.json):\n{}", missing.join("\n"));
+        assert!(
+            missing.is_empty(),
+            "no Russian for (add it to mod/assets/mors/lang/ru_ru.json):\n{}",
+            missing.join("\n")
+        );
         // What the screens draw outside the modules is checked by the screens' own tests; a module's own text
         // that was reworded leaves its old key behind, found here by the sign every module text shares: it is
         // a key that no screen and no module uses. The screens' words are the ones in CHROME.
