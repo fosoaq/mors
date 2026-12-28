@@ -181,6 +181,10 @@ pub struct ClientInstalled {
     /// The native build folder with Mors (`native-ae632ed-…`), the version the instance plays.
     pub build: String,
     pub sha256: String,
+    /// The builds with first-party mods in them that this release has ready (its manifest's `prebuilt`), kept so
+    /// the Build page knows offline whether a build needs a compile.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ready: Vec<crate::manifest::PrebuiltBuild>,
 }
 
 impl State {
@@ -270,6 +274,7 @@ mod tests {
             base: format!("base-{version}"),
             build: format!("build-{version}"),
             sha256: String::new(),
+            ready: Vec::new(),
         };
         for version in ["0.9.0", "0.10.0"] {
             for tag in [one(version).base, one(version).build] {

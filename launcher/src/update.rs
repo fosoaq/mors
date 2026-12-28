@@ -195,6 +195,7 @@ pub fn apply(home: &Home, tx: &Tx, area: &Area) -> Result<String, String> {
         base: manifest.base.clone(),
         build: manifest.build.clone(),
         sha256: manifest.package.sha256.clone(),
+        ready: manifest.prebuilt.clone(),
     };
     if let Some(old) = state.client.take() {
         if old.version != next.version {
@@ -315,6 +316,7 @@ mod tests {
             base: "base".into(),
             build: "old".into(),
             sha256: "1".into(),
+            ready: Vec::new(),
         };
         home.save(&State { client: Some(old.clone()), ..State::default() }).unwrap();
         let area = Area::background(&home);
@@ -334,6 +336,7 @@ mod tests {
             launcher: None,
             sdk: None,
             mods: Vec::new(),
+            prebuilt: Vec::new(),
         };
         put(area.note());
         fs::write(area.note(), serde_json::to_vec(&Staged { release: "mors-v2".into(), manifest }).unwrap()).unwrap();

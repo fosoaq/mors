@@ -67,12 +67,16 @@ pub static CLOSE_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 impl NativeBuild {
     /// Which step of how many: the bar's place.
     fn place(&self) -> (usize, usize) {
+        // A ready build is one download, put together.
+        if matches!(self.step, Some(Step::Ready)) {
+            return (1, 1);
+        }
         let all = if self.with_tools { 4 } else { 2 };
         let at = match self.step {
             Some(Step::Tools) | None => 0,
             Some(Step::Unpacking) => 1,
             Some(Step::Preparing) => all - 2,
-            Some(Step::Compiling(_)) => all - 1,
+            Some(Step::Compiling(_)) | Some(Step::Ready) => all - 1,
         };
         (at + 1, all)
     }
@@ -91,6 +95,7 @@ fn step_words(step: &Option<Step>) -> SharedString {
         Some(Step::Tools) => t("Downloading the mod tools"),
         Some(Step::Unpacking) => t("Unpacking the mod tools"),
         Some(Step::Preparing) => t("Getting the game ready for your mods"),
+        Some(Step::Ready) => t("Getting the ready build with your mods"),
         Some(Step::Compiling(0)) => t("Building Mors and Baritone"),
         Some(Step::Compiling(n)) => {
             trf("Building Mors, Baritone and {n} of your mods", &[("n", &n.to_string())]).into()
@@ -163,7 +168,9 @@ impl Launcher {
         let pending = self.pending_native();
         let stale = self.stale_native();
         let horizon = self.home.load().client.map(|c| c.horizon).unwrap_or_default();
-        let tools = native::sdk_present(&self.home, &horizon);
+        // A ready build needs no mod tools.
+        let tools = native::sdk_present(&self.home, &horizon)
+            || self.mods_cli().is_some_and(|cli| native::ready_offline(&self.home, &cli));
         let count = self.mods.installed.iter().filter(|i| i.what == What::Native && i.on).count();
         let mut note;
         let title;
@@ -221,7 +228,7 @@ impl Launcher {
         pane.clear();
         self.nb = NativeBuild {
             running: true,
-            with_tools: !native::sdk_present(&home, &horizon),
+            with_tools: !native::sdk_present(&home, &horizon) && !native::ready_offline(&home, &cli),
             then_play,
             started: Some(Instant::now()),
             log_file: Some(file.clone()),

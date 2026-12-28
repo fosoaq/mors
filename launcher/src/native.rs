@@ -427,6 +427,8 @@ pub enum Step {
     Preparing,
     /// Compiling Mors and this many of the player's mods.
     Compiling(usize),
+    /// The build with the player's mods in it, made ahead by Mors' release, is downloaded and put together (bytes follow).
+    Ready,
 }
 
 /// What a build tells while it runs.
@@ -506,6 +508,11 @@ pub fn build(home: &Home, cli: &crate::cli::Cli, report: &mut dyn FnMut(Update))
         Err(e) => report(Update::Line(format!("Could not check Mors' mod updates: {e}"))),
     }
     let ids = wanted(cli);
+    match ready_build(home, cli, &client, &ids, report) {
+        Ok(Some(done)) => return Ok(done),
+        Ok(None) => {}
+        Err(e) => report(Update::Line(format!("The ready build did not work out ({e}); building it here instead."))),
+    }
     if !sdk_present(home, &client.horizon) {
         report(Update::Step(Step::Tools));
         let (tx, rx) = async_channel::unbounded();
@@ -569,6 +576,103 @@ pub fn build(home: &Home, cli: &crate::cli::Cli, report: &mut dyn FnMut(Update))
     // What the build left out without a failure of its own (a mod it refused): the log's words.
     failed.extend(missing.into_iter().map(|id| (id, "The build left it out; the build log says why.".to_owned())));
     Ok(Report { built, failed })
+}
+
+/// The `.hmod` the player has for each of `ids`: its id, version and the SHA-256 of the file, as a ready build names its
+/// mods. When a mod has two files, the newest version is the one built (as `stage` takes it).
+fn held_files(folder: &Path, ids: &[String]) -> Option<Vec<(String, String, String)>> {
+    let mut newest: std::collections::HashMap<String, (String, PathBuf)> = std::collections::HashMap::new();
+    for e in fs::read_dir(folder).ok()?.flatten() {
+        let path = e.path();
+        if !crate::mods::plain_hmod(&e.file_name().to_string_lossy()) {
+            continue;
+        }
+        let Some(p) = read(&path).ok().filter(|p| p.native) else { continue };
+        if !newest.get(&p.id).is_some_and(|(v, _)| newer(v, &p.version) != std::cmp::Ordering::Less) {
+            newest.insert(p.id, (p.version, path));
+        }
+    }
+    ids.iter()
+        .map(|id| {
+            let (version, path) = newest.get(id)?;
+            Some((id.clone(), version.clone(), crate::github::sha256_file(path).ok()?))
+        })
+        .collect()
+}
+
+/// Whether the installed release has the build with exactly the player's mods ready (as the install noted it, so
+/// without the network): then a build needs no mod tools and no compile.
+pub fn ready_offline(home: &Home, cli: &crate::cli::Cli) -> bool {
+    let Some(client) = home.load().client else { return false };
+    let ids = wanted(cli);
+    !ids.is_empty()
+        && held_files(&cli.native_home(), &ids).is_some_and(|w| crate::prebuilt::find(&client.ready, &w).is_some())
+}
+
+/// The build with exactly the player's mods in it, when the installed release has it ready: its files downloaded
+/// (a few megabytes, checked against the signed manifest) and laid over the release's own build, with no mod tools
+/// and no compile. `None` when there is none for these mods, as the player has them; the caller then builds.
+fn ready_build(
+    home: &Home,
+    cli: &crate::cli::Cli,
+    client: &crate::home::ClientInstalled,
+    ids: &[String],
+    report: &mut dyn FnMut(Update),
+) -> Result<Option<Report>, String> {
+    let stock_here = home.versions().join(&client.build).join(".installed").is_file();
+    if ids.is_empty() {
+        // None of the player's mods is on: the game is the release's own build, which needs no compile.
+        if !stock_here {
+            return Ok(None);
+        }
+        remember_build(home, &client.build, &client.build);
+        report(Update::Line("None of your mods is on: the game is Mors' own build.".into()));
+        return Ok(Some(Report::default()));
+    }
+    let Some(wanted) = held_files(&cli.native_home(), ids) else { return Ok(None) };
+    let (tx, rx) = async_channel::unbounded();
+    // What the release has ready: as the install noted it, else as the signed manifest says now.
+    let release;
+    let ready = if client.ready.is_empty() {
+        match crate::flow::chosen(home, &tx, Some(&client.release)) {
+            Ok((r, m)) if m.build == client.build => {
+                release = r;
+                m.prebuilt
+            }
+            _ => return Ok(None),
+        }
+    } else {
+        release = crate::manifest::release_of(&client.release, client.ready.iter().map(|b| &b.archive));
+        client.ready.clone()
+    };
+    let Some(found) = crate::prebuilt::find(&ready, &wanted) else { return Ok(None) };
+    if !stock_here {
+        return Ok(None);
+    }
+    let name = crate::prebuilt::name(&client.horizon, &found.archive.sha256);
+    if !home.versions().join(&name).join(".installed").is_file() {
+        report(Update::Step(Step::Ready));
+        let dir = home.downloads().join("ready");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let file = dir.join(&found.archive.file);
+        let got = std::thread::scope(|s| {
+            let (release, archive, file) = (&release, &found.archive, &file);
+            // The sender goes with the job: the loop below ends when the download does.
+            let job = s.spawn(move || crate::flow::download(release, archive, file, &tx, (0, archive.size)));
+            while let Ok(event) = rx.recv_blocking() {
+                if let crate::flow::Event::Progress(_, done, total) = event {
+                    report(Update::Bytes(done, total));
+                }
+            }
+            job.join().unwrap_or_else(|_| Err("The download stopped unexpectedly.".into()))
+        });
+        let made = got.and_then(|()| crate::prebuilt::assemble(&home.versions(), &client.build, &file, &name));
+        let _ = fs::remove_file(&file);
+        made?;
+    }
+    report(Update::Line(format!("Took the ready build {name}: {} are part of the game.", ids.join(", "))));
+    remember_build(home, &client.build, &name);
+    Ok(Some(Report { built: ids.to_vec(), failed: Vec::new() }))
 }
 
 fn own_build_file(home: &Home) -> PathBuf {
@@ -657,7 +761,7 @@ fn copy_new(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// `to` as a tree of hard links to `from`'s files: the game's files, not copied twice.
-fn link_tree(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn link_tree(from: &Path, to: &Path) -> Result<(), String> {
     fs::create_dir_all(to).map_err(|e| e.to_string())?;
     for e in fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
         let (src, dst) = (e.path(), to.join(e.file_name()));

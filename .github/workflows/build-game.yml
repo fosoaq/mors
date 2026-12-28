@@ -493,6 +493,55 @@ jobs:
             codesign --verify "${files[@]}"
           fi
 
+      # A player who turns EMI or Horizonmatica on would wait for the mod tools (hundreds of megabytes) and a compile.
+      # So the game is built once more for each combination of the feed's native mods, and only what differs from the
+      # build above (the libraries and their rows) is kept, a few megabytes, named in the manifest. A combination that
+      # does not build is left out with a warning: its player compiles, as before.
+      - name: Ready builds with the first-party mods
+        if: ${{ !inputs.sdk_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HORIZON: ${{ steps.pin.outputs.horizon }}
+          VERSION: ${{ steps.pin.outputs.version }}
+          LAUNCHER_BIN: ${{ matrix.launcher_bin }}
+        run: |
+          L="$W/deps/$LAUNCHER_BIN"
+          mors_release="$W/target-launcher/release/mors-release$EXE"
+          mixed() { if [ "$RUNNER_OS" = Windows ]; then cygpath -m "$1"; else echo "$1"; fi; }
+          mkdir -p "$W/dist" "$W/ready"
+          mixins=$(sed -n 's/^mixins = "\(.*\)"/\1/p' mod/horizon-mod.toml | head -1)
+          $PY -I .github/scripts/ready_builds.py fetch mods/index.json "$WM/mods"
+          sets=$($PY -I .github/scripts/ready_builds.py sets "$WM/mods/ready.json")
+          while IFS= read -r set; do
+            [ -n "$set" ] || continue
+            name="${set//,/+}"
+            stage="$W/stage-$name"
+            rm -rf "$stage"; cp -R "$W/stage" "$stage"
+            $PY -I .github/scripts/ready_builds.py stage "$WM/mods" "$set" "$HORIZON" "$mixins" "$(mixed "$stage")"
+            if ! "$L" native-build "$(mixed "$stage")" --version "$BASE" --trust-native-code > "$W/ready-$name.log" 2>&1; then
+              echo "::warning::the build with $set did not compile: its players compile it themselves"
+              tail -60 "$W/ready-$name.log"; continue
+            fi
+            vbuild=$(grep -o 'native-[0-9a-f]\{7\}-[0-9a-f]*' "$W/ready-$name.log" | tail -1)
+            record="$VERSIONS/$vbuild/native-mods.json"
+            ok=1
+            for id in mors baritone ${set//,/ }; do
+              jq -e --arg id "$id" '.mods[] | select(.id==$id)' "$record" > /dev/null || { echo "::warning::$id missing from $vbuild"; ok=0; }
+            done
+            [ "$ok" = 1 ] || continue
+            if [ "$RUNNER_OS" = macOS ]; then
+              files=()
+              while IFS= read -r f; do files+=("$f"); done < <(find "$VERSIONS/$vbuild" -maxdepth 1 -name '*.dylib')
+              launcher/packaging/macos/check_program.sh "$PROMISED" "${files[@]}"
+              codesign --verify "${files[@]}"
+            fi
+            "$mors_release" prebuilt-pack --versions "$(mixed "$VERSIONS")" --stock "$BUILD" --build "$vbuild" \
+              --mods "$($PY -I .github/scripts/ready_builds.py mods "$WM/mods/ready.json" "$set")" \
+              --version "$VERSION" --out "$WM/dist" --entries "$WM/ready"
+            echo "- ready build with $set: \`$vbuild\`" >> "$GITHUB_STEP_SUMMARY"
+          done <<< "$sets"
+          ls -la "$W/dist" "$W/ready"
+
       # Unsigned: the key is only where nothing is built (release.yml).
       - name: The package
         if: ${{ !inputs.sdk_only }}
@@ -507,7 +556,7 @@ jobs:
           "$W/target-launcher/release/mors-release$EXE" package --versions "$(mixed "$VERSIONS")" --build "$BUILD" \
             --base-name "nightly-$BASE_DATE-$USHORT" \
             --cli-app "$WM/deps/$CLI_APP" --cli-version "$LAUNCHER" \
-            --version "$VERSION" --out "$WM/dist" --no-sign yes \
+            --version "$VERSION" --out "$WM/dist" --no-sign yes --ready "$WM/ready" \
             --sdk "$WM/sdk" --developer "$(mixed "$VERSIONS/$BASE")" --mixins "$(mixed "$MIXINS_DIR")"
           ls -la "$W/dist"
 
