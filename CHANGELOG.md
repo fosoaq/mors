@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.31.0
+
 ### Improved
 - **Language**: the Accounts, Proxies and Profiles windows, with their dialogs and messages, now follow the Language setting and speak Russian. The HUD, notices and command replies are still English.
 
