@@ -127,6 +127,9 @@ jobs:
       always() && needs.prepare.outputs.go == 'true' &&
       needs.game.result == 'success' &&
       (needs.launcher.result == 'success' || needs.launcher.result == 'skipped')
+    # The release key lives in this environment, which only main may use: a rehearsal (a pull request's branch, or
+    # by hand) has none, and signs with a one-time key of its own instead.
+    environment: ${{ !inputs.rehearsal && 'release' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -149,6 +152,20 @@ jobs:
           rustup default "$RUST"
           (cd launcher && cargo build --release --locked --no-default-features --bin mors-release)
 
+      - name: A rehearsal's one-time key
+        # Signs and checks the rehearsal's manifests the way the release does, with a key made here and gone with
+        # the run. The checks that follow read its public key from MORS_REHEARSAL_PUBLIC_KEY.
+        if: inputs.rehearsal
+        run: |
+          launcher/target/release/mors-release rehearsal-key "$RUNNER_TEMP/rehearsal-key"
+          k="$RUNNER_TEMP/rehearsal-key"
+          {
+            echo "REHEARSAL_SIGN_PASSWORD=$(cat "$k/password")"
+            echo "MORS_REHEARSAL_PUBLIC_KEY<<END_OF_KEY"; cat "$k/public.key"; echo; echo "END_OF_KEY"
+            echo "REHEARSAL_SIGN_KEY<<END_OF_KEY"; cat "$k/secret.key"; echo; echo "END_OF_KEY"
+          } >> "$GITHUB_ENV"
+          rm -r "$k"
+
       - name: A rehearsal's files, from this run's artifacts
         if: needs.prepare.outputs.tag == ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -156,10 +173,10 @@ jobs:
           path: built
 
       - name: The launcher named in the manifests, signed
-        # The signing key is read by this step only.
+        # The signing key is read by this step only. Without the release's (a rehearsal), the one-time key's.
         env:
-          MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY }}
-          MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD }}
+          MORS_SIGN_KEY: ${{ secrets.MORS_SIGN_KEY || env.REHEARSAL_SIGN_KEY }}
+          MORS_SIGN_PASSWORD: ${{ secrets.MORS_SIGN_PASSWORD || env.REHEARSAL_SIGN_PASSWORD }}
         run: |
           rel=launcher/target/release/mors-release
           # built_files DIR PATTERN...: what the build workflows made, from the release or this run's artifacts.

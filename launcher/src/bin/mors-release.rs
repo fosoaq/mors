@@ -3,6 +3,10 @@
 //!   mors-release keygen
 //!       A new release key: the secret in ~/.config/mors/minisign.key (never in the repository),
 //!       the public one written to launcher/mors.pub, which the launcher is built with.
+//!   mors-release rehearsal-key DIR
+//!       A one-time key for a release rehearsal (a pull request, where the real key is not): writes
+//!       DIR/secret.key, DIR/public.key and DIR/password. With MORS_REHEARSAL_PUBLIC_KEY set to the public
+//!       one, `add-launcher`, `sign` and `verify` check signatures against it instead of Mors' own key.
 //!   mors-release add-launcher --manifest FILE --launcher-app PATH --launcher-version VER --out DIR
 //!       A launcher for a release already out: its archive, and the release's manifest (as
 //!       downloaded) naming it, signed again. Mors' own files are untouched. Any platform's:
@@ -47,6 +51,7 @@ fn main() {
     let result = match args.first().map(String::as_str) {
         Some("keygen") => keygen(args.iter().any(|a| a == "--force")),
         Some("package") => package(&flags(&args[1..])),
+        Some("rehearsal-key") => rehearsal_key(Path::new(args.get(1).map(String::as_str).unwrap_or("."))),
         Some("add-launcher") => add_launcher(&flags(&args[1..])),
         Some("dmg") => dmg(&flags(&args[1..])),
         Some("sign") => sign_manifest(&flags(&args[1..])),
@@ -57,7 +62,7 @@ fn main() {
         Some("sign-profiles") => sign_profiles(Path::new(args.get(1).map(String::as_str).unwrap_or("profiles"))),
         Some("sign-mods") => sign_mods(Path::new(args.get(1).map(String::as_str).unwrap_or("mods"))),
         Some("publish-mod") => publish_mod(&flags(&args[1..])),
-        _ => Err("usage: mors-release keygen [--force] | sign-profiles [DIR] | sign-mods [DIR] | publish-mod --hmod FILE --repo OWNER/REPO --tag vX.Y.Z [--mods-dir DIR] | verify DIR | add-launcher … | dmg --launcher-app Mors.app --out DIR | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
+        _ => Err("usage: mors-release keygen [--force] | rehearsal-key DIR | sign-profiles [DIR] | sign-mods [DIR] | publish-mod --hmod FILE --repo OWNER/REPO --tag vX.Y.Z [--mods-dir DIR] | verify DIR | add-launcher … | dmg --launcher-app Mors.app --out DIR | package --versions DIR --build TAG --base-name NAME --cli-app PATH --cli-version VER --version VER --out DIR".into()),
     };
     if let Err(e) = result {
         eprintln!("error: {e}");
@@ -79,6 +84,44 @@ fn secret_path() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config/mors/minisign.key")
 }
 
+/// A random password for a key: 48 hex digits.
+fn random_password() -> Result<String, String> {
+    let mut seed = [0u8; 24];
+    fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut seed))
+        .map_err(|e| e.to_string())?;
+    Ok(seed.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// A new key pair, the secret one encrypted with `password`: (the secret key's text, the public key's).
+fn make_keypair(password: String) -> Result<(String, String), String> {
+    let minisign::KeyPair { pk, sk } =
+        minisign::KeyPair::generate_encrypted_keypair(Some(password)).map_err(|e| e.to_string())?;
+    let secret = sk.to_box(None).map_err(|e| e.to_string())?.to_string();
+    let public = pk.to_box().map_err(|e| e.to_string())?.to_string();
+    Ok((secret, public))
+}
+
+/// `rehearsal-key DIR`: a key for one rehearsal only, so the release key never leaves the release job.
+fn rehearsal_key(dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let password = random_password()?;
+    let (secret, public) = make_keypair(password.clone())?;
+    for (name, text) in [("secret.key", secret), ("public.key", public), ("password", password)] {
+        fs::write(dir.join(name), text).map_err(|e| e.to_string())?;
+    }
+    println!("a one-time rehearsal key in {}", dir.display());
+    Ok(())
+}
+
+/// The public key signatures are checked against: Mors' own, or in a rehearsal the one-time key's.
+fn public_key() -> String {
+    match std::env::var("MORS_REHEARSAL_PUBLIC_KEY") {
+        Ok(key) if !key.trim().is_empty() => key,
+        _ => manifest::PUBLIC_KEY.to_owned(),
+    }
+}
+
 fn keygen(force: bool) -> Result<(), String> {
     let secret = secret_path();
     if secret.exists() && !force {
@@ -86,23 +129,16 @@ fn keygen(force: bool) -> Result<(), String> {
     }
     // The secret key is encrypted with a random password kept in the keychain, so the file alone
     // signs nothing.
-    let mut seed = [0u8; 24];
-    fs::File::open("/dev/urandom")
-        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut seed))
-        .map_err(|e| e.to_string())?;
-    let password: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+    let password = random_password()?;
     set_password(&password)?;
-    let minisign::KeyPair { pk, sk } =
-        minisign::KeyPair::generate_encrypted_keypair(Some(password)).map_err(|e| e.to_string())?;
+    let (sk_box, public) = make_keypair(password)?;
     fs::create_dir_all(secret.parent().unwrap()).map_err(|e| e.to_string())?;
-    let sk_box = sk.to_box(None).map_err(|e| e.to_string())?;
-    fs::write(&secret, sk_box.to_string()).map_err(|e| e.to_string())?;
+    fs::write(&secret, sk_box).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
     }
-    let public = pk.to_box().map_err(|e| e.to_string())?.to_string();
     let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("mors.pub");
     fs::write(&out, &public).map_err(|e| e.to_string())?;
     println!("secret key: {}\npublic key: {}", secret.display(), out.display());
@@ -699,7 +735,7 @@ fn write_signed(manifest: &Manifest, out: &Path, unsigned: bool) -> Result<(Path
         .map_err(|e| e.to_string())?;
     let signature_path = out.join(format!("{}.minisig", manifest::name(platform)));
     fs::write(&signature_path, signature.to_string()).map_err(|e| e.to_string())?;
-    manifest::verify(&bytes, &signature.to_string(), manifest::PUBLIC_KEY)?;
+    manifest::verify(&bytes, &signature.to_string(), &public_key())?;
     Ok((manifest_path, Some(signature_path)))
 }
 
@@ -718,7 +754,7 @@ fn verify(dir: &Path) -> Result<(), String> {
         };
         let signature = fs::read_to_string(dir.join(format!("{}.minisig", manifest::name(platform))))
             .map_err(|e| format!("{platform}: the signature: {e}"))?;
-        let m = manifest::verify(&bytes, &signature, manifest::PUBLIC_KEY).map_err(|e| format!("{platform}: {e}"))?;
+        let m = manifest::verify(&bytes, &signature, &public_key()).map_err(|e| format!("{platform}: {e}"))?;
         if m.platform != platform {
             return Err(format!("{platform}: the manifest is for {}", m.platform));
         }
@@ -804,4 +840,22 @@ fn add_launcher(flags: &HashMap<String, String>) -> Result<(), String> {
         println!("{}  {}", fs::metadata(path).map(|m| m.len()).unwrap_or(0), path.display());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rehearsal's one-time key signs what its own public key accepts, and Mors' real key refuses.
+    #[test]
+    fn rehearsal_key_signs_and_only_it_verifies() {
+        let password = random_password().unwrap();
+        assert_eq!(password.len(), 48);
+        let (secret, public) = make_keypair(password.clone()).unwrap();
+        let sk = minisign::SecretKeyBox::from_string(&secret).unwrap().into_secret_key(Some(password)).unwrap();
+        let bytes = b"a manifest";
+        let signature = minisign::sign(None, &sk, Cursor::new(&bytes[..]), None, None).unwrap().to_string();
+        assert!(manifest::signed(bytes, &signature, &public).is_ok());
+        assert!(manifest::signed(bytes, &signature, manifest::PUBLIC_KEY).is_err());
+    }
 }
