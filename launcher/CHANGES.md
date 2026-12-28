@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 0.9.12
+
 - Build takes ready files for EMI and Horizonmatica: when the Mors release has the game already built with the mods you turned on, it downloads a few megabytes and puts them together in a moment, with no mod tools (about 430 MB) and no compile. A mod that has no ready files still builds on your computer, as before.
 
 ## 0.9.11
