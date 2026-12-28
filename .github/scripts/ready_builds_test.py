@@ -25,9 +25,9 @@ name = "x"
 
 
 class Sets(unittest.TestCase):
-    def test_every_combination_once_in_a_fixed_order(self):
-        ready = [{"id": "emi"}, {"id": "horizonmatica"}]
-        self.assertEqual(rb.sets(ready), ["emi", "horizonmatica", "emi,horizonmatica"])
+    def test_one_build_with_every_mod_in_a_fixed_order(self):
+        ready = [{"id": "horizonmatica"}, {"id": "emi"}]
+        self.assertEqual(rb.sets(ready), ["emi,horizonmatica"])
         self.assertEqual(rb.sets([{"id": "b"}, {"id": "a"}]), rb.sets([{"id": "a"}, {"id": "b"}]))
         self.assertEqual(rb.sets([]), [])
 

@@ -600,7 +600,7 @@ fn held_files(folder: &Path, ids: &[String]) -> Option<Vec<(String, String, Stri
         .collect()
 }
 
-/// Whether the installed release has the build with exactly the player's mods ready (as the install noted it, so
+/// Whether the installed release has a build ready that holds all of the player's mods (as the install noted it, so
 /// without the network): then a build needs no mod tools and no compile.
 pub fn ready_offline(home: &Home, cli: &crate::cli::Cli) -> bool {
     let Some(client) = home.load().client else { return false };
@@ -609,7 +609,7 @@ pub fn ready_offline(home: &Home, cli: &crate::cli::Cli) -> bool {
         && held_files(&cli.native_home(), &ids).is_some_and(|w| crate::prebuilt::find(&client.ready, &w).is_some())
 }
 
-/// The build with exactly the player's mods in it, when the installed release has it ready: its files downloaded
+/// The build with the player's mods in it, when the installed release has one that holds them all: its files downloaded
 /// (a few megabytes, checked against the signed manifest) and laid over the release's own build, with no mod tools
 /// and no compile. `None` when there is none for these mods, as the player has them; the caller then builds.
 fn ready_build(
@@ -649,7 +649,7 @@ fn ready_build(
     if !stock_here {
         return Ok(None);
     }
-    let name = crate::prebuilt::name(&client.horizon, &found.archive.sha256);
+    let name = crate::prebuilt::name(&client.horizon, &found.archive.sha256, ids);
     if !home.versions().join(&name).join(".installed").is_file() {
         report(Update::Step(Step::Ready));
         let dir = home.downloads().join("ready");
@@ -666,9 +666,14 @@ fn ready_build(
             }
             job.join().unwrap_or_else(|_| Err("The download stopped unexpectedly.".into()))
         });
-        let made = got.and_then(|()| crate::prebuilt::assemble(&home.versions(), &client.build, &file, &name));
+        let made = got.and_then(|()| crate::prebuilt::assemble(&home.versions(), &client.build, &file, &name, ids));
         let _ = fs::remove_file(&file);
         made?;
+    }
+    // The ready build holds the first-party mods the player has not turned on too: they rest, switched off.
+    let build = home.versions().join(&name);
+    for id in crate::prebuilt::resting(&build) {
+        crate::mods::set_switch(cli, &id, false)?;
     }
     report(Update::Line(format!("Took the ready build {name}: {} are part of the game.", ids.join(", "))));
     remember_build(home, &client.build, &name);

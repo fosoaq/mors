@@ -1,13 +1,15 @@
 //! Builds with first-party native mods in them, made ahead of time.
 //!
-//! A release's own build holds Mors and Baritone. For a set of first-party mods (EMI, Horizonmatica) the release
-//! workflow builds the game once more with them in it and keeps only what differs from the release's own build: the
-//! libraries and the rows of `native-mods.json`. The player who turns those mods on gets that archive (a few
-//! megabytes) and the launcher lays it over a copy of the release's build, instead of fetching the mod tools
-//! (hundreds of megabytes) and compiling.
+//! A release's own build holds Mors and Baritone. The release workflow builds the game once more with all the
+//! first-party mods (EMI, Horizonmatica) in it and keeps only what differs from the release's own build: the libraries
+//! and the rows of `native-mods.json`. The player who turns any of those mods on gets that archive (a few megabytes)
+//! and the launcher lays it over a copy of the release's build, instead of fetching the mod tools (hundreds of
+//! megabytes) and compiling.
 //!
 //! The game loads a build by its `native-mods.json`: every library it names must be a real file with the SHA-256 and
-//! the identity the row says. This module writes nothing the game does not check itself.
+//! the identity the row says. This module writes nothing the game does not check itself. A mod the player has not
+//! turned on is in the libraries but not in the build's `mods`, and the launcher switches it off in
+//! `horizon-mods.txt` (`mod.<id>:false`): the game then dispatches none of its code.
 
 use crate::{
     archive::{self, Folder},
@@ -114,15 +116,23 @@ pub fn pack(stock: &Path, build: &Path, out: &Path) -> Result<(), String> {
     result
 }
 
-/// The folder name of the build made from `archive_sha256`'s archive for the Horizon commit `horizon`.
-pub fn name(horizon: &str, archive_sha256: &str) -> String {
-    format!("native-{}-{}", &horizon[..7.min(horizon.len())], &archive_sha256[..12.min(archive_sha256.len())])
+/// The folder name of the build made from `archive_sha256`'s archive for the Horizon commit `horizon`, with the mods
+/// `keep` turned on (another set of them is another build).
+pub fn name(horizon: &str, archive_sha256: &str, keep: &[String]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut keep: Vec<&str> = keep.iter().map(String::as_str).collect();
+    keep.sort_unstable();
+    let key = Sha256::digest(format!("{archive_sha256}\n{}", keep.join(",")));
+    let key: String = key.iter().take(6).map(|b| format!("{b:02x}")).collect();
+    format!("native-{}-{key}", &horizon[..7.min(horizon.len())])
 }
 
 /// Makes the build `name` in `versions` from the release's build `stock` and the archive `file`: a copy of `stock`
 /// (its files linked, not copied twice) with the archive's files laid over it and the archive's rows in its record.
-/// A build that is there whole already is left as it is.
-pub fn assemble(versions: &Path, stock: &str, file: &Path, name: &str) -> Result<(), String> {
+/// `keep` are the mods turned on: the record's `mods` lists those and the core ones; the archive's other mods stay in
+/// the libraries, resting (`resting` names them, for the caller to switch off). A build that is there whole already is
+/// left as it is.
+pub fn assemble(versions: &Path, stock: &str, file: &Path, name: &str, keep: &[String]) -> Result<(), String> {
     let plain_name = |n: &str| !n.is_empty() && !n.contains(['/', '\\']) && !n.starts_with('.');
     if !plain_name(stock) || !plain_name(name) {
         return Err("The build's name is not one the launcher takes.".into());
@@ -167,7 +177,16 @@ pub fn assemble(versions: &Path, stock: &str, file: &Path, name: &str) -> Result
         let record_path = partial.join(RECORD);
         let mut record: Value = serde_json::from_slice(&fs::read(&record_path).map_err(|e| format!("{RECORD}: {e}"))?)
             .map_err(|e| format!("{RECORD}: {e}"))?;
-        record["mods"] = variant.mods;
+        // Every library loads, but only the mods turned on (and the core ones) are the build's mods.
+        let rows = variant.mods.as_array().cloned().unwrap_or_default();
+        record["mods"] = Value::Array(
+            rows.into_iter()
+                .filter(|m| {
+                    let id = m["id"].as_str().unwrap_or_default();
+                    crate::native::is_core(id) || keep.iter().any(|k| k == id)
+                })
+                .collect(),
+        );
         record["libraries"] = variant.libraries.clone();
         let _ = fs::remove_file(&record_path);
         fs::write(&record_path, serde_json::to_vec(&record).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -193,11 +212,28 @@ pub fn assemble(versions: &Path, stock: &str, file: &Path, name: &str) -> Result
     result
 }
 
-/// The ready build that holds exactly `wanted` (mod id, the version and the SHA-256 of the `.hmod` the player has), if
-/// the release has one.
+/// The mods of the build folder `build` that rest: their libraries are loaded, but they are not among its mods. The
+/// launcher switches them off in `horizon-mods.txt`, and the game runs none of their code.
+pub fn resting(build: &Path) -> Vec<String> {
+    let Ok(bytes) = fs::read(build.join(RECORD)) else { return Vec::new() };
+    let Ok(record) = serde_json::from_slice::<Value>(&bytes) else { return Vec::new() };
+    let on: Vec<&str> = record["mods"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).collect();
+    record["libraries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|l| l["kind"] == "mod")
+        .filter_map(|l| l["mod"].as_str())
+        .filter(|id| !on.contains(id))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The ready build that holds all of `wanted` (mod id, the version and the SHA-256 of the `.hmod` the player has), if the
+/// release has one. It may hold more: those rest.
 pub fn find<'a>(ready: &'a [PrebuiltBuild], wanted: &[(String, String, String)]) -> Option<&'a PrebuiltBuild> {
     ready.iter().find(|b| {
-        b.mods.len() == wanted.len()
+        !wanted.is_empty()
             && wanted.iter().all(|(id, version, sha)| {
                 b.mods.iter().any(|m| m.id == *id && m.version == *version && m.sha256.eq_ignore_ascii_case(sha))
             })
@@ -223,7 +259,7 @@ mod tests {
     fn record(libs: &[(&str, &[u8])], mods: &[&str]) -> Vec<u8> {
         let libraries: Vec<Value> = libs
             .iter()
-            .map(|(f, b)| serde_json::json!({"file": f, "sha256": hex(b), "kind": "mod", "mod": f, "identity": "x"}))
+            .map(|(f, b)| serde_json::json!({"file": f, "sha256": hex(b), "kind": "mod", "mod": f.trim_start_matches("lib").trim_end_matches(".dylib"), "identity": "x"}))
             .collect();
         let mods: Vec<Value> = mods.iter().map(|m| serde_json::json!({"id": m, "version": "1"})).collect();
         serde_json::to_vec(
@@ -283,9 +319,13 @@ mod tests {
             ["horizon-native-mods/emi/horizon-mod.toml", "libemi.dylib", "libhorizon_patch.dylib", "libmors.dylib"]
         );
 
-        let name = name("3e35a524c792e74a17615411471887dadf8fbebb", &sha256_file(&archive).unwrap());
+        let sha = sha256_file(&archive).unwrap();
+        let keep = vec!["emi".to_owned()];
+        let name = name("3e35a524c792e74a17615411471887dadf8fbebb", &sha, &keep);
         assert!(name.starts_with("native-3e35a52-") && name.len() == "native-3e35a52-".len() + 12);
-        assemble(&versions, "native-stock", &archive, &name).unwrap();
+        // Another set of mods turned on is another build.
+        assert_ne!(name, super::name("3e35a524c792e74a17615411471887dadf8fbebb", &sha, &[]));
+        assemble(&versions, "native-stock", &archive, &name, &keep).unwrap();
         let made = versions.join(&name);
         assert!(made.join(".installed").is_file());
         assert_eq!(fs::read(made.join("libemi.dylib")).unwrap(), b"emi");
@@ -302,8 +342,47 @@ mod tests {
         assert_eq!(stock_record["mods"].as_array().unwrap().len(), 1);
         // Once made, it is left alone.
         fs::write(made.join("marker"), "kept").unwrap();
-        assemble(&versions, "native-stock", &archive, &name).unwrap();
+        assemble(&versions, "native-stock", &archive, &name, &keep).unwrap();
         assert!(made.join("marker").is_file());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A build with two mods, one turned on: both libraries load, one is the build's mod, the other rests.
+    #[test]
+    fn a_mod_that_is_not_turned_on_stays_in_the_libraries_and_rests() {
+        let root = std::env::temp_dir().join(format!("mors-prebuilt-rest-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (versions, scratch) = (root.join("versions"), root.join("scratch"));
+        let (stock, built) = (versions.join("native-stock"), scratch.join("built"));
+        write(&stock, ".installed", b"");
+        fs::write(stock.join(RECORD), record(&[("libmors.dylib", b"m")], &["mors"])).unwrap();
+        write(&stock, "libmors.dylib", b"m");
+        write(&built, "libmors.dylib", b"m2");
+        write(&built, "libemi.dylib", b"emi");
+        write(&built, "libhm.dylib", b"hm");
+        fs::write(
+            built.join(RECORD),
+            record(
+                &[("libmors.dylib", b"m2"), ("libemi.dylib", b"emi"), ("libhm.dylib", b"hm")],
+                &["mors", "emi", "hm"],
+            ),
+        )
+        .unwrap();
+        let archive = scratch.join("ready.tar.gz");
+        pack(&stock, &built, &archive).unwrap();
+        assemble(&versions, "native-stock", &archive, "native-x-1", &["emi".to_owned()]).unwrap();
+        let made = versions.join("native-x-1");
+        let record: Value = serde_json::from_slice(&fs::read(made.join(RECORD)).unwrap()).unwrap();
+        let ids: Vec<&str> = record["mods"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["mors", "emi"]);
+        assert_eq!(record["libraries"].as_array().unwrap().len(), 3);
+        assert_eq!(resting(&made), ["hm"]);
+        // With none turned on, both rest; a build that is not there rests nothing.
+        assemble(&versions, "native-stock", &archive, "native-x-2", &[]).unwrap();
+        let mut both = resting(&versions.join("native-x-2"));
+        both.sort();
+        assert_eq!(both, ["emi", "hm"]);
+        assert!(resting(&versions.join("native-nothing")).is_empty());
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -322,7 +401,7 @@ mod tests {
         fs::write(built.join(RECORD), record(&[("libemi.dylib", b"another")], &["emi"])).unwrap();
         let archive = scratch.join("ready.tar.gz");
         pack(&stock, &built, &archive).unwrap();
-        let error = assemble(&versions, "native-stock", &archive, "native-x-1").unwrap_err();
+        let error = assemble(&versions, "native-stock", &archive, "native-x-1", &["emi".to_owned()]).unwrap_err();
         assert!(error.contains("libemi.dylib"), "{error}");
         let left: Vec<String> =
             fs::read_dir(&versions).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -331,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn a_ready_build_is_found_only_for_exactly_the_mods_and_files_wanted() {
+    fn a_ready_build_is_found_only_when_it_holds_every_mod_and_file_wanted() {
         let build = |mods: &[(&str, &str, &str)]| PrebuiltBuild {
             mods: mods
                 .iter()
@@ -344,12 +423,14 @@ mod tests {
         let want = |list: &[(&str, &str, &str)]| -> Vec<(String, String, String)> {
             list.iter().map(|(a, b, c)| ((*a).into(), (*b).into(), (*c).into())).collect()
         };
-        assert!(find(&ready, &want(&[("emi", "0.6.0", "aa")])).is_some());
+        // One mod of the two, or both, in any order: the build holds them (the other rests).
+        assert!(find(&ready, &want(&[("emi", "0.6.0", "AA")])).is_some());
+        assert!(find(&ready, &want(&[("horizonmatica", "0.9.0", "bb")])).is_some());
         assert!(find(&ready, &want(&[("horizonmatica", "0.9.0", "bb"), ("emi", "0.6.0", "aa")])).is_some());
-        // Another version, another file, a mod more or a mod less: none.
+        // Another version or file, a mod the build does not hold, or no mod at all: none.
         assert!(find(&ready, &want(&[("emi", "0.6.1", "aa")])).is_none());
         assert!(find(&ready, &want(&[("emi", "0.6.0", "cc")])).is_none());
-        assert!(find(&ready, &want(&[("horizonmatica", "0.9.0", "bb")])).is_none());
+        assert!(find(&ready, &want(&[("emi", "0.6.0", "aa"), ("other", "1", "dd")])).is_none());
         assert!(find(&ready, &[]).is_none());
     }
 
@@ -362,8 +443,14 @@ mod tests {
         let (versions, stock, archive) =
             (get("MORS_READY_VERSIONS"), get("MORS_READY_STOCK"), get("MORS_READY_ARCHIVE"));
         let sha = sha256_file(Path::new(&archive)).unwrap();
-        let name = name("3e35a524c792e74a17615411471887dadf8fbebb", &sha);
-        assemble(Path::new(&versions), &stock, Path::new(&archive), &name).unwrap();
+        let keep: Vec<String> = std::env::var("MORS_READY_KEEP")
+            .unwrap_or_default()
+            .split(',')
+            .filter(|k| !k.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let name = name("3e35a524c792e74a17615411471887dadf8fbebb", &sha, &keep);
+        assemble(Path::new(&versions), &stock, Path::new(&archive), &name, &keep).unwrap();
         println!("made {name}");
     }
 

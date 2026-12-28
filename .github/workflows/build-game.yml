@@ -494,9 +494,10 @@ jobs:
           fi
 
       # A player who turns EMI or Horizonmatica on would wait for the mod tools (hundreds of megabytes) and a compile.
-      # So the game is built once more for each combination of the feed's native mods, and only what differs from the
-      # build above (the libraries and their rows) is kept, a few megabytes, named in the manifest. A combination that
-      # does not build is left out with a warning: its player compiles, as before.
+      # So the game is built once more with all of the feed's native mods in it, and only what differs from the build
+      # above (the libraries and their rows) is kept, a few megabytes, named in the manifest. The launcher lays it
+      # over the release's build and rests the mods the player has not turned on. A build that does not compile is
+      # left out with a warning: its player compiles, as before.
       # Its own step: the one that compiles mods holds no token.
       - name: The feed's native mods
         if: ${{ !inputs.sdk_only }}
