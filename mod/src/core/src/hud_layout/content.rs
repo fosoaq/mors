@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     kit::{self, Argb, Ctx, Draw, Font, Rect, Spring, bold, fade, medium},
+    lang::{is_russian, tr, trf, trn},
     paint,
     registry::NoticeKind,
 };
@@ -36,20 +37,28 @@ struct Known {
     screen: [f32; 2],
     /// One word's width, asked every frame: another answer means another font or scale.
     probe: f32,
-    of: HashMap<(&'static str, Font), f32>,
+    russian: bool,
+    of: HashMap<(String, Font), f32>,
 }
 
 impl Widths {
     pub(super) fn check(&self, cx: &Ctx) {
         let probe = (cx.width)("Mors", medium(DEFAULT_SIZE));
+        let russian = is_russian();
         let mut k = self.0.borrow_mut();
-        if k.screen != cx.size || k.probe != probe {
-            *k = Known { screen: cx.size, probe, of: HashMap::new() };
+        if k.screen != cx.size || k.probe != probe || k.russian != russian {
+            *k = Known { screen: cx.size, probe, russian, of: HashMap::new() };
         }
     }
 
-    fn of(&self, text: &'static str, font: Font, cx: &Ctx) -> f32 {
-        *self.0.borrow_mut().of.entry((text, font)).or_insert_with(|| (cx.width)(text, font))
+    fn of(&self, text: &str, font: Font, cx: &Ctx) -> f32 {
+        let mut k = self.0.borrow_mut();
+        if let Some(&w) = k.of.get(&(text.to_owned(), font)) {
+            return w;
+        }
+        let w = (cx.width)(text, font);
+        k.of.insert((text.to_owned(), font), w);
+        w
     }
 }
 
@@ -188,14 +197,14 @@ impl Part<'_> {
                             RED
                         })
                     };
-                    vec![(ms.to_string(), tone), unit("ms")]
+                    vec![(ms.to_string(), tone), unit(&tr("ms"))]
                 }
-                None => vec![value("–".into()), unit("ms")],
+                None => vec![value("–".into()), unit(&tr("ms"))],
             },
             Kind::Name if f.name.is_empty() => return None,
             Kind::Name => vec![value(f.name.clone())],
             Kind::Server => {
-                let at = f.server.clone().unwrap_or_else(|| "Singleplayer".into());
+                let at = f.server.clone().unwrap_or_else(|| tr("Singleplayer").into_owned());
                 let at = match at.rsplit_once(':') {
                     Some((host, port)) if !get("server.port", "on") && port.parse::<u16>().is_ok() => host.to_owned(),
                     _ => at,
@@ -217,17 +226,19 @@ impl Part<'_> {
                 segs
             }
             Kind::Speed if self.e.opt("speed.unit", "bps") == "kmh" => {
-                vec![value(format!("{:.1}", f.speed * 3.6)), unit("km/h")]
+                vec![value(format!("{:.1}", f.speed * 3.6)), unit(&tr("km/h"))]
             }
-            Kind::Speed => vec![value(format!("{:.1}", f.speed)), unit("b/s")],
-            Kind::Facing => vec![value(facing(f.yaw).into())],
+            Kind::Speed => vec![value(format!("{:.1}", f.speed)), unit(&tr("b/s"))],
+            Kind::Facing => vec![value(tr(facing(f.yaw)).into_owned())],
             Kind::Rotation => {
                 let yaw = (f.yaw + 180.0).rem_euclid(360.0) - 180.0;
-                vec![value(format!("{yaw:.1}")), unit("yaw"), value(format!("{:.1}", f.pitch)), unit("pitch")]
+                vec![value(format!("{yaw:.1}")), unit(&tr("yaw")), value(format!("{:.1}", f.pitch)), unit(&tr("pitch"))]
             }
             Kind::Biome if f.biome.is_empty() => return None,
             Kind::Biome => vec![value(pretty(&f.biome))],
-            Kind::Weather => vec![value(["Clear", "Rain", "Thunder"][usize::from(f.weather?.min(2))].into())],
+            Kind::Weather => {
+                vec![value(tr(["Clear|weather", "Rain", "Thunder"][usize::from(f.weather?.min(2))]).into_owned())]
+            }
             Kind::Clock if f.clock.is_empty() => return None,
             Kind::Clock => match (self.e.opt("clock.hours", "24"), f.clock.split_once(':')) {
                 ("12", Some((h, m))) => {
@@ -239,7 +250,7 @@ impl Part<'_> {
             Kind::WorldTime => {
                 let t = f.day_time?;
                 if self.e.opt("worldtime.as", "clock") == "day" {
-                    vec![unit("day"), value((t.div_euclid(24000) + 1).to_string())]
+                    vec![unit(&tr("day")), value((t.div_euclid(24000) + 1).to_string())]
                 } else {
                     // Tick 0 is six in the morning.
                     let t = (t + 6000).rem_euclid(24000);
@@ -253,7 +264,7 @@ impl Part<'_> {
                 } else {
                     format!("{}:{:02}", s / 60, s % 60)
                 };
-                vec![value(time), unit("played")]
+                vec![value(time), unit(&tr("played"))]
             }
             Kind::Tps => match f.tps {
                 Some(t) => {
@@ -268,16 +279,16 @@ impl Part<'_> {
                 }
                 None => vec![value("–".into()), unit("tps")],
             },
-            Kind::Players => vec![value(f.players?.to_string()), unit("online")],
+            Kind::Players => vec![value(f.players?.to_string()), unit(&tr("online"))],
             Kind::Brand => vec![value(f.brand.clone()?)],
             Kind::GameMode if f.game_mode.is_empty() => return None,
-            Kind::GameMode => vec![value(f.game_mode.into())],
+            Kind::GameMode => vec![value(tr(f.game_mode).into_owned())],
             Kind::Cps => {
                 vec![value(format!("{} | {}", self.stats.clicks[0].len(), self.stats.clicks[1].len())), unit("cps")]
             }
             Kind::Durability => {
                 let (item, wears) = match f.held.as_ref() {
-                    Some((i, w)) => (i.as_str(), *w),
+                    Some((i, w)) => (f.held_name.as_deref().unwrap_or(i.as_str()), *w),
                     None if f.preview => ("minecraft:diamond_pickaxe", Some((0.8, 1240))),
                     None => return None,
                 };
@@ -293,15 +304,26 @@ impl Part<'_> {
                 }
                 segs
             }
-            Kind::Totems => vec![value(f.totems.to_string()), unit(if f.totems == 1 { "totem" } else { "totems" })],
+            Kind::Totems => vec![value(f.totems.to_string()), (trn(f.totems as usize, "totem", "totems"), Unit)],
             Kind::Counter => {
                 let which = self.e.opt("counter.item", "held");
-                let id = match which {
-                    "held" => f.held.as_ref()?.0.clone(),
-                    other => format!("minecraft:{other}"),
+                let (id, label) = match which {
+                    "held" => {
+                        let id = f.held.as_ref()?.0.clone();
+                        let label = pretty(f.held_name.as_deref().unwrap_or(&id));
+                        (id, label)
+                    }
+                    other => {
+                        let shown = Kind::Counter
+                            .choices()
+                            .first()
+                            .and_then(|c| c.values.iter().find(|(v, _)| *v == other).map(|(_, s)| *s));
+                        let label = shown.map_or_else(|| pretty(other), |s| tr(s).into_owned());
+                        (format!("minecraft:{other}"), label)
+                    }
                 };
                 let count: u32 = f.stacks.iter().filter(|(i, _)| *i == id).map(|(_, n)| n).sum();
-                vec![value(count.to_string()), (pretty(&id), Soft)]
+                vec![value(count.to_string()), (label, Soft)]
             }
             Kind::LookingAt => {
                 let (block, far) = match f.looking.as_ref() {
@@ -311,7 +333,7 @@ impl Part<'_> {
                 };
                 let mut segs = vec![value(pretty(block))];
                 if get("looking.distance", "on") {
-                    segs.push((format!("{far:.1} m"), Soft));
+                    segs.push((trf("{d} m", &[("d", &format!("{far:.1}"))]), Soft));
                 }
                 segs
             }
@@ -329,23 +351,23 @@ impl Part<'_> {
                     None if f.preview => 4.0,
                     None => return None,
                 };
-                vec![(format!("Server silent for {secs:.1} s"), Is(RED))]
+                vec![(trf("Server silent for {s} s", &[("s", &format!("{secs:.1}"))]), Is(RED))]
             }
             Kind::Memory => {
                 let mb = f.memory? as f64 / (1024.0 * 1024.0);
                 if mb >= 1024.0 {
-                    vec![value(format!("{:.1}", mb / 1024.0)), unit("GB")]
+                    vec![value(format!("{:.1}", mb / 1024.0)), unit(&tr("GB"))]
                 } else {
-                    vec![value(format!("{mb:.0}")), unit("MB")]
+                    vec![value(format!("{mb:.0}")), unit(&tr("MB"))]
                 }
             }
             Kind::Music => {
                 let track = match f.music.as_deref() {
-                    Some(t) => t,
-                    None if f.preview => "Track",
+                    Some(t) => std::borrow::Cow::Borrowed(t),
+                    None if f.preview => tr("Track"),
                     None => return None,
                 };
-                vec![unit("Playing"), value(kit::elide(track, self.px(280.0), self.strong(), self.cx.width))]
+                vec![unit(&tr("Playing")), value(kit::elide(&track, self.px(280.0), self.strong(), self.cx.width))]
             }
             _ => return None,
         })
@@ -503,12 +525,19 @@ impl Part<'_> {
         let bar = if self.e.opt("modules.bar", "on") == "on" { self.px(2.0) } else { 0.0 };
         let (pad, line) = (self.px(8.0), self.line() + self.px(4.0));
         let strong = self.strong();
-        let mut names: Vec<(&'static str, f32)> =
-            facts.modules.iter().map(|n| (*n, self.known.of(n, strong, self.cx).ceil())).collect();
+        let mut names: Vec<(std::borrow::Cow<'static, str>, f32)> = facts
+            .modules
+            .iter()
+            .map(|n| {
+                let shown = tr(n);
+                let w = self.known.of(&shown, strong, self.cx).ceil();
+                (shown, w)
+            })
+            .collect();
         if self.e.opt("modules.sort", "length") == "name" {
-            names.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            names.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         } else {
-            names.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+            names.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         }
         let widest = names.iter().map(|n| n.1).fold(0.0, f32::max) + 2.0 * pad + bar;
         let tall = names.len() as f32 * line;
@@ -545,7 +574,7 @@ impl Part<'_> {
                 "rainbow" => rainbow(self.cx.now_ms, n as f32 * 24.0),
                 _ => self.ink(0.0),
             };
-            self.text_in([row[0] + pad, row[1] + self.px(2.0)], name.to_owned(), strong, color);
+            self.text_in([row[0] + pad, row[1] + self.px(2.0)], name.into_owned(), strong, color);
             if bar > 0.0 {
                 let color = match self.e.get(&COLOR) {
                     "rainbow" => color,
@@ -573,8 +602,11 @@ impl Part<'_> {
             .vanished
             .iter()
             .map(|(name, gone, secs)| {
-                let how = if *gone { "vanished" } else { "spectator" };
-                let how = secs.map_or_else(|| how.to_owned(), |s| format!("{how} {}:{:02}", s / 60, s % 60));
+                let how = tr(if *gone { "vanished" } else { "spectator" });
+                let how = match secs {
+                    Some(s) => format!("{how} {}:{:02}", s / 60, s % 60),
+                    None => how.into_owned(),
+                };
                 let (a, b) = ((self.cx.width)(name, strong).ceil(), self.width(&how).ceil());
                 (name, how, if *gone { RED } else { YELLOW }, a, b)
             })
@@ -629,19 +661,21 @@ impl Part<'_> {
             1 => 0xFF81_8CF8,
             _ => 0xFF22_D3EE,
         };
-        let mode = if info.strict { "STRICT" } else { "RELAXED" };
-        let header = format!("Stealth Tunnel [{mode}] · {}", info.phase);
+        let mode = tr(if info.strict { "STRICT" } else { "RELAXED" });
+        let header = format!("{} [{mode}] · {}", tr("Stealth Tunnel"), tr(info.phase));
 
         let mut lines: Vec<(String, Argb, bool)> = vec![(header, dot_color, true)];
 
         if show("tunnel.target") {
-            let t = if info.target.is_empty() { "Straight" } else { info.target.as_str() };
+            let t =
+                if info.target.is_empty() { tr("Straight") } else { std::borrow::Cow::Borrowed(info.target.as_str()) };
             let line = match info.dist {
-                Some(d) if info.in_nether && show("tunnel.overworld") => {
-                    format!("Target: {t}  ({d:.0}m · {:.0}m OW)", d * 8.0)
-                }
-                Some(d) => format!("Target: {t}  ({d:.0}m)"),
-                None => format!("Target: {t}"),
+                Some(d) if info.in_nether && show("tunnel.overworld") => trf(
+                    "Target: {target}  ({d}m · {ow}m OW)",
+                    &[("target", &t), ("d", &format!("{d:.0}")), ("ow", &format!("{:.0}", d * 8.0))],
+                ),
+                Some(d) => trf("Target: {target}  ({d}m)", &[("target", &t), ("d", &format!("{d:.0}"))]),
+                None => trf("Target: {target}", &[("target", &t)]),
             };
             lines.push((line, self.ink(0.0), false));
         }
@@ -652,21 +686,24 @@ impl Part<'_> {
             stats_parts.push(format!("Y {y}"));
         }
         if show("tunnel.progress") {
-            stats_parts.push(format!("Segment {}/{}", info.segment.0, info.segment.1));
-            stats_parts.push(format!("Unsealed {}", info.queued));
-            stats_parts.push(format!("Sealed {}/{}", info.sealed, info.dug));
+            stats_parts.push(trf(
+                "Segment {a}/{b}",
+                &[("a", &info.segment.0.to_string()), ("b", &info.segment.1.to_string())],
+            ));
+            stats_parts.push(trf("Unsealed {n}", &[("n", &info.queued.to_string())]));
+            stats_parts.push(trf("Sealed {a}/{b}", &[("a", &info.sealed.to_string()), ("b", &info.dug.to_string())]));
         }
         if show("tunnel.pick")
             && let Some((cur, max)) = info.tool_dur
         {
             if cur == u32::MAX {
-                stats_parts.push("Pick ∞".into());
+                stats_parts.push(tr("Pick ∞").into_owned());
             } else {
-                stats_parts.push(format!("Pick {cur}/{max}"));
+                stats_parts.push(trf("Pick {cur}/{max}", &[("cur", &cur.to_string()), ("max", &max.to_string())]));
             }
         }
         if show("tunnel.shulkers") && info.shulkers > 0 {
-            stats_parts.push(format!("Shulkers {}", info.shulkers));
+            stats_parts.push(trf("Shulkers {n}", &[("n", &info.shulkers.to_string())]));
         }
         if !stats_parts.is_empty() {
             lines.push((stats_parts.join(" · "), UNIT, false));
@@ -765,32 +802,33 @@ impl Part<'_> {
 
     /// The sides of the world sliding past a mark in the middle.
     fn compass(&mut self) -> [f32; 2] {
-        const SIDES: [(&str, f32); 8] = [
-            ("S", 0.0),
-            ("SW", 45.0),
-            ("W", 90.0),
-            ("NW", 135.0),
-            ("N", 180.0),
-            ("NE", 225.0),
-            ("E", 270.0),
-            ("SE", 315.0),
+        const SIDES: [(&str, bool, f32); 8] = [
+            ("S|compass", true, 0.0),
+            ("SW|compass", false, 45.0),
+            ("W|compass", true, 90.0),
+            ("NW|compass", false, 135.0),
+            ("N|compass", true, 180.0),
+            ("NE|compass", false, 225.0),
+            ("E|compass", true, 270.0),
+            ("SE|compass", false, 315.0),
         ];
         /// Degrees seen on each side of the middle.
         const SEEN: f32 = 80.0;
         let (w, h) = (self.px(240.0), self.line() + self.px(10.0));
         self.plate([0.0, 0.0, w, h], self.px(8.0));
         let reach = w / 2.0 - self.px(14.0);
-        for (name, at) in SIDES {
+        for (key, cardinal, at) in SIDES {
             let off = (at - self.facts.yaw + 180.0).rem_euclid(360.0) - 180.0;
             if off.abs() > SEEN {
                 continue;
             }
-            let font = if name.len() == 1 { self.strong() } else { self.font };
-            let x = w / 2.0 + off / SEEN * reach - self.known.of(name, font, self.cx) / 2.0;
-            let color = if name.len() == 1 { self.ink(x) } else { UNIT };
+            let name = tr(key);
+            let font = if cardinal { self.strong() } else { self.font };
+            let x = w / 2.0 + off / SEEN * reach - self.known.of(&name, font, self.cx) / 2.0;
+            let color = if cardinal { self.ink(x) } else { UNIT };
             // Fading towards the ends.
             let near = 1.0 - (off.abs() / SEEN).powi(3);
-            self.text_in([x.round(), self.px(5.0)], name.to_owned(), font, fade(color, near.max(0.15)));
+            self.text_in([x.round(), self.px(5.0)], name.into_owned(), font, fade(color, near.max(0.15)));
         }
         let (mark, tall) = (self.px(2.0).max(1.0), self.px(4.0));
         self.rect([(w - mark) / 2.0, 0.0, mark, tall], 0.0, self.cx.accent);
@@ -901,13 +939,14 @@ impl Part<'_> {
             }
             let color = if held { kit::ON_ACCENT } else { self.ink(r[0]) };
             let y = r[1] + (r[3] - font.line()) / 2.0;
+            let label = tr(label);
             if cps && i >= 5 {
                 let text = format!("{label} {}", self.stats.clicks[i - 5].len());
                 let x = r[0] + (r[2] - (self.cx.width)(&text, font)) / 2.0;
                 self.text_in([x.round(), y.round()], text, font, color);
             } else {
-                let x = r[0] + (r[2] - self.known.of(label, font, self.cx)) / 2.0;
-                self.text_in([x.round(), y.round()], label.to_owned(), font, color);
+                let x = r[0] + (r[2] - self.known.of(&label, font, self.cx)) / 2.0;
+                self.text_in([x.round(), y.round()], label.into_owned(), font, color);
             }
         }
         [all, bottom]
@@ -1009,8 +1048,11 @@ pub(super) fn facing(yaw: f32) -> &'static str {
     NAMES[((yaw.rem_euclid(360.0) + 22.5) / 45.0) as usize % 8]
 }
 
-/// An item or effect id as words: `minecraft:diamond_helmet` → `Diamond Helmet`.
+/// An item or effect id as words: `minecraft:diamond_helmet` → `Diamond Helmet`. Already-localized names pass through.
 fn pretty(id: &str) -> String {
+    if !id.contains(':') && !id.contains('_') {
+        return id.to_owned();
+    }
     let mut out = String::with_capacity(id.len());
     for word in id.rsplit(':').next().unwrap_or(id).split('_') {
         if !out.is_empty() {
@@ -1092,8 +1134,8 @@ pub(super) fn content(
         Made { size, draws: std::mem::take(&mut c.out), chips, grip: 0.0 }
     };
     if made.draws.is_empty() {
-        let name = if items.len() > 1 { "Panel" } else { first.name() };
-        let size = [(known.of(name, font, cx) + 2.0 * c.px(10.0)).ceil(), c.line() + 2.0 * c.px(5.0)];
+        let name = tr(if items.len() > 1 { "Panel" } else { first.name() });
+        let size = [(known.of(&name, font, cx) + 2.0 * c.px(10.0)).ceil(), c.line() + 2.0 * c.px(5.0)];
         made = Made { size, draws: Vec::new(), chips: vec![(first, [0.0, 0.0, size[0], size[1]])], grip: 0.0 };
     }
     made

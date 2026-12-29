@@ -317,6 +317,10 @@ mod tests {
     /// The files whose literals the windows and their messages are made of: a table key found in none of them
     /// (as a Rust string) is one nobody asks for any more.
     const SOURCES: &[&str] = &[
+        include_str!("hud_layout.rs"),
+        include_str!("hud_layout/content.rs"),
+        include_str!("hud_layout/editor.rs"),
+        include_str!("modules/stealth_tunnel.rs"),
         include_str!("windows/mod.rs"),
         include_str!("windows/accounts.rs"),
         include_str!("windows/proxies.rs"),
@@ -324,6 +328,7 @@ mod tests {
         include_str!("share.rs"),
         include_str!("share/files.rs"),
         include_str!("share/profiles.rs"),
+        include_str!("../../game/hud.rs"),
         include_str!("../../game/windows.rs"),
     ];
 

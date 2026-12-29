@@ -95,13 +95,16 @@ pub const COLOR: Choice = Choice {
     values: &[("white", "White"), ("accent", "Accent"), ("rainbow", "Rainbow")],
 };
 pub const LABELS: Choice = Choice { key: "labels", label: "Units", values: ON_OFF };
-pub const FILL: Choice =
-    Choice { key: "fill", label: "Fill", values: &[("normal", "Normal"), ("solid", "Solid"), ("light", "Light")] };
+pub const FILL: Choice = Choice {
+    key: "fill",
+    label: "Fill",
+    values: &[("normal", "Normal|fill"), ("solid", "Solid|fill"), ("light", "Light|fill")],
+};
 pub const BORDER: Choice = Choice { key: "border", label: "Border", values: ON_OFF };
 pub const PADDING: Choice = Choice {
     key: "padding",
     label: "Padding",
-    values: &[("normal", "Normal"), ("compact", "Compact"), ("roomy", "Roomy")],
+    values: &[("normal", "Normal|padding"), ("compact", "Compact"), ("roomy", "Roomy")],
 };
 pub const LAYOUT: Choice = Choice { key: "layout", label: "Layout", values: &[("row", "Row"), ("column", "Column")] };
 
@@ -287,7 +290,7 @@ impl Kind {
                             ("ender_pearl", "Ender pearls"),
                             ("end_crystal", "Crystals"),
                             ("obsidian", "Obsidian"),
-                            ("arrow", "Arrows"),
+                            ("arrow", "Arrows|item"),
                             ("firework_rocket", "Rockets"),
                             ("experience_bottle", "XP bottles"),
                         ],
@@ -517,6 +520,8 @@ pub struct Facts {
     pub armor: Vec<(String, Option<(f32, u32)>)>,
     /// The held item and its durability left in uses, and as a share.
     pub held: Option<(String, Option<(f32, u32)>)>,
+    /// Localized display name for the held item, when the game's language matches Mors'.
+    pub held_name: Option<String>,
     pub totems: u32,
     /// How many of each item the inventory and the off hand hold.
     pub stacks: Vec<(String, u32)>,
