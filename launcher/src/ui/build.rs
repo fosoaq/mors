@@ -123,23 +123,24 @@ impl Launcher {
     }
 
     /// What waits for a build while the installed Mors has a ready build for every mod that is on: the build is made
-    /// at once and without a question, since it is a download of a few megabytes and no compile. A mod added,
-    /// updated or switched on, or a new Mors, is in the game in a moment, with no Build pressed. Each state is tried
-    /// once: a build that fails waits for the player.
+    /// at once and without a question, since it is a download of a few megabytes (or a switch back to stock Mors) and
+    /// no compile. A mod added, updated, switched on or off, or a new Mors, takes effect in a moment, with no Build
+    /// pressed. Each state is tried once: a build that fails waits for the player.
     pub fn auto_build_ready(&mut self, cx: &mut Context<Self>) {
         if self.nb.running || !self.settings.mors_on {
             return;
         }
         let pending = self.pending_native();
-        if pending.is_empty() {
+        let stale = self.stale_native();
+        if pending.is_empty() && stale.is_empty() {
             return;
         }
         let Some(cli) = self.mods_cli() else { return };
         if !native::ready_offline(&self.home, &cli) {
             return;
         }
-        let build = self.home.load().client.map(|c| c.build).unwrap_or_default();
-        if !self.mods.auto_built.insert(format!("{build}:{}", pending.join(","))) {
+        let active = native::active_build(&self.home, true).unwrap_or_default();
+        if !self.mods.auto_built.insert(format!("{active}:{}:{}", pending.join(","), stale.join(","))) {
             return;
         }
         self.start_build(false, true, cx);
