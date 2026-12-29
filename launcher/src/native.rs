@@ -621,12 +621,15 @@ fn held_files(folder: &Path, ids: &[String]) -> Option<Vec<(String, String, Stri
 }
 
 /// Whether the installed release has a build ready that holds all of the player's mods (as the install noted it, so
-/// without the network): then a build needs no mod tools and no compile.
+/// without the network): then a build needs no mod tools and no compile. With no mod on, the release's own build is
+/// already ready.
 pub fn ready_offline(home: &Home, cli: &crate::cli::Cli) -> bool {
     let Some(client) = home.load().client else { return false };
     let ids = wanted(cli);
-    !ids.is_empty()
-        && held_files(&cli.native_home(), &ids).is_some_and(|w| crate::prebuilt::find(&client.ready, &w).is_some())
+    if ids.is_empty() {
+        return home.versions().join(&client.build).join(".installed").is_file();
+    }
+    held_files(&cli.native_home(), &ids).is_some_and(|w| crate::prebuilt::find(&client.ready, &w).is_some())
 }
 
 /// The build with the player's mods in it, when the installed release has one that holds them all: its files downloaded
@@ -1036,6 +1039,44 @@ mod tests {
         let left = stage(&mods, &src, &out, "963cb7f", &Default::default()).unwrap();
         assert!(fs::read_to_string(out.join("emi/horizon-mod.toml")).unwrap().contains("0.1.0"));
         assert!(left.len() == 1 && left[0].starts_with("emi-0.0.1.hmod: an older version"), "{left:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn switching_all_native_mods_off_is_ready_offline_and_returns_to_stock_build() {
+        let dir = std::env::temp_dir().join(format!("mors-ready-off-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let home = Home::at(&dir);
+        let cli = crate::cli::Cli::new("horizon".into(), &home);
+        let stock = "native-3e35a52-stock";
+        let custom = "native-3e35a52-with-emi";
+        fs::create_dir_all(home.versions().join(stock)).unwrap();
+        fs::write(home.versions().join(stock).join(".installed"), "").unwrap();
+        fs::create_dir_all(home.versions().join(custom)).unwrap();
+        fs::write(home.versions().join(custom).join(".installed"), "").unwrap();
+        fs::create_dir_all(cli.native_home()).unwrap();
+        hmod(&cli.native_home().join("emi-0.8.2.hmod"), "id = \"emi\"\nversion = \"0.8.2\"\n[native]\n");
+        let state = crate::home::State {
+            client: Some(crate::home::ClientInstalled {
+                release: "mors-v0.31.0".into(),
+                version: "0.31.0".into(),
+                horizon: "3e35a524c792e74a17615411471887dadf8fbebb".into(),
+                base: "nightly-2026-12-19-aa3b280".into(),
+                build: stock.into(),
+                sha256: "0".repeat(64),
+                ready: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        home.save(&state).unwrap();
+        remember_build(&home, stock, custom);
+        assert_eq!(active_build(&home, true).as_deref(), Some(custom));
+        // Switching EMI off leaves no native mods wanted: stock build is already ready offline.
+        crate::mods::set_switch(&cli, "emi", false).unwrap();
+        assert!(ready_offline(&home, &cli));
+        let report = build_ready(&home, &cli, &mut |_| {}).unwrap();
+        assert!(report.built.is_empty() && report.failed.is_empty());
+        assert_eq!(active_build(&home, true).as_deref(), Some(stock));
         let _ = fs::remove_dir_all(&dir);
     }
 
