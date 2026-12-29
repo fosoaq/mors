@@ -745,3 +745,277 @@ fn breaking_is_visible_and_editable_when_idle() {
     assert!(ed.press(&mut chat_layout, word(&draws, "Remove"), 0).used);
     assert_eq!(chat_layout.placed.len(), 1);
 }
+
+#[test]
+fn every_text_of_the_hud_and_editor_has_its_russian() {
+    use crate::modules::stealth_tunnel::Phase;
+
+    // Sample data and international units that stay Latin in Russian.
+    const DATA: &[&str] = &[
+        "RedFern",
+        "play.example.net",
+        "HomeBase",
+        "Diamond Pickaxe",
+        "Stone",
+        "Plains",
+        "Zombie",
+        "Speed",
+        "Vanilla",
+        "XYZ",
+        "FPS",
+        "fps",
+        "TPS",
+        "tps",
+        "CPS",
+        "cps",
+        "Mors",
+        "ESP",
+    ];
+    let has_ascii_word = |t: &str| t.as_bytes().windows(3).any(|w| w.iter().all(u8::is_ascii_alphabetic));
+
+    let full_facts = || Facts {
+        version: "0.31.0",
+        hidden: Vec::new(),
+        modules: vec!["ESP", "Inventory Move", "Sprint"],
+        notices: Vec::new(),
+        fps: 240,
+        ping: Some(42),
+        name: "RedFern".into(),
+        pos: Some([100.0, 64.0, -200.0]),
+        dim: "minecraft:overworld".into(),
+        biome: "minecraft:plains".into(),
+        weather: Some(0),
+        game_mode: "Survival",
+        day_time: Some(6000),
+        session: 125,
+        players: Some(12),
+        brand: Some("Vanilla".into()),
+        speed: 4.3,
+        yaw: 0.0,
+        pitch: 12.0,
+        clock: "15:42".into(),
+        radar: vec![([5.0, 10.0], 0)],
+        potions: vec![("minecraft:speed".into(), Some(90), 2)],
+        armor: vec![("minecraft:diamond_helmet".into(), Some((0.75, 270)))],
+        held: Some(("minecraft:diamond_pickaxe".into(), Some((0.8, 1240)))),
+        held_name: None,
+        totems: 2,
+        stacks: vec![("minecraft:golden_apple".into(), 16)],
+        server: None,
+        tps: Some(19.8),
+        keys: [true, false, false, false, true, false, false],
+        target: Some(Target { name: "Zombie".into(), health: 16.0, face: None }),
+        looking: Some(("minecraft:stone".into(), 3.2)),
+        breaking: Some(("minecraft:stone".into(), 0.5)),
+        bag: vec![Some(16); 27],
+        lag: Some(4.5),
+        music: None,
+        editing: true,
+        preview: true,
+        memory: Some(2 * 1024 * 1024 * 1024),
+        vanished: vec![("RedFern".into(), true, Some(65)), ("RedFern".into(), false, None)],
+        stealth_tunnel: Some(TunnelHud {
+            phase: Phase::Digging.label(),
+            tone: 0,
+            strict: true,
+            target: String::new(),
+            dist: Some(120.0),
+            in_nether: true,
+            locked_y: Some(120),
+            segment: (12, 24),
+            queued: 24,
+            sealed: 48,
+            dug: 50,
+            tool_dur: Some((1980, 2031)),
+            shulkers: 3,
+            pause_reason: None,
+        }),
+    };
+
+    let render = |russian: bool| -> Vec<(String, String)> {
+        crate::lang::tests_force::set(Some(russian));
+        let mut out = Vec::new();
+        let cx = ctx([0.0; 2]);
+
+        // Every HUD kind with full facts + alternate option values.
+        for kind in Kind::ALL {
+            let mut e = Element::new([kind], [0.0; 2], [20.0, 20.0]);
+            let mut f = full_facts();
+            for choice in kind.choices() {
+                for &(val, _) in choice.values {
+                    e.set(choice, val);
+                    for d in one(e.clone(), &f).draws {
+                        if let Draw::Type { text, .. } = d {
+                            out.push((format!("hud/{}/{val}", kind.id()), text));
+                        }
+                    }
+                }
+                e.set(choice, choice.values[0].0);
+            }
+            for d in one(e.clone(), &f).draws {
+                if let Draw::Type { text, .. } = d {
+                    out.push((format!("hud/{}", kind.id()), text));
+                }
+            }
+            // Also check empty placeholder, alternate weather/gamemode/facing/memory/tunnel states.
+            if kind == Kind::Weather {
+                for w in [0, 1, 2] {
+                    f.weather = Some(w);
+                    for d in one(e.clone(), &f).draws {
+                        if let Draw::Type { text, .. } = d {
+                            out.push((format!("weather/{w}"), text));
+                        }
+                    }
+                }
+            } else if kind == Kind::GameMode {
+                for gm in ["Survival", "Creative", "Adventure", "Spectator"] {
+                    f.game_mode = gm;
+                    for d in one(e.clone(), &f).draws {
+                        if let Draw::Type { text, .. } = d {
+                            out.push((format!("gamemode/{gm}"), text));
+                        }
+                    }
+                }
+            } else if kind == Kind::Facing {
+                for deg in (0..360).step_by(45) {
+                    f.yaw = deg as f32;
+                    for d in one(e.clone(), &f).draws {
+                        if let Draw::Type { text, .. } = d {
+                            out.push((format!("facing/{deg}"), text));
+                        }
+                    }
+                }
+            } else if kind == Kind::Memory {
+                f.memory = Some(512 * 1024 * 1024);
+                for d in one(e.clone(), &f).draws {
+                    if let Draw::Type { text, .. } = d {
+                        out.push(("memory/mb".into(), text));
+                    }
+                }
+            } else if kind == Kind::Totems {
+                for n in [0, 1, 2, 5] {
+                    f.totems = n;
+                    for d in one(e.clone(), &f).draws {
+                        if let Draw::Type { text, .. } = d {
+                            out.push((format!("totems/{n}"), text));
+                        }
+                    }
+                }
+            } else if kind == Kind::StealthTunnel {
+                for phase in [
+                    Phase::Idle,
+                    Phase::Digging,
+                    Phase::Returning,
+                    Phase::Sealing,
+                    Phase::Collecting,
+                    Phase::Repairing,
+                    Phase::Shulker,
+                    Phase::Paused,
+                ] {
+                    if let Some(t) = f.stealth_tunnel.as_mut() {
+                        t.phase = phase.label();
+                        t.strict = phase == Phase::Digging;
+                        t.tool_dur = if phase == Phase::Idle { Some((u32::MAX, 0)) } else { Some((100, 200)) };
+                        t.in_nether = phase == Phase::Digging;
+                        t.dist = if phase == Phase::Paused { None } else { Some(50.0) };
+                    }
+                    for d in one(e.clone(), &f).draws {
+                        if let Draw::Type { text, .. } = d {
+                            out.push((format!("tunnel/{}", phase.label()), text));
+                        }
+                    }
+                }
+            }
+
+            // Editor settings popup for this element (cycling element-level choices too).
+            let mut layout = Layout::new(vec![e]);
+            let mut ed = Editor::default();
+            let drawn = layout.frame(&full_facts(), &cx);
+            ed.look(&layout, &drawn);
+            let at = middle(drawn[0].r);
+            ed.press(&mut layout, at, 1);
+            ed.release(&mut layout);
+            for d in ed.frame(&layout, &cx, Mode::Full) {
+                if let Draw::Type { text, .. } = d {
+                    out.push((format!("editor/settings/{}", kind.id()), text));
+                }
+            }
+        }
+
+        // Panel settings (includes LAYOUT, heading, fields, Add a field, empty placeholder).
+        let mut layout = only(&[(&[Kind::Fps, Kind::Ping], [0.0, 0.0], [100.0, 100.0])]);
+        let mut ed = Editor::default();
+        let drawn = layout.frame(&full_facts(), &cx);
+        ed.look(&layout, &drawn);
+        ed.press(&mut layout, middle(drawn[0].r), 1);
+        ed.release(&mut layout);
+        for d in ed.frame(&layout, &cx, Mode::Full) {
+            if let Draw::Type { text, .. } = d {
+                out.push(("editor/panel".into(), text));
+            }
+        }
+
+        // Add menu (with missing items, and with everything on screen).
+        let mut empty_layout = Layout::new(Vec::new());
+        let mut ed = Editor::default();
+        let draws = ed.frame(&empty_layout, &cx, Mode::Full);
+        let add_pos = word(&draws, &crate::lang::tr("Add element"));
+        ed.press(&mut empty_layout, add_pos, 0);
+        ed.release(&mut empty_layout);
+        for d in ed.frame(&empty_layout, &cx, Mode::Full) {
+            if let Draw::Type { text, .. } = d {
+                out.push(("editor/add".into(), text));
+            }
+        }
+
+        let mut full_layout =
+            Layout::new(Kind::ALL.into_iter().map(|k| Element::new([k], [0.0; 2], [0.0; 2])).collect());
+        let mut ed = Editor::default();
+        let draws = ed.frame(&full_layout, &cx, Mode::Full);
+        let add_pos = word(&draws, &crate::lang::tr("Add element"));
+        ed.press(&mut full_layout, add_pos, 0);
+        ed.release(&mut full_layout);
+        for d in ed.frame(&full_layout, &cx, Mode::Full) {
+            if let Draw::Type { text, .. } = d {
+                out.push(("editor/add_full".into(), text));
+            }
+        }
+
+        // Empty conditional element placeholder in Full mode.
+        let layout = only(&[(&[Kind::Target], [0.0; 2], [50.0, 50.0])]);
+        let mut ed = Editor::default();
+        let drawn = layout.frame(&Facts { editing: true, preview: false, ..Facts::default() }, &cx);
+        ed.look(&layout, &drawn);
+        for d in ed.frame(&layout, &cx, Mode::Full) {
+            if let Draw::Type { text, .. } = d {
+                out.push(("editor/empty".into(), text));
+            }
+        }
+
+        crate::lang::tests_force::set(None);
+        out
+    };
+
+    let english: std::collections::HashSet<String> = render(false).into_iter().map(|(_, t)| t).collect();
+    let mut missing = Vec::new();
+    for (where_, t) in render(true) {
+        if has_ascii_word(&t) && english.contains(&t) && !DATA.iter().any(|d| t.contains(d)) {
+            missing.push(format!("{where_}: {t:?}"));
+        }
+    }
+    missing.sort();
+    missing.dedup();
+    assert!(missing.is_empty(), "no Russian for:\n{}", missing.join("\n"));
+
+    // Verify key HUD elements actually change to Russian.
+    crate::lang::tests_force::set(Some(true));
+    let row = one(Element::new(Kind::INFO, [0.0; 2], [0.0; 2]), &facts());
+    assert_eq!(texts(&row.draws), ["240", "fps", "40", "мс", "RedFern", "Одиночная игра"]);
+    let totems_1 = one(Element::new([Kind::Totems], [0.0; 2], [0.0; 2]), &Facts { totems: 1, ..facts() });
+    let totems_2 = one(Element::new([Kind::Totems], [0.0; 2], [0.0; 2]), &Facts { totems: 2, ..facts() });
+    let totems_5 = one(Element::new([Kind::Totems], [0.0; 2], [0.0; 2]), &Facts { totems: 5, ..facts() });
+    assert_eq!(texts(&totems_1.draws), ["1", "тотем"]);
+    assert_eq!(texts(&totems_2.draws), ["2", "тотема"]);
+    assert_eq!(texts(&totems_5.draws), ["5", "тотемов"]);
+    crate::lang::tests_force::set(None);
+}

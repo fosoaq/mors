@@ -20,6 +20,27 @@ fn memory() -> Option<u64> {
     used
 }
 
+/// The game's own name for a biome, block, effect, entity or item when the game's language matches Mors'.
+fn game_name(prefix: &str, id: &str) -> String {
+    let game_ru = horizon_client_core::lang::code().to_ascii_lowercase().starts_with("ru");
+    if game_ru == ::mors::core::lang::is_russian() {
+        let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
+        let key = format!("{prefix}.{ns}.{path}");
+        if horizon_client_core::lang::has(&key) {
+            return horizon_client_core::lang::get(&key);
+        }
+    }
+    id.to_owned()
+}
+
+fn item_name(id: &str) -> String {
+    let item = game_name("item", id);
+    if item != id {
+        return item;
+    }
+    game_name("block", id)
+}
+
 /// What the HUD's components show now; `editing`: they are being moved.
 fn facts(game: &Game<'_>, editing: bool) -> Facts {
     let hud = runtime::with(|rt| rt.hud(crate::game::mors_gui::now_ms()));
@@ -29,6 +50,7 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
     let shows = |kind| runtime::with(|rt| rt.modules.hud_layout.as_ref().is_some_and(|l| l.shows(kind)));
     let music = shows(Kind::Music);
     let held = game.held().map(|s| (s.item.to_string(), wear(game, s).map(|(l, m)| (l as f32 / m as f32, l))));
+    let held_name = game.held().map(|s| item_name(&s.item));
     let mut stacks: Vec<(String, u32)> = Vec::new();
     for s in (0..36).filter_map(|i| game.stack_in(i)).chain(game.offhand.as_ref()) {
         match stacks.iter_mut().find(|(id, _)| *id == *s.item) {
@@ -99,7 +121,7 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
         },
         name: own_name(game),
         pos: at.map(::mors::fake_place),
-        biome: at.map(|p| game.biome_at(p).to_owned()).unwrap_or_default(),
+        biome: at.map(|p| game_name("biome", game.biome_at(p))).unwrap_or_default(),
         weather: (player.is_some() && dim == "minecraft:overworld").then(|| {
             let (rain, thunder) = game.view_weather(1.0);
             if thunder > 0.5 { 2 } else { u8::from(rain > 0.2) }
@@ -132,7 +154,11 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
             .iter()
             .filter(|e| e.show_icon)
             .map(|e| {
-                (e.id.to_owned(), (e.duration >= 0).then(|| e.duration as u32 / 20), e.amplifier.max(0) as u32 + 1)
+                (
+                    game_name("effect", &e.id),
+                    (e.duration >= 0).then(|| e.duration as u32 / 20),
+                    e.amplifier.max(0) as u32 + 1,
+                )
             })
             .collect(),
         armor: game
@@ -142,6 +168,7 @@ fn facts(game: &Game<'_>, editing: bool) -> Facts {
             .map(|s| (s.item.to_string(), wear(game, s).map(|(l, m)| (l as f32 / m as f32, l))))
             .collect(),
         held,
+        held_name,
         totems,
         stacks,
         server: game.last_server.address().map(str::to_owned),
@@ -198,7 +225,7 @@ fn session(game: &Game<'_>) -> u64 {
 }
 
 fn block_name(game: &Game<'_>, [x, y, z]: [i32; 3]) -> String {
-    game.pack.assets.registry.state(game.world.block(x, y, z)).map(|s| s.name.to_string()).unwrap_or_default()
+    game.pack.assets.registry.state(game.world.block(x, y, z)).map(|s| game_name("block", &s.name)).unwrap_or_default()
 }
 
 /// The block the crosshair is on and how far away.
@@ -245,7 +272,14 @@ fn target(game: &Game<'_>) -> Option<Target> {
         Some(n) => ::mors::protected()
             .and_then(|p| ::mors::core::modules::name_protect::replace(n, &p))
             .unwrap_or_else(|| n.to_owned()),
-        None => m.kind.id.trim_start_matches("minecraft:").replace('_', " "),
+        None => {
+            let localized = game_name("entity", &m.kind.id);
+            if localized != *m.kind.id {
+                localized
+            } else {
+                m.kind.id.trim_start_matches("minecraft:").replace('_', " ")
+            }
+        }
     };
     Some(Target { name, health: m.health, face })
 }
@@ -342,6 +376,7 @@ pub(in crate::game) fn screen(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32
 }
 
 fn draw(game: &Game<'_>, batch: &mut HudBatch, editing: bool) {
+    crate::game::mors_gui::apply_language();
     ensure_layout();
     let mut facts = facts(game, editing);
     let menu = crate::game::mors_gui::ours(game);
@@ -365,6 +400,7 @@ fn follow(game: &Game<'_>, at: [f32; 2]) {
 /// The editor: the whole one with the elements it moves, or, over the chat, only what it adds
 /// to the HUD already drawn.
 pub(in crate::game) fn edit(game: &Game<'_>, batch: &mut HudBatch, mouse: [f32; 2], mode: Mode) {
+    crate::game::mors_gui::apply_language();
     ensure_layout();
     let mut facts = facts(game, true);
     facts.preview = mode == Mode::Full;

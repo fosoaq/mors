@@ -13,6 +13,7 @@ use super::{
 use crate::{
     gui::Outcome,
     kit::{self, Align, Argb, Ctx, Draw, Look, Rect, Ui, bold, ease, fade, inside, medium},
+    lang::tr,
     snap::Snap,
 };
 
@@ -254,7 +255,7 @@ impl Editor {
                 outline(&mut ui, s.r, 1.0, 0x33FF_FFFF);
                 let name =
                     layout.find(s.uid).map_or("", |e| if e.items.len() > 1 { "Panel" } else { e.items[0].name() });
-                ui.line(s.r, name, medium(DEFAULT_SIZE), kit::DIM, Align::Middle);
+                ui.line(s.r, &tr(name), medium(DEFAULT_SIZE), kit::DIM, Align::Middle);
             }
             let hovered = over.is_some_and(|(uid, _)| uid == s.uid);
             let carried = matches!(&self.drag, Some(Drag::Move { start, moved: true, .. }) if start.iter().any(|(u, _)| *u == s.uid));
@@ -314,26 +315,22 @@ impl Editor {
 
     /// The plate at the bottom right, above the chat line.
     fn hint(&self, ui: &mut Ui<'_, Hit>) {
-        const WORDS: &str = "Drag to move and to join. Right-click for settings.";
+        let hint_text = tr("Drag to move and to join. Right-click for settings.");
+        let add_label = tr("Add element");
+        let done_label = tr("Done");
         let font = medium(15);
         let full = self.mode == Mode::Full;
-        let words = ui.width(WORDS, font).ceil();
-        let plus = ui.button_width("Add element", Some("plus"));
-        let done = ui.button_width("Done", None);
+        let words = ui.width(&hint_text, font).ceil();
+        let plus = ui.button_width(&add_label, Some("plus"));
+        let done = ui.button_width(&done_label, None);
         let w = 16.0 + words + 10.0 + plus + if full { 10.0 + done } else { 0.0 } + 8.0;
         let r = [(ui.cx.size[0] - 16.0 - w).max(0.0), ui.cx.size[1] - 64.0 - 52.0, w, 52.0];
         ui.glass(r, 12.0);
         ui.hit(r, Hit::Plate);
-        ui.line([r[0] + 16.0, r[1], words + 1.0, r[3]], WORDS, font, kit::DIM, Align::Left);
-        ui.button(
-            [r[0] + 26.0 + words, r[1] + 8.0, plus, 36.0],
-            "Add element",
-            Some("plus"),
-            Look::Plain,
-            Hit::OpenAdd,
-        );
+        ui.line([r[0] + 16.0, r[1], words + 1.0, r[3]], &hint_text, font, kit::DIM, Align::Left);
+        ui.button([r[0] + 26.0 + words, r[1] + 8.0, plus, 36.0], &add_label, Some("plus"), Look::Plain, Hit::OpenAdd);
         if full {
-            ui.button([r[0] + 36.0 + words + plus, r[1] + 8.0, done, 36.0], "Done", None, Look::Main, Hit::Done);
+            ui.button([r[0] + 36.0 + words + plus, r[1] + 8.0, done, 36.0], &done_label, None, Look::Main, Hit::Done);
         }
     }
 
@@ -866,10 +863,10 @@ fn settings(ui: &mut Ui<'_, Hit>, e: &Element, [x, y]: [f32; 2]) {
         };
         match line {
             Line::Title(name) => {
-                ui.line([left, r[1], wide, r[3]], name, bold(16), kit::INK, Align::Left);
+                ui.line([left, r[1], wide, r[3]], &tr(name), bold(16), kit::INK, Align::Left);
             }
             Line::Size(size) => {
-                label(ui, "Text size");
+                label(ui, &tr("Text size"));
                 ui.line([left, r[1], wide, r[3]], &size.to_string(), medium(15), kit::INK, Align::Right);
             }
             Line::Slider(size) => {
@@ -877,29 +874,30 @@ fn settings(ui: &mut Ui<'_, Hit>, e: &Element, [x, y]: [f32; 2]) {
                 ui.slider([left, r[1] + 2.0, wide, 16.0], (f32::from(size) - low) / (high - low), Hit::Size(uid));
             }
             Line::Background(on) => {
-                label(ui, "Background");
+                label(ui, &tr("Background"));
                 ui.switch([left + wide - 30.0, r[1] + 6.0], f32::from(u8::from(on)), Hit::Background(uid));
             }
             Line::Choice(c, value, shown) => {
                 if ui.hover(r) {
                     ui.rect(r, 7.0, kit::S2);
                 }
-                label(ui, c.label);
+                label(ui, &tr(c.label));
                 if matches!(c.values, [(a, _), (b, _)] if (*a == "on" && *b == "off") || (*a == "off" && *b == "on")) {
                     ui.switch([left + wide - 30.0, r[1] + 6.0], f32::from(u8::from(value == "on")), Hit::Cycle(uid, c));
                 } else {
-                    let vw = ui.width(shown, medium(14)).ceil() + 18.0;
+                    let shown = tr(shown);
+                    let vw = ui.width(&shown, medium(14)).ceil() + 18.0;
                     let pill = [left + wide - vw, r[1] + 4.0, vw, r[3] - 8.0];
                     ui.rect(pill, 7.0, kit::S3);
-                    ui.line(pill, shown, medium(14), kit::INK, Align::Middle);
+                    ui.line(pill, &shown, medium(14), kit::INK, Align::Middle);
                 }
                 ui.hit(r, Hit::Cycle(uid, c));
             }
             Line::Heading(text) => {
-                ui.line([left, r[1] + 3.0, wide, r[3]], text, medium(13), kit::FAINT, Align::Left);
+                ui.line([left, r[1] + 3.0, wide, r[3]], &tr(text), medium(13), kit::FAINT, Align::Left);
             }
             Line::Field(kind) => {
-                label(ui, kind.name());
+                label(ui, &tr(kind.name()));
                 let cross = [left + wide - 24.0, r[1] + 3.0, 24.0, r[3] - 6.0];
                 if ui.hover(cross) {
                     ui.rect(cross, 6.0, kit::S3);
@@ -907,9 +905,9 @@ fn settings(ui: &mut Ui<'_, Hit>, e: &Element, [x, y]: [f32; 2]) {
                 ui.icon_in(cross, "x", 15.0, kit::DIM);
                 ui.hit(cross, Hit::Out(uid, kind));
             }
-            Line::AddField => row(ui, r, "plus", "Add a field", false, Hit::AddField(uid)),
-            Line::Reset => row(ui, r, "rotate-ccw", "Reset", false, Hit::Reset(uid)),
-            Line::Remove => row(ui, r, "trash-2", "Remove", true, Hit::Remove(uid)),
+            Line::AddField => row(ui, r, "plus", &tr("Add a field"), false, Hit::AddField(uid)),
+            Line::Reset => row(ui, r, "rotate-ccw", &tr("Reset"), false, Hit::Reset(uid)),
+            Line::Remove => row(ui, r, "trash-2", &tr("Remove"), true, Hit::Remove(uid)),
         }
     }
 }
@@ -919,14 +917,14 @@ fn settings(ui: &mut Ui<'_, Hit>, e: &Element, [x, y]: [f32; 2]) {
 fn add(ui: &mut Ui<'_, Hit>, layout: &Layout, into: Option<u32>) {
     let missing: Vec<Kind> =
         Kind::ALL.into_iter().filter(|k| !layout.shows(*k) && (into.is_none() || k.field())).collect();
-    let mut rows: Vec<(&'static str, &str, Hit)> = Vec::new();
+    let mut rows: Vec<(&'static str, std::borrow::Cow<'static, str>, Hit)> = Vec::new();
     if into.is_none() && Kind::INFO.into_iter().filter(|k| !layout.shows(*k)).count() >= 2 {
-        rows.push(("layers", "Info panel", Hit::Panel));
+        rows.push(("layers", tr("Info panel"), Hit::Panel));
     }
     rows.extend(missing.into_iter().map(|k| {
         (
             "plus",
-            k.name(),
+            tr(k.name()),
             match into {
                 Some(uid) => Hit::AddTo(uid, k),
                 None => Hit::Add(k),
@@ -934,14 +932,14 @@ fn add(ui: &mut Ui<'_, Hit>, layout: &Layout, into: Option<u32>) {
         )
     }));
     if rows.is_empty() {
-        rows.push(("check", "Everything is on the screen", Hit::Plate));
+        rows.push(("check", tr("Everything is on the screen"), Hit::Plate));
     }
     let bottom = ui.cx.size[1] - 64.0 - 52.0 - 5.0;
     // Even columns of a dozen or so, more of them when the screen is low.
     let most = (((bottom - MARGIN - 12.0) / ROW) as usize).clamp(1, 13);
     let columns = rows.len().div_ceil(most);
     let per = rows.len().div_ceil(columns);
-    let widest = rows.iter().map(|r| ui.width(r.1, medium(15))).fold(0.0, f32::max);
+    let widest = rows.iter().map(|r| ui.width(&r.1, medium(15))).fold(0.0, f32::max);
     let col = (widest + 48.0).ceil().max(170.0);
     let size = [col * columns as f32 + 12.0, per as f32 * ROW + 12.0];
     let (x, y) = ((ui.cx.size[0] - 16.0 - size[0]).max(0.0), (bottom - size[1]).max(0.0));
@@ -950,7 +948,7 @@ fn add(ui: &mut Ui<'_, Hit>, layout: &Layout, into: Option<u32>) {
     ui.hit([x, y, size[0], size[1]], Hit::Plate);
     for (n, (icon, text, hit)) in rows.into_iter().enumerate() {
         let cell = [x + 6.0 + (n / per) as f32 * col, y + 6.0 + (n % per) as f32 * ROW, col, ROW];
-        row(ui, cell, icon, text, false, hit);
+        row(ui, cell, icon, &text, false, hit);
     }
 }
 
