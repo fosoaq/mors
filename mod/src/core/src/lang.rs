@@ -336,6 +336,7 @@ mod tests {
         include_str!("runtime.rs"),
         include_str!("seed/state.rs"),
         include_str!("setting.rs"),
+        include_str!("title.rs"),
         include_str!("windows/mod.rs"),
         include_str!("windows/accounts.rs"),
         include_str!("windows/proxies.rs"),

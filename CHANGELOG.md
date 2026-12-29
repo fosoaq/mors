@@ -6,6 +6,7 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 ## Unreleased
 
 ### Improved
+- **Language**: the title screen (main buttons, corner tooltips and the motto) now follows the Language setting and speaks Russian.
 - **Language**: command replies (`.help`, `.t`, `.set`, `.settings`, `.bind`, `.modules`, `.friend`, `.wp`, `.marker`, `.inv`, `.songs`, `.admin`, `.seed`, `.esp`, `.tunnel`, `.chatlog`, `.swarm`, `.profile`, `.proxy`) and client chat messages now follow the Language setting and speak Russian. Command keywords and module ids stay English. The title screen is still English.
 - **Language**: notices on the HUD (module toggles, profile changes, Combat, World, Auto Fish, Notebot, Villager Roller, Stealth Tunnel, Anti Vanish and others) now follow the Language setting and speak Russian. Command replies and the title screen are still English.
 

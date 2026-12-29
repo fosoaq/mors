@@ -149,6 +149,7 @@ fn playing() -> Option<String> {
 /// corner's buttons over the game's.
 pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mod_api::ScreenView<'_>) {
     early_tick();
+    crate::game::mors_gui::apply_language();
     let overlay = crate::game::mors_gui::title_overlay(game);
     // Under the menu the page doesn't follow the pointer.
     let mouse = if overlay { [-1.0, -1.0] } else { screen.mouse };
@@ -164,7 +165,7 @@ pub(in crate::game) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &mo
         version: runtime::VERSION.to_string(),
         spin: game.settings.file.double("panoramaScrollSpeed") as f32,
         track: if wants_track { track() } else { None },
-        russian: horizon_client_core::lang::code().starts_with("ru"),
+        russian: ::mors::core::lang::is_russian(),
     };
     let mut sound = false;
     crate::game::mors_gui::with_kit_sized(game, batch, mouse, true, |cx, _| {
