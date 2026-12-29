@@ -174,7 +174,7 @@ pub fn load(r: &mut Registry, text: &str) -> Vec<String> {
     let mut warnings = Vec::new();
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some(HEADER) {
-        return vec!["Not a Mors profile.".into()];
+        return vec![crate::lang::tr("Not a Mors profile.").into_owned()];
     }
     let mut to = Registry::new(r.infos().map(|(_, m)| m.clone()).collect());
     // Settings from where they were before: what the new place says itself wins.
@@ -188,7 +188,9 @@ pub fn load(r: &mut Registry, text: &str) -> Vec<String> {
         let verb = words.next().unwrap_or("");
         let id = words.next().unwrap_or("");
         let module = to.index(id);
-        let warn = |w: &mut Vec<String>, why: &str| w.push(format!("line {}: {why}", n + 2));
+        let warn = |w: &mut Vec<String>, why: &str| {
+            w.push(crate::lang::trf("line {n}: {why}", &[("n", &(n + 2).to_string()), ("why", why)]));
+        };
         match (verb, module) {
             ("friend", _) | ("on" | "off" | "hide" | "show" | "bind" | "set", None) => {}
             ("on", Some(i)) => to.set_on(i, true),
@@ -218,7 +220,7 @@ pub fn load(r: &mut Registry, text: &str) -> Vec<String> {
                     },
                 }
             }
-            _ => warn(&mut warnings, &format!("unknown line: {line}")),
+            _ => warn(&mut warnings, &crate::lang::trf("unknown line: {line}", &[("line", line)])),
         }
     }
     for ((module, setting), value) in moved {

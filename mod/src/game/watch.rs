@@ -219,12 +219,19 @@ fn invisible(game: &Game<'_>, me: [f64; 3], now: f64) -> Vec<av::Event> {
 
 fn near(text: String, dist: Option<f64>) -> String {
     match dist {
-        Some(d) => format!("{text}, {} blocks away", d.round() as i64),
+        Some(d) => ::mors::core::lang::trf(
+            "{text}, {blocks} away",
+            &[
+                ("text", &text),
+                ("blocks", &::mors::core::lang::trn(d.round().max(0.0) as usize, "{n} block", "{n} blocks")),
+            ],
+        ),
         None => text,
     }
 }
 
 fn tell(game: &mut Game<'_>, event: av::Event) {
+    use ::mors::core::lang::{trf, trn};
     use av::Event as E;
     let vanished = setting("vanished");
     // Without the list's news, a spectator off it has just left.
@@ -233,27 +240,50 @@ fn tell(game: &mut Game<'_>, event: av::Event) {
         event => event,
     };
     let (text, color) = match &event {
-        E::Entered { name, dist } => (near(format!("{name} went into spectator mode"), *dist), SPECTATOR),
-        E::Arrived { name, silent: false } => (format!("{name} joined in spectator mode"), SPECTATOR),
-        E::Arrived { name, silent: true } => {
-            (format!("{name} joined in spectator mode without a join message"), VANISHED)
+        E::Entered { name, dist } => {
+            (near(trf("{name} went into spectator mode", &[("name", name)]), *dist), SPECTATOR)
         }
-        E::Left { name } => (format!("{name} left spectator mode"), SPECTATOR),
-        E::Quit { name } => (format!("{name}, a spectator, left the game"), SPECTATOR),
+        E::Arrived { name, silent: false } => (trf("{name} joined in spectator mode", &[("name", name)]), SPECTATOR),
+        E::Arrived { name, silent: true } => {
+            (trf("{name} joined in spectator mode without a join message", &[("name", name)]), VANISHED)
+        }
+        E::Left { name } => (trf("{name} left spectator mode", &[("name", name)]), SPECTATOR),
+        E::Quit { name } => (trf("{name}, a spectator, left the game", &[("name", name)]), SPECTATOR),
         E::Vanished { name, dist, told, of, .. } => {
-            let mut text = near(format!("{name} vanished from the player list without a leave message"), *dist);
+            let mut text =
+                near(trf("{name} vanished from the player list without a leave message", &[("name", name)]), *dist);
             if *of >= EVIDENCE {
-                text = format!("{text} ({told} of {of} others who left had one)");
+                text = trf(
+                    "{text} ({told} of {of} others who left had one)",
+                    &[("text", &text), ("told", &told.to_string()), ("of", &of.to_string())],
+                );
             }
             (text, VANISHED)
         }
-        E::Back { name } => (format!("{name} is back on the list without a join message"), VANISHED),
-        E::Hidden { name } => (format!("{name} is online but hidden from the player list (Tab probe)"), COME),
+        E::Back { name } => (trf("{name} is back on the list without a join message", &[("name", name)]), VANISHED),
+        E::Hidden { name } => {
+            (trf("{name} is online but hidden from the player list (Tab probe)", &[("name", name)]), COME)
+        }
         E::Sound { what, at, dist } => (
-            format!("{what} at {} {} {} with nobody there, {} blocks away", at[0], at[1], at[2], dist.round() as i64),
+            trf(
+                "{what} at {x} {y} {z} with nobody there, {blocks} away",
+                &[
+                    ("what", what),
+                    ("x", &at[0].to_string()),
+                    ("y", &at[1].to_string()),
+                    ("z", &at[2].to_string()),
+                    ("blocks", &trn(dist.round().max(0.0) as usize, "{n} block", "{n} blocks")),
+                ],
+            ),
             VANISHED,
         ),
-        E::Invisible { name, dist } => (format!("{name} is invisible, {} blocks away", dist.round() as i64), COME),
+        E::Invisible { name, dist } => (
+            trf(
+                "{name} is invisible, {blocks} away",
+                &[("name", name), ("blocks", &trn(dist.round().max(0.0) as usize, "{n} block", "{n} blocks"))],
+            ),
+            COME,
+        ),
     };
     if matches!(event, E::Vanished { .. } | E::Back { .. }) && !vanished {
         return;
@@ -361,9 +391,13 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut 
     if lines.is_empty() || !game.native_corner_shown(Corner::TopLeft) {
         return;
     }
-    let mut rows = vec![("Watching".to_string(), 0xFFFFFF)];
+    let mut rows = vec![(::mors::core::lang::tr("Watching").into_owned(), 0xFFFFFF)];
     for l in lines.iter().take(LINES) {
-        let mut text = if l.vanished { format!("{} (vanished)", l.name) } else { l.name.clone() };
+        let mut text = if l.vanished {
+            ::mors::core::lang::trf("{name} (vanished)", &[("name", &l.name)])
+        } else {
+            l.name.clone()
+        };
         if let Some(secs) = l.secs {
             text = format!("{text}  {}", av::clock(secs));
         }

@@ -197,8 +197,13 @@ fn watch(game: &mut Game<'_>) {
         ping(game, 1.4);
     }
     if let Some(name) = leave {
-        runtime::with(|rt| rt.registry.notify(NoticeKind::Bad, format!("Left: {name} came near")));
-        let _ = game.leave_server(Some(Text::literal(format!("Mors Base Guard: {name} came near"))));
+        runtime::with(|rt| {
+            rt.registry.notify(NoticeKind::Bad, ::mors::core::lang::trf("Left: {name} came near", &[("name", &name)]))
+        });
+        let _ = game.leave_server(Some(Text::literal(::mors::core::lang::trf(
+            "Mors Base Guard: {name} came near",
+            &[("name", &name)],
+        ))));
     }
 }
 
@@ -211,7 +216,7 @@ pub(in crate::game) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut 
     if game.remote.is_none() || !game.native_corner_shown(Corner::TopLeft) {
         return;
     }
-    let mut rows = vec![(format!("Staff online: {}", names.len()), 0xFFFFFF)];
+    let mut rows = vec![(::mors::core::lang::trf("Staff online: {n}", &[("n", &names.len().to_string())]), 0xFFFFFF)];
     rows.extend(names.into_iter().take(8).map(|n| (n, STAFF)));
     let w = rows.iter().map(|(t, _)| game.native_text_width(batch, t)).fold(0.0, f32::max) + 6.0;
     let h = rows.len() as f32 * 10.0 + 4.0;

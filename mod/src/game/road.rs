@@ -30,7 +30,8 @@ fn found(game: &Game<'_>, c: hb::Cell, list: &[String]) -> Found {
 
 fn stop(why: String) {
     runtime::with(|rt| {
-        rt.registry.notify(NoticeKind::Warn, format!("Highway Builder stopped: {why}."));
+        rt.registry
+            .notify(NoticeKind::Warn, ::mors::core::lang::trf("Highway Builder stopped: {why}.", &[("why", &why)]));
         if let Some(i) = rt.registry.index(hb::ID) {
             rt.registry.set_on(i, false);
         }
@@ -100,7 +101,10 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     });
     let [slice, lane, up] = road.place_of(feet);
     if lane.abs() > 1 || !(-1..=1).contains(&up) {
-        return stop(format!("you left the road after {} blocks", slice.max(0)));
+        return stop(::mors::core::lang::trf(
+            "you left the road after {blocks}",
+            &[("blocks", &::mors::core::lang::trn(slice.max(0) as usize, "{n} block", "{n} blocks"))],
+        ));
     }
     // The nearest slice with work, from the one just passed.
     let work = (slice - 1..=slice + AHEAD).find_map(|k| {
@@ -123,7 +127,12 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
             Task::Dig(pos) => {
                 take_tool(game, pos, spare);
                 match dig::work(game, pos, &mut digging) {
-                    None => return stop(format!("the block at {} {} {} can't be dug", pos[0], pos[1], pos[2])),
+                    None => {
+                        return stop(::mors::core::lang::trf(
+                            "the block at {x} {y} {z} can't be dug",
+                            &[("x", &pos[0].to_string()), ("y", &pos[1].to_string()), ("z", &pos[2].to_string())],
+                        ));
+                    }
                     Some(true) => stuck = 0,
                     Some(false) => {}
                 }
@@ -131,7 +140,10 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
             Task::Place(_) => {
                 let fits = |item: &str| build::listed(&list, item) && build::full_block(game, item);
                 let Some(block) = build::block_slot(game, fits) else {
-                    return stop(format!("out of road blocks after {} blocks", slice.max(0)));
+                    return stop(::mors::core::lang::trf(
+                        "out of road blocks after {blocks}",
+                        &[("blocks", &::mors::core::lang::trn(slice.max(0) as usize, "{n} block", "{n} blocks"))],
+                    ));
                 };
                 game.selected = block;
                 let mut placed = 0;
@@ -151,7 +163,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         }
     }
     if stuck > STUCK {
-        return stop("a block can't be placed (nothing to place it against?)".into());
+        return stop(::mors::core::lang::tr("a block can't be placed (nothing to place it against?)").into_owned());
     }
     runtime::with(|rt| {
         let s = &mut rt.modules.highway;

@@ -324,7 +324,10 @@ fn auto_mend(game: &mut Game<'_>) {
             runtime::with(|rt| {
                 if let Some(i) = rt.registry.index(am::ID) {
                     rt.registry.set_on(i, false);
-                    rt.registry.notify(::mors::core::NoticeKind::Info, "Auto Mend: everything is mended");
+                    rt.registry.notify(
+                        ::mors::core::NoticeKind::Info,
+                        ::mors::core::lang::tr("Auto Mend: everything is mended").into_owned(),
+                    );
                 }
             });
         }
@@ -578,7 +581,10 @@ fn auto_smelter(game: &mut Game<'_>) {
                     if let Some(i) = rt.registry.index(sm::ID) {
                         rt.registry.set_on(i, false);
                     }
-                    rt.registry.notify(::mors::core::NoticeKind::Info, "Auto Smelter: nothing left to smelt");
+                    rt.registry.notify(
+                        ::mors::core::NoticeKind::Info,
+                        ::mors::core::lang::tr("Auto Smelter: nothing left to smelt").into_owned(),
+                    );
                 });
             }
         }
@@ -640,7 +646,10 @@ fn auto_brewer(game: &mut Game<'_>) {
             if off && let Some(i) = rt.registry.index(ab::ID) {
                 rt.registry.set_on(i, false);
             }
-            rt.registry.notify(::mors::core::NoticeKind::Info, &format!("Auto Brewer: {why}"));
+            rt.registry.notify(
+                ::mors::core::NoticeKind::Info,
+                ::mors::core::lang::trf("Auto Brewer: {why}", &[("why", &why)]),
+            );
         });
         set(Step::Take);
     };
@@ -664,7 +673,7 @@ fn auto_brewer(game: &mut Game<'_>) {
                     Some(from) => {
                         put(game, from, CONTAINER + i);
                     }
-                    None if i == 0 => out(game, "no water bottles left"),
+                    None if i == 0 => out(game, &::mors::core::lang::tr("no water bottles left")),
                     None => set(Step::Add(0)),
                 },
                 None => set(Step::Add(0)),
@@ -694,7 +703,7 @@ fn auto_brewer(game: &mut Game<'_>) {
                     put_one(game, from, CONTAINER + 3);
                     set(Step::Add(k + 1));
                 }
-                None => out(game, &format!("no {} left", next.replace('_', " "))),
+                None => out(game, &::mors::core::lang::trf("no {item} left", &[("item", &next.replace('_', " "))])),
             }
         }
     }

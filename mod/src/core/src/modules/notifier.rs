@@ -31,12 +31,16 @@ impl Watcher {
     pub fn popped(&mut self, name: &str) -> String {
         let n = self.pops.entry(name.to_owned()).or_insert(0);
         *n += 1;
-        format!("{name} popped {} totem{}", n, if *n == 1 { "" } else { "s" })
+        let totems = crate::lang::trn(*n as usize, "{n} totem", "{n} totems");
+        crate::lang::trf("{name} popped {totems}", &[("name", name), ("totems", &totems)])
     }
 
     /// A player died: their count ends.
     pub fn died(&mut self, name: &str) -> Option<String> {
-        self.pops.remove(name).map(|n| format!("{name} died after popping {n} totem{}", if n == 1 { "" } else { "s" }))
+        self.pops.remove(name).map(|n| {
+            let totems = crate::lang::trn(n as usize, "{n} totem", "{n} totems");
+            crate::lang::trf("{name} died after popping {totems}", &[("name", name), ("totems", &totems)])
+        })
     }
 
     /// The players in sight this tick: who came, who left. Nothing on the first tick of a world.

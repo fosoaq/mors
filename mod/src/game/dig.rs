@@ -119,7 +119,7 @@ fn echest(game: &mut Game<'_>) {
     });
     let save = |st: ef::State| runtime::with(|rt| rt.modules.echest = st);
     let stop = |why: &str| {
-        let why = why.to_string();
+        let why = ::mors::core::lang::tr(why).into_owned();
         runtime::with(|rt| {
             rt.modules.echest = ef::State::default();
             if let Some(i) = rt.registry.index(ef::ID) {

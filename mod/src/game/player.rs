@@ -60,7 +60,10 @@ fn refill(game: &mut Game<'_>, totems: &[bool], after_use: bool) {
         rt.modules.auto_totem.moved();
         if after_use && rt.registry.bool(at::ID, "report") {
             let left = totems.iter().filter(|t| **t).count() - 1;
-            rt.registry.notify(NoticeKind::Warn, format!("Totem used: {left} left"));
+            rt.registry.notify(
+                NoticeKind::Warn,
+                ::mors::core::lang::trf("Totem used: {left} left", &[("left", &left.to_string())]),
+            );
         }
     });
 }
@@ -92,7 +95,9 @@ pub(in crate::game) fn popped(game: &mut Game<'_>, id: i32) {
     if wants {
         refill(game, &totems, true);
     } else if seen.on && !seen.guarded && !seen.spare {
-        runtime::with(|rt| rt.registry.notify(NoticeKind::Bad, "Totem used: none left"));
+        runtime::with(|rt| {
+            rt.registry.notify(NoticeKind::Bad, ::mors::core::lang::tr("Totem used: none left").into_owned())
+        });
     }
 }
 
@@ -131,7 +136,15 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     if first && on && coords {
         if let Some(p) = game.player.as_ref() {
             let (x, y, z) = (p.position.x.floor(), p.position.y.floor(), p.position.z.floor());
-            runtime::with(|rt| rt.registry.notify(NoticeKind::Info, format!("Died at {x} {y} {z}")));
+            runtime::with(|rt| {
+                rt.registry.notify(
+                    NoticeKind::Info,
+                    ::mors::core::lang::trf(
+                        "Died at {x} {y} {z}",
+                        &[("x", &x.to_string()), ("y", &y.to_string()), ("z", &z.to_string())],
+                    ),
+                )
+            });
         }
     }
     if respawn {

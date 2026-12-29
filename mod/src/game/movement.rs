@@ -1299,7 +1299,10 @@ fn phase_clip(game: &mut Game<'_>) {
     runtime::with(|rt| {
         if let Some(i) = rt.registry.index(ph::ID) {
             rt.registry.set_on(i, false);
-            rt.registry.notify(::mors::core::registry::NoticeKind::Info, "Phase: clipped".to_string());
+            rt.registry.notify(
+                ::mors::core::registry::NoticeKind::Info,
+                ::mors::core::lang::tr("Phase: clipped").into_owned(),
+            );
         }
     });
 }

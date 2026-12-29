@@ -428,10 +428,17 @@ impl Refusal {
     /// The pause text: says what is in the way, not only that the server said no.
     pub fn text(&self) -> String {
         let [x, y, z] = self.pos;
+        let (xs, ys, zs) = (x.to_string(), y.to_string(), z.to_string());
         if self.by_mob {
-            format!("Stealth Tunnel paused: a mob stands in the way of sealing {x} {y} {z}")
+            crate::lang::trf(
+                "Stealth Tunnel paused: a mob stands in the way of sealing {x} {y} {z}",
+                &[("x", &xs), ("y", &ys), ("z", &zs)],
+            )
         } else {
-            format!("Stealth Tunnel paused: server refused backfill at {x} {y} {z} after retries")
+            crate::lang::trf(
+                "Stealth Tunnel paused: server refused backfill at {x} {y} {z} after retries",
+                &[("x", &xs), ("y", &ys), ("z", &zs)],
+            )
         }
     }
 }

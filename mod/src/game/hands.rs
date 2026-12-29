@@ -301,7 +301,7 @@ fn quiver(game: &mut Game<'_>) {
     });
     let set = |s: Step| runtime::with(|rt| rt.modules.quiver = s);
     let off = |why: &str| {
-        let why = why.to_string();
+        let why = ::mors::core::lang::tr(why).into_owned();
         runtime::with(|rt| {
             rt.modules.quiver = Step::Idle;
             if let Some(i) = rt.registry.index(qv::ID) {
