@@ -60,16 +60,16 @@
     {
       "id": "meridian",
       "name": "Meridian",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "repo": "fosoaq/meridian",
-      "tag": "v0.1.0",
-      "file": "meridian-0.1.0.hmod",
-      "size": 90952,
-      "sha256": "ddd5cddb6f560d9fd2aa14cacb1d28527b7ad92d36f5bdcd24d7f78997e9f970",
-      "published": "2026-12-28T21:34:13Z",
+      "tag": "v0.2.0",
+      "file": "meridian-0.2.0.hmod",
+      "size": 114515,
+      "sha256": "251d6a0e227ebc74d19934270b22a656f48b3e53f0a6c3a9c7725db40a5e3672",
+      "published": "2026-12-29T12:45:14Z",
       "summary": "A minimap and a world map for Horizon.",
       "description": "A minimap and a world map for Horizon.",
-      "changelog": "Meridian 0.1.0; What's new:; Minimap in the top right corner: it turns with you or keeps north up, square or round, four sizes, zoom with `=` and `-`; World map on `M`: smooth zoom towards the cursor, drag with a little drift, arrow keys or `W A S D`, `Space` to come back to you. The line at the bottom shows the block, height and biome under the cursor; Blocks are drawn from the colour of their own texture, tinted as the game tints them, with relief lit by the sun and the sky. Water lies over its floor and shows sand and weed in the shallows; Caves and the Nether: the map turns to a slice of t",
+      "changelog": "Meridian 0.2.0; What's new:; Waypoints: `B` makes one where you stand, a right click on the world map makes one under the cursor or changes the one you click. Each has a name, a colour and a group; the list on `L` (or the Waypoints tab) shows, hides or brings the map to a waypoint, or hides a whole group; Waypoints show on the map and the minimap (on its rim when they lie beyond it), and in the world with their name, distance and a faint beam. Three settings switch minimap marks, names and beams off; A death is noted as a waypoint of its own; Tick \"Also show across the portal\" and a waypoint a",
       "authors": [
         "fosoaq"
       ],
