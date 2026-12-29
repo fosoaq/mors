@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.32.0
+
 ### Improved
 - **Language**: the HUD and its editor, with every element, label, unit and setting, now follow the Language setting and speak Russian. Notices, command replies and the title screen are still English.
 
