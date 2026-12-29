@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+A fix in the launcher; the game is the same as in 0.31.0.
+
 ## 0.31.0
 
 ### Improved

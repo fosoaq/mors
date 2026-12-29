@@ -625,6 +625,7 @@ impl Launcher {
     /// Runs a change in the background, then lists again.
     fn mods_do(&mut self, cx: &mut Context<Self>, job: impl FnOnce(&Cli) -> Result<(), String> + Send + 'static) {
         let Some(cli) = self.mods_cli() else { return };
+        self.mods.auto_built.clear();
         cx.spawn(async move |this, cx| {
             let r = cx.background_executor().spawn(async move { job(&cli) }).await;
             let _ = this.update(cx, |this, cx| {

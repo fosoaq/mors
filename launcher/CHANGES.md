@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Switching a mod off on the Mods page now really turns it off in the game. Before, switching off a first-party mod kept it in the active build until a manual Build, a native mod from the catalogue could stay enabled in the game, and a Modrinth mod whose slug differed from its mod id showed as off and did not turn off.
+
 ## 0.9.15
 
 - EMI and Horizonmatica show up only when they are ready. A new version appears in Discover and downloads once Mors has the game built with it, a few minutes after it comes out, and then goes into the game by itself: no Build to press for them. The same goes for a mod you turn on and for a new Mors. Before, a new version of an installed mod could arrive unbuilt and wait for a Build.

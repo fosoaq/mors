@@ -89,12 +89,27 @@ fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
-/// Everything installed in Mors' instance but Mors itself.
-pub fn installed(cli: &Cli) -> Result<Vec<Item>, String> {
+/// The Horizon mod id a `mods list` entry refers to in `horizon-mods.txt`, taken from its `file`
+/// (`horizon-mods/mcwlights` or `horizon-mods/clumps.hmod`), or `None` when `file` is not in `horizon-mods/`.
+fn mod_id_from_file(file: &str) -> Option<String> {
+    let norm = file.replace('\\', "/");
+    let rest = norm.strip_prefix("horizon-mods/")?;
+    let id = rest.strip_suffix(".hmod").unwrap_or(rest);
+    (!id.is_empty() && !id.contains('/')).then(|| id.to_owned())
+}
+
+fn is_native_file(file: &str) -> bool {
+    let norm = file.replace('\\', "/");
+    norm.starts_with("horizon-native-mods/")
+}
+
+fn enabled_in(lines: &str, id: &str) -> bool {
+    let key = format!("mod.{id}");
+    lines.lines().filter_map(|l| l.split_once(':')).any(|(k, v)| k.trim() == key && v.trim() == "true")
+}
+
+fn browser_items(mods: &Value, lines: &str) -> (Vec<Item>, std::collections::HashMap<String, (String, String)>) {
     let mut out = Vec::new();
-    let mods: Value = serde_json::from_str(&cli.run_quiet(&["mods", "list", "--instance", INSTANCE, "--json"])?)
-        .map_err(|e| format!("The mod list did not read: {e}"))?;
-    let lines = fs::read_to_string(cli.instance_home().join("horizon-mods.txt")).unwrap_or_default();
     // A pack the browser installed: its Modrinth project by its file, for the picture.
     let mut pack_projects = std::collections::HashMap::new();
     for m in mods.as_array().into_iter().flatten() {
@@ -108,6 +123,13 @@ pub fn installed(cli: &Cli) -> Result<Vec<Item>, String> {
             }
             continue;
         }
+        let file = s(m, "file");
+        // Native mods in `horizon-native-mods/` have their own row (`native_files`) with the
+        // `mod.<id>:false` switch the game reads.
+        if is_native_file(&file) {
+            continue;
+        }
+        let mod_id = mod_id_from_file(&file).unwrap_or_else(|| s(m, "slug"));
         let modrinth = m.get("source").map(|v| v.to_string().to_lowercase().contains("modrinth")).unwrap_or(false);
         out.push(Item {
             project: Some(s(m, "project")).filter(|p| modrinth && !p.is_empty()),
@@ -119,16 +141,22 @@ pub fn installed(cli: &Cli) -> Result<Vec<Item>, String> {
                 .get("source")
                 .map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string()))
                 .unwrap_or_default(),
-            // The list may not say; the game goes by `horizon-mods.txt`.
-            on: m
-                .get("enabled")
-                .and_then(Value::as_bool)
-                .unwrap_or_else(|| lines.lines().any(|l| l.trim() == format!("mod.{}:true", s(m, "slug")))),
+            // The list may not say; the game goes by `horizon-mods.txt`, keyed by the mod's id, not its slug.
+            on: m.get("enabled").and_then(Value::as_bool).unwrap_or_else(|| enabled_in(lines, &mod_id)),
             path: None,
             icon: None,
             built: false,
         });
     }
+    (out, pack_projects)
+}
+
+/// Everything installed in Mors' instance but Mors itself.
+pub fn installed(cli: &Cli) -> Result<Vec<Item>, String> {
+    let mods: Value = serde_json::from_str(&cli.run_quiet(&["mods", "list", "--instance", INSTANCE, "--json"])?)
+        .map_err(|e| format!("The mod list did not read: {e}"))?;
+    let lines = fs::read_to_string(cli.instance_home().join("horizon-mods.txt")).unwrap_or_default();
+    let (mut out, pack_projects) = browser_items(&mods, &lines);
     out.extend(hmods(&cli.instance_home()));
     let packs: Value = serde_json::from_str(&cli.run_quiet(&["packs", "list", "--instance", INSTANCE, "--json"])?)
         .map_err(|e| format!("The pack list did not read: {e}"))?;
@@ -418,7 +446,9 @@ pub fn disabled_ids(home: &Path) -> std::collections::HashSet<String> {
     fs::read_to_string(home.join("horizon-mods.txt"))
         .unwrap_or_default()
         .lines()
-        .filter_map(|l| l.trim().strip_prefix("mod.")?.strip_suffix(":false").map(str::to_owned))
+        .filter_map(|l| l.split_once(':'))
+        .filter(|(_, v)| v.trim() == "false")
+        .filter_map(|(k, _)| k.trim().strip_prefix("mod.").map(str::to_owned))
         .collect()
 }
 
@@ -616,12 +646,14 @@ fn set_line(home: &Path, id: &str, on: Option<bool>) -> Result<(), String> {
     if !plain_id(id) {
         return Err("This mod's id is not one the launcher writes.".into());
     }
+    fs::create_dir_all(home).map_err(|e| e.to_string())?;
     let path = home.join("horizon-mods.txt");
     let old = fs::read_to_string(&path).unwrap_or_default();
-    let key = format!("mod.{id}:");
-    let mut lines: Vec<String> = old.lines().filter(|l| !l.trim().starts_with(&key)).map(str::to_owned).collect();
+    let key = format!("mod.{id}");
+    let mut lines: Vec<String> =
+        old.lines().filter(|l| l.split_once(':').is_none_or(|(k, _)| k.trim() != key)).map(str::to_owned).collect();
     if let Some(on) = on {
-        lines.push(format!("{key}{on}"));
+        lines.push(format!("{key}:{on}"));
     }
     let mut text = lines.join("\n");
     if !text.is_empty() {
@@ -693,9 +725,62 @@ mod tests {
     fn turned_off_native_mods_are_read_from_the_list() {
         let dir = std::env::temp_dir().join(format!("mors-off-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("horizon-mods.txt"), "mod.a:true\nmod.b:false\nzoom:true\nmod.c:false\n").unwrap();
+        fs::write(dir.join("horizon-mods.txt"), "mod.a:true\nmod.b:false\nzoom:true\nmod.c: false \n").unwrap();
         let off = disabled_ids(&dir);
         assert!(off.contains("b") && off.contains("c") && !off.contains("a") && off.len() == 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn browser_mod_switch_follows_file_mod_id_and_skips_native_duplicates() {
+        let list = serde_json::json!([
+            {
+                "source": "modrinth",
+                "project": "w4an97C2",
+                "slug": "macaws-lights-and-lamps",
+                "title": "Macaw's Lights and Lamps",
+                "kind": "mod",
+                "number": "1.1.5",
+                "file": "horizon-mods/mcwlights"
+            },
+            {
+                "source": "horizon",
+                "project": "clumps",
+                "slug": "clumps-pack",
+                "title": "Clumps",
+                "kind": "mod",
+                "number": "1.0.0",
+                "file": "horizon-mods/clumps.hmod"
+            },
+            {
+                "source": "horizon",
+                "project": "dynamictrees",
+                "slug": "dynamictrees",
+                "title": "Dynamic Trees",
+                "kind": "mod",
+                "number": "0.1.38",
+                "file": "horizon-native-mods/dynamictrees.hmod"
+            }
+        ]);
+        // `mcwlights` is on in `horizon-mods.txt` even though its Modrinth slug differs.
+        let (items, _) = browser_items(&list, "mod.mcwlights:true\nmod.clumps:false\n");
+        assert_eq!(items.len(), 2, "native mod in horizon-native-mods/ is left to native_files");
+        assert_eq!(items[0].id, "macaws-lights-and-lamps");
+        assert!(items[0].on);
+        assert_eq!(items[1].id, "clumps-pack");
+        assert!(!items[1].on);
+        // Once disabled (line removed), it reads as off.
+        let (items, _) = browser_items(&list, "");
+        assert!(!items[0].on);
+    }
+
+    #[test]
+    fn set_line_creates_a_missing_instance_folder() {
+        let dir = std::env::temp_dir().join(format!("mors-mkdir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let nested = dir.join("instances/mors");
+        set_line(&nested, "baritone", Some(false)).unwrap();
+        assert!(disabled_ids(&nested).contains("baritone"));
         let _ = fs::remove_dir_all(&dir);
     }
 
