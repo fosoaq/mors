@@ -902,11 +902,15 @@ impl SeedState {
             return ApplyReply {
                 good: false,
                 cleared_input: false,
-                message: "Enter a number or seed phrase.".to_owned(),
+                message: crate::lang::tr("Enter a number or seed phrase.").into_owned(),
             };
         };
         let Some(hashed) = self.current else {
-            return ApplyReply { good: false, cleared_input: false, message: "Not in a world yet.".to_owned() };
+            return ApplyReply {
+                good: false,
+                cleared_input: false,
+                message: crate::lang::tr("Not in a world yet.").into_owned(),
+            };
         };
         let hash_matches = super::sha256::obfuscate_seed(seed) == hashed;
         let source = if hash_matches {
@@ -918,8 +922,9 @@ impl SeedState {
             return ApplyReply {
                 good: false,
                 cleared_input: false,
-                message: format!(
-                    "Hash mismatch for {seed}: click Apply again (or .seed set {seed} force) to use anyway."
+                message: crate::lang::trf(
+                    "Hash mismatch for {seed}: click Apply again (or .seed set {seed} force) to use anyway.",
+                    &[("seed", &seed.to_string())],
                 ),
             };
         };
@@ -931,9 +936,9 @@ impl SeedState {
             good: hash_matches,
             cleared_input: true,
             message: if hash_matches {
-                format!("Seed set and verified: {seed}")
+                crate::lang::trf("Seed set and verified: {seed}", &[("seed", &seed.to_string())])
             } else {
-                format!("Seed set (hash unchecked): {seed}")
+                crate::lang::trf("Seed set (hash unchecked): {seed}", &[("seed", &seed.to_string())])
             },
         }
     }

@@ -5,6 +5,9 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+### Improved
+- **Language**: command replies (`.help`, `.t`, `.set`, `.settings`, `.bind`, `.modules`, `.friend`, `.wp`, `.marker`, `.inv`, `.songs`, `.admin`, `.seed`, `.esp`, `.tunnel`, `.chatlog`, `.swarm`, `.profile`, `.proxy`) and client chat messages now follow the Language setting and speak Russian. Command keywords and module ids stay English. The title screen is still English.
+
 ## 0.33.0
 
 ### Improved

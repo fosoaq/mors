@@ -130,15 +130,15 @@ impl Book {
         let name = rest.get(1).copied();
         match verb.as_str() {
             "add" | "set" => {
-                let name = name.ok_or("Use .wp add <name> [x y z]")?;
+                let name = name.ok_or_else(|| crate::lang::tr("Use .wp add <name> [x y z]").into_owned())?;
                 if name.contains('\t') {
-                    return Err("A name without tabs.".into());
+                    return Err(crate::lang::tr("A name without tabs.").into_owned());
                 }
                 let pos = match &rest[2..] {
                     [] => here.pos,
                     [x, y, z] => [num(x)?, num(y)?, num(z)?],
                     [x, z] => [num(x)?, here.pos[1], num(z)?],
-                    _ => return Err("Use .wp add <name> [x y z]".into()),
+                    _ => return Err(crate::lang::tr("Use .wp add <name> [x y z]").into_owned()),
                 };
                 let w = Waypoint { name: name.to_owned(), pos, dim: here.dim.to_owned(), color, shown: true };
                 let moved = match self.find(name) {
@@ -152,57 +152,62 @@ impl Book {
                     }
                 };
                 self.dirty = true;
-                Ok(vec![format!(
-                    "{} {name} at {} {} {}.",
-                    if moved { "Moved" } else { "Added" },
-                    pos[0],
-                    pos[1],
-                    pos[2]
+                Ok(vec![crate::lang::trf(
+                    if moved { "Moved {name} at {x} {y} {z}." } else { "Added {name} at {x} {y} {z}." },
+                    &[
+                        ("name", name),
+                        ("x", &pos[0].to_string()),
+                        ("y", &pos[1].to_string()),
+                        ("z", &pos[2].to_string()),
+                    ],
                 )])
             }
             "remove" | "del" | "delete" | "rm" => {
-                let name = name.ok_or("Use .wp remove <name|deaths|all>")?;
+                let name =
+                    name.ok_or_else(|| crate::lang::trf("Use {usage}", &[("usage", ".wp remove <name|deaths|all>")]))?;
                 let before = self.points.len();
                 match name {
                     "all" => self.points.clear(),
                     "deaths" => self.points.retain(|w| !w.name.starts_with(DEATH)),
                     _ => {
-                        let i = self.find(name).ok_or_else(|| format!("No point {name}."))?;
+                        let i =
+                            self.find(name).ok_or_else(|| crate::lang::trf("No point {name}.", &[("name", name)]))?;
                         self.points.remove(i);
                     }
                 }
                 self.dirty = true;
-                Ok(vec![format!("Removed {}.", before - self.points.len())])
+                Ok(vec![crate::lang::trf("Removed {n}.", &[("n", &(before - self.points.len()).to_string())])])
             }
             "show" | "hide" => {
-                let name = name.ok_or("Use .wp show|hide <name|all>")?;
+                let name =
+                    name.ok_or_else(|| crate::lang::trf("Use {usage}", &[("usage", ".wp show|hide <name|all>")]))?;
                 let shown = verb == "show";
                 if name == "all" {
                     self.points.iter_mut().for_each(|w| w.shown = shown);
                 } else {
-                    let i = self.find(name).ok_or_else(|| format!("No point {name}."))?;
+                    let i = self.find(name).ok_or_else(|| crate::lang::trf("No point {name}.", &[("name", name)]))?;
                     self.points[i].shown = shown;
                 }
                 self.dirty = true;
-                Ok(vec![format!("{name} {}.", if shown { "shown" } else { "hidden" })])
+                Ok(vec![crate::lang::trf(if shown { "{name} shown." } else { "{name} hidden." }, &[("name", name)])])
             }
             "list" | "l" => {
                 if self.points.is_empty() {
-                    return Ok(vec!["No points here. .wp add <name> [x y z]".into()]);
+                    return Ok(vec![crate::lang::tr("No points here. .wp add <name> [x y z]").into_owned()]);
                 }
                 Ok(self
                     .points
                     .iter()
                     .map(|w| {
                         let d = if w.dim == here.dim {
-                            format!("{} m", distance(here.pos, w.pos).round())
+                            crate::lang::trf("{d} m", &[("d", &distance(here.pos, w.pos).round().to_string())])
                         } else {
                             short(&w.dim).to_owned()
                         };
                         format!(
                             "{}{}  {} {} {}  ({d})",
                             w.name,
-                            if w.shown { "" } else { " (hidden)" },
+                            if w.shown { String::new() } else { format!(" ({})", crate::lang::tr("hidden")) },
                             w.pos[0],
                             w.pos[1],
                             w.pos[2]
@@ -210,13 +215,13 @@ impl Book {
                     })
                     .collect())
             }
-            _ => Err("Use .wp add|remove|show|hide|list".into()),
+            _ => Err(crate::lang::trf("Use {usage}", &[("usage", ".wp add|remove|show|hide|list")])),
         }
     }
 }
 
 fn num(s: &str) -> Result<i32, String> {
-    s.parse::<f64>().map(|v| v.floor() as i32).map_err(|_| format!("{s} is not a number."))
+    s.parse::<f64>().map(|v| v.floor() as i32).map_err(|_| crate::lang::trf("{s} is not a number.", &[("s", s)]))
 }
 
 fn short(dim: &str) -> &str {

@@ -54,25 +54,25 @@ impl Marks {
         match rest {
             ["box", name, c @ ..] if c.len() == 6 => match nums::<i32>(c) {
                 Some(v) => self.add(name, dim, Shape3::Box([v[0], v[1], v[2]], [v[3], v[4], v[5]])),
-                None => vec!["Use .marker box <name> x1 y1 z1 x2 y2 z2".into()],
+                None => vec![crate::lang::tr("Use .marker box <name> x1 y1 z1 x2 y2 z2").into_owned()],
             },
             ["sphere", name, c @ ..] if c.len() == 4 => match (nums::<i32>(&c[..3]), c[3].parse::<f64>()) {
                 (Some(v), Ok(r)) if r > 0.0 && r <= 64.0 => self.add(name, dim, Shape3::Sphere([v[0], v[1], v[2]], r)),
-                _ => vec!["Use .marker sphere <name> x y z radius (up to 64)".into()],
+                _ => vec![crate::lang::tr("Use .marker sphere <name> x y z radius (up to 64)").into_owned()],
             },
             ["remove" | "delete", name] => {
                 let before = self.list.len();
                 self.list.retain(|m| !m.name.eq_ignore_ascii_case(name));
                 self.dirty |= self.list.len() != before;
                 vec![if self.list.len() != before {
-                    format!("Marker {name} removed")
+                    crate::lang::trf("Marker {name} removed", &[("name", name)])
                 } else {
-                    format!("No marker {name}")
+                    crate::lang::trf("No marker {name}", &[("name", name)])
                 }]
             }
             ["list"] | [] => {
                 if self.list.is_empty() {
-                    vec!["No markers".into()]
+                    vec![crate::lang::tr("No markers").into_owned()]
                 } else {
                     self.list
                         .iter()
@@ -82,16 +82,16 @@ impl Marks {
                         .collect()
                 }
             }
-            _ => vec!["Use .marker box|sphere|remove|list".into()],
+            _ => vec![crate::lang::trf("Use {usage}", &[("usage", ".marker box|sphere|remove|list")])],
         }
     }
 
     fn add(&mut self, name: &str, dim: &str, shape: Shape3) -> Vec<String> {
         self.list.retain(|m| !m.name.eq_ignore_ascii_case(name));
         if self.list.len() >= MAX {
-            return vec![format!("At most {MAX} markers")];
+            return vec![crate::lang::trf("At most {max} markers", &[("max", &MAX.to_string())])];
         }
-        let line = format!("Marker {name}: {}", describe(&shape));
+        let line = crate::lang::trf("Marker {name}: {shape}", &[("name", name), ("shape", &describe(&shape))]);
         self.list.push(Mark { name: name.to_string(), dim: dim.to_string(), shape });
         self.dirty = true;
         vec![line]
@@ -134,8 +134,21 @@ impl Marks {
 
 fn describe(s: &Shape3) -> String {
     match s {
-        Shape3::Box(a, b) => format!("box {} {} {} to {} {} {}", a[0], a[1], a[2], b[0], b[1], b[2]),
-        Shape3::Sphere(c, r) => format!("sphere at {} {} {}, radius {r}", c[0], c[1], c[2]),
+        Shape3::Box(a, b) => crate::lang::trf(
+            "box {x1} {y1} {z1} to {x2} {y2} {z2}",
+            &[
+                ("x1", &a[0].to_string()),
+                ("y1", &a[1].to_string()),
+                ("z1", &a[2].to_string()),
+                ("x2", &b[0].to_string()),
+                ("y2", &b[1].to_string()),
+                ("z2", &b[2].to_string()),
+            ],
+        ),
+        Shape3::Sphere(c, r) => crate::lang::trf(
+            "sphere at {x} {y} {z}, radius {r}",
+            &[("x", &c[0].to_string()), ("y", &c[1].to_string()), ("z", &c[2].to_string()), ("r", &r.to_string())],
+        ),
     }
 }
 

@@ -121,9 +121,11 @@ impl Registry {
         };
         res.map_err(|ties| {
             if ties.is_empty() {
-                format!("No module {query}.")
+                crate::lang::trf("No module {query}.", &[("query", query)])
             } else {
-                format!("{query} could be {}.", ties.join(" or "))
+                let sep = format!(" {} ", crate::lang::tr("or"));
+                let list: Vec<String> = ties.iter().map(|t| crate::lang::tr(t).into_owned()).collect();
+                crate::lang::trf("{query} could be {list}.", &[("query", query), ("list", &list.join(&sep))])
             }
         })
     }
@@ -133,9 +135,14 @@ impl Registry {
         let m = &self.infos[i];
         matching::best(query, m.settings.iter().enumerate().map(|(j, s)| (j, s.id, s.name))).map_err(|ties| {
             if ties.is_empty() {
-                format!("{} has no setting {query}.", m.name)
+                crate::lang::trf(
+                    "{name} has no setting {query}.",
+                    &[("name", &crate::lang::tr(m.name)), ("query", query)],
+                )
             } else {
-                format!("{query} could be {}.", ties.join(" or "))
+                let sep = format!(" {} ", crate::lang::tr("or"));
+                let list: Vec<String> = ties.iter().map(|t| crate::lang::tr(t).into_owned()).collect();
+                crate::lang::trf("{query} could be {list}.", &[("query", query), ("list", &list.join(&sep))])
             }
         })
     }
@@ -257,7 +264,7 @@ impl Registry {
     pub fn set_value(&mut self, i: usize, j: usize, value: Value) -> Result<(), String> {
         let setting = &self.infos[i].settings[j];
         if !setting.fits(&value) {
-            return Err(format!("{} does not take that.", setting.name));
+            return Err(crate::lang::trf("{name} does not take that.", &[("name", &crate::lang::tr(setting.name))]));
         }
         if self.states[i].values[j] != value {
             self.states[i].values[j] = value;

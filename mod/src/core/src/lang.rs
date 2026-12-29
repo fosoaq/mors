@@ -317,17 +317,25 @@ mod tests {
     /// The files whose literals the windows and their messages are made of: a table key found in none of them
     /// (as a Rust string) is one nobody asks for any more.
     const SOURCES: &[&str] = &[
+        include_str!("command.rs"),
         include_str!("hud_layout.rs"),
         include_str!("hud_layout/content.rs"),
         include_str!("hud_layout/editor.rs"),
         include_str!("modules/flag_check.rs"),
+        include_str!("modules/inventory_tracker.rs"),
+        include_str!("modules/marker.rs"),
         include_str!("modules/notebot.rs"),
         include_str!("modules/notifier.rs"),
+        include_str!("modules/plugin_scan.rs"),
         include_str!("modules/stealth_tunnel.rs"),
+        include_str!("modules/swarm.rs"),
         include_str!("modules/villager_roller.rs"),
+        include_str!("modules/waypoints.rs"),
         include_str!("profile.rs"),
         include_str!("registry.rs"),
         include_str!("runtime.rs"),
+        include_str!("seed/state.rs"),
+        include_str!("setting.rs"),
         include_str!("windows/mod.rs"),
         include_str!("windows/accounts.rs"),
         include_str!("windows/proxies.rs"),
@@ -337,7 +345,9 @@ mod tests {
         include_str!("share/profiles.rs"),
         include_str!("../../game/aim.rs"),
         include_str!("../../game/build.rs"),
+        include_str!("../../game/bus.rs"),
         include_str!("../../game/camera.rs"),
+        include_str!("../../game/chatlog.rs"),
         include_str!("../../game/claims.rs"),
         include_str!("../../game/dig.rs"),
         include_str!("../../game/fish.rs"),
@@ -350,6 +360,8 @@ mod tests {
         include_str!("../../game/net.rs"),
         include_str!("../../game/player.rs"),
         include_str!("../../game/road.rs"),
+        include_str!("../../game/seed.rs"),
+        include_str!("../../game/seed_esp.rs"),
         include_str!("../../game/server.rs"),
         include_str!("../../game/swarm.rs"),
         include_str!("../../game/tune.rs"),
@@ -426,6 +438,28 @@ mod tests {
         let ref_mob = crate::modules::stealth_tunnel::Refusal { pos: [1, 2, 3], by_mob: true };
         assert!(ref_mob.text().contains("Скрытный тоннель на паузе"));
 
+        tests_force::set(None);
+    }
+
+    #[test]
+    fn command_replies_speak_russian() {
+        tests_force::set(Some(true));
+
+        let mut r = crate::registry::tests::sample();
+        let dir = std::env::temp_dir().join(format!("mors-lang-cmd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let shared = crate::share::Shared::at(dir.clone());
+        let run = |r: &mut crate::registry::Registry, line: &str| crate::command::run(r, &shared, "", line);
+
+        assert_eq!(run(&mut r, "t ka"), vec!["Аура убийства вкл."]);
+        assert!(run(&mut r, "help")[0].contains("включить или выключить модуль"));
+        assert_eq!(run(&mut r, "nope"), vec!["Нет команды .nope. Введите .help."]);
+        assert_eq!(run(&mut r, "friend add Notch"), vec!["Notch добавлен в друзья."]);
+        assert_eq!(run(&mut r, "modules combat"), vec!["Бой: Аура убийства*"]);
+        assert!(run(&mut r, "settings ka")[0].starts_with("Аура убийства (вкл., r)"));
+        assert!(run(&mut r, "set ka range nope")[0].contains("число"));
+
+        let _ = std::fs::remove_dir_all(&dir);
         tests_force::set(None);
     }
 }

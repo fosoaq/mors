@@ -229,20 +229,23 @@ impl Report {
     /// The lines to show.
     pub fn lines(&self) -> Vec<String> {
         let list = |s: &BTreeSet<String>| s.iter().cloned().collect::<Vec<_>>().join(", ");
-        let mut out = vec![format!("The server shows {} commands.", self.commands)];
+        let mut out = vec![crate::lang::trf("The server shows {n} commands.", &[("n", &self.commands.to_string())])];
         out.push(if self.anticheats.is_empty() {
-            "Anticheat: none seen (it may hide its commands).".into()
+            crate::lang::tr("Anticheat: none seen (it may hide its commands).").into_owned()
         } else {
-            format!("Anticheat: {}", list(&self.anticheats))
+            crate::lang::trf("Anticheat: {list}", &[("list", &list(&self.anticheats))])
         });
         if !self.staff.is_empty() {
-            out.push(format!("Staff tools: {}", list(&self.staff)));
+            out.push(crate::lang::trf("Staff tools: {list}", &[("list", &list(&self.staff))]));
         }
         if !self.others.is_empty() {
-            out.push(format!("Plugins: {}", list(&self.others)));
+            out.push(crate::lang::trf("Plugins: {list}", &[("list", &list(&self.others))]));
         }
         if !self.named.is_empty() {
-            out.push(format!("Plugins the server names ({}): {}", self.named.len(), list(&self.named)));
+            out.push(crate::lang::trf(
+                "Plugins the server names ({n}): {list}",
+                &[("n", &self.named.len().to_string()), ("list", &list(&self.named))],
+            ));
         }
         out
     }

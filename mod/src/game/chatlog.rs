@@ -196,31 +196,47 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
         Some("test") => {
             let url = runtime::with(|rt| rt.registry.text(cl::ID, "webhook").trim().to_owned());
             if url.is_empty() {
-                return vec!["Chat Log webhook is empty. Set it in ClickGUI first.".into()];
+                return vec![
+                    ::mors::core::lang::tr("Chat Log webhook is empty. Set it in ClickGUI first.").into_owned(),
+                ];
             }
             if !is_discord_webhook(&url) {
-                return vec!["Chat Log only posts to https://discord.com/api/webhooks/... URLs.".into()];
+                return vec![
+                    ::mors::core::lang::tr("Chat Log only posts to https://discord.com/api/webhooks/... URLs.")
+                        .into_owned(),
+                ];
             }
             let _ = webhook_sender().send((url, "Mors: chat log test.".into()));
-            vec!["Queued test message 'Mors: chat log test.' to Discord webhook.".into()]
+            vec![::mors::core::lang::tr("Queued test message 'Mors: chat log test.' to Discord webhook.").into_owned()]
         }
         Some("reload") => {
             let count = load_rules(&root, true).len();
-            vec![format!("Reloaded {count} rule(s) from {}", root.join(RULES_FILE).display())]
+            vec![::mors::core::lang::trf(
+                "Reloaded {rules} from {path}",
+                &[
+                    ("rules", &::mors::core::lang::trn(count, "{n} rule", "{n} rules")),
+                    ("path", &root.join(RULES_FILE).display().to_string()),
+                ],
+            )]
         }
         Some("status") | None => runtime::with(|rt| {
             let s = &rt.modules.chat_log;
             let on = rt.registry.is_on(cl::ID);
-            vec![format!(
-                "Chat Log: {} | fmt={} | logged={} | auction={} | webhooks={} | dir={}",
-                if on { "ON" } else { "OFF" },
-                rt.registry.choice(cl::ID, "format"),
-                s.logged_count,
-                s.auction_count,
-                s.webhook_sent,
-                root.display()
-            )]
+            vec![
+                [
+                    ::mors::core::lang::trf(
+                        "Chat Log: {state}",
+                        &[("state", &::mors::core::lang::tr(if on { "ON" } else { "OFF" }))],
+                    ),
+                    ::mors::core::lang::trf("fmt={fmt}", &[("fmt", rt.registry.choice(cl::ID, "format"))]),
+                    ::mors::core::lang::trf("logged={n}", &[("n", &s.logged_count.to_string())]),
+                    ::mors::core::lang::trf("auction={n}", &[("n", &s.auction_count.to_string())]),
+                    ::mors::core::lang::trf("webhooks={n}", &[("n", &s.webhook_sent.to_string())]),
+                    ::mors::core::lang::trf("dir={dir}", &[("dir", &root.display().to_string())]),
+                ]
+                .join(" | "),
+            ]
         }),
-        _ => vec!["Use .chatlog [status|test|reload]".into()],
+        _ => vec![::mors::core::lang::trf("Use {usage}", &[("usage", ".chatlog [status|test|reload]")])],
     }
 }
