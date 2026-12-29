@@ -655,9 +655,11 @@ fn admin_tools(game: &mut Game<'_>) {
 pub(in crate::game) fn admin_command(game: &Game<'_>, rest: &[&str]) -> Vec<String> {
     use ::mors::core::modules::admin_tools as at;
     if !runtime::with(|rt| rt.registry.is_on(at::ID)) {
-        return vec!["Admin Tools is off: turn it on first.".into()];
+        return vec![::mors::core::lang::tr("Admin Tools is off: turn it on first.").into_owned()];
     }
-    let Some(p) = game.player.as_ref() else { return vec!["Join a world first.".into()] };
+    let Some(p) = game.player.as_ref() else {
+        return vec![::mors::core::lang::tr("Join a world first.").into_owned()];
+    };
     let eye = game.eye_position().unwrap_or([p.position.x, p.position.y + 1.62, p.position.z]);
     let look = horizon_client::gizmos::view_vector(game.pitch, game.yaw);
     let rng = || {
@@ -712,11 +714,15 @@ pub(in crate::game) fn admin_command(game: &Game<'_>, rest: &[&str]) -> Vec<Stri
                 ]);
             (0..s.count).map(|i| at::airstrike_command(center, i, &s, rng)).collect()
         }
-        _ => return vec!["Use .admin storm or .admin strike (needs op on the server).".into()],
+        _ => {
+            return vec![
+                ::mors::core::lang::tr("Use .admin storm or .admin strike (needs op on the server).").into_owned(),
+            ];
+        }
     };
     let n = commands.len();
     runtime::with(|rt| rt.modules.admin_queue.extend(commands));
-    vec![format!("Admin Tools: queued {n} fireballs.")]
+    vec![::mors::core::lang::trf("Admin Tools: queued {n} fireballs.", &[("n", &n.to_string())])]
 }
 
 /// Fake Player: spawned, kept and removed by packets of our own, applied as the server's are.

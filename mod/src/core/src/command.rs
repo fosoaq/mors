@@ -2,6 +2,7 @@
 
 use crate::{
     bind::{self, Bind, BindMode},
+    lang::{tr, trf},
     module::Category,
     profile,
     proxy::Proxy,
@@ -87,16 +88,18 @@ pub fn run(r: &mut Registry, shared: &Shared, lines: &str, line: &str) -> Vec<St
     let verb = words.next().unwrap_or("").to_ascii_lowercase();
     let rest: Vec<&str> = words.collect();
     let result = match verb.as_str() {
-        "help" | "?" | "h" => Ok(HELP.iter().map(|(c, w)| format!("{c}  {w}")).collect()),
+        "help" | "?" | "h" => Ok(HELP.iter().map(|(c, w)| format!("{c}  {}", tr(w))).collect()),
         "t" | "toggle" => module_arg(r, &rest).map(|i| {
             r.toggle(i);
-            vec![format!("{} {}", r.info(i).name, if r.state(i).on { "on" } else { "off" })]
+            let name = tr(r.info(i).name);
+            vec![trf(if r.state(i).on { "{name} on" } else { "{name} off" }, &[("name", &name)])]
         }),
         "on" | "off" => module_arg(r, &rest).map(|i| {
             if r.state(i).on != (verb == "on") {
                 r.toggle(i);
             }
-            vec![format!("{} {}", r.info(i).name, if r.state(i).on { "on" } else { "off" })]
+            let name = tr(r.info(i).name);
+            vec![trf(if r.state(i).on { "{name} on" } else { "{name} off" }, &[("name", &name)])]
         }),
         "set" => set(r, &rest),
         "settings" | "s" => module_arg(r, &rest).map(|i| settings(r, i)),
@@ -105,14 +108,13 @@ pub fn run(r: &mut Registry, shared: &Shared, lines: &str, line: &str) -> Vec<St
         "modules" | "m" => modules(r, rest.first().copied()),
         "reset" => module_arg(r, &rest).map(|i| {
             r.reset(i);
-            vec![format!("{} is back to its defaults.", r.info(i).name)]
+            vec![trf("{name} is back to its defaults.", &[("name", &tr(r.info(i).name))])]
         }),
         "hide" | "show" => module_arg(r, &rest).map(|i| {
             r.set_hidden(i, verb == "hide");
-            vec![format!(
-                "{} {}.",
-                r.info(i).name,
-                if verb == "hide" { "is hidden from the menu" } else { "is in the menu again" }
+            vec![trf(
+                if verb == "hide" { "{name} is hidden from the menu." } else { "{name} is in the menu again." },
+                &[("name", &tr(r.info(i).name))],
             )]
         }),
         "friend" | "f" | "friends" => friend(r, &rest),
@@ -122,32 +124,33 @@ pub fn run(r: &mut Registry, shared: &Shared, lines: &str, line: &str) -> Vec<St
             r.panic();
             Ok(vec![])
         }
-        "" => Err("Type .help for the commands.".into()),
-        other => Err(format!("No command .{other}. Type .help.")),
+        "" => Err(tr("Type .help for the commands.").into_owned()),
+        other => Err(trf("No command .{cmd}. Type .help.", &[("cmd", other)])),
     };
     result.unwrap_or_else(|e| vec![e])
 }
 
 fn module_arg(r: &Registry, rest: &[&str]) -> Result<usize, String> {
-    let q = rest.first().ok_or("Name a module.")?;
+    let q = rest.first().ok_or_else(|| tr("Name a module.").into_owned())?;
     r.find(q)
 }
 
 fn set(r: &mut Registry, rest: &[&str]) -> Result<Vec<String>, String> {
     if rest.len() < 3 {
-        return Err("Use .set <module> <setting> <value>".into());
+        return Err(tr("Use .set <module> <setting> <value>").into_owned());
     }
     let i = r.find(rest[0])?;
     let value = rest[2..].join(" ");
     let shown = r.set_text(i, rest[1], &value)?;
     let j = r.find_setting(i, rest[1])?;
-    Ok(vec![format!("{} {} = {shown}", r.info(i).name, r.info(i).settings[j].name)])
+    Ok(vec![format!("{} {} = {shown}", tr(r.info(i).name), tr(r.info(i).settings[j].name))])
 }
 
 fn settings(r: &Registry, i: usize) -> Vec<String> {
     let m = r.info(i);
     let s = r.state(i);
-    let mut out = vec![format!("{} ({}, {}): {}", m.name, if s.on { "on" } else { "off" }, s.bind.show(), m.help)];
+    let state = tr(if s.on { "on|state" } else { "off|state" });
+    let mut out = vec![format!("{} ({}, {}): {}", tr(m.name), state, s.bind.show(), tr(m.help))];
     for (j, setting) in m.settings.iter().enumerate() {
         if !r.visible(i, j) || matches!(setting.kind, Kind::Action(_)) {
             continue;
@@ -158,36 +161,36 @@ fn settings(r: &Registry, i: usize) -> Vec<String> {
             Kind::Float { min, max, unit, .. } => format!("  [{min}..{max}{unit}]"),
             _ => String::new(),
         };
-        out.push(format!("  {} ({}) = {}{options}", setting.name, setting.id, setting.show(&s.values[j])));
+        out.push(format!("  {} ({}) = {}{options}", tr(setting.name), setting.id, setting.show(&s.values[j])));
     }
     out
 }
 
 fn bind_cmd(r: &mut Registry, rest: &[&str]) -> Result<Vec<String>, String> {
     if rest.len() < 2 {
-        return Err("Use .bind <module> <key|none> [hold]".into());
+        return Err(trf("Use {usage}", &[("usage", ".bind <module> <key|none> [hold]")]));
     }
     let i = r.find(rest[0])?;
     let key = match rest[1].to_ascii_lowercase().as_str() {
         "none" | "-" | "clear" => None,
-        k => Some(bind::key(k).ok_or_else(|| format!("No key {k}: try r, f6, rshift, mouse4.", k = rest[1]))?),
+        k => Some(bind::key(k).ok_or_else(|| trf("No key {k}: try r, f6, rshift, mouse4.", &[("k", rest[1])]))?),
     };
     let mode =
         if rest.get(2).is_some_and(|m| m.eq_ignore_ascii_case("hold")) { BindMode::Hold } else { BindMode::Toggle };
     let bind = Bind { key, mode };
     let shown = bind.show();
     r.set_bind(i, bind);
-    Ok(vec![format!("{} is bound to {shown}.", r.info(i).name)])
+    Ok(vec![trf("{name} is bound to {key}.", &[("name", &tr(r.info(i).name)), ("key", &shown)])])
 }
 
 fn binds(r: &Registry) -> Vec<String> {
     let mut out: Vec<String> = r
         .infos()
         .filter(|(i, _)| r.state(*i).bind.key.is_some())
-        .map(|(i, m)| format!("{}: {}", m.name, r.state(i).bind.show()))
+        .map(|(i, m)| format!("{}: {}", tr(m.name), r.state(i).bind.show()))
         .collect();
     if out.is_empty() {
-        out.push("No binds.".into());
+        out.push(tr("No binds.").into_owned());
     }
     out
 }
@@ -198,8 +201,11 @@ fn modules(r: &Registry, category: Option<&str>) -> Result<Vec<String>, String> 
         Some(c) => Some(
             Category::ALL
                 .into_iter()
-                .find(|k| k.name().to_ascii_lowercase().starts_with(&c.to_ascii_lowercase()))
-                .ok_or_else(|| format!("No category {c}."))?,
+                .find(|k| {
+                    let q = c.to_lowercase();
+                    k.name().to_ascii_lowercase().starts_with(&q) || tr(k.name()).to_lowercase().starts_with(&q)
+                })
+                .ok_or_else(|| trf("No category {c}.", &[("c", c)]))?,
         ),
     };
     let mut out = Vec::new();
@@ -210,10 +216,13 @@ fn modules(r: &Registry, category: Option<&str>) -> Result<Vec<String>, String> 
         let names: Vec<String> = r
             .infos()
             .filter(|(_, m)| m.category == cat)
-            .map(|(i, m)| if r.state(i).on { format!("{}*", m.name) } else { m.name.to_string() })
+            .map(|(i, m)| {
+                let name = tr(m.name);
+                if r.state(i).on { format!("{name}*") } else { name.into_owned() }
+            })
             .collect();
         if !names.is_empty() {
-            out.push(format!("{}: {}", cat.name(), names.join(", ")));
+            out.push(format!("{}: {}", tr(cat.name()), names.join(", ")));
         }
     }
     Ok(out)
@@ -222,21 +231,21 @@ fn modules(r: &Registry, category: Option<&str>) -> Result<Vec<String>, String> 
 fn friend(r: &mut Registry, rest: &[&str]) -> Result<Vec<String>, String> {
     match (rest.first().map(|s| s.to_ascii_lowercase()).as_deref(), rest.get(1)) {
         (Some("add"), Some(name)) => Ok(vec![if r.add_friend(name, None) {
-            format!("{name} is a friend.")
+            trf("{name} is a friend.", &[("name", name)])
         } else {
-            format!("{name} already is a friend.")
+            trf("{name} already is a friend.", &[("name", name)])
         }]),
         (Some("remove" | "del"), Some(name)) => Ok(vec![if r.remove_friend(name) {
-            format!("{name} is no longer a friend.")
+            trf("{name} is no longer a friend.", &[("name", name)])
         } else {
-            format!("{name} was not a friend.")
+            trf("{name} was not a friend.", &[("name", name)])
         }]),
         (Some("list") | None, _) => Ok(if r.friends().is_empty() {
-            vec!["No friends yet: .friend add <name>".into()]
+            vec![tr("No friends yet: .friend add <name>").into_owned()]
         } else {
             vec![r.friends().iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")]
         }),
-        _ => Err("Use .friend add|remove|list [name]".into()),
+        _ => Err(trf("Use {usage}", &[("usage", ".friend add|remove|list [name]")])),
     }
 }
 
@@ -245,7 +254,7 @@ fn profile_cmd(r: &Registry, shared: &Shared, lines: &str, rest: &[&str]) -> Res
     let asked = rest.get(1..).unwrap_or_default().join(" ");
     let find = || -> Result<Option<String>, String> {
         if asked.is_empty() {
-            return Err("Name the profile.".into());
+            return Err(tr("Name the profile.").into_owned());
         }
         let all = shared.profiles()?;
         let found = all
@@ -254,58 +263,61 @@ fn profile_cmd(r: &Registry, shared: &Shared, lines: &str, rest: &[&str]) -> Res
             .or_else(|| all.iter().find(|p| p.name.to_lowercase() == asked.to_lowercase()));
         Ok(found.map(|p| p.name.clone()))
     };
-    let named = || find()?.ok_or_else(|| format!("No profile {asked}."));
+    let named = || find()?.ok_or_else(|| trf("No profile {name}.", &[("name", &asked)]));
     match rest.first().map(|s| s.to_ascii_lowercase()).as_deref() {
         Some("save") => {
             let name = find()?.unwrap_or_else(|| asked.clone());
             if !share::valid_name(&name) {
-                return Err("A profile's name can't have / \\ : * ? \" < > | in it, start or end with a dot, or be longer than 64 letters.".into());
+                return Err(tr(
+                    "A profile's name can't have / \\ : * ? \" < > | in it, start or end with a dot, or be longer than 64 letters.",
+                )
+                .into_owned());
             }
             shared.save_as(
                 &name,
                 &share::Content { lines: profile::save_over(r, lines), secrets: profile::secrets(r) },
             )?;
-            Ok(vec![format!("Saved profile {name}; changes now go to it.")])
+            Ok(vec![trf("Saved profile {name}; changes now go to it.", &[("name", &name)])])
         }
         Some("load" | "use") => {
             let name = named()?;
             shared.use_profile(&name)?;
-            Ok(vec![format!("Loaded profile {name}; changes now go to it.")])
+            Ok(vec![trf("Loaded profile {name}; changes now go to it.", &[("name", &name)])])
         }
         Some("delete" | "del") => {
             let name = named()?;
             shared.delete_profile(&name)?;
-            Ok(vec![format!("Deleted profile {name}.")])
+            Ok(vec![trf("Deleted profile {name}.", &[("name", &name)])])
         }
         Some("list") | None => {
             let all = shared.profiles()?;
             Ok(vec![
                 all.iter()
-                    .map(|p| if p.current { format!("{} (current)", p.name) } else { p.name.clone() })
+                    .map(|p| if p.current { trf("{name} (current)", &[("name", &p.name)]) } else { p.name.clone() })
                     .collect::<Vec<_>>()
                     .join(", "),
             ])
         }
-        _ => Err("Use .profile save|load|list|delete [name]".into()),
+        _ => Err(trf("Use {usage}", &[("usage", ".profile save|load|list|delete [name]")])),
     }
 }
 
 fn proxy_cmd(shared: &Shared, rest: &[&str]) -> Result<Vec<String>, String> {
-    const USE: &str = "Use .proxy add|use|off|remove|list [address or number]";
+    const USE: &str = ".proxy add|use|off|remove|list [address or number]";
     /// By its number in the list (from 1) or its `host:port`.
     fn find(all: &share::Proxies, what: &str) -> Result<usize, String> {
         match what.parse::<usize>() {
             Ok(n) => (1..=all.list.len()).contains(&n).then(|| n - 1),
             Err(_) => all.list.iter().position(|p| p.proxy.address().eq_ignore_ascii_case(what)),
         }
-        .ok_or_else(|| format!("No proxy {what}: see .proxy list."))
+        .ok_or_else(|| trf("No proxy {what}: see .proxy list.", &[("what", what)]))
     }
-    let what = rest.get(1).copied().ok_or(USE);
+    let what = rest.get(1).copied().ok_or_else(|| trf("Use {usage}", &[("usage", USE)]));
     let said = match rest.first().map(|s| s.to_ascii_lowercase()).as_deref() {
         None | Some("list") => {
             let all = shared.proxies()?;
             if all.list.is_empty() && !all.on {
-                return Ok(vec!["No proxies yet: .proxy add host:port".into()]);
+                return Ok(vec![tr("No proxies yet: .proxy add host:port").into_owned()]);
             }
             let used = |p: &share::ProxyEntry| all.on && all.current.as_ref() == Some(&p.id);
             let mut out: Vec<String> = all
@@ -318,14 +330,17 @@ fn proxy_cmd(shared: &Shared, rest: &[&str]) -> Result<Vec<String>, String> {
                         i + 1,
                         p.proxy.address(),
                         p.proxy.kind.name(),
-                        if used(p) { " (in use)" } else { "" }
+                        if used(p) { format!(" ({})", tr("in use")) } else { String::new() }
                     )
                 })
                 .collect();
             if !all.on {
-                out.push("In use: none, the connection is direct.".into());
+                out.push(tr("In use: none, the connection is direct.").into_owned());
             } else if !all.list.iter().any(used) {
-                out.push("The proxy is on, but none is chosen: nothing connects. Use .proxy use or .proxy off.".into());
+                out.push(
+                    tr("The proxy is on, but none is chosen: nothing connects. Use .proxy use or .proxy off.")
+                        .into_owned(),
+                );
             }
             return Ok(out);
         }
@@ -336,7 +351,7 @@ fn proxy_cmd(shared: &Shared, rest: &[&str]) -> Result<Vec<String>, String> {
                 let id = all.add(proxy);
                 all.list.iter().position(|p| p.id == id).map_or(0, |i| i + 1)
             })?;
-            format!("Added {address}: .proxy use {n} to join through it.")
+            trf("Added {address}: .proxy use {n} to join through it.", &[("address", &address), ("n", &n.to_string())])
         }
         Some("use") => {
             let what = what?;
@@ -346,11 +361,11 @@ fn proxy_cmd(shared: &Shared, rest: &[&str]) -> Result<Vec<String>, String> {
                 all.on = true;
                 Ok::<_, String>(all.list[i].proxy.address())
             })??;
-            format!("Everything connects through {address} from now on.")
+            trf("Everything connects through {address} from now on.", &[("address", &address)])
         }
         Some("off") => {
             shared.edit_proxies(|all| all.on = false)?;
-            "Direct connection from now on.".into()
+            tr("Direct connection from now on.").into_owned()
         }
         Some("remove" | "del") => {
             let what = what?;
@@ -358,11 +373,18 @@ fn proxy_cmd(shared: &Shared, rest: &[&str]) -> Result<Vec<String>, String> {
                 let i = find(all, what)?;
                 let gone = all.list.remove(i);
                 let used = all.on && all.current.as_ref() == Some(&gone.id);
-                let more = if used { " It was in use: choose another, or .proxy off to connect directly." } else { "" };
-                Ok::<_, String>(format!("Removed {}.{more}", gone.proxy.address()))
+                let addr = gone.proxy.address();
+                Ok::<_, String>(if used {
+                    trf(
+                        "Removed {address}. It was in use: choose another, or .proxy off to connect directly.",
+                        &[("address", &addr)],
+                    )
+                } else {
+                    trf("Removed {address}.", &[("address", &addr)])
+                })
             })??
         }
-        _ => return Err(USE.into()),
+        _ => return Err(trf("Use {usage}", &[("usage", USE)])),
     };
     Ok(vec![said])
 }

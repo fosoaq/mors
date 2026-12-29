@@ -3252,7 +3252,7 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
         Some("wp" | "waypoint") => {
             if args.len() < 2 {
                 ask_window();
-                return vec!["Opening Stealth Tunnel waypoint picker...".into()];
+                return vec![::mors::core::lang::tr("Opening Stealth Tunnel waypoint picker...").into_owned()];
             }
             let name = args[1..].join(" ");
             let resolved = runtime::with(|rt| {
@@ -3271,16 +3271,19 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                 r
             });
             match resolved {
-                Some(p) => vec![format!(
-                    "Stealth Tunnel waypoint '{name}' -> X {} Z {} (Y {} in {})",
-                    p[0],
-                    p[2],
-                    p[1],
-                    short_dim(dim)
+                Some(p) => vec![::mors::core::lang::trf(
+                    "Stealth Tunnel waypoint '{name}' -> X {x} Z {z} (Y {y} in {dim})",
+                    &[
+                        ("name", &name),
+                        ("x", &p[0].to_string()),
+                        ("z", &p[2].to_string()),
+                        ("y", &p[1].to_string()),
+                        ("dim", short_dim(dim)),
+                    ],
                 )],
-                None => vec![format!(
-                    "Waypoint '{name}' not found or unreachable from {}. See .tunnel list.",
-                    short_dim(dim)
+                None => vec![::mors::core::lang::trf(
+                    "Waypoint '{name}' not found or unreachable from {dim}. See .tunnel list.",
+                    &[("name", &name), ("dim", short_dim(dim))],
                 )],
             }
         }
@@ -3289,15 +3292,15 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
             let parsed = if args.len() == 3 {
                 match (args[1].parse::<i64>(), args[2].parse::<i64>()) {
                     (Ok(x), Ok(z)) => Ok((x, None, z)),
-                    _ => Err("Use .tunnel goto <x> <z> or .tunnel goto <x> <y> <z>"),
+                    _ => Err(::mors::core::lang::tr("Use .tunnel goto <x> <z> or .tunnel goto <x> <y> <z>")),
                 }
             } else if args.len() >= 4 {
                 match (args[1].parse::<i64>(), args[2].parse::<i64>(), args[3].parse::<i64>()) {
                     (Ok(x), Ok(y), Ok(z)) => Ok((x, Some(y), z)),
-                    _ => Err("Coordinates must be integers."),
+                    _ => Err(::mors::core::lang::tr("Coordinates must be integers.")),
                 }
             } else {
-                Err("Use .tunnel goto <x> <z> or .tunnel goto <x> <y> <z>")
+                Err(::mors::core::lang::tr("Use .tunnel goto <x> <z> or .tunnel goto <x> <y> <z>"))
             };
             match parsed {
                 Ok((x, y_opt, z)) => {
@@ -3322,12 +3325,18 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                         }
                     });
                     if let Some(y) = y_opt {
-                        vec![format!("Stealth Tunnel targeting {x} {y} {z} (enabled).")]
+                        vec![::mors::core::lang::trf(
+                            "Stealth Tunnel targeting {x} {y} {z} (enabled).",
+                            &[("x", &x.to_string()), ("y", &y.to_string()), ("z", &z.to_string())],
+                        )]
                     } else {
-                        vec![format!("Stealth Tunnel targeting X {x} Z {z} at current Y (enabled).")]
+                        vec![::mors::core::lang::trf(
+                            "Stealth Tunnel targeting X {x} Z {z} at current Y (enabled).",
+                            &[("x", &x.to_string()), ("z", &z.to_string())],
+                        )]
                     }
                 }
-                Err(e) => vec![e.into()],
+                Err(e) => vec![e.into_owned()],
             }
         }
         Some("straight") => {
@@ -3342,7 +3351,7 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                     rt.modules.stealth_tunnel.phase = Phase::Idle;
                 }
             });
-            vec!["Stealth Tunnel target set to straight ahead.".into()]
+            vec![::mors::core::lang::tr("Stealth Tunnel target set to straight ahead.").into_owned()]
         }
         Some("seal") => {
             let on = runtime::with(|rt| {
@@ -3358,7 +3367,14 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                 }
                 on
             });
-            vec![if on { "Stealth Tunnel: sealing what is open, then off." } else { "Stealth Tunnel is off." }.into()]
+            vec![
+                ::mors::core::lang::tr(if on {
+                    "Stealth Tunnel: sealing what is open, then off."
+                } else {
+                    "Stealth Tunnel is off."
+                })
+                .into_owned(),
+            ]
         }
         Some("resume") => {
             runtime::with(|rt| {
@@ -3374,7 +3390,7 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                 s.missing_ticks = 0;
                 s.phase = Phase::Idle;
             });
-            vec!["Stealth Tunnel resumed.".into()]
+            vec![::mors::core::lang::tr("Stealth Tunnel resumed.").into_owned()]
         }
         Some("list") => runtime::with(|rt| {
             let mut out = Vec::new();
@@ -3390,7 +3406,11 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                     ));
                 }
             }
-            if out.is_empty() { vec!["No waypoints saved in compatible dimensions.".into()] } else { out }
+            if out.is_empty() {
+                vec![::mors::core::lang::tr("No waypoints saved in compatible dimensions.").into_owned()]
+            } else {
+                out
+            }
         }),
         Some("clear") => {
             runtime::with(|rt| {
@@ -3398,7 +3418,7 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                 rt.modules.stealth_tunnel.retarget();
                 rt.modules.stealth_tunnel.trail.clear();
             });
-            vec!["Stealth Tunnel backfill queue cleared.".into()]
+            vec![::mors::core::lang::tr("Stealth Tunnel backfill queue cleared.").into_owned()]
         }
         Some("stop" | "off") => {
             restore_offhand_pickaxe(game);
@@ -3409,22 +3429,34 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                 }
                 rt.modules.stealth_tunnel.reset_all();
             });
-            vec!["Stealth Tunnel stopped.".into()]
+            vec![::mors::core::lang::tr("Stealth Tunnel stopped.").into_owned()]
         }
         Some("status") | None => runtime::with(|rt| {
             let on = rt.registry.is_on(st::ID);
             let s = &rt.modules.stealth_tunnel;
-            vec![format!(
-                "Stealth Tunnel: {} | phase={} | Y={:?} | queue={} | sealed={}/{} | {}",
-                if on { "ON" } else { "OFF" },
-                s.phase.label(),
-                s.locked_y,
-                s.backfill.entries.len(),
-                s.blocks_backfilled,
-                s.blocks_dug,
-                if s.status.is_empty() { "idle" } else { s.status.as_str() }
-            )]
+            let status =
+                if s.status.is_empty() { ::mors::core::lang::tr("idle").into_owned() } else { s.status.clone() };
+            vec![
+                [
+                    ::mors::core::lang::trf(
+                        "Stealth Tunnel: {state}",
+                        &[("state", &::mors::core::lang::tr(if on { "ON" } else { "OFF" }))],
+                    ),
+                    ::mors::core::lang::trf("phase={phase}", &[("phase", &::mors::core::lang::tr(s.phase.label()))]),
+                    format!("Y={:?}", s.locked_y),
+                    ::mors::core::lang::trf("queue={n}", &[("n", &s.backfill.entries.len().to_string())]),
+                    ::mors::core::lang::trf(
+                        "sealed={sealed}/{dug}",
+                        &[("sealed", &s.blocks_backfilled.to_string()), ("dug", &s.blocks_dug.to_string())],
+                    ),
+                    status,
+                ]
+                .join(" | "),
+            ]
         }),
-        _ => vec!["Use .tunnel [wp [name]|goto <x> [y] <z>|straight|seal|resume|list|status|clear|stop]".into()],
+        _ => vec![::mors::core::lang::trf(
+            "Use {usage}",
+            &[("usage", ".tunnel [wp [name]|goto <x> [y] <z>|straight|seal|resume|list|status|clear|stop]")],
+        )],
     }
 }

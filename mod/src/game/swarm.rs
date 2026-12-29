@@ -343,28 +343,36 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 pub(in crate::game) fn command(game: &mut Game<'_>, args: &str) -> Vec<String> {
     let first = args.split_whitespace().next().unwrap_or("").to_lowercase();
     if first == "help" || first.is_empty() {
-        return sw::HELP.iter().map(|s| (*s).to_owned()).collect();
+        return sw::HELP.iter().map(|(c, d)| format!("{c}   {}", ::mors::core::lang::tr(d))).collect();
     }
     let guard = net();
     let Some(n) = guard.as_ref() else {
-        return vec!["Swarm is off: turn the module on (host or worker, a shared key)".into()];
+        return vec![
+            ::mors::core::lang::tr("Swarm is off: turn the module on (host or worker, a shared key)").into_owned(),
+        ];
     };
     if first == "connections" {
         return if n.config.host {
             let w = n.workers.lock().unwrap_or_else(|e| e.into_inner());
-            let mut v = vec![format!("{} worker(s) connected", w.len())];
+            let mut v = vec![::mors::core::lang::trf(
+                "{workers} connected",
+                &[("workers", &::mors::core::lang::trn(w.len(), "{n} worker", "{n} workers"))],
+            )];
             v.extend(w.iter().map(|(a, _)| format!("  {a}")));
             v
         } else {
             vec![if n.up.load(Ordering::Relaxed) {
-                format!("connected to {}:{}", n.config.ip, n.config.port)
+                ::mors::core::lang::trf(
+                    "connected to {ip}:{port}",
+                    &[("ip", &n.config.ip), ("port", &n.config.port.to_string())],
+                )
             } else {
-                "not connected".into()
+                ::mors::core::lang::tr("not connected").into_owned()
             }]
         };
     }
     if !n.config.host {
-        return vec!["This is a worker: give the commands on the host".into()];
+        return vec![::mors::core::lang::tr("This is a worker: give the commands on the host").into_owned()];
     }
     let mut line = args.trim().to_owned();
     match sw::parse(&line) {
@@ -375,5 +383,8 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &str) -> Vec<String> {
     let mut w = n.workers.lock().unwrap_or_else(|e| e.into_inner());
     let msg = format!("CMD {line}\n");
     w.retain_mut(|(_, s)| s.write_all(msg.as_bytes()).is_ok());
-    vec![format!("Sent to {} worker(s): {line}", w.len())]
+    vec![::mors::core::lang::trf(
+        "Sent to {workers}: {line}",
+        &[("workers", &::mors::core::lang::trn(w.len(), "{n} worker", "{n} workers")), ("line", &line)],
+    )]
 }

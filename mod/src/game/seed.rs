@@ -785,30 +785,54 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
             let s = &rt.modules.seed;
             if let Some(w) = s.current_world() {
                 if let Some(seed) = w.seed {
-                    return vec![format!("Seed: {seed} ({})", w.source.map_or("unknown", |src| src.label()))];
+                    let src = ::mors::core::lang::tr(w.source.map_or("unknown", |src| src.label()));
+                    return vec![::mors::core::lang::trf(
+                        "Seed: {seed} ({src})",
+                        &[("seed", &seed.to_string()), ("src", &src)],
+                    )];
                 }
                 let (pct, clues, bits, ready) = s.progress_info();
                 let sum = w.summary();
                 return vec![
-                    format!("Seed unknown ({pct}, {clues} clues, {bits:.1} bits, ready={ready})"),
-                    format!(
-                        "End: {}/10 pillars, {} cities, {} gateways | OW: {} temples, {} monuments, {} mineshafts | Nether: {} fortresses, {} bastions",
-                        sum.pillars,
-                        sum.cities,
-                        sum.gateways,
-                        sum.temples,
-                        sum.monuments,
-                        sum.mineshafts,
-                        sum.fortresses,
-                        sum.bastions
+                    ::mors::core::lang::trf(
+                        "Seed unknown ({pct}, {clues} clues, {bits} bits, ready={ready})",
+                        &[
+                            ("pct", &pct.to_string()),
+                            ("clues", &clues.to_string()),
+                            ("bits", &format!("{bits:.1}")),
+                            ("ready", &::mors::core::lang::tr(if ready { "yes" } else { "no" })),
+                        ],
                     ),
+                    [
+                        ::mors::core::lang::trf(
+                            "End: {pillars}/10 pillars, {cities} cities, {gateways} gateways",
+                            &[
+                                ("pillars", &sum.pillars.to_string()),
+                                ("cities", &sum.cities.to_string()),
+                                ("gateways", &sum.gateways.to_string()),
+                            ],
+                        ),
+                        ::mors::core::lang::trf(
+                            "OW: {temples} temples, {monuments} monuments, {mineshafts} mineshafts",
+                            &[
+                                ("temples", &sum.temples.to_string()),
+                                ("monuments", &sum.monuments.to_string()),
+                                ("mineshafts", &sum.mineshafts.to_string()),
+                            ],
+                        ),
+                        ::mors::core::lang::trf(
+                            "Nether: {fortresses} fortresses, {bastions} bastions",
+                            &[("fortresses", &sum.fortresses.to_string()), ("bastions", &sum.bastions.to_string())],
+                        ),
+                    ]
+                    .join(" | "),
                 ];
             }
-            vec!["Not in a world.".to_owned()]
+            vec![::mors::core::lang::tr("Not in a world.").into_owned()]
         }),
         Some("set") => {
             let Some(raw) = args.get(1) else {
-                return vec!["Use .seed set <seed> [force]".to_owned()];
+                return vec![::mors::core::lang::tr("Use .seed set <seed> [force]").into_owned()];
             };
             let force = args.get(2).is_some_and(|w| w.eq_ignore_ascii_case("force"));
             let reply = runtime::with(|rt| rt.modules.seed.apply_text(raw, force));
@@ -817,29 +841,36 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
         Some("copy") => {
             if let Some(seed) = runtime::with(|rt| rt.modules.seed.current_seed()) {
                 game.clipboard.set(&seed.to_string());
-                vec![format!("Copied seed {seed} to clipboard.")]
+                vec![::mors::core::lang::trf("Copied seed {seed} to clipboard.", &[("seed", &seed.to_string())])]
             } else {
-                vec!["World seed is not known yet.".to_owned()]
+                vec![::mors::core::lang::tr("World seed is not known yet.").into_owned()]
             }
         }
         Some("forget") => {
             let ok = runtime::with(|rt| rt.modules.seed.forget_current());
-            vec![if ok { "Forgot seed and clues for this world.".to_owned() } else { "No active world.".to_owned() }]
+            vec![
+                ::mors::core::lang::tr(if ok { "Forgot seed and clues for this world." } else { "No active world." })
+                    .into_owned(),
+            ]
         }
         Some("rescan") => {
             let ok = runtime::with(|rt| rt.modules.seed.rescan_current());
-            vec![if ok {
-                "Cleared clues and queued a fresh area scan.".to_owned()
-            } else {
-                "No active world.".to_owned()
-            }]
+            vec![
+                ::mors::core::lang::tr(if ok {
+                    "Cleared clues and queued a fresh area scan."
+                } else {
+                    "No active world."
+                })
+                .into_owned(),
+            ]
         }
         Some("gui" | "open") => {
             ask_window();
             Vec::new()
         }
-        Some(other) => {
-            vec![format!("Unknown .seed subcommand '{other}'. Use: .seed [show|set <seed>|copy|forget|rescan|gui]")]
-        }
+        Some(other) => vec![::mors::core::lang::trf(
+            "Unknown .seed subcommand '{cmd}'. Use: {usage}",
+            &[("cmd", other), ("usage", ".seed [show|set <seed>|copy|forget|rescan|gui]")],
+        )],
     }
 }

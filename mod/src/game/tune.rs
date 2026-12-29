@@ -35,10 +35,16 @@ pub(in crate::game) fn songs(game: &Game<'_>) -> Vec<String> {
         .unwrap_or_default();
     names.sort();
     if names.is_empty() {
-        return vec![format!("No songs yet. Put .nbs or .txt files in {}", dir.display())];
+        return vec![::mors::core::lang::trf(
+            "No songs yet. Put .nbs or .txt files in {dir}",
+            &[("dir", &dir.display().to_string())],
+        )];
     }
     names.truncate(100);
-    vec![format!("Songs: {}", names.join(", ")), "Pick one with .set notebot song <name>".into()]
+    vec![
+        ::mors::core::lang::trf("Songs: {list}", &[("list", &names.join(", "))]),
+        ::mors::core::lang::tr("Pick one with .set notebot song <name>").into_owned(),
+    ]
 }
 
 /// The song named, from the songs folder only.
