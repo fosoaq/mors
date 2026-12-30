@@ -9,6 +9,7 @@
 //! in the kit's design pixels. The panorama's faces are cut from NASA's black hole flyby (SVS 14576, public domain).
 
 use crate::kit::{self, Align, Ctx, Draw, Ui, elide, fade as tone, medium};
+use crate::lang::tr;
 
 /// What a button asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -304,12 +305,13 @@ impl State {
         let lit = self.lit(choice, page.hover(r), step_ms);
         page.rect(r, 16.0, tone(kit::mix(FILL, FILL_HOVER, lit), p));
         // The icon and the label as one group, in the middle of the button.
-        let tw = page.width(label, medium(40));
+        let label = elide(&tr(label), (r[2] - 42.0 - 24.0 - 16.0).max(0.0), medium(40), page.cx.width);
+        let tw = page.width(&label, medium(40));
         let left = r[0] + ((r[2] - (42.0 + 24.0 + tw)) / 2.0).max(8.0).round();
         page.icon(icon, [left, r[1] + (r[3] - 42.0) / 2.0], 42.0, tone(kit::mix(kit::DIM, page.cx.accent, lit), p));
         page.line(
             [left + 66.0, r[1], tw + 2.0, r[3]],
-            label,
+            &label,
             medium(40),
             tone(kit::mix(TEXT, BRIGHT, lit), p),
             Align::Left,
@@ -352,10 +354,11 @@ impl State {
             }
         }
         if let Some((right, y, label)) = tip {
-            let w = page.width(label, medium(34)) + 28.0;
+            let label = tr(label);
+            let w = page.width(&label, medium(34)) + 28.0;
             let r = [right - w, y - 62.0, w, 52.0];
             page.rect(r, 10.0, kit::POP);
-            page.line([r[0] + 14.0, r[1], r[2], r[3]], label, medium(34), kit::INK, Align::Left);
+            page.line([r[0] + 14.0, r[1], r[2], r[3]], &label, medium(34), kit::INK, Align::Left);
         }
     }
 }
@@ -510,8 +513,12 @@ impl State {
         });
         self.motto_line(&mut page, motto, facts.russian, my + 28.0, p, step);
 
-        // The main buttons, in the black hole's shadow below the disk.
-        let bw = button_w(w);
+        // The main buttons, in the black hole's shadow below the disk: wide enough for every
+        // label (a half-width button in Russian can need more than the default minimum).
+        let need = |(_, _, label): &(Choice, &str, &str)| page.width(&tr(label), medium(40)) + 42.0 + 24.0 + 48.0;
+        let full_need = need(&MAIN[0]).max(need(&MAIN[1]));
+        let half_need = need(&MAIN[2]).max(need(&MAIN[3]));
+        let bw = button_w(w).max(full_need).max(half_need * 2.0 + GAP).min(w - 2.0 * MARGIN).round();
         let x = ((w - bw) / 2.0).round();
         let tall = 3.0 * BUTTON_H + 2.0 * GAP;
         let y = (h * 0.55).max(my + 120.0).min(h - MARGIN - ICON_BOX - 48.0 - tall).round();
@@ -854,5 +861,68 @@ mod tests {
         s.original(&cx(HD, AWAY, 9_032), 4.0);
         let over = centre(&s, Choice::Menu);
         assert!(tip(s.original(&cx(HD, over, 9_048), 4.0), BACK));
+    }
+
+    #[test]
+    fn every_text_of_the_title_has_its_russian() {
+        let mut s = State::default();
+        let f = Facts { russian: true, ..facts() };
+        crate::lang::tests_force::set(Some(true));
+        let draws = s.frame(&cx(HD, AWAY, 9_000), &f);
+        let texts = |d: &[Draw]| -> Vec<String> {
+            d.iter()
+                .filter_map(|d| match d {
+                    Draw::Type { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let main = texts(&draws);
+        for (choice, _, label) in MAIN {
+            let want = tr(label);
+            assert!(!main.iter().any(|t| t == label), "main button {label} stayed English");
+            assert!(main.iter().any(|t| t == &*want), "main button {label} elided or missing");
+            let r = s.hits.iter().find(|(_, c)| *c == choice).unwrap().0;
+            let text_x = draws
+                .iter()
+                .find_map(|d| match d {
+                    Draw::Type { at, text, .. } if text == &*want => Some(at[0]),
+                    _ => None,
+                })
+                .unwrap();
+            let tw = fixed(&want, medium(40));
+            assert!(text_x - 66.0 >= r[0] + 16.0, "{choice:?} icon crowds left edge");
+            assert!(text_x + tw <= r[0] + r[2] - 16.0, "{choice:?} text overflows right edge");
+        }
+        // Wide Cyrillic metrics (like Inter Medium at 1280x720) still keep half-width labels inside their plate.
+        let wide = |text: &str, font: kit::Font| text.chars().count() as f32 * font.size as f32 * 0.72;
+        let wide_cx = Ctx { size: [1280.0, 720.0], mouse: AWAY, now_ms: 9_000, accent: kit::AMBER, width: &wide };
+        let mut ws = State::default();
+        let wide_draws = ws.frame(&wide_cx, &f);
+        for (choice, _, label) in MAIN {
+            let want = tr(label);
+            let r = ws.hits.iter().find(|(_, c)| *c == choice).unwrap().0;
+            let text_x = wide_draws
+                .iter()
+                .find_map(|d| match d {
+                    Draw::Type { at, text, .. } if text == &*want => Some(at[0]),
+                    _ => None,
+                })
+                .expect("Russian label fits without eliding");
+            let tw = wide(&want, medium(40));
+            assert!(text_x - 66.0 >= r[0] + 16.0 && text_x + tw <= r[0] + r[2] - 16.0, "{choice:?} overflowed {r:?}");
+        }
+        for (choice, _, label) in CORNER {
+            let at = centre(&s, choice);
+            let tip_texts = texts(&s.frame(&cx(HD, at, 9_016), &f));
+            assert!(!tip_texts.iter().any(|t| t == label), "corner tooltip {label} stayed English");
+            assert!(tip_texts.iter().any(|t| t == &*tr(label)), "missing Russian tooltip for {label}");
+        }
+        s.original(&cx(HD, AWAY, 9_032), 4.0);
+        let over = centre(&s, Choice::Menu);
+        let back_texts = texts(&s.original(&cx(HD, over, 9_048), 4.0));
+        assert!(back_texts.iter().any(|t| t == &*tr(BACK)), "missing Russian for {BACK}");
+        assert!(!back_texts.iter().any(|t| t == BACK));
+        crate::lang::tests_force::set(None);
     }
 }
