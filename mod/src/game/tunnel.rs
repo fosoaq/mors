@@ -3278,12 +3278,12 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                         ("x", &p[0].to_string()),
                         ("z", &p[2].to_string()),
                         ("y", &p[1].to_string()),
-                        ("dim", short_dim(dim)),
+                        ("dim", &short_dim(dim)),
                     ],
                 )],
                 None => vec![::mors::core::lang::trf(
                     "Waypoint '{name}' not found or unreachable from {dim}. See .tunnel list.",
-                    &[("name", &name), ("dim", short_dim(dim))],
+                    &[("name", &name), ("dim", &short_dim(dim))],
                 )],
             }
         }
