@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.33.0
+
 ### Improved
 - **Language**: notices on the HUD (module toggles, profile changes, Combat, World, Auto Fish, Notebot, Villager Roller, Stealth Tunnel, Anti Vanish and others) now follow the Language setting and speak Russian. Command replies and the title screen are still English.
 
