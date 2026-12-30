@@ -96,7 +96,10 @@ fn book_bot(game: &mut Game<'_>) {
             }
             rt.registry.notify(
                 ::mors::core::NoticeKind::Info,
-                format!("Book Bot: {written} books written, no book and quill left"),
+                ::mors::core::lang::trf(
+                    "Book Bot: {books} written, no book and quill left",
+                    &[("books", &::mors::core::lang::trn(written as usize, "{n} book", "{n} books"))],
+                ),
             );
             rt.modules.book = (0, 0);
         });
@@ -110,7 +113,10 @@ fn book_bot(game: &mut Game<'_>) {
                     if let Some(i) = rt.registry.index(bb::ID) {
                         rt.registry.set_on(i, false);
                     }
-                    rt.registry.notify(::mors::core::NoticeKind::Warn, "Book Bot: no book.txt in Mors' folder");
+                    rt.registry.notify(
+                        ::mors::core::NoticeKind::Warn,
+                        ::mors::core::lang::tr("Book Bot: no book.txt in Mors' folder").into_owned(),
+                    );
                 });
                 return;
             }
@@ -239,8 +245,11 @@ fn anticheat() {
             return;
         }
         let line = match st.guess() {
-            Some((name, certainty)) => format!("Anticheat: {name} ({certainty}%)"),
-            None => "Anticheat: none recognised".to_string(),
+            Some((name, certainty)) => ::mors::core::lang::trf(
+                "Anticheat: {name} ({pct}%)",
+                &[("name", name), ("pct", &certainty.to_string())],
+            ),
+            None => ::mors::core::lang::tr("Anticheat: none recognised").into_owned(),
         };
         rt.modules.anticheat.told = true;
         rt.registry.notify(::mors::core::NoticeKind::Info, line);
@@ -466,10 +475,16 @@ fn middle(game: &mut Game<'_>) {
                 let r = &mut rt.registry;
                 if r.is_friend(&name, uuid.as_deref()) {
                     r.remove_friend(&name);
-                    r.notify(::mors::core::registry::NoticeKind::Info, format!("{name} is no longer a friend"));
+                    r.notify(
+                        ::mors::core::registry::NoticeKind::Info,
+                        ::mors::core::lang::trf("{name} is no longer a friend", &[("name", &name)]),
+                    );
                 } else {
                     r.add_friend(&name, uuid.as_deref());
-                    r.notify(::mors::core::registry::NoticeKind::Good, format!("{name} is a friend"));
+                    r.notify(
+                        ::mors::core::registry::NoticeKind::Good,
+                        ::mors::core::lang::trf("{name} is a friend", &[("name", &name)]),
+                    );
                 }
             });
         }
@@ -601,7 +616,10 @@ fn names(game: &Game<'_>) {
     }
     if notify {
         runtime::with(|rt| {
-            rt.registry.notify(::mors::core::registry::NoticeKind::Info, format!("New names: {}", fresh.join(", ")))
+            rt.registry.notify(
+                ::mors::core::registry::NoticeKind::Info,
+                ::mors::core::lang::trf("New names: {names}", &[("names", &fresh.join(", "))]),
+            )
         });
     }
 }
@@ -865,7 +883,10 @@ pub(in crate::game) fn discord(game: &Game<'_>) {
                 s.link = None;
                 rt.registry.notify(
                     NoticeKind::Warn,
-                    "Discord Presence needs your application's ID: .set discord_presence app_id <digits>",
+                    ::mors::core::lang::tr(
+                        "Discord Presence needs your application's ID: .set discord_presence app_id <digits>",
+                    )
+                    .into_owned(),
                 );
             }
             return;
@@ -892,11 +913,17 @@ pub(in crate::game) fn discord(game: &Game<'_>) {
         {
             s.told = Some(status.clone());
             let (kind, text) = match status {
-                dp::Status::Shown => (NoticeKind::Good, "Discord Presence: shown.".to_owned()),
-                dp::Status::NoDiscord => {
-                    (NoticeKind::Warn, "Discord Presence: no Discord app is running here.".to_owned())
+                dp::Status::Shown => {
+                    (NoticeKind::Good, ::mors::core::lang::tr("Discord Presence: shown.").into_owned())
                 }
-                dp::Status::Refused(why) => (NoticeKind::Bad, format!("Discord Presence: Discord refused: {why}")),
+                dp::Status::NoDiscord => (
+                    NoticeKind::Warn,
+                    ::mors::core::lang::tr("Discord Presence: no Discord app is running here.").into_owned(),
+                ),
+                dp::Status::Refused(why) => (
+                    NoticeKind::Bad,
+                    ::mors::core::lang::trf("Discord Presence: Discord refused: {why}", &[("why", &why)]),
+                ),
             };
             rt.registry.notify(kind, text);
         }

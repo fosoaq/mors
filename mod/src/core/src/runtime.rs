@@ -11,7 +11,7 @@ use crate::{
 };
 use std::sync::Mutex;
 
-pub const VERSION: &str = "0.32.0";
+pub const VERSION: &str = "0.33.0";
 
 /// Ticks after the last change before the profile is written (a second).
 const SAVE_AFTER: u32 = 20;
@@ -212,7 +212,7 @@ impl Runtime {
             Err(e) => {
                 self.look = RETRY_AFTER;
                 if self.failed.as_ref() != Some(&e) {
-                    self.say(format!("The profile was not read: {e}"), NoticeKind::Bad, now_ms);
+                    self.say(crate::lang::trf("The profile was not read: {e}", &[("e", &e)]), NoticeKind::Bad, now_ms);
                     self.failed = Some(e);
                 }
                 return;
@@ -247,7 +247,7 @@ impl Runtime {
             if first {
                 self.registry.take_changes();
             } else if other {
-                self.say(format!("Profile: {}", state.name), NoticeKind::Info, now_ms);
+                self.say(crate::lang::trf("Profile: {name}", &[("name", &state.name)]), NoticeKind::Info, now_ms);
             }
         }
         let said = match self.on.take() {
@@ -268,7 +268,7 @@ impl Runtime {
     fn load(&mut self, content: Option<&Content>, now_ms: u64) {
         let lines = content.map_or("", |c| c.lines.as_str());
         for warning in profile::load(&mut self.registry, &format!("{}\n{lines}", profile::HEADER)) {
-            self.say(format!("Profile: {warning}"), NoticeKind::Warn, now_ms);
+            self.say(crate::lang::trf("Profile: {warning}", &[("warning", &warning)]), NoticeKind::Warn, now_ms);
         }
         if let Some(c) = content {
             profile::load_secrets(&mut self.registry, &c.secrets);
@@ -324,7 +324,7 @@ impl Runtime {
             }
             Err(e) => {
                 self.unsaved = Some(RETRY_AFTER);
-                self.say(format!("The profile was not saved: {e}"), NoticeKind::Bad, now_ms);
+                self.say(crate::lang::trf("The profile was not saved: {e}", &[("e", &e)]), NoticeKind::Bad, now_ms);
                 true
             }
         }

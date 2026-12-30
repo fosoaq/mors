@@ -243,7 +243,10 @@ fn auto_build(game: &mut Game<'_>) {
             && block_slot(game, |i| listed(&blocks, i)).is_none()
         {
             runtime::with(|rt| {
-                rt.registry.notify(::mors::core::NoticeKind::Bad, "Auto Build: no blocks to build with")
+                rt.registry.notify(
+                    ::mors::core::NoticeKind::Bad,
+                    ::mors::core::lang::tr("Auto Build: no blocks to build with").into_owned(),
+                )
             });
             turn_off(ab::ID);
         }
@@ -967,7 +970,12 @@ fn burrow(game: &mut Game<'_>) {
     });
     let Some((block, automatic, trigger, rubber, only_holes, center, run)) = o else { return };
     let fail = |why: &str| {
-        runtime::with(|rt| rt.registry.notify(::mors::core::NoticeKind::Info, &format!("Burrow: {why}")));
+        runtime::with(|rt| {
+            rt.registry.notify(
+                ::mors::core::NoticeKind::Info,
+                ::mors::core::lang::trf("Burrow: {why}", &[("why", &::mors::core::lang::tr(why))]),
+            )
+        });
         turn_off(bu::ID);
     };
     let Some(p) = game.player.as_ref().map(|p| (p.position, p.ground.on_ground)) else { return };

@@ -115,11 +115,17 @@ fn disable_listed(why: &str) {
                 && rt.registry.state(i).on
             {
                 rt.registry.set_on(i, false);
-                off.push(rt.registry.info(i).name);
+                off.push(::mors::core::lang::tr(rt.registry.info(i).name));
             }
         }
         if !off.is_empty() {
-            rt.registry.notify(::mors::core::registry::NoticeKind::Info, format!("{why}: {} off", off.join(", ")));
+            rt.registry.notify(
+                ::mors::core::registry::NoticeKind::Info,
+                ::mors::core::lang::trf(
+                    "{why}: {list} off",
+                    &[("why", &::mors::core::lang::tr(why)), ("list", &off.join(", "))],
+                ),
+            );
         }
     });
 }

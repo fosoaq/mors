@@ -234,7 +234,7 @@ fn baritone_installed(game: &Game<'_>) -> bool {
 }
 
 fn notify(kind: NoticeKind, text: &str) {
-    runtime::with(|rt| rt.registry.notify(kind, text.to_owned()));
+    runtime::with(|rt| rt.registry.notify(kind, ::mors::core::lang::tr(text).into_owned()));
 }
 
 /// A worker carries a command out.
@@ -256,7 +256,9 @@ fn act(game: &mut Game<'_>, line: &str) {
             let _ = game.send_chat(&text);
         }
         A::Disconnect => {
-            let _ = game.disconnect(Some(horizon_client::text::Text::literal("Swarm: the host sent the workers away")));
+            let _ = game.disconnect(Some(horizon_client::text::Text::literal(
+                ::mors::core::lang::tr("Swarm: the host sent the workers away").into_owned(),
+            )));
         }
         A::Toggle(name) => {
             runtime::with(|rt| {

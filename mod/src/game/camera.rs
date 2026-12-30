@@ -326,7 +326,10 @@ pub(in crate::game) fn wheel(scroll: [f64; 2], canceled: &mut bool) {
             && let Some(j) = r.info(i).index_of("speed")
         {
             let _ = r.set_value(i, j, Value::Float(speed));
-            r.notify(NoticeKind::Info, format!("Freecam speed {speed:.1}"));
+            r.notify(
+                NoticeKind::Info,
+                ::mors::core::lang::trf("Freecam speed {speed}", &[("speed", &format!("{speed:.1}"))]),
+            );
         }
     });
 }

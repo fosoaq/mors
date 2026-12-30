@@ -82,13 +82,16 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         (act, f.caught, before)
     });
     if caught > before {
-        runtime::with(|rt| rt.registry.notify(NoticeKind::Good, format!("Caught {caught}")));
+        runtime::with(|rt| {
+            rt.registry.notify(NoticeKind::Good, ::mors::core::lang::trf("Caught {n}", &[("n", &caught.to_string())]))
+        });
     }
     match (act, hand) {
         (af::Act::Reel | af::Act::Cast, Some(hand)) => use_rod(game, hand),
-        (af::Act::RodWorn, _) => {
-            runtime::with(|rt| rt.registry.notify(NoticeKind::Warn, "Auto Fish: the rod is nearly broken"))
-        }
+        (af::Act::RodWorn, _) => runtime::with(|rt| {
+            rt.registry
+                .notify(NoticeKind::Warn, ::mors::core::lang::tr("Auto Fish: the rod is nearly broken").into_owned())
+        }),
         _ => {}
     }
 }

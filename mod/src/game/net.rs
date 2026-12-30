@@ -116,9 +116,11 @@ fn setback_off(packet: &C) {
                 && let Some(i) = rt.registry.index(id)
             {
                 rt.registry.set_on(i, false);
-                let name = rt.registry.info(i).name;
-                rt.registry
-                    .notify(::mors::core::registry::NoticeKind::Warn, format!("{name}: the server set you back"));
+                let name = ::mors::core::lang::tr(rt.registry.info(i).name);
+                rt.registry.notify(
+                    ::mors::core::registry::NoticeKind::Warn,
+                    ::mors::core::lang::trf("{name}: the server set you back", &[("name", &name)]),
+                );
             }
         }
     });
@@ -656,7 +658,10 @@ pub(in crate::game) fn incoming(game: &mut Game<'_>, packet: &C) -> bool {
         runtime::with(|rt| {
             use ::mors::core::modules::anti_exploit as ae;
             if rt.registry.bool(ae::ID, "notify") {
-                rt.registry.notify(::mors::core::registry::NoticeKind::Bad, format!("Anti Exploit dropped {what}"));
+                rt.registry.notify(
+                    ::mors::core::registry::NoticeKind::Bad,
+                    ::mors::core::lang::trf("Anti Exploit dropped {what}", &[("what", &::mors::core::lang::tr(what))]),
+                );
             }
         });
         return true;

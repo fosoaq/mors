@@ -307,6 +307,7 @@ pub enum Matched {
 
 impl Matched {
     pub fn describe(&self, tries: u32) -> String {
+        let tries = tries.to_string();
         match self {
             Matched::Enchantment { name, level, price, result_item } => {
                 let lvl = roman(*level);
@@ -316,26 +317,40 @@ impl Matched {
                 } else {
                     format!(" ({})", pretty_name(result_item))
                 };
-                format!(
-                    "{} {lvl_txt}{item_note} for {price} emeralds, try {tries}. Trade once to keep it",
-                    pretty_name(name)
+                crate::lang::trf(
+                    "{name} {lvl}{note} for {price} emeralds, try {tries}. Trade once to keep it",
+                    &[
+                        ("name", &pretty_name(name)),
+                        ("lvl", &lvl_txt),
+                        ("note", &item_note),
+                        ("price", &price.to_string()),
+                        ("tries", &tries),
+                    ],
                 )
             }
             Matched::Sells { item, count, price, price_item } => {
                 let qty = if *count > 1 { format!("{count}x ") } else { String::new() };
-                format!(
-                    "{qty}{} for {price} {}, try {tries}. Trade once to keep it",
-                    pretty_name(item),
-                    pretty_name(price_item)
+                crate::lang::trf(
+                    "{qty}{item} for {price} {price_item}, try {tries}. Trade once to keep it",
+                    &[
+                        ("qty", &qty),
+                        ("item", &pretty_name(item)),
+                        ("price", &price.to_string()),
+                        ("price_item", &pretty_name(price_item)),
+                        ("tries", &tries),
+                    ],
                 )
             }
-            Matched::Buys { item, count, result_item, result_count } => {
-                format!(
-                    "{count} {} -> {result_count} {}, try {tries}. Trade once to keep it",
-                    pretty_name(item),
-                    pretty_name(result_item)
-                )
-            }
+            Matched::Buys { item, count, result_item, result_count } => crate::lang::trf(
+                "{count} {item} -> {result_count} {result}, try {tries}. Trade once to keep it",
+                &[
+                    ("count", &count.to_string()),
+                    ("item", &pretty_name(item)),
+                    ("result_count", &result_count.to_string()),
+                    ("result", &pretty_name(result_item)),
+                    ("tries", &tries),
+                ],
+            ),
         }
     }
 }

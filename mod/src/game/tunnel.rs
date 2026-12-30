@@ -196,7 +196,10 @@ pub(in crate::game) fn apply_acts(_game: &mut Game<'_>, acts: Vec<TunnelAct>) ->
                     let _ = rt.registry.set(st::ID, "target_mode", ::mors::core::setting::Value::Choice(0));
                     let _ = rt.registry.set(st::ID, "waypoint", ::mors::core::setting::Value::Text(name.clone()));
                     rt.modules.stealth_tunnel.retarget();
-                    rt.registry.notify(NoticeKind::Info, format!("Stealth Tunnel target -> {name}"));
+                    rt.registry.notify(
+                        NoticeKind::Info,
+                        ::mors::core::lang::trf("Stealth Tunnel target -> {name}", &[("name", &name)]),
+                    );
                 });
                 close = true;
             }
@@ -641,7 +644,13 @@ fn abandon_gate(game: &Game<'_>) {
     if trapdoor_at(game, g.trap).is_some() {
         let [x, y, z] = g.trap;
         runtime::with(|rt| {
-            rt.registry.notify(NoticeKind::Warn, format!("Stealth Tunnel: a trapdoor is left at {x} {y} {z}"))
+            rt.registry.notify(
+                NoticeKind::Warn,
+                ::mors::core::lang::trf(
+                    "Stealth Tunnel: a trapdoor is left at {x} {y} {z}",
+                    &[("x", &x.to_string()), ("y", &y.to_string()), ("z", &z.to_string())],
+                ),
+            )
         });
     }
 }
@@ -675,7 +684,15 @@ fn handle_gate(game: &mut Game<'_>, run: &Run) -> bool {
         pause_with_notice(
             game,
             "crawl_gate",
-            format!("Stealth Tunnel paused: {why} at {x} {y} {z} (.tunnel resume to try again)"),
+            ::mors::core::lang::trf(
+                "Stealth Tunnel paused: {why} at {x} {y} {z} (.tunnel resume to try again)",
+                &[
+                    ("why", &::mors::core::lang::tr(why)),
+                    ("x", &x.to_string()),
+                    ("y", &y.to_string()),
+                    ("z", &z.to_string()),
+                ],
+            ),
             NoticeKind::Warn,
         );
         return true;
@@ -703,8 +720,9 @@ fn handle_gate(game: &mut Game<'_>, run: &Run) -> bool {
                             pause_with_notice(
                                 game,
                                 "crawl_gate",
-                                format!(
-                                    "Stealth Tunnel paused: the head of the cell at {x} {y} {z} can't be dug out (bedrock or liquid)"
+                                ::mors::core::lang::trf(
+                                    "Stealth Tunnel paused: the head of the cell at {x} {y} {z} can't be dug out (bedrock or liquid)",
+                                    &[("x", &x.to_string()), ("y", &y.to_string()), ("z", &z.to_string())],
                                 ),
                                 NoticeKind::Warn,
                             );
@@ -727,7 +745,10 @@ fn handle_gate(game: &mut Game<'_>, run: &Run) -> bool {
                     pause_with_notice(
                         game,
                         "crawl_gate",
-                        format!("Stealth Tunnel paused: no wall to set the trapdoor against at {x} {y} {z}"),
+                        ::mors::core::lang::trf(
+                            "Stealth Tunnel paused: no wall to set the trapdoor against at {x} {y} {z}",
+                            &[("x", &x.to_string()), ("y", &y.to_string()), ("z", &z.to_string())],
+                        ),
                         NoticeKind::Warn,
                     );
                     return true;
@@ -760,7 +781,10 @@ fn handle_gate(game: &mut Game<'_>, run: &Run) -> bool {
                 pause_with_notice(
                     game,
                     "no_trapdoor",
-                    "Stealth Tunnel paused: carry a trapdoor to crawl (or set Tunnel size to 2x1)".into(),
+                    ::mors::core::lang::tr(
+                        "Stealth Tunnel paused: carry a trapdoor to crawl (or set Tunnel size to 2x1)",
+                    )
+                    .into_owned(),
                     NoticeKind::Warn,
                 );
                 return true;
@@ -834,7 +858,10 @@ fn handle_gate(game: &mut Game<'_>, run: &Run) -> bool {
                 runtime::with(|rt| {
                     rt.registry.notify(
                         NoticeKind::Warn,
-                        format!("Stealth Tunnel: a trapdoor was not picked up at {x} {y} {z}"),
+                        ::mors::core::lang::trf(
+                            "Stealth Tunnel: a trapdoor was not picked up at {x} {y} {z}",
+                            &[("x", &x.to_string()), ("y", &y.to_string()), ("z", &z.to_string())],
+                        ),
                     );
                 });
                 return true;
@@ -1139,9 +1166,9 @@ fn handle_repair(
                 pause_with_notice(
                     game,
                     "repair_inv_full",
-                    format!(
-                        "Repair paused: free an inventory slot for {} drops",
-                        drop_item.strip_prefix("minecraft:").unwrap_or(drop_item)
+                    ::mors::core::lang::trf(
+                        "Repair paused: free an inventory slot for {item} drops",
+                        &[("item", drop_item.strip_prefix("minecraft:").unwrap_or(drop_item))],
                     ),
                     NoticeKind::Warn,
                 );
@@ -1173,7 +1200,10 @@ fn handle_repair(
             pause_with_notice(
                 game,
                 "repair_no_room",
-                "Repair paused: no room beside you for the XP ore (no cell here can be dug out safely)".to_owned(),
+                ::mors::core::lang::tr(
+                    "Repair paused: no room beside you for the XP ore (no cell here can be dug out safely)",
+                )
+                .into_owned(),
                 NoticeKind::Warn,
             );
             return;
@@ -1217,9 +1247,9 @@ fn handle_repair(
     // No safe stealth repair method available -> restore pickaxe & pause cleanly with explanation.
     restore_offhand_pickaxe(game);
     let reason = if non_silk.is_none() && find_carried_xp_ore(game).is_some() {
-        "Repair paused: carry a non-Silk-Touch pickaxe to mine your XP ore".to_owned()
+        ::mors::core::lang::tr("Repair paused: carry a non-Silk-Touch pickaxe to mine your XP ore").into_owned()
     } else {
-        "Repair paused: need XP bottles or carried XP ore + non-Silk pickaxe".to_owned()
+        ::mors::core::lang::tr("Repair paused: need XP bottles or carried XP ore + non-Silk pickaxe").into_owned()
     };
     pause_with_notice(game, "repair_unavailable", reason, NoticeKind::Warn);
 }
@@ -1823,9 +1853,9 @@ fn handle_shulker(game: &mut Game<'_>, s: &st::Settings, eye: [f64; 3], player_p
                 pause_with_notice(
                     game,
                     "shulker_not_picked",
-                    format!(
-                        "Stealth Tunnel paused: shulker box at {} {} {} not picked up! Grab it before resuming.",
-                        spot[0], spot[1], spot[2]
+                    ::mors::core::lang::trf(
+                        "Stealth Tunnel paused: shulker box at {x} {y} {z} not picked up! Grab it before resuming.",
+                        &[("x", &spot[0].to_string()), ("y", &spot[1].to_string()), ("z", &spot[2].to_string())],
                     ),
                     NoticeKind::Bad,
                 );
@@ -2009,7 +2039,13 @@ fn leave(game: &mut Game<'_>) {
     runtime::with(|rt| {
         let left = rt.modules.stealth_tunnel.backfill.len();
         if left > 0 {
-            rt.registry.notify(NoticeKind::Warn, format!("Stealth Tunnel off: {left} blocks left unsealed"));
+            rt.registry.notify(
+                NoticeKind::Warn,
+                ::mors::core::lang::trf(
+                    "Stealth Tunnel off: {blocks} left unsealed",
+                    &[("blocks", &::mors::core::lang::trn(left, "{n} block", "{n} blocks"))],
+                ),
+            );
         }
         rt.modules.stealth_tunnel.reset_all();
     });
@@ -2025,10 +2061,14 @@ fn finish(game: &mut Game<'_>, what: &str) {
         if let Some(i) = rt.registry.index(st::ID) {
             rt.registry.set_on(i, false);
         }
+        let what = ::mors::core::lang::tr(what);
         let msg = if left == 0 {
-            format!("Stealth Tunnel {what}, all sealed")
+            ::mors::core::lang::trf("Stealth Tunnel {what}, all sealed", &[("what", &what)])
         } else {
-            format!("Stealth Tunnel {what}: {left} blocks left open where you stand")
+            ::mors::core::lang::trf(
+                "Stealth Tunnel {what}: {blocks} left open where you stand",
+                &[("what", &what), ("blocks", &::mors::core::lang::trn(left, "{n} block", "{n} blocks"))],
+            )
         };
         rt.registry.notify(NoticeKind::Good, msg);
     });
@@ -2092,7 +2132,10 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
             pause_with_notice(
                 game,
                 "damage",
-                format!("Stealth Tunnel paused: took damage (HP {health:.1})"),
+                ::mors::core::lang::trf(
+                    "Stealth Tunnel paused: took damage (HP {hp})",
+                    &[("hp", &format!("{health:.1}"))],
+                ),
                 NoticeKind::Bad,
             );
             return;
@@ -2247,7 +2290,10 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         pause_with_notice(
             game,
             "left_tunnel",
-            "Stealth Tunnel paused: you left the stretch with unsealed blocks (.tunnel clear to drop them)".into(),
+            ::mors::core::lang::tr(
+                "Stealth Tunnel paused: you left the stretch with unsealed blocks (.tunnel clear to drop them)",
+            )
+            .into_owned(),
             NoticeKind::Warn,
         );
         return;
@@ -2363,7 +2409,10 @@ fn dig_stage(game: &mut Game<'_>, run: &Run) {
             pause_with_notice(
                 game,
                 "refused",
-                "Stealth Tunnel paused: the server keeps putting the block back (a claim or spawn protection?)".into(),
+                ::mors::core::lang::tr(
+                    "Stealth Tunnel paused: the server keeps putting the block back (a claim or spawn protection?)",
+                )
+                .into_owned(),
                 NoticeKind::Warn,
             );
         }
@@ -2429,7 +2478,10 @@ fn dig_stage(game: &mut Game<'_>, run: &Run) {
         End::Room => pause_with_notice(
             game,
             "inv_full",
-            "Stealth Tunnel paused: inventory nearly full (free a slot so drops aren't left behind)".into(),
+            ::mors::core::lang::tr(
+                "Stealth Tunnel paused: inventory nearly full (free a slot so drops aren't left behind)",
+            )
+            .into_owned(),
             NoticeKind::Warn,
         ),
         End::Tool => {
@@ -2441,7 +2493,10 @@ fn dig_stage(game: &mut Game<'_>, run: &Run) {
                 runtime::with(|rt| {
                     if rt.modules.stealth_tunnel.notified_key != "repairing" {
                         rt.modules.stealth_tunnel.notified_key = "repairing".into();
-                        rt.registry.notify(NoticeKind::Warn, "Stealth Tunnel: repairing Mending pickaxe");
+                        rt.registry.notify(
+                            NoticeKind::Warn,
+                            ::mors::core::lang::tr("Stealth Tunnel: repairing Mending pickaxe").into_owned(),
+                        );
                     }
                 });
                 handle_repair(game, &run.s, run.eye, run.feet, &run.history, slot);
@@ -2451,7 +2506,7 @@ fn dig_stage(game: &mut Game<'_>, run: &Run) {
                 pause_with_notice(
                     game,
                     "low_durability",
-                    "Stealth Tunnel paused: no pickaxe above Min durability".into(),
+                    ::mors::core::lang::tr("Stealth Tunnel paused: no pickaxe above Min durability").into_owned(),
                     NoticeKind::Warn,
                 );
             }
@@ -2472,7 +2527,10 @@ fn dig_stage(game: &mut Game<'_>, run: &Run) {
                 pause_with_notice(
                     game,
                     "blocked_path",
-                    "Stealth Tunnel paused: no safe path around lava/bedrock/caves at this altitude".into(),
+                    ::mors::core::lang::tr(
+                        "Stealth Tunnel paused: no safe path around lava/bedrock/caves at this altitude",
+                    )
+                    .into_owned(),
                     NoticeKind::Warn,
                 );
             }
@@ -2903,7 +2961,10 @@ fn seal_stage(game: &mut Game<'_>, run: &Run) {
         pause_with_notice(
             game,
             "no_place_face",
-            format!("Stealth Tunnel paused: no face to seal {} {} {} against", p[0], p[1], p[2]),
+            ::mors::core::lang::trf(
+                "Stealth Tunnel paused: no face to seal {x} {y} {z} against",
+                &[("x", &p[0].to_string()), ("y", &p[1].to_string()), ("z", &p[2].to_string())],
+            ),
             NoticeKind::Warn,
         );
         return;
@@ -2924,7 +2985,10 @@ fn seal_stage(game: &mut Game<'_>, run: &Run) {
             pause_with_notice(
                 game,
                 "cant_reach",
-                "Stealth Tunnel paused: can't get back to an unsealed block (.tunnel clear to drop them)".into(),
+                ::mors::core::lang::tr(
+                    "Stealth Tunnel paused: can't get back to an unsealed block (.tunnel clear to drop them)",
+                )
+                .into_owned(),
                 NoticeKind::Warn,
             );
         }
@@ -2973,12 +3037,14 @@ fn fetch(game: &mut Game<'_>, run: &Run, e: &st::BackfillEntry) {
     pause_with_notice(
         game,
         "missing_block",
-        format!(
-            "Stealth Tunnel paused: missing {} to seal {} {} {}",
-            want.trim_start_matches("minecraft:"),
-            e.pos[0],
-            e.pos[1],
-            e.pos[2]
+        ::mors::core::lang::trf(
+            "Stealth Tunnel paused: missing {block} to seal {x} {y} {z}",
+            &[
+                ("block", want.trim_start_matches("minecraft:")),
+                ("x", &e.pos[0].to_string()),
+                ("y", &e.pos[1].to_string()),
+                ("z", &e.pos[2].to_string()),
+            ],
         ),
         NoticeKind::Warn,
     );

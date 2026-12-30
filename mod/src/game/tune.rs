@@ -45,19 +45,22 @@ pub(in crate::game) fn songs(game: &Game<'_>) -> Vec<String> {
 fn read(game: &Game<'_>, name: &str) -> Result<Vec<nb::Raw>, String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("Name a song: .set notebot song <name> (.songs lists them).".into());
+        return Err(::mors::core::lang::tr("Name a song: .set notebot song <name> (.songs lists them).").into_owned());
     }
     if name.contains(['/', '\\']) || name.starts_with('.') {
-        return Err("A song is a file in the songs folder, not a path.".into());
+        return Err(::mors::core::lang::tr("A song is a file in the songs folder, not a path.").into_owned());
     }
     let dir = songs_dir(game);
     let found = ["", ".nbs", ".txt"].iter().map(|end| format!("{name}{end}")).find(|n| dir.join(n).is_file());
-    let Some(file) = found else { return Err(format!("No song {name} in the songs folder.")) };
+    let Some(file) = found else {
+        return Err(::mors::core::lang::trf("No song {name} in the songs folder.", &[("name", name)]));
+    };
     let path = dir.join(&file);
     if std::fs::metadata(&path).map_or(true, |m| m.len() > MOST_BYTES) {
-        return Err(format!("{file} is too big."));
+        return Err(::mors::core::lang::trf("{file} is too big.", &[("file", &file)]));
     }
-    let bytes = std::fs::read(&path).map_err(|e| format!("{file} can't be read: {e}"))?;
+    let bytes = std::fs::read(&path)
+        .map_err(|e| ::mors::core::lang::trf("{file} can't be read: {e}", &[("file", &file), ("e", &e.to_string())]))?;
     nb::load(&file, &bytes)
 }
 
@@ -142,7 +145,11 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     // Creative breaks a block a dig is started on.
     if game.creative {
-        stop(NoticeKind::Warn, "Notebot needs survival: in creative, playing a note breaks the block.".into());
+        stop(
+            NoticeKind::Warn,
+            ::mors::core::lang::tr("Notebot needs survival: in creative, playing a note breaks the block.")
+                .into_owned(),
+        );
         return;
     }
     match runtime::with(|rt| rt.modules.notebot.phase.clone()) {
@@ -169,18 +176,30 @@ fn prepare(game: &mut Game<'_>) {
     };
     let voices = song.voices();
     if voices.is_empty() {
-        return stop(NoticeKind::Bad, "The song has no notes a note block can play.".into());
+        return stop(
+            NoticeKind::Bad,
+            ::mors::core::lang::tr("The song has no notes a note block can play.").into_owned(),
+        );
     }
     let found = around(game);
     let (blocks, missing) = nb::assign(&voices, &found);
     if missing > 0 {
         return stop(
             NoticeKind::Warn,
-            format!("Notebot needs {} more within reach (air above each).", nb::wanted(&voices, &found)),
+            ::mors::core::lang::trf(
+                "Notebot needs {need} more within reach (air above each).",
+                &[("need", &nb::wanted(&voices, &found))],
+            ),
         );
     }
     runtime::with(|rt| {
-        rt.registry.notify(NoticeKind::Info, format!("Notebot: tuning {} blocks.", blocks.len()));
+        rt.registry.notify(
+            NoticeKind::Info,
+            ::mors::core::lang::trf(
+                "Notebot: tuning {blocks}.",
+                &[("blocks", &::mors::core::lang::trn(blocks.len(), "{n} block", "{n} blocks"))],
+            ),
+        );
         rt.modules.notebot = nb::State { phase: Phase::Tuning(0), song, blocks, used: false, turn: 0 };
     });
     USES.with_borrow_mut(VecDeque::clear);
@@ -224,13 +243,16 @@ fn tune(game: &mut Game<'_>) {
     let mut uses = VecDeque::new();
     for ((_, want), pos) in blocks {
         let Some(now) = block(game, pos) else {
-            return stop(NoticeKind::Warn, "A note block of the song is gone or covered.".into());
+            return stop(
+                NoticeKind::Warn,
+                ::mors::core::lang::tr("A note block of the song is gone or covered.").into_owned(),
+            );
         };
         uses.extend((0..nb::clicks(now.note, want)).map(|_| pos));
     }
     if uses.is_empty() {
         runtime::with(|rt| {
-            rt.registry.notify(NoticeKind::Good, "Notebot: playing.");
+            rt.registry.notify(NoticeKind::Good, ::mors::core::lang::tr("Notebot: playing.").into_owned());
             rt.modules.notebot.phase = Phase::Playing(0);
         });
         return;
@@ -268,6 +290,6 @@ fn play(game: &mut Game<'_>, t: u32) {
         // A second's rest before it starts over.
         runtime::with(|rt| rt.modules.notebot.phase = Phase::Tuning(20));
     } else {
-        stop(NoticeKind::Info, "Notebot: the song is over.".into());
+        stop(NoticeKind::Info, ::mors::core::lang::tr("Notebot: the song is over.").into_owned());
     }
 }

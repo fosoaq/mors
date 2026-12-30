@@ -30,5 +30,5 @@ pub struct State {
 
 /// The line for setback number `n`, `distance` blocks from where the client was.
 pub fn line(n: u32, distance: f64) -> String {
-    format!("Setback #{n} ({distance:.1} blocks)")
+    crate::lang::trf("Setback #{n} ({d} blocks)", &[("n", &n.to_string()), ("d", &format!("{distance:.1}"))])
 }

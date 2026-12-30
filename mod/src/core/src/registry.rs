@@ -340,9 +340,10 @@ impl Registry {
                     self.toggle(i);
                     let m = &self.infos[i];
                     let on = self.states[i].on;
+                    let name = crate::lang::tr(m.name);
                     self.notify(
                         if on { NoticeKind::Good } else { NoticeKind::Info },
-                        format!("{} {}", m.name, if on { "on" } else { "off" }),
+                        crate::lang::trf(if on { "{name} on" } else { "{name} off" }, &[("name", &name)]),
                     );
                 }
                 (BindMode::Hold, pressed) => self.set_on(i, pressed),

@@ -156,7 +156,7 @@ pub fn assign(voices: &[Voice], blocks: &[Block]) -> (Vec<(Voice, [i32; 3])>, us
 /// A song file: `.nbs`, or else the text form.
 pub fn load(name: &str, bytes: &[u8]) -> Result<Vec<Raw>, String> {
     if name.to_ascii_lowercase().ends_with(".nbs") {
-        nbs(bytes).ok_or_else(|| "The .nbs file is cut short or not one.".into())
+        nbs(bytes).ok_or_else(|| crate::lang::tr("The .nbs file is cut short or not one.").into_owned())
     } else {
         text(&String::from_utf8_lossy(bytes))
     }
@@ -263,11 +263,11 @@ fn text(s: &str) -> Result<Vec<Raw>, String> {
             Some(p) => p.parse::<u8>().ok().filter(|&i| usize::from(i) < INSTRUMENTS.len()),
         };
         let (Some(tick), Some(pitch), Some(instrument)) = (tick, pitch, instrument) else {
-            return Err(format!("Line {} is not tick:note[:instrument].", n + 1));
+            return Err(crate::lang::trf("Line {n} is not tick:note[:instrument].", &[("n", &(n + 1).to_string())]));
         };
         out.push(Raw { tick, instrument, pitch });
         if out.len() > MOST {
-            return Err("The song is too long.".into());
+            return Err(crate::lang::tr("The song is too long.").into_owned());
         }
     }
     Ok(out)
@@ -288,7 +288,12 @@ pub fn wanted(voices: &[Voice], blocks: &[Block]) -> String {
     }
     need.into_iter()
         .filter(|(_, n)| *n > 0)
-        .map(|(i, n)| format!("{n} {}", i.map_or("note blocks", |i| INSTRUMENTS[usize::from(i)])))
+        .map(|(i, n)| {
+            format!(
+                "{n} {}",
+                i.map_or_else(|| crate::lang::tr("note blocks"), |i| crate::lang::tr(INSTRUMENTS[usize::from(i)]))
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }

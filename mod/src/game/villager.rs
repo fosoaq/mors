@@ -58,7 +58,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 }
 
 fn stop(why: &str) {
-    let why = format!("Villager Roller: {why}");
+    let why = ::mors::core::lang::trf("Villager Roller: {why}", &[("why", why)]);
     runtime::with(|rt| {
         rt.modules.villager_roller = State::default();
         if let Some(i) = rt.registry.index(vr::ID) {
@@ -71,7 +71,7 @@ fn stop(why: &str) {
 /// One tick of rolling. `Err` ends it, with what to tell the player.
 fn step(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String> {
     if o.enchantments.is_empty() && o.items.is_empty() {
-        return Err("choose an enchantment or trade item in settings first".into());
+        return Err(::mors::core::lang::tr("choose an enchantment or trade item in settings first").into_owned());
     }
     if game.station.as_ref().is_some_and(|s| s.merchant.is_some()) && st.asked {
         return offers(game, o, st);
@@ -90,12 +90,12 @@ fn step(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String> 
     }
     let Some(eye) = game.eye_position() else { return Ok(()) };
     let Some(i) = game.mobs.iter().position(|m| Some(m.id as u32) == st.villager && !m.removed && m.alive()) else {
-        return Err("the villager is gone".into());
+        return Err(::mors::core::lang::tr("the villager is gone").into_owned());
     };
     let center = game.mobs[i].bounds().center();
     let at = [center.x, center.y, center.z];
     if distance(eye, at) > REACH + 0.5 {
-        return Err("the villager walked out of reach: pen them in".into());
+        return Err(::mors::core::lang::tr("the villager walked out of reach: pen them in").into_owned());
     }
     let profession = game.mobs[i].extra.profession.id();
     let spot = st.spot;
@@ -110,7 +110,10 @@ fn step(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String> 
             }
             look(eye, middle(spot));
             if crate::game::remote::mors_dig::work(game, spot, &mut st.dig).is_none() {
-                return Err(format!("the {} can't be broken here", ws.label.to_lowercase()));
+                return Err(::mors::core::lang::trf(
+                    "the {block} can't be broken here",
+                    &[("block", &::mors::core::lang::tr(ws.label).to_lowercase())],
+                ));
             }
         }
         Some(_) if matches_ws => {
@@ -125,10 +128,13 @@ fn step(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String> 
                 st.wait = 20;
                 st.stuck += 20;
                 if st.stuck > 200 {
-                    return Err("the villager doesn't open their trades".into());
+                    return Err(::mors::core::lang::tr("the villager doesn't open their trades").into_owned());
                 }
             } else if profession != "minecraft:none" {
-                return Err(format!("this villager is a {}, break their block first", short(&profession)));
+                return Err(::mors::core::lang::trf(
+                    "this villager is a {job}, break their block first",
+                    &[("job", short(&profession))],
+                ));
             } else {
                 st.stuck += 1;
                 // Long without a job: pick the workstation up and replace it.
@@ -149,9 +155,9 @@ fn step(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String> 
                 // The old job is still theirs for a moment after the workstation goes.
                 st.stuck += 1;
                 if st.stuck > 200 {
-                    return Err(format!(
-                        "the villager keeps the job: they have another {}, or were traded with",
-                        ws.label.to_lowercase()
+                    return Err(::mors::core::lang::trf(
+                        "the villager keeps the job: they have another {block}, or were traded with",
+                        &[("block", &::mors::core::lang::tr(ws.label).to_lowercase())],
                     ));
                 }
                 return Ok(());
@@ -164,7 +170,10 @@ fn step(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String> 
                 // The broken one may still be on its way to the inventory.
                 st.stuck += 1;
                 return if st.stuck > 100 {
-                    Err(format!("out of {}s: stand right by it, or carry spares", ws.label.to_lowercase()))
+                    Err(::mors::core::lang::trf(
+                        "out of {block}s: stand right by it, or carry spares",
+                        &[("block", &::mors::core::lang::tr(ws.label).to_lowercase())],
+                    ))
                 } else {
                     Ok(())
                 };
@@ -177,7 +186,12 @@ fn step(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String> 
                 st.wait = o.delay.max(6);
             }
         }
-        Some(_) => return Err(format!("something else stands where the {} goes", ws.label.to_lowercase())),
+        Some(_) => {
+            return Err(::mors::core::lang::trf(
+                "something else stands where the {block} goes",
+                &[("block", &::mors::core::lang::tr(ws.label).to_lowercase())],
+            ));
+        }
     }
     Ok(())
 }
@@ -191,7 +205,10 @@ fn resolve_workstation(
 ) -> Result<&'static Workstation, String> {
     if let Some(ws) = o.workstation {
         if profession != "minecraft:none" && profession != ws.profession {
-            return Err(format!("this villager is a {}, break their block first", short(profession)));
+            return Err(::mors::core::lang::trf(
+                "this villager is a {job}, break their block first",
+                &[("job", short(profession))],
+            ));
         }
         return Ok(ws);
     }
@@ -221,7 +238,7 @@ fn resolve_workstation(
     if !o.enchantments.is_empty() && o.items.is_empty() {
         return Ok(&vr::WORKSTATIONS[0]);
     }
-    Err("hold or look at a workstation block, or pick one in Workstation".into())
+    Err(::mors::core::lang::tr("hold or look at a workstation block, or pick one in Workstation").into_owned())
 }
 
 /// The villager (looked at, else the nearest), their workstation type, and its block spot.
@@ -244,17 +261,19 @@ fn start(game: &Game<'_>, o: &Options, st: &mut State) -> Result<(), String> {
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|v| v.0)
     };
-    let Some(i) = aimed.or_else(nearest) else { return Err("no villager in reach".into()) };
+    let Some(i) = aimed.or_else(nearest) else {
+        return Err(::mors::core::lang::tr("no villager in reach").into_owned());
+    };
     let m = &game.mobs[i];
     if m.is_baby() {
-        return Err("a baby villager takes no job".into());
+        return Err(::mors::core::lang::tr("a baby villager takes no job").into_owned());
     }
     let profession = m.extra.profession.id();
     if profession == "minecraft:nitwit" {
-        return Err("a nitwit villager never takes a job".into());
+        return Err(::mors::core::lang::tr("a nitwit villager never takes a job").into_owned());
     }
     if m.extra.villager_level > 1 {
-        return Err("this villager was traded with: their offers stay".into());
+        return Err(::mors::core::lang::tr("this villager was traded with: their offers stay").into_owned());
     }
     let feet = [m.position.x, m.position.y, m.position.z];
     let looked = if aimed.is_none() { game.pick() } else { None };
@@ -284,10 +303,11 @@ fn start(game: &Game<'_>, o: &Options, st: &mut State) -> Result<(), String> {
         }
     };
     let Some(spot) = spot else {
+        let block = ::mors::core::lang::tr(ws.label).to_lowercase();
         return Err(if profession == ws.profession {
-            format!("look at their {} and turn it on again", ws.label.to_lowercase())
+            ::mors::core::lang::trf("look at their {block} and turn it on again", &[("block", &block)])
         } else {
-            format!("no free place for a {} beside the villager", ws.label.to_lowercase())
+            ::mors::core::lang::trf("no free place for a {block} beside the villager", &[("block", &block)])
         });
     };
     st.villager = Some(m.id as u32);
@@ -379,7 +399,7 @@ fn offers(game: &mut Game<'_>, o: &Options, st: &mut State) -> Result<(), String
         return Err(matched.describe(st.tries));
     }
     if locked {
-        return Err("this villager was traded with: their offers stay".into());
+        return Err(::mors::core::lang::tr("this villager was traded with: their offers stay").into_owned());
     }
     game.close_container();
     game.set_screen(Screen::Playing);

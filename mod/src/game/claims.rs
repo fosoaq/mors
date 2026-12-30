@@ -203,7 +203,8 @@ pub(in crate::game) fn incoming(text: &str, key: Option<&str>) -> bool {
             if let Some(i) = rt.registry.index(ce::ID) {
                 rt.registry.set_on(i, false);
             }
-            rt.registry.notify(NoticeKind::Warn, "Claim ESP: this server has no /claims");
+            rt.registry
+                .notify(NoticeKind::Warn, ::mors::core::lang::tr("Claim ESP: this server has no /claims").into_owned());
         });
     }
     hide

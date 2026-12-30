@@ -161,10 +161,20 @@ fn stashes_tick(game: &Game<'_>) {
             if n >= min && far && !found.iter().any(|(d, x, z)| *d == dim && *x == cx && *z == cz) {
                 found.push((dim.clone(), cx, cz));
                 fresh.push(format!("Stash: {n} storage blocks at {} {} {} ({dim})", at[0], at[1], at[2]));
+                rt.registry.notify(
+                    ::mors::core::registry::NoticeKind::Good,
+                    ::mors::core::lang::trf(
+                        "Stash: {n} storage blocks at {x} {y} {z} ({dim})",
+                        &[
+                            ("n", &n.to_string()),
+                            ("x", &at[0].to_string()),
+                            ("y", &at[1].to_string()),
+                            ("z", &at[2].to_string()),
+                            ("dim", &dim),
+                        ],
+                    ),
+                );
             }
-        }
-        for line in &fresh {
-            rt.registry.notify(::mors::core::registry::NoticeKind::Good, line.clone());
         }
     });
     if !fresh.is_empty() {
@@ -597,11 +607,11 @@ fn sight_tick(game: &Game<'_>, es: &[Entity], fresh: bool) {
         let friends = r.bool(notifier::ID, "friends");
         let mut lines = Vec::new();
         for n in came.iter().filter(|n| friends || !r.is_friend(n, None)) {
-            lines.push(format!("{n} came into sight"));
+            lines.push(::mors::core::lang::trf("{name} came into sight", &[("name", n)]));
         }
         if r.bool(notifier::ID, "leave") {
             for n in left.iter().filter(|n| friends || !r.is_friend(n, None)) {
-                lines.push(format!("{n} left sight"));
+                lines.push(::mors::core::lang::trf("{name} left sight", &[("name", n)]));
             }
         }
         for l in lines {
@@ -652,7 +662,10 @@ fn trails_tick(game: &Game<'_>, es: &[Entity]) {
         let gone = rt.modules.logouts.step(&dim, &seen, listed, now);
         if rt.registry.is_on(logout_spots::ID) && rt.registry.bool(logout_spots::ID, "notify") {
             for name in gone {
-                rt.registry.notify(::mors::core::NoticeKind::Info, format!("{name} logged out"));
+                rt.registry.notify(
+                    ::mors::core::NoticeKind::Info,
+                    ::mors::core::lang::trf("{name} logged out", &[("name", &name)]),
+                );
             }
         }
     });

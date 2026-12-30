@@ -320,7 +320,14 @@ mod tests {
         include_str!("hud_layout.rs"),
         include_str!("hud_layout/content.rs"),
         include_str!("hud_layout/editor.rs"),
+        include_str!("modules/flag_check.rs"),
+        include_str!("modules/notebot.rs"),
+        include_str!("modules/notifier.rs"),
         include_str!("modules/stealth_tunnel.rs"),
+        include_str!("modules/villager_roller.rs"),
+        include_str!("profile.rs"),
+        include_str!("registry.rs"),
+        include_str!("runtime.rs"),
         include_str!("windows/mod.rs"),
         include_str!("windows/accounts.rs"),
         include_str!("windows/proxies.rs"),
@@ -328,8 +335,29 @@ mod tests {
         include_str!("share.rs"),
         include_str!("share/files.rs"),
         include_str!("share/profiles.rs"),
+        include_str!("../../game/aim.rs"),
+        include_str!("../../game/build.rs"),
+        include_str!("../../game/camera.rs"),
+        include_str!("../../game/claims.rs"),
+        include_str!("../../game/dig.rs"),
+        include_str!("../../game/fish.rs"),
+        include_str!("../../game/hands.rs"),
         include_str!("../../game/hud.rs"),
+        include_str!("../../game/inventory.rs"),
+        include_str!("../../game/miner.rs"),
+        include_str!("../../game/misc.rs"),
+        include_str!("../../game/movement.rs"),
+        include_str!("../../game/net.rs"),
+        include_str!("../../game/player.rs"),
+        include_str!("../../game/road.rs"),
+        include_str!("../../game/server.rs"),
+        include_str!("../../game/swarm.rs"),
+        include_str!("../../game/tune.rs"),
+        include_str!("../../game/tunnel.rs"),
+        include_str!("../../game/villager.rs"),
+        include_str!("../../game/watch.rs"),
         include_str!("../../game/windows.rs"),
+        include_str!("../../game/world.rs"),
     ];
 
     fn in_sources(key: &str) -> bool {
@@ -374,5 +402,30 @@ mod tests {
         for text in CHROME {
             assert!(table().contains_key(*text), "{text:?} has no Russian");
         }
+    }
+
+    #[test]
+    fn notices_speak_russian() {
+        tests_force::set(Some(true));
+
+        let mut r = crate::registry::tests::sample();
+        r.key("key.keyboard.r", true);
+        let n = r.take_notices();
+        assert_eq!(n[0].text, "Аура убийства вкл.");
+        r.key("key.keyboard.r", true);
+        let n = r.take_notices();
+        assert_eq!(n[0].text, "Аура убийства выкл.");
+
+        let mut w = crate::modules::notifier::Watcher::default();
+        assert_eq!(w.popped("Steve"), "Steve потратил 1 тотем");
+        assert_eq!(w.popped("Steve"), "Steve потратил 2 тотема");
+        assert_eq!(w.died("Steve").as_deref(), Some("Steve погиб, потратив 2 тотема"));
+
+        assert_eq!(crate::modules::flag_check::line(3, 1.5), "Откат #3 (1.5 бл.)");
+
+        let ref_mob = crate::modules::stealth_tunnel::Refusal { pos: [1, 2, 3], by_mob: true };
+        assert!(ref_mob.text().contains("Скрытный тоннель на паузе"));
+
+        tests_force::set(None);
     }
 }
