@@ -184,37 +184,48 @@ impl Setting {
             Kind::Bool => match text.to_ascii_lowercase().as_str() {
                 "on" | "true" | "yes" | "1" => Ok(Value::Bool(true)),
                 "off" | "false" | "no" | "0" => Ok(Value::Bool(false)),
-                _ => Err(format!("{} is on or off", self.name)),
+                _ => Err(crate::lang::trf("{name} is on or off", &[("name", &crate::lang::tr(self.name))])),
             },
             Kind::Int { min, max, .. } => {
-                let n: i64 = text.parse().map_err(|_| format!("{} takes a whole number", self.name))?;
+                let n: i64 = text.parse().map_err(|_| {
+                    crate::lang::trf("{name} takes a whole number", &[("name", &crate::lang::tr(self.name))])
+                })?;
                 Ok(Value::Int(n.clamp(*min, *max)))
             }
             Kind::Float { min, max, .. } => {
-                let n: f64 = text.parse().map_err(|_| format!("{} takes a number", self.name))?;
+                let n: f64 = text
+                    .parse()
+                    .map_err(|_| crate::lang::trf("{name} takes a number", &[("name", &crate::lang::tr(self.name))]))?;
                 if !n.is_finite() {
-                    return Err(format!("{} takes a number", self.name));
+                    return Err(crate::lang::trf("{name} takes a number", &[("name", &crate::lang::tr(self.name))]));
                 }
                 Ok(Value::Float(n.clamp(*min, *max)))
             }
-            Kind::Choice(options) => option(options, text)
-                .map(Value::Choice)
-                .ok_or_else(|| format!("{} is one of: {}", self.name, options.join(", "))),
+            Kind::Choice(options) => option(options, text).map(Value::Choice).ok_or_else(|| {
+                crate::lang::trf(
+                    "{name} is one of: {options}",
+                    &[("name", &crate::lang::tr(self.name)), ("options", &options.join(", "))],
+                )
+            }),
             Kind::Multi(options) => {
                 if text.is_empty() || text == "-" || text.eq_ignore_ascii_case("none") {
                     return Ok(Value::Multi(0));
                 }
                 let mut bits = 0u64;
                 for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-                    let i = option(options, part)
-                        .ok_or_else(|| format!("{} takes some of: {}", self.name, options.join(", ")))?;
+                    let i = option(options, part).ok_or_else(|| {
+                        crate::lang::trf(
+                            "{name} takes some of: {options}",
+                            &[("name", &crate::lang::tr(self.name)), ("options", &options.join(", "))],
+                        )
+                    })?;
                     bits |= 1 << i;
                 }
                 Ok(Value::Multi(bits))
             }
-            Kind::Color => {
-                color(text).map(Value::Color).ok_or_else(|| format!("{} is a colour: #rrggbb or #rrggbbaa", self.name))
-            }
+            Kind::Color => color(text).map(Value::Color).ok_or_else(|| {
+                crate::lang::trf("{name} is a colour: #rrggbb or #rrggbbaa", &[("name", &crate::lang::tr(self.name))])
+            }),
             Kind::Text { max } => Ok(Value::Text(text.chars().take(*max).collect())),
             Kind::List => {
                 Ok(Value::List(text.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect()))

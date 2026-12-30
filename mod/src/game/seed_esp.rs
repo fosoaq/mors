@@ -1975,7 +1975,7 @@ pub(in crate::game) fn command(game: &mut Game<'_>, rest: &[&str]) -> Vec<String
     match sub.as_deref() {
         None | Some("open" | "gui" | "picker") => {
             ask_window();
-            vec!["Opening Seed ESP & Hunt picker.".into()]
+            vec![::mors::core::lang::tr("Opening Seed ESP & Hunt picker.").into_owned()]
         }
         Some("clear") => {
             st::state(|s| {
@@ -1987,11 +1987,11 @@ pub(in crate::game) fn command(game: &mut Game<'_>, rest: &[&str]) -> Vec<String
                 s.seed_blocks.reset(None, OVERWORLD, Vec::new());
                 s.hunt.forget();
             });
-            vec!["Cleared all Seed ESP & Hunt targets.".into()]
+            vec![::mors::core::lang::tr("Cleared all Seed ESP & Hunt targets.").into_owned()]
         }
         Some("unpin") => {
             st::state(|s| s.pin = None);
-            vec!["Unpinned Hunt destination.".into()]
+            vec![::mors::core::lang::tr("Unpinned Hunt destination.").into_owned()]
         }
         Some("byseed") => {
             let on = match rest.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
@@ -2004,31 +2004,42 @@ pub(in crate::game) fn command(game: &mut Game<'_>, rest: &[&str]) -> Vec<String
                 cfg.blocks_by_seed
             });
             sync_state_to_registry();
-            vec![format!("Block search by world seed: {}.", if now { "ON" } else { "OFF" })]
+            vec![::mors::core::lang::trf(
+                "Block search by world seed: {state}.",
+                &[("state", &::mors::core::lang::tr(if now { "ON" } else { "OFF" }))],
+            )]
         }
         Some("add" | "toggle" | "show") => {
             let Some(raw) = rest.get(1) else {
-                return vec!["Use .esp add <id> (e.g. .esp add block:diamond_ore)".into()];
+                return vec![
+                    ::mors::core::lang::tr("Use .esp add <id> (e.g. .esp add block:diamond_ore)").into_owned(),
+                ];
             };
             let candidate = if raw.contains(':') { (*raw).to_owned() } else { format!("{}{raw}", st::BLOCK_PREFIX) };
             let Some(norm) = st::normalize(&candidate).or_else(|| st::normalize(raw)) else {
-                return vec![format!("Unknown target '{raw}'.")];
+                return vec![::mors::core::lang::trf("Unknown target '{raw}'.", &[("raw", raw)])];
             };
             let on = st::change(|cfg| cfg.shown.toggle(&norm));
             save_settings(game, &st::settings().serialize());
-            vec![format!("{}: {norm}", if on { "Showing" } else { "Hidden" })]
+            vec![::mors::core::lang::trf(
+                if on { "Showing: {target}" } else { "Hidden: {target}" },
+                &[("target", &norm)],
+            )]
         }
         Some("hunt") => {
             let Some(raw) = rest.get(1) else {
                 ask_window();
-                return vec!["Opening Seed ESP & Hunt picker.".into()];
+                return vec![::mors::core::lang::tr("Opening Seed ESP & Hunt picker.").into_owned()];
             };
             let Some(norm) = st::normalize(raw).or_else(|| st::normalize(&format!("{}{raw}", st::BLOCK_PREFIX))) else {
-                return vec![format!("Unknown target '{raw}'.")];
+                return vec![::mors::core::lang::trf("Unknown target '{raw}'.", &[("raw", raw)])];
             };
             let on = st::change(|cfg| cfg.hunted.toggle(&norm));
             save_settings(game, &st::settings().serialize());
-            vec![format!("{}: {norm}", if on { "Hunting" } else { "Stopped hunting" })]
+            vec![::mors::core::lang::trf(
+                if on { "Hunting: {target}" } else { "Stopped hunting: {target}" },
+                &[("target", &norm)],
+            )]
         }
         Some("sources") => {
             let kind = rest.get(1).map(|s| s.to_ascii_lowercase());
@@ -2036,37 +2047,52 @@ pub(in crate::game) fn command(game: &mut Game<'_>, rest: &[&str]) -> Vec<String
             match (kind.as_deref(), arg.as_deref()) {
                 (Some("items"), Some("all")) => {
                     st::change(|cfg| cfg.item_sources = ItemSources::all());
-                    vec!["Item search sources: all.".into()]
+                    vec![::mors::core::lang::tr("Item search sources: all.").into_owned()]
                 }
                 (Some("items"), Some("none")) => {
                     st::change(|cfg| cfg.item_sources = ItemSources::none());
-                    vec!["Item search sources: none.".into()]
+                    vec![::mors::core::lang::tr("Item search sources: none.").into_owned()]
                 }
                 (Some("items"), Some(src)) => {
                     if let Some(found) = ItemSource::ALL.iter().copied().find(|s| s.key() == src) {
                         let on = st::change(|cfg| cfg.item_sources.toggle(found));
-                        vec![format!("Item source '{}': {}.", found.label(), if on { "ON" } else { "OFF" })]
+                        vec![::mors::core::lang::trf(
+                            "Item source '{label}': {state}.",
+                            &[
+                                ("label", found.label()),
+                                ("state", &::mors::core::lang::tr(if on { "ON" } else { "OFF" })),
+                            ],
+                        )]
                     } else {
-                        vec![format!("Unknown item source '{src}'.")]
+                        vec![::mors::core::lang::trf("Unknown item source '{src}'.", &[("src", src)])]
                     }
                 }
                 (Some("books"), Some("all")) => {
                     st::change(|cfg| cfg.book_sources = BookSources::all());
-                    vec!["Book search sources: all.".into()]
+                    vec![::mors::core::lang::tr("Book search sources: all.").into_owned()]
                 }
                 (Some("books"), Some("none")) => {
                     st::change(|cfg| cfg.book_sources = BookSources::none());
-                    vec!["Book search sources: none.".into()]
+                    vec![::mors::core::lang::tr("Book search sources: none.").into_owned()]
                 }
                 (Some("books"), Some(src)) => {
                     if let Some(found) = BookSource::ALL.iter().copied().find(|s| s.key() == src) {
                         let on = st::change(|cfg| cfg.book_sources.toggle(found));
-                        vec![format!("Book source '{}': {}.", found.label(), if on { "ON" } else { "OFF" })]
+                        vec![::mors::core::lang::trf(
+                            "Book source '{label}': {state}.",
+                            &[
+                                ("label", found.label()),
+                                ("state", &::mors::core::lang::tr(if on { "ON" } else { "OFF" })),
+                            ],
+                        )]
                     } else {
-                        vec![format!("Unknown book source '{src}'.")]
+                        vec![::mors::core::lang::trf("Unknown book source '{src}'.", &[("src", src)])]
                     }
                 }
-                _ => vec!["Use .esp sources <items|books> <all|none|source_id>".into()],
+                _ => vec![::mors::core::lang::trf(
+                    "Use {usage}",
+                    &[("usage", ".esp sources <items|books> <all|none|source_id>")],
+                )],
             }
         }
         _ => {
@@ -2074,7 +2100,10 @@ pub(in crate::game) fn command(game: &mut Game<'_>, rest: &[&str]) -> Vec<String
                 rt.registry
                     .notify(NoticeKind::Info, ".esp [open|add <id>|hunt <id>|byseed <on|off>|sources ...|clear]");
             });
-            vec!["Use .esp [open|add <id>|hunt <id>|byseed <on|off>|sources <items|books> <id>|clear]".into()]
+            vec![::mors::core::lang::trf(
+                "Use {usage}",
+                &[("usage", ".esp [open|add <id>|hunt <id>|byseed <on|off>|sources <items|books> <id>|clear]")],
+            )]
         }
     }
 }

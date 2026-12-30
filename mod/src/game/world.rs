@@ -932,7 +932,7 @@ fn waypoints_tick(game: &Game<'_>) {
 /// `.wp ...`: the lines for chat.
 pub(in crate::game) fn waypoint_command(game: &Game<'_>, rest: &[&str]) -> Vec<String> {
     let Some(p) = game.player.as_ref().filter(|_| world_key(game).is_some()) else {
-        return vec!["Not in a world.".into()];
+        return vec![::mors::core::lang::tr("Not in a world.").into_owned()];
     };
     let pos = [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32];
     let dim = game.dim.id().to_owned();

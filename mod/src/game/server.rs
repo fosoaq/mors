@@ -164,11 +164,23 @@ fn watch(game: &mut Game<'_>) {
             let seen: Vec<(u128, f64)> = sight.iter().map(|(u, _, d)| (*u, *d)).collect();
             for e in rt.modules.staff.look(&crew, &seen, near) {
                 lines.push(match e {
-                    staff::Event::Joined(n) => (format!("Staff online: {n}"), STAFF),
-                    staff::Event::Left(n) => (format!("Staff left: {n}"), GRAY),
-                    staff::Event::Near { name, dist } => {
-                        (format!("Staff near: {name}, {} blocks", dist.round() as i64), RED)
+                    staff::Event::Joined(n) => {
+                        (::mors::core::lang::trf("Staff online: {name}", &[("name", &n)]), STAFF)
                     }
+                    staff::Event::Left(n) => (::mors::core::lang::trf("Staff left: {name}", &[("name", &n)]), GRAY),
+                    staff::Event::Near { name, dist } => (
+                        ::mors::core::lang::trf(
+                            "Staff near: {name}, {blocks}",
+                            &[
+                                ("name", &name),
+                                (
+                                    "blocks",
+                                    &::mors::core::lang::trn(dist.round().max(0.0) as usize, "{n} block", "{n} blocks"),
+                                ),
+                            ],
+                        ),
+                        RED,
+                    ),
                 });
                 sound |= reg.bool(staff::ID, "sound");
             }
@@ -181,7 +193,19 @@ fn watch(game: &mut Game<'_>) {
                 .collect();
             let range = reg.float(base_guard::ID, "range");
             for (name, d) in rt.modules.base_guard.look(&strangers, range) {
-                lines.push((format!("Base Guard: {name} is {} blocks away", d.round() as i64), RED));
+                lines.push((
+                    ::mors::core::lang::trf(
+                        "Base Guard: {name} is {blocks} away",
+                        &[
+                            ("name", &name),
+                            (
+                                "blocks",
+                                &::mors::core::lang::trn(d.round().max(0.0) as usize, "{n} block", "{n} blocks"),
+                            ),
+                        ],
+                    ),
+                    RED,
+                ));
                 sound |= reg.bool(base_guard::ID, "sound");
                 if reg.bool(base_guard::ID, "leave") {
                     leave = Some(name);
@@ -237,7 +261,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     }
     let Some(roots) = roots(game) else {
         if on {
-            say(game, "No command list from this server yet.", GRAY);
+            say(game, &::mors::core::lang::tr("No command list from this server yet."), GRAY);
             runtime::with(|rt| {
                 let i = rt.registry.index(plugin_scan::ID).unwrap();
                 rt.registry.set_on(i, false);

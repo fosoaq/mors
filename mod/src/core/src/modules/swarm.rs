@@ -45,17 +45,17 @@ pub enum Action {
     InfinityMiner(Vec<String>),
 }
 
-pub const HELP: &[&str] = &[
-    ".swarm follow [player]   the workers follow you (or a player)",
-    ".swarm goto <x> <z> | <x> <y> <z>   the workers walk there",
-    ".swarm mine <block...>   the workers mine those blocks",
-    ".swarm scatter [radius]   each worker walks to a random spot around you (24)",
-    ".swarm infinity-miner [block...]   the workers start Infinity Miner",
-    ".swarm stop   the workers stop walking and mining",
-    ".swarm chat <text>   the workers say it",
-    ".swarm toggle <module>   switches a module on every worker",
-    ".swarm disconnect   the workers leave their server",
-    ".swarm connections   who is connected",
+pub const HELP: &[(&str, &str)] = &[
+    (".swarm follow [player]", "the workers follow you (or a player)"),
+    (".swarm goto <x> <z> | <x> <y> <z>", "the workers walk there"),
+    (".swarm mine <block...>", "the workers mine those blocks"),
+    (".swarm scatter [radius]", "each worker walks to a random spot around you (24)"),
+    (".swarm infinity-miner [block...]", "the workers start Infinity Miner"),
+    (".swarm stop", "the workers stop walking and mining"),
+    (".swarm chat <text>", "the workers say it"),
+    (".swarm toggle <module>", "switches a module on every worker"),
+    (".swarm disconnect", "the workers leave their server"),
+    (".swarm connections", "who is connected"),
 ];
 
 fn block_ids(words: &[&str]) -> Result<Vec<String>, String> {
@@ -65,7 +65,7 @@ fn block_ids(words: &[&str]) -> Result<Vec<String>, String> {
         || ids.len() > 20
         || ids.iter().any(|b| !b.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
     {
-        return Err("give block ids (diamond_ore, iron_ore...)".into());
+        return Err(crate::lang::tr("give block ids (diamond_ore, iron_ore...)").into_owned());
     }
     Ok(ids)
 }
@@ -74,7 +74,7 @@ fn block_ids(words: &[&str]) -> Result<Vec<String>, String> {
 pub fn parse(line: &str) -> Result<Action, String> {
     let line = line.trim();
     if line.len() > 256 || line.chars().any(char::is_control) {
-        return Err("the line is too long or has control characters".into());
+        return Err(crate::lang::tr("the line is too long or has control characters").into_owned());
     }
     let mut words = line.split_whitespace();
     let verb = words.next().unwrap_or("").to_lowercase();
@@ -89,7 +89,7 @@ pub fn parse(line: &str) -> Result<Action, String> {
             let n: Result<Vec<i32>, _> = rest.iter().map(|w| w.parse::<i32>()).collect();
             match n {
                 Ok(v) if v.len() == 2 || v.len() == 3 => Ok(Action::Goto(v)),
-                _ => Err("use .swarm goto <x> <z> or <x> <y> <z>".into()),
+                _ => Err(crate::lang::tr("use .swarm goto <x> <z> or <x> <y> <z>").into_owned()),
             }
         }
         "mine" => block_ids(&rest).map(Action::Mine),
@@ -108,19 +108,23 @@ pub fn parse(line: &str) -> Result<Action, String> {
                 .ok()
                 .filter(|r| (2..=500).contains(r))
                 .map(Action::Scatter)
-                .ok_or_else(|| "the radius is 2 to 500".to_string()),
+                .ok_or_else(|| crate::lang::tr("the radius is 2 to 500").into_owned()),
         },
         "chat" | "say" => {
             let text = line[verb.len()..].trim();
-            if text.is_empty() { Err("use .swarm chat <text>".into()) } else { Ok(Action::Chat(text.to_owned())) }
+            if text.is_empty() {
+                Err(crate::lang::tr("use .swarm chat <text>").into_owned())
+            } else {
+                Ok(Action::Chat(text.to_owned()))
+            }
         }
         "toggle" => rest
             .first()
             .map(|m| Action::Toggle((*m).to_owned()))
-            .ok_or_else(|| "use .swarm toggle <module>".to_string()),
+            .ok_or_else(|| crate::lang::tr("use .swarm toggle <module>").into_owned()),
         "disconnect" | "leave" => Ok(Action::Disconnect),
-        "" => Err("use .swarm help".into()),
-        other => Err(format!("no swarm command {other}; .swarm help lists them")),
+        "" => Err(crate::lang::tr("use .swarm help").into_owned()),
+        other => Err(crate::lang::trf("no swarm command {cmd}; .swarm help lists them", &[("cmd", other)])),
     }
 }
 
