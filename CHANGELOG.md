@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.35.0
+
 ### Improved
 - **Language**: the title screen (main buttons, corner tooltips and the motto) now follows the Language setting and speaks Russian.
 
