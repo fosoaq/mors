@@ -83,6 +83,33 @@
         "utility"
       ],
       "horizon": "3e35a524c792e74a17615411471887dadf8fbebb"
+    },
+    {
+      "id": "hundred_million_advancements",
+      "name": "100M Advancements",
+      "version": "0.1.0",
+      "repo": "fosoaq/hundred-million-advancements",
+      "tag": "v0.1.0",
+      "file": "hundred_million_advancements-0.1.0.hmod",
+      "size": 7226556,
+      "sha256": "daead2bba43a467b3b0bb4033eeeeedbf545c996889f88193564c09027af6899",
+      "published": "2027-01-01T14:02:55Z",
+      "summary": "100 million Survival advancements for Horizon: zoomable tree browser, search, rapid toast column, and 60-minute Advancement Race.",
+      "description": "100 million Survival advancements for Horizon: zoomable tree browser, search, rapid toast column, and 60-minute Advancement Race.",
+      "changelog": "Initial release of 100M Advancements for Horizon; 100,000,000 Survival advancements tracked natively in Rust with no data pack overhead (320,000 base rules, 60,000,000 Hand Pairs, and 39,680,000 Field Stations); Zoomable Advancements screen (`L`) matching Minecraft's built-in advancement design: 20 category tabs plus All, drag-to-pan, scroll-to-zoom, Fit, 100%, Earned filter, search and `#number` lookup, and a zoomed-out 100M overview; Rapid toast column using vanilla advancement toasts, throttled chat announcements, and optional sounds; Advancement Race: 60-minute Survival timer, 49 tiers fro",
+      "authors": [
+        "fosoaq"
+      ],
+      "license": "MIT",
+      "credits": "Ported from 100-million-advancements by KentBrought (MIT).",
+      "homepage": "https://github.com/fosoaq/hundred-million-advancements",
+      "issues": "https://github.com/fosoaq/hundred-million-advancements/issues",
+      "icon": "mods/icons/hundred_million_advancements.png",
+      "icon_sha256": "9d92909a1fcb56ede684f09f1fc525b120ede8e40d415562171392693fce2188",
+      "categories": [
+        "utility"
+      ],
+      "horizon": "3e35a524c792e74a17615411471887dadf8fbebb"
     }
   ]
 }
