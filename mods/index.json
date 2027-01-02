@@ -60,16 +60,16 @@
     {
       "id": "meridian",
       "name": "Meridian",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "repo": "fosoaq/meridian",
-      "tag": "v0.2.0",
-      "file": "meridian-0.2.0.hmod",
-      "size": 114515,
-      "sha256": "251d6a0e227ebc74d19934270b22a656f48b3e53f0a6c3a9c7725db40a5e3672",
-      "published": "2026-12-29T12:45:14Z",
+      "tag": "v0.3.0",
+      "file": "meridian-0.3.0.hmod",
+      "size": 119631,
+      "sha256": "cba5853644a82cc8154786703c20e295a0e816b18526f346d00efe70e53a10ff",
+      "published": "2027-01-02T04:56:57Z",
       "summary": "A minimap and a world map for Horizon.",
       "description": "A minimap and a world map for Horizon.",
-      "changelog": "Meridian 0.2.0; What's new:; Waypoints: `B` makes one where you stand, a right click on the world map makes one under the cursor or changes the one you click. Each has a name, a colour and a group; the list on `L` (or the Waypoints tab) shows, hides or brings the map to a waypoint, or hides a whole group; Waypoints show on the map and the minimap (on its rim when they lie beyond it), and in the world with their name, distance and a faint beam. Three settings switch minimap marks, names and beams off; A death is noted as a waypoint of its own; Tick \"Also show across the portal\" and a waypoint a",
+      "changelog": "Meridian 0.3.0; What's new:; Radar: the players and mobs around you show on the minimap and the world map. A player is its face, with the name on the world map; enemies are red dots, animals, villagers and golems green ones; A mark far above or below you is drawn faded; Three new settings switch players, enemies and animals off",
       "authors": [
         "fosoaq"
       ],
