@@ -22,7 +22,7 @@ impl Shared {
         #[cfg(unix)]
         let node = std::os::unix::fs::MetadataExt::ino(&meta);
         #[cfg(not(unix))]
-        let node = 0;
+        let node: u64 = 0;
         (time as u64) ^ meta.len().rotate_left(40) ^ node.rotate_left(20) ^ 1
     }
 
