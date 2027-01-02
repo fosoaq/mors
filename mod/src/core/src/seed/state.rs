@@ -577,6 +577,17 @@ impl Source {
     pub fn read(name: &str) -> Option<Self> {
         Self::ALL.iter().find(|(_, n, _)| *n == name.trim()).map(|(s, _, _)| *s)
     }
+
+    /// How far a seed of this source is believed when two windows disagree.
+    fn trust(self) -> u8 {
+        match self {
+            Self::Save => 5,
+            Self::Typed => 4,
+            Self::Cracked => 3,
+            Self::SeedCrackerX => 2,
+            Self::Unchecked => 1,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -592,10 +603,14 @@ pub struct World {
     pub mineshafts: BTreeSet<[i32; 2]>,
     pub gateways: u32,
     pub strongholds: BTreeSet<(i32, [i32; 2])>,
+    /// When the player last cleared this world (Unix seconds): what was seen before is gone in every
+    /// window, and a window that still holds it does not bring it back.
+    pub reset: u64,
 }
 
 pub const DIM_OVERWORLD: u8 = 0;
 pub const DIM_NETHER: u8 = 1;
+pub const DIM_END: u8 = 2;
 pub const MAX_CRYING: usize = 600;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -699,6 +714,49 @@ impl World {
         !known && self.strongholds.insert((reach, chunk))
     }
 
+    /// What a world that was cleared at `reset` holds: nothing.
+    pub fn cleared(reset: u64) -> Self {
+        Self { reset, ..Self::default() }
+    }
+
+    /// Takes in what another window or account saw of the same world: everything seen is kept, and a
+    /// world cleared later than this one wins whole. Whether anything changed.
+    pub fn merge(&mut self, other: &World) -> bool {
+        match self.reset.cmp(&other.reset) {
+            std::cmp::Ordering::Less => {
+                *self = other.clone();
+                return true;
+            }
+            std::cmp::Ordering::Greater => return false,
+            std::cmp::Ordering::Equal => {}
+        }
+        let before = self.clone();
+        if let Some(seed) = other.seed
+            && (self.seed.is_none() || other.source.map_or(0, Source::trust) > self.source.map_or(0, Source::trust))
+        {
+            self.seed = Some(seed);
+            self.source = other.source;
+        }
+        for (mine, theirs) in self.pillars.iter_mut().zip(other.pillars) {
+            if mine.is_none() {
+                *mine = theirs;
+            }
+        }
+        self.cities.extend(&other.cities);
+        self.temples.extend(&other.temples);
+        self.fortresses.extend(&other.fortresses);
+        self.bastions.extend(&other.bastions);
+        self.mineshafts.extend(&other.mineshafts);
+        self.strongholds.extend(&other.strongholds);
+        for c in &other.crying {
+            if self.crying.len() < MAX_CRYING {
+                self.crying.insert(*c);
+            }
+        }
+        self.gateways |= other.gateways;
+        *self != before
+    }
+
     pub fn set_seed(&mut self, seed: i64, source: Source) -> bool {
         let changed = self.seed != Some(seed) || self.source != Some(source);
         self.seed = Some(seed);
@@ -729,13 +787,14 @@ impl World {
         let crying = triples(&mut self.crying.iter().map(|&(k, c)| (i64::from(k), c)));
         let strongholds = triples(&mut self.strongholds.iter().map(|&(k, c)| (i64::from(k), c)));
         format!(
-            "s={seed};o={source};p={};c={};t={temples};f={};b={};y={crying};m={};g={};h={strongholds}",
+            "s={seed};o={source};p={};c={};t={temples};f={};b={};y={crying};m={};g={};h={strongholds};r={}",
             pillars.join(","),
             chunks_line(&self.cities),
             chunks_line(&self.fortresses),
             chunks_line(&self.bastions),
             chunks_line(&self.mineshafts),
             self.gateways,
+            self.reset,
         )
     }
 
@@ -765,6 +824,7 @@ impl World {
                 "m" => w.mineshafts = chunks_read(v),
                 "g" => w.gateways = v.trim().parse::<u32>().unwrap_or(0) & 0xF_FFFF,
                 "h" => w.strongholds = triples_read(v).filter(|(k, _)| *k > 0).collect(),
+                "r" => w.reset = v.trim().parse().unwrap_or(0),
                 _ => {}
             }
         }
@@ -878,6 +938,15 @@ pub struct SeedState {
     pub found: Option<i64>,
     pub unchecked: Option<i64>,
     pub checked: BTreeSet<(u8, [i32; 2])>,
+    /// The server sends no seed hash (zero): nothing to check a seed against, so nothing is collected.
+    pub hidden: bool,
+    /// Where the player is now (`DIM_*`, else `u8::MAX`), for the advice.
+    pub dim: u8,
+}
+
+/// Seconds since 1970.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 const SAVE_HEADER: &str = "# mors-seed-cracker 1";
@@ -947,8 +1016,10 @@ impl SeedState {
         let Some(key) = self.current else {
             return false;
         };
-        self.worlds.remove(&key);
+        let reset = self.next_reset(key);
+        self.worlds.insert(key, World::cleared(reset));
         self.crack = None;
+        self.crack_key = 0;
         self.checked.clear();
         self.eye_lines.clear();
         self.unchecked = None;
@@ -956,17 +1027,17 @@ impl SeedState {
         true
     }
 
+    /// A reset time later than any this world has had.
+    fn next_reset(&self, key: i64) -> u64 {
+        unix_now().max(self.worlds.get(&key).map_or(0, |w| w.reset) + 1)
+    }
+
     pub fn rescan_current(&mut self) -> bool {
         let Some(key) = self.current else {
             return false;
         };
-        if let Some(w) = self.worlds.get_mut(&key) {
-            if w.seed.is_some() {
-                w.seed = None;
-                w.source = None;
-            }
-            w.clear_clues();
-        }
+        let reset = self.next_reset(key);
+        self.worlds.insert(key, World::cleared(reset));
         self.crack = None;
         self.crack_key = 0;
         self.checked.clear();
@@ -983,26 +1054,13 @@ impl SeedState {
         let clues = w.clues();
         let plan = crack::plan(&w.pillars, &clues);
         let pillars =
-            usize::from(crack::complete_pillars(&w.pillars).iter().flatten().count() >= crack::PILLARS_NEEDED);
+            usize::from(crack::complete_pillars(&w.pillars).iter().flatten().count() >= crack::PILLARS_SEEN_MIN);
         (format!("{:.0}%", plan.progress * 100.0), clues.len() + pillars, plan.bits, plan.ready)
     }
 
+    /// The line the HUD shows while the seed is unknown; empty when there is nothing to say.
     pub fn status_line(&self) -> String {
-        let Some(w) = self.current_world() else {
-            return String::new();
-        };
-        if w.seed.is_some() {
-            return String::new();
-        }
-        match &self.crack {
-            Some(CrackStatus::Running(p)) => format!("Seed Cracker: {:.0}%", p * 100.0),
-            Some(CrackStatus::NoSeed) => "Seed Cracker: no vanilla seed matches clues".to_owned(),
-            Some(CrackStatus::TooMany) => "Seed Cracker: need more clues".to_owned(),
-            None => {
-                let (percent, clues, _, _) = self.progress_info();
-                format!("Seed: {percent} ({clues} clues)")
-            }
-        }
+        super::advice::advise(self).hud
     }
 
     pub fn eye_guess_apart(&self, apart: f64) -> Option<[f64; 2]> {
@@ -1040,7 +1098,10 @@ impl SeedState {
             if let Some((k, v)) = trimmed.split_once('=')
                 && let Some(hashed) = k.trim().strip_prefix('w').and_then(|s| s.parse::<i64>().ok())
             {
-                self.worlds.insert(hashed, World::read(v));
+                // A zero hash is a server that sends none: every such server shared this entry once.
+                if hashed != 0 {
+                    self.worlds.insert(hashed, World::read(v));
+                }
             }
         }
     }
@@ -1140,5 +1201,87 @@ mod tests {
         };
         assert_eq!(fortress_starts_in([4, -7], crossing), Some(true));
         assert_eq!(fortress_starts_in([5, -7], crossing), Some(false));
+    }
+
+    fn world(f: impl FnOnce(&mut World)) -> World {
+        let mut w = World::default();
+        f(&mut w);
+        w
+    }
+
+    #[test]
+    fn worlds_merge_the_same_in_any_order() {
+        let a = world(|w| {
+            w.pillars[0] = Some(4);
+            w.cities.insert([1, 2]);
+            w.gateways = 0b01;
+            w.mineshafts.insert([5, 5]);
+        });
+        let b = world(|w| {
+            w.pillars[1] = Some(9);
+            w.cities.insert([3, 4]);
+            w.gateways = 0b10;
+            w.temples.insert((Temple::Igloo.code(), [7, 7]));
+            w.set_seed(42, Source::Cracked);
+        });
+        let (mut ab, mut ba) = (a.clone(), b.clone());
+        assert!(ab.merge(&b) && ba.merge(&a));
+        assert_eq!(ab, ba);
+        assert_eq!(
+            (ab.seed, ab.gateways, ab.cities.len(), ab.pillars[..2].to_vec()),
+            (Some(42), 0b11, 2, vec![Some(4), Some(9)])
+        );
+        assert!(!ab.merge(&b) && !ab.merge(&a), "nothing new the second time");
+    }
+
+    #[test]
+    fn a_trusted_seed_beats_a_guess_and_a_later_clear_beats_old_clues() {
+        let mut w = world(|w| {
+            w.set_seed(1, Source::Unchecked);
+        });
+        w.merge(&world(|w| {
+            w.set_seed(2, Source::Typed);
+        }));
+        assert_eq!((w.seed, w.source), (Some(2), Some(Source::Typed)));
+        w.merge(&world(|w| {
+            w.set_seed(3, Source::Unchecked);
+        }));
+        assert_eq!(w.seed, Some(2));
+
+        // One window clears the world; another still holds clues from before.
+        let mut stale = world(|w| {
+            w.cities.insert([9, 9]);
+        });
+        let cleared = World::cleared(100);
+        assert!(stale.merge(&cleared));
+        assert_eq!(stale, cleared);
+        let mut fresh = cleared.clone();
+        assert!(!fresh.merge(&world(|w| {
+            w.cities.insert([9, 9]);
+        })));
+        assert!(fresh.cities.is_empty());
+        assert_eq!(World::read(&cleared.line()).reset, 100);
+    }
+
+    #[test]
+    fn forget_and_rescan_leave_a_mark_the_other_windows_obey() {
+        let mut s = SeedState { current: Some(5), ..SeedState::default() };
+        s.worlds.insert(
+            5,
+            world(|w| {
+                w.cities.insert([1, 1]);
+            }),
+        );
+        assert!(s.rescan_current());
+        let reset = s.worlds[&5].reset;
+        assert!(reset > 0 && s.worlds[&5].cities.is_empty());
+        assert!(s.forget_current() && s.worlds[&5].reset > reset);
+    }
+
+    #[test]
+    fn a_zero_hash_is_never_a_world() {
+        let mut loaded = SeedState::default();
+        loaded.load_text("# mors-seed-cracker 1\nw0=s=5;o=typed\nw9=s=6;o=typed\n");
+        assert_eq!(loaded.worlds.keys().copied().collect::<Vec<_>>(), vec![9]);
     }
 }
