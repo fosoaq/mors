@@ -3,16 +3,16 @@
     {
       "id": "emi",
       "name": "EMI",
-      "version": "0.8.2",
+      "version": "0.9.0",
       "repo": "fosoaq/emi-horizon",
-      "tag": "v0.8.2",
-      "file": "emi-0.8.2.hmod",
-      "size": 273299,
-      "sha256": "5158c01b30045f514eef2e577cea797808550de31c81c443b83b307261cf985e",
-      "published": "2026-12-28T22:53:25Z",
+      "tag": "v0.9.0",
+      "file": "emi-0.9.0.hmod",
+      "size": 273304,
+      "sha256": "1dfe81ca57f78afad5f104f27cff55138e302ef9b508774fd1ff3b6544eb2d04",
+      "published": "2027-01-02T17:51:44Z",
       "summary": "Item and recipe viewer for Horizon: crafting trees, favourites, recipe fill, loot tables and fluid recipes.",
       "description": "EMI for Horizon brings a fast item, tag and recipe browser tailored for Mors and Horizon 26.3.\n\n- Interactive Recipe Tree (BoM) with batch snapping and alternative recipe resolution\n- Left-hand Favourites sidebar and searchable Creative Mode item panel\n- One-click ingredient transfer (+) for Crafting, Furnace, Smoker, Blast Furnace, Stonecutter, Smithing and Brewing\n- Fluids, fuel burn times, composter chances, block/mob/chest loot tables and item tags\n- Rebindable keys under Options > Controls > EMI and 12 built-in translations",
-      "changelog": "Multiplayer joining: EMI no longer blocks joining Horizon servers that do not have EMI installed",
+      "changelog": "EMI 0.9.0; Updated for Horizon on Minecraft 26.4.1",
       "authors": [
         "fosoaq"
       ],
@@ -26,21 +26,21 @@
         "utility",
         "gui"
       ],
-      "horizon": "3e35a524c792e74a17615411471887dadf8fbebb"
+      "horizon": "0632bb989214233e82dcd837950a521c15d97d02"
     },
     {
       "id": "horizonmatica",
       "name": "Horizonmatica",
-      "version": "0.10.1",
+      "version": "0.11.0",
       "repo": "fosoaq/horizonmatica",
-      "tag": "v0.10.1",
-      "file": "horizonmatica-0.10.1.hmod",
-      "size": 309247,
-      "sha256": "bd0a6e0cebfe1a195d9e4d58d3fc265637fc70855b768226c375f074edb0754a",
-      "published": "2026-12-28T11:11:46Z",
+      "tag": "v0.11.0",
+      "file": "horizonmatica-0.11.0.hmod",
+      "size": 309242,
+      "sha256": "a368c09ef94dd25be348ee2b8efb7e31f8129e153d9b7a09f6bce0068c160ef7",
+      "published": "2027-01-02T17:52:00Z",
       "summary": "Litematica for Horizon: load .litematic schematics, render ghost blocks, verify builds, list materials and print block by block.",
       "description": "Horizonmatica brings Litematica-style schematic workflows to Mors on Horizon 26.3.\n\n- Load and position .litematic schematics with layer-by-layer ghost-block rendering\n- Live build verifier highlighting missing, wrong-state and extra blocks\n- Complete material list and HUD progress overlay\n- Block-by-block survival printer tuned for Mors' Horizon fork",
-      "changelog": "Horizonmatica speaks Russian: switch the game's language to Russian and the menu, the HUD, the chat, the settings in Options › Mods and the keys in Options › Controls follow; Languages: Russian, besides English, French, German and Spanish",
+      "changelog": "Horizonmatica 0.11.0; Updated for Horizon on Minecraft 26.4.1 (based on Horizonmatica 0.5.6)",
       "authors": [
         "keksi2k",
         "fosoaq"
@@ -55,21 +55,21 @@
         "utility",
         "building"
       ],
-      "horizon": "aa3b2806e9b0b857774d1360fae760c90649a315"
+      "horizon": "0632bb989214233e82dcd837950a521c15d97d02"
     },
     {
       "id": "meridian",
       "name": "Meridian",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "repo": "fosoaq/meridian",
-      "tag": "v0.3.0",
-      "file": "meridian-0.3.0.hmod",
-      "size": 119631,
-      "sha256": "cba5853644a82cc8154786703c20e295a0e816b18526f346d00efe70e53a10ff",
-      "published": "2027-01-02T04:56:57Z",
+      "tag": "v0.4.0",
+      "file": "meridian-0.4.0.hmod",
+      "size": 121437,
+      "sha256": "7004d4e15bf4eb07a47e83a95660c3738ba713b428a2cde03263df48fcd63527",
+      "published": "2027-01-02T17:52:43Z",
       "summary": "A minimap and a world map for Horizon.",
       "description": "A minimap and a world map for Horizon.",
-      "changelog": "Meridian 0.3.0; What's new:; Radar: the players and mobs around you show on the minimap and the world map. A player is its face, with the name on the world map; enemies are red dots, animals, villagers and golems green ones; A mark far above or below you is drawn faded; Three new settings switch players, enemies and animals off",
+      "changelog": "Meridian 0.4.0; Updated for Horizon on Minecraft 26.4.1. Includes the 0.3.1 fixes (minimap renders under screens, cave slice requires a roof)",
       "authors": [
         "fosoaq"
       ],
@@ -82,21 +82,21 @@
       "categories": [
         "utility"
       ],
-      "horizon": "3e35a524c792e74a17615411471887dadf8fbebb"
+      "horizon": "0632bb989214233e82dcd837950a521c15d97d02"
     },
     {
       "id": "hundred_million_advancements",
       "name": "100M Advancements",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "repo": "fosoaq/hundred-million-advancements",
-      "tag": "v0.2.0",
-      "file": "hundred_million_advancements-0.2.0.hmod",
-      "size": 7248079,
-      "sha256": "f5b44c54b3bb153839b62e5c6e82bbd886ced0006addc0b1f667b57eaa58e51c",
-      "published": "2027-01-01T14:32:16Z",
+      "tag": "v0.3.0",
+      "file": "hundred_million_advancements-0.3.0.hmod",
+      "size": 7248084,
+      "sha256": "c14ccbe356b07dbd8f4c604c3589c350d2b90bd117cbda582c87fe6182f17e2c",
+      "published": "2027-01-02T17:51:53Z",
       "summary": "100 million Survival advancements for Horizon: zoomable tree browser, search, rapid toast column, and 60-minute Advancement Race.",
       "description": "100 million Survival advancements for Horizon: zoomable tree browser, search, rapid toast column, and 60-minute Advancement Race.",
-      "changelog": "100M Advancements 0.2.0; Vanilla Minecraft advancement tabs (Minecraft, Nether, The End, Adventure, Husbandry) appear at the end of the atlas with live progress tracking and search; Classic survival and finale subtrees weave into the crown, and the Earned filter collapses progress into a compact branching tree; Full client-side trigger coverage across combat, crafting, trading, enchanting, brewing, fishing, taming, curing, totems, item durability, enchantments, and custom names; Race results screen shows a 3D player model preview along with Share, Save Screenshot, and Copy Screenshot actions; ",
+      "changelog": "100M Advancements 0.3.0; Updated for Horizon on Minecraft 26.4.1",
       "authors": [
         "fosoaq"
       ],
@@ -109,7 +109,7 @@
       "categories": [
         "utility"
       ],
-      "horizon": "3e35a524c792e74a17615411471887dadf8fbebb"
+      "horizon": "0632bb989214233e82dcd837950a521c15d97d02"
     }
   ]
 }
