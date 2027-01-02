@@ -184,7 +184,7 @@ pub(in crate::game) fn nearest(game: &Game<'_>, list: &[String], limit: usize) -
         }
         s.cache.hits(at, |id| (ids.binary_search_by(|i| i.as_str().cmp(id)).is_ok(), false))
     });
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     hits.into_iter()
         .filter(|h| {
             let [x, y, z] = h.pos;

@@ -1,0 +1,64 @@
+From 39d5b075f7a347dc6019782b05d5cb13fe78c6ce Mon Sep 17 00:00:00 2001
+From: fosoaq <68387943+fosoaq@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 12:01:00 +0200
+Subject: [PATCH 02/29] net: the client brand and the play keep-alive answer
+ are replaceable
+
+`brand()` takes the marker; the play `KeepAlive` is answered by `answer_keep_alive`, also
+replaceable, so a native mod can answer it later.
+---
+ crates/horizon-client/src/net.rs           | 10 ++++++++++
+ crates/horizon-client/src/net/play_loop.rs |  8 +++-----
+ 2 files changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/crates/horizon-client/src/net.rs b/crates/horizon-client/src/net.rs
+index dc901e8b2b..9ffe69025c 100644
+--- a/crates/horizon-client/src/net.rs
++++ b/crates/horizon-client/src/net.rs
+@@ -1101,7 +1101,17 @@ fn receive_brand(payload: &cfg::CustomPayload, send: &ingress::Producer<Event>)
+     }
+ }
+ 
++/// `ClientCommonPacketListenerImpl.handleKeepAlive` in play: answered at once, on the reading
++/// thread, so a busy game never times out. Its own function so a native mod can answer later.
++#[horizon_mod_api_macros::replaceable]
++fn answer_keep_alive(keep_alive: cfg::KeepAlive, writer: &Arc<Mutex<Option<QueuedWriter>>>) {
++    if let Some(w) = writer.lock().unwrap().as_mut() {
++        let _ = w.send(&play::Serverbound::KeepAlive(keep_alive).encode());
++    }
++}
++
+ /// `ClientBrandRetriever.getClientModName`: vanilla's default client brand.
++#[horizon_mod_api_macros::replaceable]
+ fn brand() -> Vec<u8> {
+     let mut w = horizon_protocol::buf::Writer::new();
+     w.string("vanilla");
+diff --git a/crates/horizon-client/src/net/play_loop.rs b/crates/horizon-client/src/net/play_loop.rs
+index 508924d10b..82e3cdf129 100644
+--- a/crates/horizon-client/src/net/play_loop.rs
++++ b/crates/horizon-client/src/net/play_loop.rs
+@@ -183,10 +183,8 @@ impl KeepAliveLookahead {
+                         && let Ok(packet) = play::Clientbound::decode(id, &payload)
+                         && matches!(packet, play::Clientbound::KeepAlive(_))
+                     {
+-                        if let play::Clientbound::KeepAlive(ref k) = packet
+-                            && let Some(w) = shared_writer.lock().unwrap().as_mut()
+-                        {
+-                            let _ = w.send(&play::Serverbound::KeepAlive(k.clone()).encode());
++                        if let play::Clientbound::KeepAlive(ref k) = packet {
++                            super::answer_keep_alive(k.clone(), shared_writer);
+                         }
+                         if self.deferred.is_empty() {
+                             if let Some(rec) = recorder.lock().unwrap().as_ref()
+@@ -478,7 +476,7 @@ pub(super) fn receive_play(
+         match packet {
+             play::Clientbound::KeepAlive(k) => {
+                 if !already_answered {
+-                    reply(play::Serverbound::KeepAlive(k));
++                    super::answer_keep_alive(k, shared_writer);
+                 }
+             }
+             play::Clientbound::ResourcePackPush(p) => {
+-- 
+2.54.0 (Apple Git-157)
+

@@ -26,6 +26,9 @@ pub struct Manifest {
     pub format: u32,
     /// Mors' version.
     pub version: String,
+    /// The Minecraft version this release plays (`"26.4.1"`, `"26.3"`…); older releases omitted it (`"26.3"`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub game: String,
     /// The Horizon commit the game is built from (the fork's).
     pub horizon: String,
     pub platform: String,
@@ -99,7 +102,27 @@ pub struct LauncherRef {
 
 pub const FORMAT: u32 = 1;
 
+/// Dotted numeric version key (`"26.4.1"` → `[26, 4, 1]`) for ordering game, Mors and CLI versions.
+pub fn version_key(v: &str) -> Vec<u64> {
+    v.split('.').map(|n| n.parse::<u64>().unwrap_or(0)).collect()
+}
+
+/// The Minecraft version a Mors release targets when its manifest or release notes omit it
+/// (every release up to 0.36.1 targeted 26.3; newer ones target 26.4.1).
+pub fn infer_game(mors_version: &str) -> &'static str {
+    if !mors_version.is_empty() && version_key(mors_version) <= vec![0, 36, 1] {
+        "26.3"
+    } else {
+        crate::content::DEFAULT_GAME
+    }
+}
+
 impl Manifest {
+    /// The Minecraft version this release targets (`"26.4.1"`, `"26.3"`…).
+    pub fn game_version(&self) -> &str {
+        if self.game.is_empty() { infer_game(&self.version) } else { &self.game }
+    }
+
     /// The release tagged `tag` as far as this manifest names its files: enough to download any
     /// of them without asking GitHub's API for the release.
     pub fn release(&self, tag: &str) -> crate::github::Release {
@@ -197,6 +220,7 @@ mod tests {
         serde_json::to_vec(&Manifest {
             format: FORMAT,
             version: "0.1.0".into(),
+            game: "26.3".into(),
             horizon: "ae632ed".into(),
             platform: "macos-arm64".into(),
             base: "nightly-2026-11-24-ae632ed".into(),
@@ -236,5 +260,19 @@ mod tests {
         let back: Manifest = serde_json::from_slice(&serde_json::to_vec(&m).unwrap()).unwrap();
         assert_eq!(back, m);
         assert!(m.release("mors-v0.1.0").asset("mors-mods-emi.tar.gz").is_ok());
+    }
+
+    #[test]
+    fn game_version_uses_explicit_field_and_falls_back_cleanly() {
+        let mut m: Manifest = serde_json::from_slice(&sample()).unwrap();
+        assert_eq!(m.game_version(), "26.3");
+        m.game.clear();
+        m.version = "0.36.1".into();
+        assert_eq!(m.game_version(), "26.3");
+        m.version = "0.37.0".into();
+        assert_eq!(m.game_version(), "26.4.1");
+        m.game = "26.5".into();
+        assert_eq!(m.game_version(), "26.5");
+        assert!(version_key("26.4.1") > version_key("26.3"));
     }
 }

@@ -1,0 +1,45 @@
+From 4f9381261863d9282de167a507beee117434d058 Mon Sep 17 00:00:00 2001
+From: fosoaq <68387943+fosoaq@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 01:13:59 +0200
+Subject: [PATCH 14/29] window: the name a game window's title starts with is
+ replaceable
+
+---
+ .../horizon-client/src/game/runtime/native_window_icon.rs  | 2 +-
+ crates/horizon-client/src/game/runtime/split/windows.rs    | 7 +++++++
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/crates/horizon-client/src/game/runtime/native_window_icon.rs b/crates/horizon-client/src/game/runtime/native_window_icon.rs
+index 61b7e6d83a..84ffb1217e 100644
+--- a/crates/horizon-client/src/game/runtime/native_window_icon.rs
++++ b/crates/horizon-client/src/game/runtime/native_window_icon.rs
+@@ -53,7 +53,7 @@ pub(super) fn window_title() -> String {
+         .lock()
+         .unwrap_or_else(PoisonError::into_inner)
+         .clone()
+-        .unwrap_or_else(|| "Horizon".to_owned())
++        .unwrap_or_else(super::split::windows::window_brand)
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/horizon-client/src/game/runtime/split/windows.rs b/crates/horizon-client/src/game/runtime/split/windows.rs
+index 47a6a7048d..f8a4801c88 100644
+--- a/crates/horizon-client/src/game/runtime/split/windows.rs
++++ b/crates/horizon-client/src/game/runtime/split/windows.rs
+@@ -711,6 +711,13 @@ pub(super) fn paced_surface(window1_shown: bool, surfaces: usize) -> usize {
+     if window1_shown || surfaces < 2 { 0 } else { 1 }
+ }
+ 
++/// The name a game window's title starts with ("Horizon", then the window's number and who plays
++/// in it). Replaceable so a native mod can put its own name there.
++#[horizon_mod_api_macros::replaceable]
++pub fn window_brand() -> String {
++    "Horizon".to_owned()
++}
++
+ #[cfg(test)]
+ mod paced_tests {
+     use super::paced_surface;
+-- 
+2.54.0 (Apple Git-157)
+

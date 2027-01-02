@@ -1,7 +1,7 @@
-From 36fff7cc2be38ca2d52757aa187fd395aa286092 Mon Sep 17 00:00:00 2001
+From dc65190e08006d93172d7254d8621320fa1df8c4 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 23:44:29 +0200
-Subject: [PATCH 26/26] text: a ttf font can ask for kerning, keeping advances
+Subject: [PATCH 25/29] text: a ttf font can ask for kerning, keeping advances
  in fractional pixels
 
 `"kerning": true` on a ttf provider (not vanilla) stops rounding each glyph's advance to a
@@ -14,21 +14,21 @@ as before.
  Cargo.lock                                    |   1 +
  crates/horizon-client-render/Cargo.toml       |   2 +
  .../examples/block_entity_prep_bench.rs       |   1 +
- .../src/block_entity_render.rs                |   2 +
- crates/horizon-client-render/src/font.rs      | 128 +++++++++--
+ .../src/block_entity_render/tests.rs          |   2 +
+ crates/horizon-client-render/src/font.rs      | 132 +++++++++--
  .../horizon-client-render/src/font/kerning.rs | 212 ++++++++++++++++++
  .../horizon-client-render/src/font/pages.rs   |  12 +-
  .../horizon-client-render/src/font/tests.rs   |  90 ++++++++
- crates/horizon-client-render/src/hud.rs       |  38 +++-
+ crates/horizon-client-render/src/hud/text.rs  |  38 +++-
  .../horizon-client-render/src/screen_draw.rs  |   6 +-
- 10 files changed, 456 insertions(+), 36 deletions(-)
+ 10 files changed, 458 insertions(+), 38 deletions(-)
  create mode 100644 crates/horizon-client-render/src/font/kerning.rs
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 44111a685b..2cfd84dd97 100644
+index fa00a3272e..32ec268a6c 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -2682,6 +2682,7 @@ dependencies = [
+@@ -2752,6 +2752,7 @@ dependencies = [
   "smallvec",
   "symphonia",
   "tempfile",
@@ -37,10 +37,10 @@ index 44111a685b..2cfd84dd97 100644
   "ureq",
   "wgpu",
 diff --git a/crates/horizon-client-render/Cargo.toml b/crates/horizon-client-render/Cargo.toml
-index 5d4e07f802..b24b7f88b5 100644
+index 4cf2eb136f..7f9d7b2be5 100644
 --- a/crates/horizon-client-render/Cargo.toml
 +++ b/crates/horizon-client-render/Cargo.toml
-@@ -65,6 +65,8 @@ sha1 = "0.10"
+@@ -69,6 +69,8 @@ sha1 = "0.10"
  sha2 = "0.10.9"
  smallvec = { version = "1", features = ["const_new"] }
  symphonia = { version = "0.5", default-features = false, features = ["ogg", "vorbis"] }
@@ -61,28 +61,28 @@ index 89dc6a35f5..d6a131813f 100644
                  };
                  let text = "Block entity 42!";
                  let call = TextRun {
-diff --git a/crates/horizon-client-render/src/block_entity_render.rs b/crates/horizon-client-render/src/block_entity_render.rs
-index 83d471b5aa..0b168aa49c 100644
---- a/crates/horizon-client-render/src/block_entity_render.rs
-+++ b/crates/horizon-client-render/src/block_entity_render.rs
-@@ -5085,6 +5085,7 @@ mod tests {
-             bottom: 8.0,
-             advance: 5.0,
-             offset: 0.5,
-+            kern: None,
-         };
-         let scene = sign_scene!(&world, &sprites, &glyph);
-         let call = TextCall {
-@@ -5134,6 +5135,7 @@ mod tests {
-             bottom: 8.0,
-             advance: 5.0,
-             offset: 0.5,
-+            kern: None,
-         };
-         let mut call = TextCall {
-             matrix: Mat4::IDENTITY,
+diff --git a/crates/horizon-client-render/src/block_entity_render/tests.rs b/crates/horizon-client-render/src/block_entity_render/tests.rs
+index 2286baeb7e..b491bbb0fc 100644
+--- a/crates/horizon-client-render/src/block_entity_render/tests.rs
++++ b/crates/horizon-client-render/src/block_entity_render/tests.rs
+@@ -688,6 +688,7 @@ fn sign_text_draws_each_glyph_over_its_own_box() {
+         bottom: 8.0,
+         advance: 5.0,
+         offset: 0.5,
++        kern: None,
+     };
+     let scene_defaults = SceneDefaults::default();
+     let scene = scene_defaults.sign_scene(&world, &sprites, &glyph);
+@@ -738,6 +739,7 @@ fn styled_sign_quads_follow_vanilla_glyph_and_effect_bounds() {
+         bottom: 8.0,
+         advance: 5.0,
+         offset: 0.5,
++        kern: None,
+     };
+     let mut call = TextCall {
+         matrix: Mat4::IDENTITY,
 diff --git a/crates/horizon-client-render/src/font.rs b/crates/horizon-client-render/src/font.rs
-index a5c1a56062..4b481b304e 100644
+index c6522b0de5..dff5bed487 100644
 --- a/crates/horizon-client-render/src/font.rs
 +++ b/crates/horizon-client-render/src/font.rs
 @@ -24,7 +24,9 @@ use std::{
@@ -125,7 +125,7 @@ index a5c1a56062..4b481b304e 100644
  }
  enum Provider {
      Space(Filter, HashMap<char, f32>),
-@@ -909,6 +927,7 @@ fn load_bitmap(
+@@ -922,6 +940,7 @@ fn load_bitmap(
                  bottom: top,
                  advance: 1.0,
                  offset: 1.0,
@@ -133,7 +133,7 @@ index a5c1a56062..4b481b304e 100644
              }));
          }
          return out;
-@@ -956,6 +975,7 @@ fn load_bitmap(
+@@ -969,6 +988,7 @@ fn load_bitmap(
                  // `height` gives a cell an advance one more than flooring would.
                  advance: (0.5 + used as f32 * scale).trunc() + 1.0,
                  offset: 1.0,
@@ -141,7 +141,7 @@ index a5c1a56062..4b481b304e 100644
              };
              if metrics_only {
                  out.insert(*ch, BitmapGlyph::Atlas(glyph));
-@@ -1094,6 +1114,12 @@ fn load_true_type(source: &ResourceSource, p: &serde_json::Value) -> Option<True
+@@ -1154,6 +1174,12 @@ fn load_true_type(source: &ResourceSource, p: &serde_json::Value) -> Option<True
      canonical.truncate(used_len);
      overrides.sort_unstable_by_key(|(c, _)| *c);
      let pixel_grid = p["pixel_grid"].as_bool().unwrap_or(false);
@@ -154,7 +154,7 @@ index a5c1a56062..4b481b304e 100644
      // ab_glyph scales by the font's height; FreeType by its em.
      let units = font.units_per_em().unwrap_or(1000.0);
      let height_per_em = font.height_unscaled() / units;
-@@ -1109,6 +1135,8 @@ fn load_true_type(source: &ResourceSource, p: &serde_json::Value) -> Option<True
+@@ -1169,6 +1195,8 @@ fn load_true_type(source: &ResourceSource, p: &serde_json::Value) -> Option<True
          height_per_em,
          base_oversample: oversample,
          pixel_grid,
@@ -163,7 +163,7 @@ index a5c1a56062..4b481b304e 100644
      };
      tt.retarget(None);
      Some(tt)
-@@ -1149,9 +1177,31 @@ impl TrueType {
+@@ -1209,9 +1237,31 @@ impl TrueType {
              .then_some(id)
      }
      /// The advance in GUI pixels: hinted FreeType advances are whole
@@ -197,7 +197,7 @@ index a5c1a56062..4b481b304e 100644
      }
      /// Checks whether `id`'s scaled outline fits within `max` atlas pixels without
      /// allocating raster pixels. Shared by `glyph` (via `Font::resolve`) and
-@@ -1195,6 +1245,7 @@ impl TrueType {
+@@ -1255,6 +1305,7 @@ impl TrueType {
              bottom: 0.0,
              advance,
              offset: 1.0,
@@ -205,7 +205,7 @@ index a5c1a56062..4b481b304e 100644
          };
          let (outline, w, h) = match self.outline_for_atlas(id, max) {
              TrueTypeOutline::Empty => return Some((empty, None)),
-@@ -1226,6 +1277,7 @@ impl TrueType {
+@@ -1286,6 +1337,7 @@ impl TrueType {
                  bottom: top + h as f32 / os,
                  advance,
                  offset: 1.0,
@@ -213,7 +213,7 @@ index a5c1a56062..4b481b304e 100644
              },
              Some((w, h, rgba)),
          ))
-@@ -1509,6 +1561,7 @@ impl Font {
+@@ -1567,6 +1619,7 @@ impl Font {
                  bottom: 8.0,
                  advance: 6.0,
                  offset: 1.0,
@@ -221,7 +221,7 @@ index a5c1a56062..4b481b304e 100644
              },
              white,
              source: source.clone(),
-@@ -1862,6 +1915,7 @@ impl Font {
+@@ -1931,6 +1984,7 @@ impl Font {
                              bottom: 0.0,
                              advance: *a,
                              offset: 1.0,
@@ -229,7 +229,7 @@ index a5c1a56062..4b481b304e 100644
                          });
                      }
                  }
-@@ -1906,6 +1960,7 @@ impl Font {
+@@ -1975,6 +2029,7 @@ impl Font {
                                  rect: None,
                                  advance: ttf.advance(id),
                                  offset: 1.0,
@@ -237,7 +237,7 @@ index a5c1a56062..4b481b304e 100644
                                  ..self.missing
                              });
                          }
-@@ -2094,6 +2149,19 @@ impl Font {
+@@ -2163,6 +2218,19 @@ impl Font {
          let g = self.glyph_metric(style.font.as_deref().unwrap_or(DEFAULT), c);
          g.advance + if style.is_bold() { g.offset } else { 0.0 }
      }
@@ -257,7 +257,7 @@ index a5c1a56062..4b481b304e 100644
      /// Font.width of plain text (legacy codes are formatting, not glyphs).
      pub fn width(&self, s: &str) -> f32 {
          if s.contains('§') {
-@@ -2101,16 +2169,19 @@ impl Font {
+@@ -2170,16 +2238,19 @@ impl Font {
          }
          // `Font.width(String)` uses StringSplitter's logical codepoint order.
          // The native path still measures the shaped glyphs it displays.
@@ -283,7 +283,7 @@ index a5c1a56062..4b481b304e 100644
              .sum::<f32>()
              .ceil()
      }
-@@ -2118,16 +2189,17 @@ impl Font {
+@@ -2187,16 +2258,17 @@ impl Font {
      /// not glyphs. Right-to-left text is measured as it is drawn, shaped.
      pub fn width_text(&self, t: &Text) -> f32 {
          let t = t.resolved();
@@ -303,7 +303,7 @@ index a5c1a56062..4b481b304e 100644
              .sum::<f32>()
              .ceil()
      }
-@@ -2135,9 +2207,10 @@ impl Font {
+@@ -2204,9 +2276,10 @@ impl Font {
      /// with `FormattedCharSequence.forward`: every character is a glyph, a
      /// `§` included (`StringDecomposer.iterate`, not `iterateFormatted`).
      pub fn width_drawn(&self, t: &Text) -> f32 {
@@ -315,7 +315,7 @@ index a5c1a56062..4b481b304e 100644
              .sum::<f32>()
              .ceil()
      }
-@@ -2161,6 +2234,7 @@ impl Font {
+@@ -2230,6 +2303,7 @@ impl Font {
              // LineBreakFinder over what is left.
              let (mut width, mut had_visible, mut last_space) = (0.0f32, false, None);
              let mut split = None;
@@ -323,7 +323,7 @@ index a5c1a56062..4b481b304e 100644
              for (i, &(c, style)) in chars.iter().enumerate().skip(start) {
                  if c == '\n' {
                      split = Some(i);
-@@ -2169,7 +2243,7 @@ impl Font {
+@@ -2238,7 +2312,7 @@ impl Font {
                  if c == ' ' {
                      last_space = Some(i);
                  }
@@ -332,27 +332,31 @@ index a5c1a56062..4b481b304e 100644
                  width += advance;
                  if !had_visible || width <= max_width {
                      had_visible |= advance != 0.0;
-@@ -2208,11 +2282,14 @@ impl Font {
+@@ -2288,13 +2362,16 @@ impl Font {
          let mut out = Vec::new();
          let mut force_new_line = false;
          // One LineBreakFinder per line, over the parts left.
 -        while let Some((at, split_style)) = Self::line_break(
--            parts.iter().map(|(cs, s)| (&s.style, cs.iter().copied())),
+-            parts[head..]
+-                .iter()
+-                .map(|p| (&p.span.style, p.text[p.start..].chars())),
 -            max_width,
 -            |c, style| self.advance(c, style),
 -        ) {
 +        while let Some((at, split_style)) = {
 +            let mut prev = None;
 +            Self::line_break(
-+                parts.iter().map(|(cs, s)| (&s.style, cs.iter().copied())),
++                parts[head..]
++                    .iter()
++                    .map(|p| (&p.span.style, p.text[p.start..].chars())),
 +                max_width,
 +                |c, style| self.advance_after(&mut prev, c, style),
 +            )
 +        } {
-             let tail = flat[at];
-             let new_line = tail == '\n';
-             let skip = usize::from(new_line || tail == ' ');
-@@ -2237,7 +2314,7 @@ impl Font {
+             // Consume the `at` characters before the break into this line.
+             let mut line = Vec::new();
+             let mut remaining = at;
+@@ -2359,7 +2436,7 @@ impl Font {
      pub(crate) fn line_break<'a>(
          parts: impl Iterator<Item = (&'a Style, impl Iterator<Item = char>)>,
          max_width: f32,
@@ -361,7 +365,7 @@ index a5c1a56062..4b481b304e 100644
      ) -> Option<(usize, Style)> {
          let (mut width, mut had_visible, mut last_space) = (0.0f32, false, None);
          let mut offset = 0;
-@@ -2313,6 +2390,7 @@ impl Font {
+@@ -2435,6 +2512,7 @@ impl Font {
              let mut end = chars.len();
              let mut next = chars.len();
              let mut last_space = None;
@@ -369,7 +373,7 @@ index a5c1a56062..4b481b304e 100644
              for (i, (c, style)) in chars.iter().enumerate().skip(start) {
                  if *c == '\n' {
                      end = i;
-@@ -2322,7 +2400,7 @@ impl Font {
+@@ -2444,7 +2522,7 @@ impl Font {
                  if *c == ' ' {
                      last_space = Some(i);
                  }
@@ -378,7 +382,7 @@ index a5c1a56062..4b481b304e 100644
                  if width > max_width {
                      match last_space {
                          Some(s) if s > start => {
-@@ -2351,8 +2429,11 @@ impl Font {
+@@ -2473,8 +2551,11 @@ impl Font {
      /// Characters of `s` that fit in `width` (Font.plainSubstrByWidth).
      pub fn fit(&self, s: &str, width: f32) -> usize {
          let mut w = 0.0;
@@ -391,7 +395,7 @@ index a5c1a56062..4b481b304e 100644
              if w > width {
                  return i;
              }
-@@ -2362,8 +2443,12 @@ impl Font {
+@@ -2484,8 +2565,12 @@ impl Font {
      /// Characters of `s` that fit in `width`, measured from the end.
      pub fn fit_reverse(&self, s: &str, width: f32) -> usize {
          let mut w = 0.0;
@@ -405,7 +409,7 @@ index a5c1a56062..4b481b304e 100644
              if w > width {
                  return i;
              }
-@@ -2384,6 +2469,7 @@ fn hex_glyph(h: &HexGlyph, width: u32) -> Glyph {
+@@ -2506,6 +2591,7 @@ fn hex_glyph(h: &HexGlyph, width: u32) -> Glyph {
          bottom: 8.0,
          advance: hex_advance(h),
          offset: 0.5,
@@ -632,10 +636,10 @@ index 0000000000..76b91535c4
 +    }
 +}
 diff --git a/crates/horizon-client-render/src/font/pages.rs b/crates/horizon-client-render/src/font/pages.rs
-index d00f1ee29f..e05c242247 100644
+index 55099f6fc2..dd1d7fd699 100644
 --- a/crates/horizon-client-render/src/font/pages.rs
 +++ b/crates/horizon-client-render/src/font/pages.rs
-@@ -385,11 +385,7 @@ impl PageSet {
+@@ -438,11 +438,7 @@ impl PageSet {
                      if !ttf.fits_atlas(id, (SIZE, SIZE)) {
                          return self.missing.glyph;
                      }
@@ -648,7 +652,7 @@ index d00f1ee29f..e05c242247 100644
                  }
                  _ => continue,
              }
-@@ -470,11 +466,7 @@ impl PageSet {
+@@ -523,11 +519,7 @@ impl PageSet {
                  }
                  Provider::TrueType(filter, ttf) if filter.passes(font.uniform, font.japanese) => {
                      let Some(id) = ttf.glyph_id(ch) else { continue };
@@ -662,12 +666,12 @@ index d00f1ee29f..e05c242247 100644
                          same_selection = false;
                          continue;
 diff --git a/crates/horizon-client-render/src/font/tests.rs b/crates/horizon-client-render/src/font/tests.rs
-index de699704ec..46491792f7 100644
+index f8a82d4ca6..b096bdcd7d 100644
 --- a/crates/horizon-client-render/src/font/tests.rs
 +++ b/crates/horizon-client-render/src/font/tests.rs
-@@ -2332,3 +2332,93 @@ fn a_wide_unihex_override_draws_capped_columns_but_keeps_its_advance() {
-     let rect = a.rect.expect("the glyph is in the atlas");
-     assert_eq!(rect.texels((4096, 1024)), (32, 16));
+@@ -2347,3 +2347,93 @@ fn bitmap_strip_pixels_checks_bounds_and_overflow_before_allocating() {
+     assert!(strip_pixels(&rgba, 2, 0, 0, u32::MAX, 1, false).is_empty());
+     assert!(strip_pixels(&rgba, 2, 0, 0, 1, u32::MAX, false).is_empty());
  }
 +
 +fn geist_font(name: &str, extra: &str) -> (Font, PathBuf) {
@@ -759,11 +763,11 @@ index de699704ec..46491792f7 100644
 +    assert!((one - three).abs() < 0.12, "{one} {three}");
 +    let _ = std::fs::remove_dir_all(root);
 +}
-diff --git a/crates/horizon-client-render/src/hud.rs b/crates/horizon-client-render/src/hud.rs
-index 1eae5be4d7..f0ef0bfcc7 100644
---- a/crates/horizon-client-render/src/hud.rs
-+++ b/crates/horizon-client-render/src/hud.rs
-@@ -3837,6 +3837,30 @@ fn is_plain_ltr_ascii(text: &crate::text::Text) -> bool {
+diff --git a/crates/horizon-client-render/src/hud/text.rs b/crates/horizon-client-render/src/hud/text.rs
+index 6294ac4349..995e2f94e6 100644
+--- a/crates/horizon-client-render/src/hud/text.rs
++++ b/crates/horizon-client-render/src/hud/text.rs
+@@ -585,6 +585,30 @@ pub(super) fn is_plain_ltr_ascii(text: &crate::text::Text) -> bool {
      !crate::lang::bidirectional() && text.spans.iter().all(|span| span.text.is_ascii())
  }
  
@@ -791,10 +795,10 @@ index 1eae5be4d7..f0ef0bfcc7 100644
 +        .map_or(pen, |kern| origin + kern.snapped(pen - origin))
 +}
 +
- fn prepare_glyphs_plain_ascii(
+ pub(super) fn prepare_glyphs_plain_ascii(
      font: &crate::font::Font,
      text: &str,
-@@ -3847,6 +3871,7 @@ fn prepare_glyphs_plain_ascii(
+@@ -595,6 +619,7 @@ pub(super) fn prepare_glyphs_plain_ascii(
  ) -> f32 {
      let default_style = crate::text::Style::default();
      let mut cursor = x;
@@ -802,7 +806,7 @@ index 1eae5be4d7..f0ef0bfcc7 100644
      for byte in text.bytes() {
          let ch = char::from(byte);
          let mut g = font.glyph(ch);
-@@ -3859,8 +3884,10 @@ fn prepare_glyphs_plain_ascii(
+@@ -607,8 +632,10 @@ pub(super) fn prepare_glyphs_plain_ascii(
              g.rect = font.native_missing_rect();
          }
          let advance = page.map_or(g.advance, |p| p.glyph.advance);
@@ -814,7 +818,7 @@ index 1eae5be4d7..f0ef0bfcc7 100644
              glyph: g,
              page,
              effect: None,
-@@ -3891,6 +3918,7 @@ fn prepare_glyphs_ascii(
+@@ -639,6 +666,7 @@ pub(super) fn prepare_glyphs_ascii(
      let alpha = (color >> 24) as u8;
      let mut cursor = x;
      let mut previous = None;
@@ -822,7 +826,7 @@ index 1eae5be4d7..f0ef0bfcc7 100644
      for span in &text.spans {
          if span.text.is_empty() {
              continue;
-@@ -3935,8 +3963,9 @@ fn prepare_glyphs_ascii(
+@@ -683,8 +711,9 @@ pub(super) fn prepare_glyphs_ascii(
              }
              let drawn_glyph = page.map_or(g, |p| p.glyph);
              let advance = drawn_glyph.advance + if bold { drawn_glyph.offset } else { 0.0 };
@@ -833,7 +837,7 @@ index 1eae5be4d7..f0ef0bfcc7 100644
                  glyph: g,
                  page,
                  effect,
-@@ -3974,6 +4003,7 @@ fn prepare_glyphs_general(
+@@ -722,6 +751,7 @@ pub(super) fn prepare_glyphs_general(
      let alpha = (color >> 24) as u8;
      let mut cursor = x;
      let mut previous = None;
@@ -841,7 +845,7 @@ index 1eae5be4d7..f0ef0bfcc7 100644
      for (i, (ch, style)) in text.chars().enumerate() {
          let object = (ch == '\u{fffc}')
              .then_some(style.inline_object.as_ref())
-@@ -3999,6 +4029,7 @@ fn prepare_glyphs_general(
+@@ -747,6 +777,7 @@ pub(super) fn prepare_glyphs_general(
                  bottom: 8.0,
                  advance: 8.0,
                  offset: 1.0,
@@ -849,7 +853,7 @@ index 1eae5be4d7..f0ef0bfcc7 100644
              }
          } else {
              font.glyph_styled(ch, style)
-@@ -4035,8 +4066,9 @@ fn prepare_glyphs_general(
+@@ -783,8 +814,9 @@ pub(super) fn prepare_glyphs_general(
          let bold = object.is_none() && style.is_bold();
          let drawn_glyph = page.map_or(g, |p| p.glyph);
          let advance = drawn_glyph.advance + if bold { drawn_glyph.offset } else { 0.0 };
@@ -861,7 +865,7 @@ index 1eae5be4d7..f0ef0bfcc7 100644
              page,
              effect,
 diff --git a/crates/horizon-client-render/src/screen_draw.rs b/crates/horizon-client-render/src/screen_draw.rs
-index 1cc527a45b..e04446c90d 100644
+index f235550ce5..8d1f4afcd2 100644
 --- a/crates/horizon-client-render/src/screen_draw.rs
 +++ b/crates/horizon-client-render/src/screen_draw.rs
 @@ -247,11 +247,12 @@ impl Measure<'_> {
@@ -878,23 +882,23 @@ index 1cc527a45b..e04446c90d 100644
                  if left >= 0.0 {
                      position = i + 1;
                  } else {
-@@ -297,6 +298,7 @@ impl Measure<'_> {
-         let root = Style::default();
-         'restart: loop {
-             let (mut width, mut had_visible) = (0.0f32, false);
-+            let mut prev = None;
-             let (mut last_space, mut last_space_style) = (None::<usize>, Style::default());
-             let mut offset = 0;
-             for (pi, (contents, style)) in parts.iter().enumerate() {
-@@ -310,7 +312,7 @@ impl Measure<'_> {
-                             last_space = Some(at);
-                             last_space_style = st.clone();
-                         }
--                        let w = self.0.advance(c, &st);
-+                        let w = self.0.advance_after(&mut prev, c, &st);
-                         width += w;
-                         if !had_visible || width <= max {
-                             had_visible |= w != 0.0;
+@@ -406,6 +407,7 @@ impl<'a, 't> LineSplitter<'a, 't> {
+     fn next_break(&mut self) -> Option<(usize, Style, bool, bool)> {
+         let reset = Style::default();
+         let (mut width, mut had_visible, mut offset) = (0.0f32, false, 0usize);
++        let mut prev = None;
+         let mut last_space: Option<(usize, Style)> = None;
+         for pi in self.head..self.parts.len() {
+             let part = &self.parts[pi];
+@@ -429,7 +431,7 @@ impl<'a, 't> LineSplitter<'a, 't> {
+                 if c == ' ' {
+                     last_space = Some((at, style.clone()));
+                 }
+-                let step = self.font.advance(c, &style);
++                let step = self.font.advance_after(&mut prev, c, &style);
+                 width += step;
+                 if had_visible && width > self.max {
+                     let (at, split_style, skip) = match last_space {
 -- 
 2.54.0 (Apple Git-157)
 

@@ -358,7 +358,7 @@ impl Launcher {
     /// Fills the catalogue's page: Horizon's registry (read once an hour) or Modrinth.
     pub fn mods_search(&mut self, cx: &mut Context<Self>) {
         let Some(kind) = self.mods.tab.kind() else { return };
-        let (q, sort, category, everything, page, per, horizon) = (
+        let (q, sort, category, everything, page, per, horizon, game) = (
             self.mods_query.text.clone(),
             self.mods.sort,
             self.mods.category.clone(),
@@ -366,6 +366,7 @@ impl Launcher {
             self.mods.page,
             self.mods.per_page,
             self.mods.horizon,
+            self.active_game(),
         );
         self.mods.searching = true;
         self.mods.error = None;
@@ -392,7 +393,9 @@ impl Launcher {
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
-                .spawn(async move { content::search(kind, &q, sort, category.as_deref(), everything, page * per, per) })
+                .spawn(async move {
+                    content::search(kind, &q, sort, category.as_deref(), everything, &game, page * per, per)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.mods.searching = false;
@@ -471,7 +474,8 @@ impl Launcher {
             CKind::Shader => &["shader", "shaderpack"],
             CKind::Datapack => &["datapack"],
         };
-        let mut found: Vec<&registry::Entry> = registry::search(all, kinds, q);
+        let game = self.active_game();
+        let mut found: Vec<&registry::Entry> = registry::search(all, kinds, q, &game);
         match self.mods.sort {
             Sort::Newest | Sort::Updated => found.sort_by(|a, b| {
                 let d = |e: &registry::Entry| e.versions.iter().map(|v| v.published.clone()).max().unwrap_or_default();
@@ -559,7 +563,7 @@ impl Launcher {
             updated: e.published.clone(),
             license: e.license.clone(),
             categories: e.categories.clone(),
-            versions: vec![content::GAME.to_owned()],
+            versions: vec![self.active_game()],
             links,
             page: if e.homepage.starts_with("https://") { e.homepage.clone() } else { String::new() },
             ..Default::default()
@@ -715,6 +719,7 @@ impl Launcher {
             }
         })
         .detach();
+        let game_for_dl = self.active_game();
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
@@ -732,17 +737,17 @@ impl Launcher {
                     match entry {
                         Some(e) => {
                             let _ = tx.send_blocking(("Downloading…", 0, 0));
-                            let file = registry::download(&e, &dir, &mut |d, t| {
+                            let file = registry::download(&e, &game_for_dl, &dir, &mut |d, t| {
                                 let _ = tx.try_send(("Downloading…", d, t));
                             })?;
                             let _ = tx.send_blocking(("Installing…", 0, 0));
-                            let version = e.latest().map(|v| v.version.clone()).unwrap_or_default();
+                            let version = e.latest_for(&game_for_dl).map(|v| v.version.clone()).unwrap_or_default();
                             let title = if e.name.is_empty() { e.id.clone() } else { e.name.clone() };
                             let r = match (e.kind.as_str(), &world) {
                                 (_, Some(w)) => cli.run_quiet(&["worlds", "datapack-add", w, &file.to_string_lossy(), "--instance", INSTANCE]).map(drop),
                                 ("mod", _) => mods::add_hmod(&cli, &file, &e.id, &title, &version, e.icon_url()),
                                 // A native mod waits in its folder for Build.
-                                ("native-mod", _) => registry::verify_native(&e).and_then(|()| mods::add_native(&cli, &file).map(drop)),
+                                ("native-mod", _) => registry::verify_native(&e, &game_for_dl).and_then(|()| mods::add_native(&cli, &file).map(drop)),
                                 _ => mods::add_pack(&cli, &file),
                             };
                             let _ = std::fs::remove_file(&file);
@@ -1930,7 +1935,21 @@ impl Launcher {
                     ))
                 })
             })
-            .children(world_pick);
+            .children(world_pick)
+            .when(horizon || !self.mods.everything, |d| {
+                d.child(
+                    div()
+                        .h(px(30.))
+                        .px(px(10.))
+                        .rounded(px(8.))
+                        .bg(rgb(S1()))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(icon("gamepad-2", 12., FAINT))
+                        .child(text(12., DIM).child(format!("Minecraft {}", self.active_game()))),
+                )
+            });
         let notice = no_world.then(|| {
             div()
                 .p(px(14.))
@@ -2028,12 +2047,13 @@ impl Launcher {
             rows = rows.child(empty_state("search", t("Nothing found"), t("Try other words, or the other catalogue.")));
         }
         // A registry pack is installed when its file is among the packs.
+        let active_game = self.active_game();
         let reg_files: HashMap<String, String> = self
             .mods
             .registry
             .iter()
             .flatten()
-            .filter_map(|e| Some((e.id.clone(), e.latest()?.file.clone())))
+            .filter_map(|e| Some((e.id.clone(), e.latest_for(&active_game)?.file.clone())))
             .collect();
         if self.mods.total > 0 && !self.mods.searching {
             let found = trf("{count} found", &[("count", &stats::thousands(self.mods.total))]);

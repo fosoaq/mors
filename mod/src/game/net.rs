@@ -92,9 +92,9 @@ pub(in crate::game) fn packet(game: &Game<'_>, packet: &C) {
         C::SetEntityMotion(p) if kb && Some(p.id) == own => {
             Some(Knock { after: p.velocity, wanted: vel::scaled([0.0; 3], p.velocity, h, v) })
         }
-        C::Explode(p) if ex => p.knockback.map(|k| Knock {
-            after: [before[0] + k[0], before[1] + k[1], before[2] + k[2]],
-            wanted: vel::scaled(before, k, eh, ev),
+        C::AddEntityMotion(p) if ex && Some(p.id) == own => Some(Knock {
+            after: [before[0] + p.impulse[0], before[1] + p.impulse[1], before[2] + p.impulse[2]],
+            wanted: vel::scaled(before, p.impulse, eh, ev),
         }),
         _ => None,
     };
@@ -695,13 +695,14 @@ fn exploit(game: &Game<'_>, packet: &C) -> Option<&'static str> {
     }
     let own = game.remote.as_ref().map(|r| r.entity_id);
     match packet {
-        C::Explode(p) if explosions && ae::explosion_absurd(p.radius, p.knockback) => Some("an explosion"),
+        C::Explode(p) if explosions && ae::explosion_absurd(p.radius, None) => Some("an explosion"),
         C::LevelParticles(p) if particles && ae::particles_absurd(p.count, max, p.max_speed) => {
             Some("a particle flood")
         }
         C::SetEntityMotion(p) if velocity && Some(p.id) == own && ae::velocity_absurd(p.velocity) => {
             Some("a huge push")
         }
+        C::AddEntityMotion(p) if velocity && Some(p.id) == own && ae::velocity_absurd(p.impulse) => Some("a huge push"),
         // GameEvent 5: the demo screen.
         C::GameEvent(p) if demo && p.event == 5 => Some("the demo screen"),
         _ => None,

@@ -483,9 +483,18 @@ fn package(flags: &HashMap<String, String>) -> Result<(), String> {
         (None, None, None) => None,
         _ => return Err("--sdk, --developer and --mixins go together".into()),
     };
+    let game = flags
+        .get("game")
+        .cloned()
+        .or_else(|| {
+            let lock = fs::read(base_dir.join("research-lock.json")).ok()?;
+            serde_json::from_slice::<serde_json::Value>(&lock).ok()?["minecraft"]["version"].as_str().map(str::to_owned)
+        })
+        .unwrap_or_else(|| mors_launcher::content::DEFAULT_GAME.to_owned());
     let manifest = Manifest {
         format: manifest::FORMAT,
         version: version.to_owned(),
+        game,
         horizon,
         platform: platform.to_owned(),
         base: base_name.to_owned(),

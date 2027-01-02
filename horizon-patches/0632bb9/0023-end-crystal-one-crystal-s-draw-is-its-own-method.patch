@@ -1,17 +1,17 @@
-From 06b1c96475a547683e061d88d147cb359946d24d Mon Sep 17 00:00:00 2001
+From 04ccebcf5e8e401717bdfa6ce6e25b0daad01904 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 11:00:00 +0200
-Subject: [PATCH 24/26] end crystal: one crystal's draw is its own method
+Subject: [PATCH 23/29] end crystal: one crystal's draw is its own method
 
 ---
- crates/horizon-client/src/game/world/end.rs | 116 +++++++++++---------
- 1 file changed, 63 insertions(+), 53 deletions(-)
+ crates/horizon-client/src/game/world/end.rs | 154 +++++++++++---------
+ 1 file changed, 82 insertions(+), 72 deletions(-)
 
 diff --git a/crates/horizon-client/src/game/world/end.rs b/crates/horizon-client/src/game/world/end.rs
-index a22bdad179..9bcbd4504b 100644
+index 2e02c6eb51..eb5a525895 100644
 --- a/crates/horizon-client/src/game/world/end.rs
 +++ b/crates/horizon-client/src/game/world/end.rs
-@@ -1675,65 +1675,75 @@ impl Game<'_> {
+@@ -1750,84 +1750,94 @@ impl Game<'_> {
          camera: glam::DVec3,
      ) -> impl FnMut(&super::dragon::Crystal, &mut Vec<Vertex>) + '_ {
          let model = self.crystal_model.as_ref();
@@ -34,8 +34,23 @@ index a22bdad179..9bcbd4504b 100644
 -            if rel.length_squared() > 256.0 * 256.0 {
 -                return;
 -            }
--            self.mark_entity(out.len(), "minecraft:end_crystal");
 -            self.mark_object_motion(out.len(), crystal.id);
+-            let outline = self.drawn_outline(crystal.id, false, || "minecraft:end_crystal");
+-            if !self.mod_entity_pre(camera, out, || {
+-                super::native_thing_draw::Thing::new(
+-                    crystal.id,
+-                    "minecraft:end_crystal",
+-                    partial,
+-                    feet,
+-                    feet,
+-                )
+-                .turned(None, crystal.rotation)
+-                .aged(crystal.time as f32)
+-                .outlined(outline)
+-            }) {
+-                return;
+-            }
+-            self.mark_entity(out.len(), "minecraft:end_crystal");
 -            let age = crystal.time as f32 + partial;
 -            let light = self.world.light(
 -                feet.x.floor() as i32,
@@ -79,8 +94,23 @@ index a22bdad179..9bcbd4504b 100644
 +        if rel.length_squared() > 256.0 * 256.0 {
 +            return;
 +        }
-+        self.mark_entity(out.len(), "minecraft:end_crystal");
 +        self.mark_object_motion(out.len(), crystal.id);
++        let outline = self.drawn_outline(crystal.id, false, || "minecraft:end_crystal");
++        if !self.mod_entity_pre(camera, out, || {
++            super::native_thing_draw::Thing::new(
++                crystal.id,
++                "minecraft:end_crystal",
++                partial,
++                feet,
++                feet,
++            )
++            .turned(None, crystal.rotation)
++            .aged(crystal.time as f32)
++            .outlined(outline)
++        }) {
++            return;
++        }
++        self.mark_entity(out.len(), "minecraft:end_crystal");
 +        let age = crystal.time as f32 + partial;
 +        let light = self.world.light(
 +            feet.x.floor() as i32,
@@ -110,6 +140,10 @@ index a22bdad179..9bcbd4504b 100644
 +            v.layer |= u32::from(horizon_client::mesher::BRIGHT) << 16;
 +        }
 +        self.lit_entity(start..out.len());
++        // Before the beam, which has no outline.
++        if let Some(rgb) = outline {
++            self.mark_outline(&out[start..], rgb);
++        }
 +        if let Some(target) = crystal.beam {
 +            // The beam from the target's centre up to the bobbing crystal.
 +            let from = glam::DVec3::new(
@@ -123,6 +157,10 @@ index a22bdad179..9bcbd4504b 100644
 -                v.layer |= u32::from(horizon_client::mesher::BRIGHT) << 16;
 -            }
 -            self.lit_entity(start..out.len());
+-            // Before the beam, which has no outline.
+-            if let Some(rgb) = outline {
+-                self.mark_outline(&out[start..], rgb);
+-            }
 -            if let Some(target) = crystal.beam {
 -                // The beam from the target's centre up to the bobbing crystal.
 -                let from = glam::DVec3::new(

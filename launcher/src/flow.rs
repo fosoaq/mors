@@ -322,8 +322,12 @@ pub fn known(home: &Home) -> Option<[Event; 2]> {
 }
 
 fn found(home: &Home, manifest: &manifest::Manifest) -> Event {
-    // On the computer at all, selected or not: selecting an older one is not an update.
-    let installed = home.load().installed().any(|c| c.sha256 == manifest.package.sha256 && c.present(home));
+    // On the computer at all, selected or not: selecting an older one is not an update, and a
+    // newer installed build never auto-updates backwards to an older latest tag.
+    let target = manifest::version_key(&manifest.version);
+    let installed = home.load().installed().any(|c| {
+        c.present(home) && (c.sha256 == manifest.package.sha256 || manifest::version_key(&c.version) > target)
+    });
     Event::Release { version: manifest.version.clone(), installed, size: manifest.package.size }
 }
 

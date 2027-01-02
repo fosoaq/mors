@@ -1,6 +1,6 @@
 id = "mors"
 name = "Mors"
-version = "0.36.1"
+version = "0.37.0"
 description = "Mors, a utility client for Horizon."
 authors = ["fosoaq"]
 license = "GPL-3.0-or-later"
@@ -10,10 +10,10 @@ side = "client"
 capabilities = ["registries"]
 
 # Mors reaches the game's private state and the fork's own hooks: it builds only on the fork's
-# commit (fosoaq/mors-horizon, branch mors-hooks/aa3b280).
+# commit (fosoaq/mors-horizon, branch mors-hooks/0632bb9).
 [native]
-game = "26.3"
-horizon = "3e35a524c792e74a17615411471887dadf8fbebb"
+game = "26.4.1"
+horizon = "7707470655c2f2f54721359cf875419919f2e861"
 mixins = "4b21053b491513f3991272cca1898e39889de06c"
 
 # ---- The event bus: one row per game hook; the core dispatches inside the crate.
@@ -429,7 +429,7 @@ source = "src/game/crits.rs"
 id = "net_rewrite"
 kind = "MODIFY_ARG"
 target = "horizon_client::game::remote::wire::Game<'_>::send_play_body"
-selector = "r.session.send"
+selector = "remote.session.try_send"
 require = 1
 ordinal = 0
 argument = 0
@@ -690,13 +690,11 @@ bindings = [{ name = "content", ty = "Text", value = "$value" }]
 # Portals: every screen counts as allowed inside a nether portal.
 [[native.mixin]]
 id = "portals"
-kind = "MODIFY_EXPRESSION_VALUE"
+kind = "HEAD"
+cancellable = true
 target = "horizon_client::game::nether_portal::Game<'_>::client_portal_effect"
-selector = "self.screen.allowed_in_portal()"
-require = 1
-ordinal = 0
 helper = "src/mixins/portals.rs"
-bindings = [{ name = "allowed", ty = "bool", value = "$value" }]
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
 
 # Portals: the inventory key opens its screen inside a portal too.
 [[native.mixin]]
@@ -766,7 +764,7 @@ bindings = [
 id = "hitboxes"
 kind = "HEAD"
 cancellable = true
-target = "horizon_client::game::Game<'_>::mob_hit_within"
+target = "horizon_client::game::game_world_tick::Game<'_>::mob_hit_within"
 helper = "src/mixins/hitboxes.rs"
 bindings = [
   { name = "game", ty = "&Game<'_>", value = "&*self" },
@@ -806,7 +804,7 @@ bindings = []
 [[native.mixin]]
 id = "liquid_interact"
 kind = "MODIFY_ARG"
-target = "horizon_client::game::Game<'_>::clip_ray"
+target = "horizon_client::game::game_raycast::Game<'_>::clip_ray"
 selector = "self.clip_ray_fluids"
 require = 1
 ordinal = 0
@@ -842,7 +840,7 @@ target = "horizon_client::game::debug_lines::Game<'_>::debug_entry_lines"
 selector = "overlay::position"
 require = 1
 ordinal = 0
-argument = 0
+argument = 1
 helper = "src/mixins/fake_coords.rs"
 bindings = [{ name = "pos", ty = "[f64; 3]", value = "$value" }]
 
@@ -922,7 +920,7 @@ bindings = [
 id = "no_web"
 kind = "HEAD"
 cancellable = true
-target = "horizon_client_lib::motion::MotionWorld<'_, '_, '_>::web_inside"
+target = "horizon_client_lib::motion::inside_effects::MotionWorld<'_, '_, '_>::web_inside"
 helper = "src/mixins/no_web.rs"
 bindings = [{ name = "world", ty = "&MotionWorld<'_, '_, '_>", value = "&*self" }]
 
@@ -930,7 +928,7 @@ bindings = [{ name = "world", ty = "&MotionWorld<'_, '_, '_>", value = "&*self" 
 id = "no_web_stuck"
 kind = "HEAD"
 cancellable = true
-target = "horizon_client_lib::motion::MotionWorld<'_, '_, '_>::make_stuck_in_block"
+target = "horizon_client_lib::motion::inside_effects::MotionWorld<'_, '_, '_>::make_stuck_in_block"
 helper = "src/mixins/no_web_stuck.rs"
 bindings = [
   { name = "world", ty = "&MotionWorld<'_, '_, '_>", value = "&*self" },

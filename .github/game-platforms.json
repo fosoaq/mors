@@ -26,7 +26,7 @@
     "exe": "",
     "py": "python3",
     "host": "x86_64-unknown-linux-gnu",
-    "jobs": "",
+    "jobs": "2",
     "launcher_suffix": "linux-x86_64.tar.gz",
     "launcher_sha256": "a97f787bfbce69bf56f37a69bf449e0d9a7ef74dfbcb907865a913b22691a365",
     "launcher_bin": "horizon-launcher/horizon-launcher",

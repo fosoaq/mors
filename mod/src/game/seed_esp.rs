@@ -307,7 +307,7 @@ pub(in crate::game) fn populate_catalogs(game: &mut Game<'_>) {
     }
 
     // Unique block IDs from BlockRegistry with valid item icons (no blank tiles)
-    let reg = game.pack.assets.registry;
+    let reg = &game.pack.assets.registry;
     let mut seen_blocks: BTreeSet<String> = BTreeSet::new();
     let mut block_entries: Vec<(String, String, String)> = Vec::new();
     for raw_id in 0..reg.len() {
@@ -992,7 +992,7 @@ fn seed_blocks_worker(game: &Game<'_>, seed: Option<i64>, dim: &'static str, at:
 }
 
 fn suppress_loaded_seed_blocks(game: &Game<'_>) {
-    let reg = game.pack.assets.registry;
+    let reg = &game.pack.assets.registry;
     let check: Vec<([i32; 3], String)> = st::state(|s| s.seed_blocks.chunks.values().flatten().cloned().collect());
     if check.is_empty() {
         return;
@@ -1037,7 +1037,7 @@ fn spawner_mob(game: &Game<'_>, at: [i32; 3]) -> Option<String> {
 }
 
 fn scan_loaded_blocks(game: &Game<'_>, at: [f64; 3], settings: &st::Settings) {
-    let reg = game.pack.assets.registry;
+    let reg = &game.pack.assets.registry;
     let shown_blocks: Vec<String> = settings.shown.blocks().into_iter().map(str::to_owned).collect();
     let hunted_blocks: Vec<String> = settings.hunted.blocks().into_iter().map(str::to_owned).collect();
     if shown_blocks.is_empty() && hunted_blocks.is_empty() {

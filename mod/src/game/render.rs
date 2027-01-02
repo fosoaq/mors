@@ -69,7 +69,7 @@ pub(in crate::game) fn xray_tick(game: &mut Game<'_>) {
     }
     // The Blocks look: each state's sprite, found once (the mesh workers read the table).
     let layers = matches!(ghost, Some(::mors::core::live::Ghost::Blocks { .. })).then(|| {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let sprites = &game.pack.render.sprite_layers;
         Arc::<[u32]>::from(
             (0..registry.len())
@@ -84,7 +84,7 @@ pub(in crate::game) fn xray_tick(game: &mut Game<'_>) {
         )
     });
     ::mors::core::live::set_ghost(ghost, layers);
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let names: Vec<&str> =
         (0..registry.len()).map(|i| registry.state(BlockStateId(i as u32)).map_or("", |s| s.name.as_str())).collect();
     let table = wanted.as_ref().map(|view| Arc::<[bool]>::from(view.hidden(names.iter().copied())));

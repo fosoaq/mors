@@ -1,7 +1,7 @@
-From 6eca605ec96e9e71b899c14985499bd8bffc0442 Mon Sep 17 00:00:00 2001
+From 411a843ac37002b4c73a12121ae905107c63d8b3 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Fri, 4 Dec 2026 12:01:00 +0200
-Subject: [PATCH 13/26] items: a dropped item's pose is built by a replaceable
+Subject: [PATCH 13/29] items: a dropped item's pose is built by a replaceable
  function
 
 `dropped_item_pose` gets the spot, bob, rest offset, spin, the model's thickness and the item's own
@@ -11,10 +11,10 @@ phase, so a native mod can lay a flat item down and stop it floating.
  1 file changed, 28 insertions(+), 3 deletions(-)
 
 diff --git a/crates/horizon-client/src/game/interface/item_draw.rs b/crates/horizon-client/src/game/interface/item_draw.rs
-index 9f041ce0bd..18c230ede1 100644
+index c6442f5819..6416a0273d 100644
 --- a/crates/horizon-client/src/game/interface/item_draw.rs
 +++ b/crates/horizon-client/src/game/interface/item_draw.rs
-@@ -1125,9 +1125,14 @@ impl Game<'_> {
+@@ -1335,9 +1335,14 @@ impl Game<'_> {
              let min_offset_y = -lo.y + 0.0625;
              let bob = (age / 10.0 + item.bob_offset).sin() * 0.1 + 0.1;
              let spin = item_render::item_spin(age, item.bob_offset);
@@ -32,7 +32,7 @@ index 9f041ce0bd..18c230ede1 100644
              // `EntityRenderer.getPackedLightCoords`: an item entity is lit from
              // the block its light probe (its eye, 0.2125 up) is in, at 15 block
              // light while it burns. A pickup particle is not an entity and keeps
-@@ -1237,6 +1242,26 @@ impl Game<'_> {
+@@ -1489,6 +1494,26 @@ fn item_render_state(
  fn item_despawn_in(age: i32, partial: f32) -> Option<f32> {
      (age != i16::MIN as i32).then(|| (6000.0 - (age as f32 + partial)).max(0.0))
  }

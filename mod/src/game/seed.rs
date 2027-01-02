@@ -121,7 +121,7 @@ pub(in crate::game) fn terrain(game: &Game<'_>, seed: i64, dim: &str) -> Option<
     let resources = TerrainResources {
         data: Some(&game.pack.data_changes),
         dir: &directory,
-        registry: game.pack.assets.registry,
+        registry: &game.pack.assets.registry,
         biomes,
         item_data: &game.res.core.item_data,
     };

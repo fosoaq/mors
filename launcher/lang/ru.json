@@ -940,5 +940,12 @@
   "Updating…": "Обновляем…",
   "What this update brings": "Что в этом обновлении",
   "You can restart once the launcher finishes the step it is on.": "Перезапустить можно, когда лаунчер закончит текущий шаг.",
-  "Native mods can use your microphone for voice chat when you enable it.": "Нативные моды могут использовать микрофон для голосового чата, когда вы это включите."
+  "Native mods can use your microphone for voice chat when you enable it.": "Нативные моды могут использовать микрофон для голосового чата, когда вы это включите.",
+  "A client for Horizon · Minecraft {game}": "Клиент для Horizon · Minecraft {game}",
+  "All|versions": "Все",
+  "Minecraft versions": "Версии Minecraft",
+  "Other Minecraft versions": "Другие версии Minecraft",
+  "Open on Versions": "Открыть в «Версиях»",
+  "Minecraft {mc}: your {cur_game} build stays installed, and your worlds, settings and profiles stay.": "Minecraft {mc}: сборка для {cur_game} останется установленной, а миры, настройки и профили сохранятся.",
+  "Installed for Minecraft {mc}: switching needs no download.": "Установлено для Minecraft {mc}: переключение не требует загрузки."
 }

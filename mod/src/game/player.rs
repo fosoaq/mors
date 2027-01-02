@@ -189,7 +189,7 @@ pub(in crate::game) fn auto_tool(game: &mut Game<'_>) {
         }
         return;
     };
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let Some(block) = registry.state(game.world.block(hit.pos[0], hit.pos[1], hit.pos[2])).map(|s| s.name.clone())
     else {
         return;

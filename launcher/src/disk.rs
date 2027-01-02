@@ -220,6 +220,7 @@ mod tests {
         let one = |version: &str, build: &str| ClientInstalled {
             release: String::new(),
             version: version.into(),
+            game: String::new(),
             horizon: String::new(),
             base: "base".into(),
             build: build.into(),

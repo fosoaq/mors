@@ -286,6 +286,7 @@ def notes(args):
     if not game:
         fail(f"CHANGELOG.md has no ## {version} section")
     problems = lint(game, f"CHANGELOG.md ({version})")
+    mc = re.search(r'(?m)^game = "([^"]+)"', read("mod/horizon-mod.toml"))
     out = [DOWNLOAD.format(repo=REPO, tag=tag), f"## What's new in {version}\n\n{game}\n"]
     if launcher:
         body = section(CHANGES, launcher)
@@ -293,6 +294,8 @@ def notes(args):
             fail(f"launcher/CHANGES.md has no ## {launcher} section")
         problems += lint(body, f"launcher/CHANGES.md ({launcher})", launcher=True)
         out.append(f"## Launcher {launcher}\n\n{body}\n")
+    if mc:
+        out.append(f"<!-- mors-game: {mc.group(1)} -->\n")
     if problems:
         fail("\n  " + "\n  ".join(problems))
     print("\n".join(out), end="")

@@ -1,5 +1,12 @@
 ## Unreleased
 
+## 0.10.0
+
+- Choose between Minecraft versions directly from the Play page's version menu or from Versions. The active Minecraft version appears next to Mors on Play, on every release in Versions, and in Discover.
+- Filter releases on the Versions page by Minecraft version, and keep builds for different Minecraft versions side by side when updating.
+- Discover now searches Horizon's registry and Modrinth for the Minecraft version of the selected Mors build.
+- Switching between Mors builds no longer downgrades the launcher helper or auto-updates backwards when a newer build is already installed.
+
 ## 0.9.16
 
 - Switching a mod off on the Mods page now really turns it off in the game. Before, switching off a first-party mod kept it in the active build until a manual Build, a native mod from the catalogue could stay enabled in the game, and a Modrinth mod whose slug differed from its mod id showed as off and did not turn off.

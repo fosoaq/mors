@@ -469,6 +469,7 @@ impl Launcher {
         if !self.mods.loaded {
             self.mods_reload(cx);
         }
+        let active_game = self.active_game();
         let version_pick = div()
             .id("version-pick")
             .h(px(46.))
@@ -479,11 +480,23 @@ impl Launcher {
             .cursor_pointer()
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(8.))
             .child(text(13., INK).child(match &self.installed {
                 Some(v) => format!("Mors {v}"),
                 None => tr("No version yet").into_owned(),
             }))
+            .when(self.installed.is_some(), |d| {
+                d.child(
+                    div()
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded(px(5.))
+                        .bg(rgb(if self.menu == Menu::Version { S3() } else { S2() }))
+                        .text_size(px(11.))
+                        .text_color(rgb(DIM))
+                        .child(active_game.clone()),
+                )
+            })
             .child(icon("chevron-down", 12., FAINT))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.menu = if this.menu == Menu::Version { Menu::None } else { Menu::Version };
@@ -581,7 +594,11 @@ impl Launcher {
                         .text_color(rgb(INK))
                         .child(name),
                 )
-                .child(text(13.5, DIM).child(t("A client for Horizon"))),
+                .child(text(13.5, DIM).child(if self.installed.is_some() {
+                    SharedString::from(trf("A client for Horizon · Minecraft {game}", &[("game", &active_game)]))
+                } else {
+                    t("A client for Horizon")
+                })),
         );
         // A log that fits under the tabs takes the room left there; else the window whole, once the
         // page is scrolled to it. The screenshots' grid is at least as tall, so the tabs stand in
@@ -1342,29 +1359,95 @@ impl Launcher {
         .detach();
     }
 
-    /// The version picker's menu: the installed version, and the way to the others.
+    /// The version picker's menu: installed builds with their Minecraft versions, other available
+    /// Minecraft versions to install in one click, and the link to all versions.
     fn version_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let installed = self.installed.clone();
         let kept = self.kept.clone();
         let playing = self.playing;
-        menu(260.)
+        let mc_pill = |mc: String, active: bool| {
+            div()
+                .px(px(6.))
+                .py(px(1.5))
+                .rounded(px(5.))
+                .bg(rgb(if active { S3() } else { S2() }))
+                .text_size(px(10.5))
+                .text_color(rgb(DIM))
+                .child(mc)
+        };
+        let mut installed_games: HashSet<String> = HashSet::new();
+        if let Some(v) = &installed {
+            installed_games.insert(self.game_of(v));
+        }
+        for v in &kept {
+            installed_games.insert(self.game_of(v));
+        }
+        // Newest Mors release for each Minecraft version that is not installed yet (up to 3, newest MC first).
+        let mut other_games: Vec<(String, String, String)> = Vec::new();
+        let mut seen_games: HashSet<String> = installed_games;
+        for r in &self.releases {
+            let Some(rv) = r.version() else { continue };
+            let mc = r.game_version();
+            if seen_games.insert(mc.clone()) {
+                other_games.push((mc, rv.to_owned(), r.tag_name.clone()));
+            }
+        }
+        other_games.sort_by(|a, b| manifest::version_key(&b.0).cmp(&manifest::version_key(&a.0)));
+        other_games.truncate(3);
+
+        let has_installed = installed.is_some() || !kept.is_empty();
+        let mut panel = menu(300.)
             .when_some(installed, |d, v| {
+                let mc = self.game_of(&v);
                 d.child(
                     menu_item("ver-installed")
                         .bg(rgb(S2()))
-                        .child(two_lines(format!("Mors {v}"), Some(t("Selected|version"))))
-                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(7.))
+                                        .child(
+                                            text(13., INK).font_weight(FontWeight::MEDIUM).child(format!("Mors {v}")),
+                                        )
+                                        .child(mc_pill(mc, true)),
+                                )
+                                .child(text(11.5, DIM).child(t("Selected|version"))),
+                        )
                         .child(icon("check", 15., ACCENT)),
                 )
             })
             .children(kept.into_iter().map(|v| {
+                let mc = self.game_of(&v);
                 let v2 = v.clone();
                 menu_item(format!("ver-{v}"))
                     .when(self.busy && !playing, |d| d.opacity(0.4))
-                    .child(two_lines(
-                        format!("Mors {v}"),
-                        Some(if playing { t("Start it as a second game") } else { t("Installed: switch to it") }),
-                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(7.))
+                                    .child(text(13., INK).child(format!("Mors {v}")))
+                                    .child(mc_pill(mc, false)),
+                            )
+                            .child(text(11.5, FAINT).child(if playing {
+                                t("Start it as a second game")
+                            } else {
+                                t("Installed: switch to it")
+                            })),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.menu = Menu::None;
                         if this.busy && !this.playing {
@@ -1379,17 +1462,70 @@ impl Launcher {
                         this.version_job = Some((v.clone(), "Switching…"));
                         this.start(cx, move |h, tx| mors_launcher::flow::activate(h, tx, &v));
                     }))
-            }))
-            .child(
-                menu_item("ver-all")
-                    .text_color(rgb(DIM))
-                    .child(icon("history", 15., DIM))
-                    .child(t("All versions…"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.set_page(Page::Versions);
-                        cx.notify();
-                    })),
-            )
+            }));
+        if !other_games.is_empty() {
+            if has_installed {
+                panel = panel.child(div().h(px(1.)).mx(px(8.)).my(px(4.)).bg(rgb(S2())));
+            }
+            panel = panel
+                .child(div().px(px(10.)).pt(px(2.)).pb(px(4.)).child(text(11., FAINT).child(if has_installed {
+                    t("Other Minecraft versions")
+                } else {
+                    t("Minecraft versions")
+                })))
+                .children(other_games.into_iter().map(|(mc, rv, tag)| {
+                    let mc_click = mc.clone();
+                    let rv_click = rv.clone();
+                    let tag_click = tag.clone();
+                    menu_item(format!("ver-mc-{mc}"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(7.))
+                                        .child(text(13., INK).child(format!("Minecraft {mc}")))
+                                        .child(mc_pill(format!("Mors {rv}"), false)),
+                                )
+                                .child(text(11.5, FAINT).child(if self.busy || playing {
+                                    t("Open on Versions")
+                                } else {
+                                    t("Install")
+                                })),
+                        )
+                        .child(icon("download", 14., DIM))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.menu = Menu::None;
+                            if this.busy || this.playing {
+                                this.launcher_notes = false;
+                                this.game_filter = Some(mc_click.clone());
+                                this.release_selected = Some(tag_click.clone());
+                                this.set_page(Page::Versions);
+                                cx.notify();
+                                return;
+                            }
+                            let tag = tag_click.clone();
+                            this.version_job = Some((rv_click.clone(), "Getting ready…"));
+                            this.start(cx, move |h, tx| mors_launcher::flow::install_tag(h, tx, &tag));
+                        }))
+                }));
+        }
+        panel.child(div().h(px(1.)).mx(px(8.)).my(px(4.)).bg(rgb(S2()))).child(
+            menu_item("ver-all")
+                .text_color(rgb(DIM))
+                .child(icon("history", 15., DIM))
+                .child(t("All versions…"))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.game_filter = None;
+                    this.set_page(Page::Versions);
+                    cx.notify();
+                })),
+        )
     }
 
     /// "···": the game folder, a desktop shortcut, sharing the log.

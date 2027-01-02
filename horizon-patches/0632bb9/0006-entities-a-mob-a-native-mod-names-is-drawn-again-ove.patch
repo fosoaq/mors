@@ -1,0 +1,382 @@
+From 31a15ce69a125907ccca5a0fea992a512ff67c92 Mon Sep 17 00:00:00 2001
+From: fosoaq <68387943+fosoaq@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 12:05:00 +0200
+Subject: [PATCH 06/29] entities: a mob a native mod names is drawn again over
+ everything
+
+`Game::mob_see_through` (None in the game) gives a colour; such a mob is never culled as
+hidden, and its draws are copied as the glowing outline's are: CPU vertices into the frame's
+see-through list, GPU-posed jobs into `SkinFrame::see_through_jobs`, posed after the outlines
+and drawn with the see-through pipeline (no depth, shaded, back faces dropped).
+---
+ .../src/gfx/draw_frame.rs                     |  8 +++-
+ .../src/gfx/draw_frame/world_pass.rs          | 15 +++++++
+ .../src/gfx/entity_skin.rs                    | 43 +++++++++++++++++--
+ crates/horizon-client/src/game.rs             |  2 +
+ .../src/game/entities/glowing.rs              | 24 +++++++++++
+ .../game/loop_split/game_entity_geometry.rs   |  2 +
+ .../src/game/loop_split/game_init.rs          |  1 +
+ .../src/game/loop_split/game_render_scene.rs  |  1 +
+ .../game/loop_split/game_world_lifecycle.rs   |  1 +
+ .../src/game/mobs/creatures/mob_bodies.rs     | 12 +++++-
+ .../src/game/mobs/creatures/render.rs         | 13 +++++-
+ 11 files changed, 115 insertions(+), 7 deletions(-)
+
+diff --git a/crates/horizon-client-render/src/gfx/draw_frame.rs b/crates/horizon-client-render/src/gfx/draw_frame.rs
+index fdbe9e7b1c..7eb34f6ad1 100644
+--- a/crates/horizon-client-render/src/gfx/draw_frame.rs
++++ b/crates/horizon-client-render/src/gfx/draw_frame.rs
+@@ -1879,7 +1879,10 @@ impl Renderer {
+         let outline_base = posed + self.entity_batch.combined.len() as u32;
+         let outlined = skin.map_or(0, |s| s.outline_vertices);
+         let cutouts = skin.map_or(0, |s| s.cutout_vertices());
+-        let entity_vertices = u64::from(outline_base) + u64::from(outlined) + u64::from(cutouts);
++        // Entities drawn again over everything (`SkinFrame::see_through_since`), after them.
++        let seen_through_base = outline_base + outlined + cutouts;
++        let seen_through = skin.map_or(0, |s| s.see_through_vertices);
++        let entity_vertices = u64::from(seen_through_base) + u64::from(seen_through);
+         if entity_vertices > self.entity_capacity {
+             let capacity = entity_vertices.next_power_of_two();
+             let size = capacity * std::mem::size_of::<Vertex>() as u64;
+@@ -2249,6 +2252,7 @@ impl Renderer {
+                 .max(weather_quads)
+                 .max(frame.glowing.len() as u32 / 4)
+                 .max(outlined / 4)
++                .max(seen_through / 4)
+                 // Adjacent CPU and posed copies can use one texture run.
+                 .max(dynamic_opaque_quads + cutouts / 4);
+         if max_quads > self.index_quads {
+@@ -2950,6 +2954,8 @@ impl Renderer {
+                 additive_quads,
+                 hand_quads,
+                 see_through_quads,
++                seen_through_base,
++                seen_through,
+                 see_through_after_pack,
+                 hand_in_world,
+                 outline_edges,
+diff --git a/crates/horizon-client-render/src/gfx/draw_frame/world_pass.rs b/crates/horizon-client-render/src/gfx/draw_frame/world_pass.rs
+index 411d7ba13b..d2fe8891c1 100644
+--- a/crates/horizon-client-render/src/gfx/draw_frame/world_pass.rs
++++ b/crates/horizon-client-render/src/gfx/draw_frame/world_pass.rs
+@@ -68,6 +68,8 @@ pub(super) struct WorldPassInput<'a, 'f> {
+     pub(super) additive_quads: u32,
+     pub(super) hand_quads: u32,
+     pub(super) see_through_quads: u32,
++    pub(super) seen_through_base: u32,
++    pub(super) seen_through: u32,
+     pub(super) see_through_after_pack: bool,
+     pub(super) hand_in_world: bool,
+     pub(super) outline_edges: usize,
+@@ -147,6 +149,8 @@ impl Renderer {
+             additive_quads,
+             hand_quads,
+             see_through_quads,
++            seen_through_base,
++            seen_through,
+             see_through_after_pack,
+             hand_in_world,
+             outline_edges,
+@@ -1700,6 +1704,17 @@ impl Renderer {
+                 pass.set_bind_group(0, &self.group, &[]);
+             }
+             // LevelRenderer.executeSeeThrough, after the rest of the world.
++            if seen_through > 0 {
++                // Entities a mod sees through walls, posed on the GPU after the outlines; the
++                // text over everything goes on top of them.
++                pass.stage(self.own_timing.as_mut(), "see-through entities");
++                pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
++                pass.set_pipeline(&self.see_through_pipeline);
++                pass.set_bind_group(0, &self.entity_group, &[]);
++                pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
++                pass.draw_indexed(0..seen_through / 4 * 6, seen_through_base as i32, 0..1);
++                pass.set_bind_group(0, &self.group, &[]);
++            }
+             if see_through_quads > 0 && !see_through_after_pack {
+                 pass.stage(self.own_timing.as_mut(), "see-through");
+                 pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
+diff --git a/crates/horizon-client-render/src/gfx/entity_skin.rs b/crates/horizon-client-render/src/gfx/entity_skin.rs
+index 45d8507f3f..0bccf920d2 100644
+--- a/crates/horizon-client-render/src/gfx/entity_skin.rs
++++ b/crates/horizon-client-render/src/gfx/entity_skin.rs
+@@ -166,6 +166,11 @@ pub struct SkinFrame {
+     pub cutouts: Vec<(u32, SkinJob)>,
+     /// Whether the world draw has any standalone skins to separate.
+     pub has_cutouts: bool,
++    /// Entities drawn again over everything, without depth ([`SkinFrame::see_through_since`]),
++    /// posed after the outline and cutout jobs: `dst` counts from the first.
++    pub see_through_jobs: Vec<SkinJob>,
++    /// Vertices the see-through jobs write.
++    pub see_through_vertices: u32,
+ }
+ 
+ impl SkinFrame {
+@@ -179,6 +184,8 @@ impl SkinFrame {
+         self.outline_vertices = 0;
+         self.cutouts.clear();
+         self.has_cutouts = false;
++        self.see_through_jobs.clear();
++        self.see_through_vertices = 0;
+     }
+ 
+     /// Copies the draws since job `first` into the glowing entities' outline
+@@ -206,6 +213,22 @@ impl SkinFrame {
+         }
+     }
+ 
++    /// Copies the draws since job `first` to be drawn again over everything, without depth
++    /// (`Frame::see_through`'s pass), in `color` (`Vertex::color`, its alpha the strength),
++    /// shaded as they are, their back faces dropped.
++    pub fn see_through_since(&mut self, first: usize, color: u32) {
++        for i in first..self.jobs.len() {
++            let job = self.jobs[i];
++            self.see_through_jobs.push(SkinJob {
++                dst: self.see_through_vertices,
++                color,
++                cull: 1,
++                ..job
++            });
++            self.see_through_vertices += job.count;
++        }
++    }
++
+     /// The renderer took the new models.
+     pub fn handed(&mut self) {
+         self.base += self.new_model.len() as u32;
+@@ -233,6 +256,7 @@ impl SkinFrame {
+             || !self.jobs.is_empty()
+             || !self.cutouts.is_empty()
+             || !self.outline_jobs.is_empty()
++            || !self.see_through_jobs.is_empty()
+     }
+ 
+     /// A single workgroup sorts the body's faces. Leave split or oversized
+@@ -522,6 +546,10 @@ impl EntitySkin {
+                 .chain(frame.cutouts.iter().map(|(_, job)| SkinJob {
+                     dst: job.dst + outline_base + frame.outline_vertices,
+                     ..*job
++                }))
++                .chain(frame.see_through_jobs.iter().map(|job| SkinJob {
++                    dst: job.dst + outline_base + frame.outline_vertices + frame.cutout_vertices(),
++                    ..*job
+                 })),
+             out,
+         );
+@@ -554,10 +582,17 @@ impl EntitySkin {
+             uploads,
+             encoder,
+             &frame.parts,
+-            frame.outline_jobs.iter().map(|job| SkinJob {
+-                dst: job.dst + outline_base,
+-                ..*job
+-            }),
++            frame
++                .outline_jobs
++                .iter()
++                .map(|job| SkinJob {
++                    dst: job.dst + outline_base,
++                    ..*job
++                })
++                .chain(frame.see_through_jobs.iter().map(|job| SkinJob {
++                    dst: job.dst + outline_base + frame.outline_vertices + frame.cutout_vertices(),
++                    ..*job
++                })),
+             outline_out,
+         );
+     }
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 5d677825f4..1c68e66f9f 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -1551,6 +1551,8 @@ struct Game<'a> {
+         std::cell::RefCell<horizon_client::fast_hash::FxHashMap<u32, armor_stands::StandDraw>>,
+     /// The glowing entities' silhouettes this frame (game/entities/glowing.rs).
+     glowing_vertices: std::cell::RefCell<Vec<Vertex>>,
++    /// Entities drawn again over everything this frame (`mob_see_through`), drawn on the CPU.
++    see_through_mob_vertices: std::cell::RefCell<Vec<Vertex>>,
+     /// The hand's vertices a mod's pipeline shades this frame, with its slot (`shade_hand`).
+     hand_shading: Vec<(std::ops::Range<u32>, u32)>,
+     /// Client mods' sounds (`play_local_sound`): those waiting for the next audio update
+diff --git a/crates/horizon-client/src/game/entities/glowing.rs b/crates/horizon-client/src/game/entities/glowing.rs
+index b709f6a7b3..7e3b66077f 100644
+--- a/crates/horizon-client/src/game/entities/glowing.rs
++++ b/crates/horizon-client/src/game/entities/glowing.rs
+@@ -131,6 +131,30 @@ impl Game<'_> {
+         self.entity_outline(m.id, &m.kind.id, vanilla)
+     }
+ 
++    /// Whether `mob` is drawn again over everything, without depth, and in what colour
++    /// (`Vertex::color`, its alpha the strength): None in the game, a native mod's answer
++    /// (an entity seen through walls).
++    pub(super) fn mob_see_through(&self, mob: &Mob) -> Option<u32> {
++        let _ = mob;
++        None
++    }
++
++    /// Copies one entity's CPU `vertices` to be drawn over everything in `color`
++    /// ([`Self::mob_see_through`]), back faces dropped as the see-through pass shades them.
++    pub(super) fn mark_see_through(&self, vertices: &[Vertex], color: u32) {
++        self.see_through_mob_vertices
++            .borrow_mut()
++            .extend(vertices.iter().map(|v| {
++                let mut normal = v.normal;
++                normal[3] = horizon_client::mesher::SHADED_CULL_W;
++                Vertex {
++                    color,
++                    normal,
++                    ..*v
++                }
++            }));
++    }
++
+     /// Adds one glowing entity's geometry to the outline pass in `rgb`, the textures'
+     /// alpha kept (`OutlineBufferSource`'s team-coloured copy of each draw).
+     pub(super) fn mark_outline(&self, vertices: &[Vertex], rgb: u32) {
+diff --git a/crates/horizon-client/src/game/loop_split/game_entity_geometry.rs b/crates/horizon-client/src/game/loop_split/game_entity_geometry.rs
+index 312ff1e653..0759bc2428 100644
+--- a/crates/horizon-client/src/game/loop_split/game_entity_geometry.rs
++++ b/crates/horizon-client/src/game/loop_split/game_entity_geometry.rs
+@@ -179,6 +179,8 @@ impl Game<'_> {
+         laps.lap("eg_entities");
+         let mut see_through = std::mem::take(&mut self.see_through_vertices);
+         see_through.clear();
++        // Entities over everything first, name tags and texts over them.
++        see_through.extend(self.see_through_mob_vertices.get_mut().drain(..));
+         self.name_tag_geometry(camera, alpha, &mut out, &mut see_through);
+         self.test_instance_marker_geometry(camera, &mut out, &mut see_through);
+         self.debug_renderer_geometry(camera, &mut out);
+diff --git a/crates/horizon-client/src/game/loop_split/game_init.rs b/crates/horizon-client/src/game/loop_split/game_init.rs
+index 42b99db9ff..bf18795fde 100644
+--- a/crates/horizon-client/src/game/loop_split/game_init.rs
++++ b/crates/horizon-client/src/game/loop_split/game_init.rs
+@@ -285,6 +285,7 @@ impl<'a> Game<'a> {
+             distant_entities: Default::default(),
+             stand_draws: Default::default(),
+             glowing_vertices: Default::default(),
++            see_through_mob_vertices: Default::default(),
+             hand_shading: Default::default(),
+             mod_sounds: Default::default(),
+             mod_clear_particles: Default::default(),
+diff --git a/crates/horizon-client/src/game/loop_split/game_render_scene.rs b/crates/horizon-client/src/game/loop_split/game_render_scene.rs
+index cf3102a7c3..d224a6777c 100644
+--- a/crates/horizon-client/src/game/loop_split/game_render_scene.rs
++++ b/crates/horizon-client/src/game/loop_split/game_render_scene.rs
+@@ -617,6 +617,7 @@ impl Game<'_> {
+         let mut still_skulls = StillSkullFrame::default();
+         self.see_through_vertices.clear();
+         self.glowing_vertices.get_mut().clear();
++        self.see_through_mob_vertices.get_mut().clear();
+         self.shadow_only_vertices.get_mut().clear();
+         pr.lap("pr_entity_setup");
+         // The pack is chosen before entity geometry, so a pack that starts this frame
+diff --git a/crates/horizon-client/src/game/loop_split/game_world_lifecycle.rs b/crates/horizon-client/src/game/loop_split/game_world_lifecycle.rs
+index 4d376d0637..3deea186bf 100644
+--- a/crates/horizon-client/src/game/loop_split/game_world_lifecycle.rs
++++ b/crates/horizon-client/src/game/loop_split/game_world_lifecycle.rs
+@@ -453,6 +453,7 @@ impl Game<'_> {
+         self.entity_vertices.clear();
+         self.see_through_vertices.clear();
+         self.glowing_vertices.get_mut().clear();
++        self.see_through_mob_vertices.get_mut().clear();
+         self.shadow_only_vertices.get_mut().clear();
+         self.clear_entity_marks();
+         self.skin_models
+diff --git a/crates/horizon-client/src/game/mobs/creatures/mob_bodies.rs b/crates/horizon-client/src/game/mobs/creatures/mob_bodies.rs
+index 08c81cc643..681e56edec 100644
+--- a/crates/horizon-client/src/game/mobs/creatures/mob_bodies.rs
++++ b/crates/horizon-client/src/game/mobs/creatures/mob_bodies.rs
+@@ -22,6 +22,7 @@ pub(super) struct Visit {
+     pub is_player: bool,
+     pub beam: Option<(f32, f32)>,
+     pub outline: Option<u32>,
++    pub see_through: Option<u32>,
+     pub invisible: bool,
+     pub seen_invisible: bool,
+     pub pass: invisible_pass::InvisibleMobPass,
+@@ -93,6 +94,8 @@ impl Game<'_> {
+             camera: true,
+             rays: false,
+         };
++        // Drawn again over everything (a mod's see-through entity): never culled as hidden.
++        let see_through = self.mob_see_through(mob);
+         if beam.is_none() {
+             let (lo, hi) =
+                 horizon_client_gameplay::entity_occlusion::cull_box_with_dims(mob, alpha, w, h);
+@@ -100,7 +103,11 @@ impl Game<'_> {
+                 (lo - camera - glam::DVec3::splat(0.5)).as_vec3(),
+                 (hi - camera + glam::DVec3::splat(0.5)).as_vec3(),
+             );
+-            sight = self.sight(lo, hi)?;
++            match self.sight(lo, hi) {
++                Some(seen) => sight = seen,
++                None if see_through.is_some() => {}
++                None => return None,
++            }
+         }
+         let outline = self.mob_outline(mob).filter(|_| sight.camera);
+         // Entity.DATA_SHARED_FLAGS_ID invisible (the flag the invisibility
+@@ -145,6 +152,7 @@ impl Game<'_> {
+         let culling = if precheck
+             && sight.camera
+             && outline.is_none()
++            && see_through.is_none()
+             && !is_player
+             && mob.kind.id.starts_with("minecraft:")
+             && (0..6).all(|slot| mob.extra.slot_stack(slot).is_none())
+@@ -154,6 +162,7 @@ impl Game<'_> {
+         } else if !precheck
+             && sight.camera
+             && outline.is_none()
++            && see_through.is_none()
+             && !is_player
+             && mob.kind.id.starts_with("minecraft:")
+             && mob.extra.equipment.is_empty()
+@@ -189,6 +198,7 @@ impl Game<'_> {
+             is_player,
+             beam,
+             outline,
++            see_through,
+             invisible,
+             seen_invisible,
+             pass,
+diff --git a/crates/horizon-client/src/game/mobs/creatures/render.rs b/crates/horizon-client/src/game/mobs/creatures/render.rs
+index 90f47e8ed7..0aca696908 100644
+--- a/crates/horizon-client/src/game/mobs/creatures/render.rs
++++ b/crates/horizon-client/src/game/mobs/creatures/render.rs
+@@ -275,6 +275,7 @@ impl Game<'_> {
+                 is_player,
+                 beam,
+                 outline,
++                see_through,
+                 invisible,
+                 seen_invisible,
+                 pass,
+@@ -645,6 +646,12 @@ impl Game<'_> {
+                 );
+             }
+             self.mod_render_post(mob, who, parts, alpha as f32, camera, packed, out);
++            if let Some(color) = see_through {
++                self.mark_see_through(&out[entity_start..], color);
++                if let Some(((first, _, _), _)) = skinned {
++                    self.skin_frame.borrow_mut().see_through_since(first, color);
++                }
++            }
+             if let Some(rgb) = outline {
+                 self.mark_outline(&out[entity_start..], rgb);
+                 if let Some(((first, _, _), _)) = skinned {
+@@ -664,7 +671,11 @@ impl Game<'_> {
+                 self.ray_only(out, entity_start);
+                 return;
+             }
+-            if outline.is_none() && culling.checks_vertices() && beam.is_none() {
++            if outline.is_none()
++                && see_through.is_none()
++                && culling.checks_vertices()
++                && beam.is_none()
++            {
+                 // What the GPU draws of the mob counts by its bounds' corners.
+                 self.culled_for_rays(|| self.cull_skinned(out, entity_start, skinned));
+             }
+-- 
+2.54.0 (Apple Git-157)
+

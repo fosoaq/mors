@@ -1,7 +1,7 @@
-From 6d84f8783f5df8ab26fca23025b7c0d44afd8e75 Mon Sep 17 00:00:00 2001
+From 3fe3a113e1959ad9c56577f2646ef1bd80ac24a2 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:05:00 +0200
-Subject: [PATCH 28/28] chunks: a native mod can show client-only columns,
+Subject: [PATCH 27/29] chunks: a native mod can show client-only columns,
  drawn translucent
 
 `Chunk::client_only` (an alpha) marks a column no server sent: a native mod
@@ -14,23 +14,27 @@ leave it alone. The renderer's section walk and the fog reach as far as the
 mod says (`native_set_client_only_reach`).
 ---
  crates/horizon-client-render/src/chunk.rs     |  34 ++++++
- crates/horizon-client-render/src/mesher.rs    | 104 +++++++++++++++++
+ crates/horizon-client-render/src/mesher.rs    |  14 +++
+ .../src/mesher/section_mesh.rs                |  52 +++++++++
+ .../src/mesher/vertex.rs                      |   4 +
  .../horizon-client-render/src/oit_world.wgsl  |   4 +
- crates/horizon-client-render/src/streaming.rs |   5 +-
- crates/horizon-client-render/src/terrain.wgsl |   8 +-
- crates/horizon-client/src/game.rs             |   6 +-
+ .../src/streaming/commit.rs                   |   5 +-
+ crates/horizon-client-render/src/terrain.wgsl |  10 +-
+ crates/horizon-client/src/game.rs             |   2 +
  .../src/game/interface/render_settings.rs     |   5 +-
+ .../src/game/loop_split/game_init.rs          |   1 +
+ .../src/game/loop_split/game_render_scene.rs  |   3 +-
  .../src/game/network/remote/level_state.rs    |   9 ++
  .../src/game/network/remote_chunks.rs         |   7 +-
  .../src/game/world/native_client_only.rs      | 108 ++++++++++++++++++
- 10 files changed, 284 insertions(+), 6 deletions(-)
+ 14 files changed, 251 insertions(+), 7 deletions(-)
  create mode 100644 crates/horizon-client/src/game/world/native_client_only.rs
 
 diff --git a/crates/horizon-client-render/src/chunk.rs b/crates/horizon-client-render/src/chunk.rs
-index b4d1a75114..707517d907 100644
+index 7419a711df..bb46122cfa 100644
 --- a/crates/horizon-client-render/src/chunk.rs
 +++ b/crates/horizon-client-render/src/chunk.rs
-@@ -1009,6 +1009,10 @@ pub struct Chunk {
+@@ -1212,6 +1212,10 @@ pub struct Chunk {
      /// The chunk came in holding a `dynamic_light` state and its cells are not asked yet: no light
      /// job reads it until they are (`streaming::light_region_ready`).
      pub dynamic_pending: bool,
@@ -40,8 +44,8 @@ index b4d1a75114..707517d907 100644
 +    pub client_only: u8,
  }
  impl Chunk {
-     /// Sets the block entities of a save snapshot with the store revision of
-@@ -1133,8 +1137,38 @@ impl Chunk {
+     pub fn set_entity_data(&mut self, data: horizon_client_core::entity_data::EntityData) {
+@@ -1347,8 +1351,38 @@ impl Chunk {
              entities: Vec::new(),
              dynamic_emission: Default::default(),
              dynamic_pending: false,
@@ -81,121 +85,10 @@ index b4d1a75114..707517d907 100644
      /// `section << 12 | y << 8 | z << 4 | x`; `None` outside the column.
      pub fn dynamic_cell(&self, x: i32, y: i32, z: i32) -> Option<u32> {
 diff --git a/crates/horizon-client-render/src/mesher.rs b/crates/horizon-client-render/src/mesher.rs
-index ed8d111769..1a0de918cd 100644
+index 128b3f91c5..489c1710de 100644
 --- a/crates/horizon-client-render/src/mesher.rs
 +++ b/crates/horizon-client-render/src/mesher.rs
-@@ -359,6 +359,45 @@ mod vertex_tests {
- mod section_mesh_tests {
-     use super::*;
- 
-+    /// A client-only column (`Chunk::client_only`) draws every quad translucent at its alpha, without the bit
-+    /// that would hand its alpha to a mod's faded blocks.
-+    #[test]
-+    fn a_client_only_mesh_is_translucent_at_its_alpha() {
-+        let mut mesh = SectionMesh::default();
-+        let quad = |layer, color| [TerrainVertex::new([0.0; 3], [0.0; 2], layer, color, 0xF0F0); 4];
-+        mesh.solid.extend(quad(OPAQUE_LAYER | 3, 0xFF80_4020));
-+        mesh.translucent.extend(quad(5, 0xC010_2030));
-+        mesh.packed.push([1; 6]);
-+        mesh.fade_client_only(128);
-+        assert!(mesh.solid.is_empty());
-+        assert!(mesh.packed.is_empty());
-+        assert_eq!(mesh.translucent.len(), 8);
-+        let [water, stone] = [&mesh.translucent[..4], &mesh.translucent[4..]];
-+        let ghost = CLIENT_ONLY_SKY | 128 << 8;
-+        assert!(
-+            water
-+                .iter()
-+                .all(|v| v.layer == 5 && v.color == 0xC010_2030 && v.light == ghost)
-+        );
-+        assert!(
-+            stone
-+                .iter()
-+                .all(|v| v.layer == 3 && v.color == 0xFF80_4020 && v.light == ghost)
-+        );
-+        // opaque: still solid, lit the same way
-+        let mut opaque = SectionMesh::default();
-+        opaque.solid.extend(quad(OPAQUE_LAYER | 3, 0xFF80_4020));
-+        opaque.fade_client_only(255);
-+        assert_eq!(opaque.solid.len(), 4);
-+        assert!(opaque.translucent.is_empty());
-+        assert!(
-+            opaque
-+                .solid
-+                .iter()
-+                .all(|v| v.layer == OPAQUE_LAYER | 3 && v.light == CLIENT_ONLY_SKY | 255 << 8)
-+        );
-+    }
-+
-     #[test]
-     fn compute_bounds_empty_solid_and_translucent() {
-         let mut mesh = SectionMesh::default();
-@@ -671,6 +710,53 @@ impl SectionMesh {
-             self.sprite_layers.push(layer);
-         }
-     }
-+    /// A client-only column's section (`Chunk::client_only`): every quad in the translucent pass
-+    /// drawn at `alpha`/255 (the vertex light says so: `CLIENT_ONLY_SKY`), nothing for block
-+    /// entities or light colours.
-+    /// 255 leaves it a solid mesh (lit the same way).
-+    pub fn fade_client_only(&mut self, alpha: u8) {
-+        self.block_entities.clear();
-+        self.lights.clear();
-+        if alpha == u8::MAX {
-+            // Solid, but lit as the faint ones are: the cached blocks have no light of their own.
-+            // No tints: the compact layout has no room for that light.
-+            self.solid_tints.clear();
-+            for v in self.solid.iter_mut().chain(&mut self.translucent) {
-+                v.light = CLIENT_ONLY_SKY | u16::from(alpha) << 8;
-+            }
-+            return;
-+        }
-+        let solid_quads = self.solid.len() / 4;
-+        let translucent_quads = self.translucent.len() / 4;
-+        if !self.translucent_sources.is_empty() || !self.solid_sources.is_empty() {
-+            self.translucent_sources
-+                .resize(translucent_quads, TerrainSource::default());
-+            self.solid_sources
-+                .resize(solid_quads, TerrainSource::default());
-+            self.translucent_sources.append(&mut self.solid_sources);
-+        }
-+        if !self.translucent_looks.is_empty() || !self.solid_looks.is_empty() {
-+            self.translucent_looks
-+                .resize(translucent_quads, QuadLook::default());
-+            self.solid_looks.resize(solid_quads, QuadLook::default());
-+            self.translucent_looks.append(&mut self.solid_looks);
-+        }
-+        self.translucent.append(&mut self.solid);
-+        // `sort_solid` already laid the solid quads out for the renderer to draw as opaque.
-+        self.solid_tints.clear();
-+        self.packed.clear();
-+        self.packed_far = false;
-+        self.meshlets.clear();
-+        self.sides = Sides::default();
-+        for v in &mut self.translucent {
-+            // `OPAQUE_LAYER` in the translucent pass means a mod's faded block (`terrain_fade`).
-+            v.layer &= !OPAQUE_LAYER;
-+            // The colour's alpha byte holds the HDR tier and the fluid and emission marks, so the
-+            // alpha travels in the light (`terrain.wgsl`'s `terrain_vertex`).
-+            v.light = CLIENT_ONLY_SKY | u16::from(alpha) << 8;
-+        }
-+        self.bounds = self.compute_bounds();
-+    }
-     /// Finish the compact layer list after meshing has emitted all faces.
-     pub fn finish_sprite_layers(&mut self) {
-         self.sprite_layers.sort_unstable();
-@@ -2009,6 +2095,10 @@ mod opaque_ice_tests;
- mod reuse_tests;
- #[cfg(test)]
- mod tint_tests;
-+/// A terrain vertex whose sky light byte is this (a real one is at most 240) belongs to a
-+/// client-only column drawn translucent: its block light byte is the alpha. `terrain.wgsl`'s
-+/// `terrain_vertex` reads it.
-+pub const CLIENT_ONLY_SKY: u16 = 0xFF;
- /// Set on a terrain vertex's sprite layer when its texture alpha must be ignored.
- pub const OPAQUE_LAYER: u16 = 1 << 15;
- /// `TerrainVertex::color`'s alpha byte, stored inverted so the usual 0xFF means nothing: bits
-@@ -2671,6 +2761,20 @@ impl Mesher<'_> {
+@@ -367,6 +367,20 @@ impl Mesher<'_> {
      /// The meshing workers' path: `out`'s buffers and `scratch` are reused
      /// rather than allocated per section.
      pub fn mesh_reusing(
@@ -216,8 +109,86 @@ index ed8d111769..1a0de918cd 100644
          &mut self,
          region: &[[Option<&Chunk>; 3]; 3],
          sy: i32,
+diff --git a/crates/horizon-client-render/src/mesher/section_mesh.rs b/crates/horizon-client-render/src/mesher/section_mesh.rs
+index 35974953fa..270e573224 100644
+--- a/crates/horizon-client-render/src/mesher/section_mesh.rs
++++ b/crates/horizon-client-render/src/mesher/section_mesh.rs
+@@ -83,6 +83,58 @@ impl SectionMesh {
+             self.sprite_layers.push(layer);
+         }
+     }
++    /// A client-only column's section (`Chunk::client_only`): every quad in the translucent pass
++    /// drawn at `alpha`/255 (the vertex light says so: `CLIENT_ONLY_SKY`), nothing for block
++    /// entities or light colours.
++    /// 255 leaves it a solid mesh (lit the same way).
++    pub fn fade_client_only(&mut self, alpha: u8) {
++        self.block_entities.clear();
++        self.lights.clear();
++        self.solid_tints.clear();
++        self.solid_greedy.clear();
++        self.merge = false;
++        self.packed.clear();
++        self.packed_far = false;
++        self.narrow = false;
++        self.narrow_sourced = false;
++        self.narrow_looks.clear();
++        self.translucent_packed.clear();
++        self.meshlets.clear();
++        if alpha == u8::MAX {
++            // Solid, but lit as the faint ones are: the cached blocks have no light of their own.
++            // No tints: the compact layout has no room for that light.
++            for v in self.solid.iter_mut().chain(&mut self.translucent) {
++                v.light = crate::mesher::CLIENT_ONLY_SKY | u16::from(alpha) << 8;
++            }
++            return;
++        }
++        let solid_quads = self.solid.len() / 4;
++        let translucent_quads = self.translucent.len() / 4;
++        if !self.translucent_sources.is_empty() || !self.solid_sources.is_empty() {
++            self.translucent_sources
++                .resize(translucent_quads, TerrainSource::default());
++            self.solid_sources
++                .resize(solid_quads, TerrainSource::default());
++            self.translucent_sources.append(&mut self.solid_sources);
++        }
++        if !self.translucent_looks.is_empty() || !self.solid_looks.is_empty() {
++            self.translucent_looks
++                .resize(translucent_quads, QuadLook::default());
++            self.solid_looks.resize(solid_quads, QuadLook::default());
++            self.translucent_looks.append(&mut self.solid_looks);
++        }
++        self.translucent.append(&mut self.solid);
++        // `sort_solid` already laid the solid quads out for the renderer to draw as opaque.
++        self.sides = Sides::default();
++        for v in &mut self.translucent {
++            // `OPAQUE_LAYER` in the translucent pass means a mod's faded block (`terrain_fade`).
++            v.layer &= !crate::mesher::OPAQUE_LAYER;
++            // The colour's alpha byte holds the HDR tier and the fluid and emission marks, so the
++            // alpha travels in the light (`terrain.wgsl`'s `terrain_vertex`).
++            v.light = crate::mesher::CLIENT_ONLY_SKY | u16::from(alpha) << 8;
++        }
++        self.bounds = self.compute_bounds();
++    }
+     /// Finish the compact layer list after meshing has emitted all faces.
+     pub fn finish_sprite_layers(&mut self) {
+         self.sprite_layers.sort_unstable();
+diff --git a/crates/horizon-client-render/src/mesher/vertex.rs b/crates/horizon-client-render/src/mesher/vertex.rs
+index 9962561199..0b419a9e19 100644
+--- a/crates/horizon-client-render/src/mesher/vertex.rs
++++ b/crates/horizon-client-render/src/mesher/vertex.rs
+@@ -212,6 +212,10 @@ impl QuadLook {
+     }
+ }
+ 
++/// A terrain vertex whose sky light byte is this (a real one is at most 240) belongs to a
++/// client-only column drawn translucent: its block light byte is the alpha. `terrain.wgsl`'s
++/// `terrain_vertex` reads it.
++pub const CLIENT_ONLY_SKY: u16 = 0xFF;
+ /// Set on a terrain vertex's sprite layer when its texture alpha must be ignored.
+ pub const OPAQUE_LAYER: u16 = 1 << 15;
+ /// `TerrainVertex::color`'s alpha byte, stored inverted so the usual 0xFF means nothing: bits
 diff --git a/crates/horizon-client-render/src/oit_world.wgsl b/crates/horizon-client-render/src/oit_world.wgsl
-index 42526f64df..562b4ad37d 100644
+index 1ea4a5a2ec..919a8eaa92 100644
 --- a/crates/horizon-client-render/src/oit_world.wgsl
 +++ b/crates/horizon-client-render/src/oit_world.wgsl
 @@ -24,6 +24,10 @@ fn oit_alpha_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32,
@@ -231,47 +202,51 @@ index 42526f64df..562b4ad37d 100644
      const CHUNK_FULLY_VISIBLE_RANGE: f32 = 16.0;
      let vis = instance_visibility(w);
      var visibility = 1.0;
-diff --git a/crates/horizon-client-render/src/streaming.rs b/crates/horizon-client-render/src/streaming.rs
-index fc6c97583e..3ba9e0f608 100644
---- a/crates/horizon-client-render/src/streaming.rs
-+++ b/crates/horizon-client-render/src/streaming.rs
-@@ -3331,7 +3331,10 @@ impl Streaming {
-                     world.dirty_sections.take_column(x, z);
-                     continue;
+diff --git a/crates/horizon-client-render/src/streaming/commit.rs b/crates/horizon-client-render/src/streaming/commit.rs
+index a56bec5938..812cef56bb 100644
+--- a/crates/horizon-client-render/src/streaming/commit.rs
++++ b/crates/horizon-client-render/src/streaming/commit.rs
+@@ -881,7 +881,10 @@ impl Streaming {
+                 if !world.chunks.contains_key(&(x, z)) {
+                     return false;
                  }
 -                if !ranges.in_view(x, z) {
 +                // A client-only column a mod shows (`Chunk::client_only`) is drawn wherever it is.
 +                if !ranges.in_view(x, z)
 +                    && world.chunks.get(&(x, z)).is_none_or(|c| c.client_only == 0)
 +                {
-                     world.dirty_sections.take_column(x, z);
                      *self.waiting.entry((x, z)).or_default() |= sections;
-                     continue;
+                     return false;
+                 }
 diff --git a/crates/horizon-client-render/src/terrain.wgsl b/crates/horizon-client-render/src/terrain.wgsl
-index 7c6bec3e25..7aaaf3e60b 100644
+index 6bf0dbc1e2..456bee9461 100644
 --- a/crates/horizon-client-render/src/terrain.wgsl
 +++ b/crates/horizon-client-render/src/terrain.wgsl
-@@ -723,8 +723,14 @@ fn terrain_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f3
-             break;
+@@ -1017,11 +1017,17 @@ fn terrain_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f3
+             }
          }
      }
--    let block = max(f32(light.y), dynamic_block_light(pos));
+-    var block = f32(light.y);
+-    if globals.time.z != 0.0 {
 +    // A client-only column's vertex (mesher.rs's `CLIENT_ONLY_SKY`): full sky light, the block
 +    // light byte is its alpha. No real vertex has a sky light byte past 240.
 +    let ghost = light.x == 255u;
-+    let block = select(max(f32(light.y), dynamic_block_light(pos)), 0.0, ghost);
-     out.color = vec4(color.rgb, 1.0) * sample_lightmap(f32(light.x) / 16.0, block / 16.0);
++    var block = select(f32(light.y), 0.0, ghost);
++    if !ghost && globals.time.z != 0.0 {
+         block = max(block, dynamic_block_light(pos));
+     }
+     var lit = vec4(color.rgb, 1.0) * sample_lightmap(f32(light.x) / 16.0, block / 16.0);
 +    if ghost {
-+        out.color.a = f32(light.y) / 255.0;
++        lit.a = f32(light.y) / 255.0;
 +    }
      if globals.colored_count.x > 0u {
-         out.color = vec4(min(out.color.rgb + color.rgb * native_colored_light(pos), vec3(1.0)), out.color.a);
+         lit = vec4(min(lit.rgb + color.rgb * native_colored_light(pos), vec3(1.0)), lit.a);
      }
 diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
-index b4205ffd72..daeb49969a 100644
+index 1c68e66f9f..fc2427dacf 100644
 --- a/crates/horizon-client/src/game.rs
 +++ b/crates/horizon-client/src/game.rs
-@@ -1672,6 +1672,8 @@ struct Game<'a> {
+@@ -1845,6 +1845,8 @@ struct Game<'a> {
      native_world_request: Option<native_world_request::Request>,
      /// The built-in screen a mod asked the title to open on its next frame.
      native_title_request: Option<native_title_request::PendingTitleRequest>,
@@ -280,29 +255,11 @@ index b4205ffd72..daeb49969a 100644
      /// Armor slots: head, chest, legs, feet.
      armor: [Option<ItemStack>; 4],
      /// The off hand (Inventory slot 40, saved as slot 150; menu slot 564 here).
-@@ -9582,7 +9584,8 @@ impl Game<'_> {
-             shadow_scene_revision: (self.world.revision, self.world.chunks.membership_revision()),
-             shadow_cache: self.settings.horizon.shadow_cache,
-             distance,
--            detail_distance: (self.streaming.radius * 16) as f32,
-+            // The sections of the client-only columns a mod shows (`client_only_reach`) draw as the near ones do.
-+            detail_distance: (self.streaming.radius.max(self.client_only_reach) * 16) as f32,
-             world_warp,
-             depth_far,
-             underwater,
-@@ -12029,6 +12032,7 @@ impl<'a> Game<'a> {
-             title: None,
-             native_world_request: None,
-             native_title_request: None,
-+            client_only_reach: 0,
-             armor: [None, None, None, None],
-             offhand: None,
-             equipment: Default::default(),
 diff --git a/crates/horizon-client/src/game/interface/render_settings.rs b/crates/horizon-client/src/game/interface/render_settings.rs
-index eac5c32fc8..c2da70e2d6 100644
+index 43208417dc..1115e9a570 100644
 --- a/crates/horizon-client/src/game/interface/render_settings.rs
 +++ b/crates/horizon-client/src/game/interface/render_settings.rs
-@@ -274,10 +274,11 @@ impl Game<'_> {
+@@ -323,10 +323,11 @@ impl Game<'_> {
  
      /// Only enabled LOD worlds extend the renderer's range, never simulation.
      pub(super) fn terrain_distance(&self) -> i32 {
@@ -316,11 +273,37 @@ index eac5c32fc8..c2da70e2d6 100644
          }
      }
  
+diff --git a/crates/horizon-client/src/game/loop_split/game_init.rs b/crates/horizon-client/src/game/loop_split/game_init.rs
+index bf18795fde..92d3c030a4 100644
+--- a/crates/horizon-client/src/game/loop_split/game_init.rs
++++ b/crates/horizon-client/src/game/loop_split/game_init.rs
+@@ -434,6 +434,7 @@ impl<'a> Game<'a> {
+             title: None,
+             native_world_request: None,
+             native_title_request: None,
++            client_only_reach: 0,
+             armor: [None, None, None, None],
+             offhand: None,
+             equipment: Default::default(),
+diff --git a/crates/horizon-client/src/game/loop_split/game_render_scene.rs b/crates/horizon-client/src/game/loop_split/game_render_scene.rs
+index d224a6777c..451e9dfc07 100644
+--- a/crates/horizon-client/src/game/loop_split/game_render_scene.rs
++++ b/crates/horizon-client/src/game/loop_split/game_render_scene.rs
+@@ -845,7 +845,8 @@ impl Game<'_> {
+             shadow_scene_revision: (self.world.revision, self.world.chunks.membership_revision()),
+             shadow_cache: self.settings.horizon.shadow_cache,
+             distance,
+-            detail_distance: (self.streaming.radius * 16) as f32,
++            // The sections of the client-only columns a mod shows (`client_only_reach`) draw as the near ones do.
++            detail_distance: (self.streaming.radius.max(self.client_only_reach) * 16) as f32,
+             world_warp,
+             depth_far,
+             underwater,
 diff --git a/crates/horizon-client/src/game/network/remote/level_state.rs b/crates/horizon-client/src/game/network/remote/level_state.rs
-index b1ec877b33..b4443f8788 100644
+index 9a025fd273..006bf2699c 100644
 --- a/crates/horizon-client/src/game/network/remote/level_state.rs
 +++ b/crates/horizon-client/src/game/network/remote/level_state.rs
-@@ -334,6 +334,9 @@ impl Game<'_> {
+@@ -443,6 +443,9 @@ impl Game<'_> {
              .copied()
              .filter(|&(x, z)| !Self::chunk_inside_remote_range(center, distance, x, z))
              .collect();
@@ -329,8 +312,8 @@ index b1ec877b33..b4443f8788 100644
 +        gone.retain(|key| !client_only.contains(key));
          self.forget_remote_columns(&mut gone, true)
      }
-     /// Every column goes with the client level. Returns the positions it
-@@ -353,6 +356,12 @@ impl Game<'_> {
+     pub(super) fn set_remote_chunk_cache_radius_body(&mut self, distance: i32) {
+@@ -486,6 +489,12 @@ impl Game<'_> {
          gone: &mut horizon_client::fast_hash::FxHashSet<(i32, i32)>,
          keep_terrain: bool,
      ) -> Vec<(i32, i32)> {
@@ -344,12 +327,12 @@ index b1ec877b33..b4443f8788 100644
              return Vec::new();
          }
 diff --git a/crates/horizon-client/src/game/network/remote_chunks.rs b/crates/horizon-client/src/game/network/remote_chunks.rs
-index b23472d8e3..def9b13fdf 100644
+index 0d75ae36d2..122fb06a74 100644
 --- a/crates/horizon-client/src/game/network/remote_chunks.rs
 +++ b/crates/horizon-client/src/game/network/remote_chunks.rs
-@@ -1168,7 +1168,12 @@ impl Game<'_> {
-         };
-         let (x, z) = (p.x, p.z);
+@@ -1338,7 +1338,12 @@ impl Game<'_> {
+             self.forget_remote_columns(&mut gone, true);
+         }
          // A column sent again while it is resident (a bulk edit): only what changed is lit and meshed again.
 -        let resident = self.world.chunks.contains_key(&(x, z));
 +        // A client-only column a mod shows there is not the server's: the server's replaces it whole.

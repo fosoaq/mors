@@ -5,6 +5,17 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.37.0
+
+Mors now runs on Minecraft 26.4.1, and the launcher lets you switch between Minecraft versions without losing your worlds, settings or profiles.
+
+### New
+- **Minecraft 26.4.1**: updated Mors and Baritone to the latest Horizon build for Minecraft 26.4.1.
+
+### Improved
+- **Velocity**: adapted explosion knockback handling to Minecraft 26.4.1.
+- **Server Spoof**: now identifies itself as the latest official Horizon build for Minecraft 26.4.1.
+
 ## 0.36.1
 
 ### Fixed

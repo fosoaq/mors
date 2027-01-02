@@ -1,50 +1,44 @@
-From 77964c54009feb9022d13104c716a700855ec9c5 Mon Sep 17 00:00:00 2001
+From eb1f7f15fabdb040bb34119f6fea83cbb9cc7dba Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 21:00:00 +0200
-Subject: [PATCH 10/26] remote: a living entity's interpolation steps come from
+Subject: [PATCH 10/29] remote: a living entity's interpolation steps come from
  their own function
 
 So a native mod can shorten the steps a mob walks to the positions its server sends.
 ---
- .../src/game/network/remote/entities.rs              | 12 +++++-------
- crates/horizon-client/src/game/network/remote/mod.rs |  6 ++++++
- 2 files changed, 11 insertions(+), 7 deletions(-)
+ crates/horizon-client/src/game/network/remote/entities.rs | 6 ++----
+ crates/horizon-client/src/game/network/remote/mod.rs      | 6 ++++++
+ 2 files changed, 8 insertions(+), 4 deletions(-)
 
 diff --git a/crates/horizon-client/src/game/network/remote/entities.rs b/crates/horizon-client/src/game/network/remote/entities.rs
-index 90f7efd55d..c82df04ca0 100644
+index 3f70be154f..d5b7b33fe5 100644
 --- a/crates/horizon-client/src/game/network/remote/entities.rs
 +++ b/crates/horizon-client/src/game/network/remote/entities.rs
-@@ -236,10 +236,10 @@ impl Game<'_> {
-                     yaw: m.yaw,
-                     pitch: m.head_pitch,
+@@ -248,7 +248,7 @@ impl Game<'_> {
                  };
--                let handler = r.stepped.entry(id).or_insert_with(|| {
--                    let interval = horizon_client::lan::tracking::settings(&m.kind.id).1;
--                    SteppedInterpolation::new(interval as i32)
--                });
-+                let handler = r
-+                    .stepped
-+                    .entry(id)
-+                    .or_insert_with(|| SteppedInterpolation::new(interpolation_steps(&m.kind.id)));
-                 if let Some(at) = stepped_move(handler, packet, entity, position, path, rotation) {
-                     // snapTo: setOldPosAndRot too.
-                     place_interpolated(m, at);
-@@ -259,9 +259,7 @@ impl Game<'_> {
-                     pitch: 0.0,
+                 let pace = interpolation_pace(r.session.server_version());
+                 let handler = r.stepped.entry(id).or_insert_with(|| {
+-                    let interval = horizon_client::lan::tracking::settings(&m.kind.id).1 as i32;
++                    let interval = interpolation_steps(&m.kind.id);
+                     let handler = SteppedInterpolation::paced(interval, pace);
+                     if &*m.kind.id == "minecraft:player" {
+                         handler.over(3)
+@@ -276,9 +276,7 @@ impl Game<'_> {
                  };
+                 let pace = interpolation_pace(r.session.server_version());
                  let handler = r.stepped.entry(id).or_insert_with(|| {
 -                    let interval =
 -                        horizon_client::lan::tracking::settings("minecraft:armor_stand").1;
--                    SteppedInterpolation::new(interval as i32)
-+                    SteppedInterpolation::new(interpolation_steps("minecraft:armor_stand"))
+-                    SteppedInterpolation::paced(interval as i32, pace)
++                    SteppedInterpolation::paced(interpolation_steps("minecraft:armor_stand"), pace)
                  });
                  if let Some(at) = stepped_move(handler, packet, entity, position, path, rotation) {
-                     a.snap(
+                     a.pitch = interpolated_pitch(a.pitch, at.pitch);
 diff --git a/crates/horizon-client/src/game/network/remote/mod.rs b/crates/horizon-client/src/game/network/remote/mod.rs
-index 81d9de2952..b91b34b723 100644
+index 1ab93e88ed..6e27dc8167 100644
 --- a/crates/horizon-client/src/game/network/remote/mod.rs
 +++ b/crates/horizon-client/src/game/network/remote/mod.rs
-@@ -436,6 +436,12 @@ impl CartLerp {
+@@ -453,6 +453,12 @@ fn interpolation_pace(version: horizon_protocol::adapter::ServerVersion) -> Pace
      }
  }
  
