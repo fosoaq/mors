@@ -60,16 +60,16 @@
     {
       "id": "meridian",
       "name": "Meridian",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "repo": "fosoaq/meridian",
-      "tag": "v0.3.0",
-      "file": "meridian-0.3.0.hmod",
-      "size": 119631,
-      "sha256": "cba5853644a82cc8154786703c20e295a0e816b18526f346d00efe70e53a10ff",
-      "published": "2027-01-02T04:56:57Z",
+      "tag": "v0.3.1",
+      "file": "meridian-0.3.1.hmod",
+      "size": 121435,
+      "sha256": "7d46f79ad35318513f8eab3f09ed6f3fca65e46877eb8f595cf1946f3e887ec9",
+      "published": "2027-01-02T15:38:01Z",
       "summary": "A minimap and a world map for Horizon.",
       "description": "A minimap and a world map for Horizon.",
-      "changelog": "Meridian 0.3.0; What's new:; Radar: the players and mobs around you show on the minimap and the world map. A player is its face, with the name on the world map; enemies are red dots, animals, villagers and golems green ones; A mark far above or below you is drawn faded; Three new settings switch players, enemies and animals off",
+      "changelog": "What's new:; The minimap and the marks in the world are drawn under the inventory, EMI and the Esc menu, not over them; The map no longer turns to a cave view under a tree or under water: it takes a roof of rock, dirt or planks over your head",
       "authors": [
         "fosoaq"
       ],
