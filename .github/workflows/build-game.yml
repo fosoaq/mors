@@ -353,9 +353,10 @@ jobs:
                 /usr/share/swift /usr/local/share/boost /usr/local/lib/node_modules /usr/local/share/powershell \
                 /usr/local/share/chromium /opt/microsoft /opt/google /opt/az || true
               sudo swapoff -a || true
-              sudo fallocate -l 10G /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile > /dev/null && sudo swapon /mnt/swapfile
+              # Put the swapfile on / (freed above), not /mnt where $W/target lives, so 26.4.1's build never fills /mnt.
+              sudo fallocate -l 12G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile > /dev/null && sudo swapon /swapfile
               ( while sleep 120; do
-                  echo "== $(date -u +%T) mem $(free -m | awk '/Mem/{print $3"/"$2}') MB, swap $(free -m | awk '/Swap/{print $3}') MB, disk free $(df -h / | awk 'NR==2{print $4}')"
+                  echo "== $(date -u +%T) mem $(free -m | awk '/Mem/{print $3"/"$2}') MB, swap $(free -m | awk '/Swap/{print $3}') MB, disk / $(df -h / | awk 'NR==2{print $4}'), /mnt $(df -h /mnt | awk 'NR==2{print $4}')"
                 done ) & ;;
             macOS)
               ( while sleep 120; do
@@ -373,8 +374,8 @@ jobs:
           cp "$W/target/release/horizon-official$EXE" "$W/bin/horizon-client$EXE"
           for p in horizon-ctl horizon-prepare horizon-server; do cp "$W/target/release/$p$EXE" "$W/bin/"; done
           cp "$W/deps/horizon-wasm-std-$USHORT.wasm" "$W/bin/horizon-wasm-std.wasm"
-          # The programs are out: their build files make room for the SDK's build.
-          rm -rf "${W:?}/target/release"
+          # The programs are out: clear the whole build directory to make room for the SDK's build.
+          rm -rf "${W:?}/target"
           "$PY" tools/prebuilt_game.py build "$WM/sdk"
           kill "$beat" 2> /dev/null || true
           "$GITHUB_WORKSPACE/.github/scripts/official_label.sh" "$W" "$EXE"
