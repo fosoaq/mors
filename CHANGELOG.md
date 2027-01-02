@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.36.1
+
 ### Fixed
 - **Kill Aura**: a baby zombie (and any other hostile baby) is hit again; "Ignore babies" now skips only young animals and villagers.
 
