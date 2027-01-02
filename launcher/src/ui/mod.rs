@@ -238,11 +238,15 @@ pub struct Launcher {
     pub play_wanted: bool,
     pub releases: Vec<github::Release>,
     pub release_selected: Option<String>,
+    /// Active Minecraft version filter on the Versions page (`None` = All).
+    pub game_filter: Option<String>,
     /// The Versions page shows the launcher's own changes, and those of this version (None: this one).
     pub launcher_notes: bool,
     pub launcher_selected: Option<String>,
     /// Other installed versions of Mors (besides the one in use).
     pub kept: Vec<String>,
+    /// Installed/kept Mors version -> Minecraft version (`"0.37.0"` -> `"26.4.1"`).
+    pub version_games: HashMap<String, String>,
     /// The version a step works on now and what it does (Versions shows its progress there).
     pub version_job: Option<(String, &'static str)>,
     /// Why that version's last step failed: Versions shows it where the progress was.
@@ -488,9 +492,11 @@ impl Launcher {
             play_wanted: false,
             releases: Vec::new(),
             release_selected: None,
+            game_filter: None,
             launcher_notes: false,
             launcher_selected: None,
             kept: Vec::new(),
+            version_games: HashMap::new(),
             version_job: None,
             version_error: None,
             disk: None,
@@ -1129,10 +1135,38 @@ impl Launcher {
         cx.notify();
     }
 
+    /// The Minecraft version for a given Mors version (`"26.4.1"`, `"26.3"`…).
+    pub fn game_of(&self, mors_version: &str) -> String {
+        if let Some(g) = self.version_games.get(mors_version) {
+            return g.clone();
+        }
+        if let Some(r) = self.releases.iter().find(|r| r.version() == Some(mors_version)) {
+            return r.game_version();
+        }
+        mors_launcher::manifest::infer_game(mors_version).to_owned()
+    }
+
+    /// The Minecraft version of the currently selected Mors client (or the default when none is installed).
+    pub fn active_game(&self) -> String {
+        self.installed
+            .as_deref()
+            .map(|v| self.game_of(v))
+            .unwrap_or_else(|| mors_launcher::content::DEFAULT_GAME.to_owned())
+    }
+
+    /// Syncs `version_games` from `state` so offline views know each installed build's Minecraft version.
+    fn sync_version_games(&mut self, state: &mors_launcher::home::State) {
+        self.version_games.clear();
+        for c in state.installed() {
+            self.version_games.insert(c.version.clone(), c.game_version().to_owned());
+        }
+    }
+
     /// What is installed, as the disk bears it out now (files may have left it by another way).
     /// Not while a step runs: it writes the same state.
     pub fn reread_installed(&mut self) {
         let state = self.home.reconcile();
+        self.sync_version_games(&state);
         self.installed = state.client.map(|c| c.version);
         self.kept = state.kept.into_iter().map(|k| k.version).collect();
         self.removed = state.removed;
@@ -1259,9 +1293,15 @@ impl Launcher {
                 self.mods_reload(cx);
             }
             Event::Installed(v) => {
+                let prev_game = self.active_game();
+                let state = self.home.load();
+                self.sync_version_games(&state);
                 self.installed = v;
-                self.kept = self.home.load().kept.into_iter().map(|k| k.version).collect();
+                self.kept = state.kept.into_iter().map(|k| k.version).collect();
                 self.mods_reload(cx);
+                if self.active_game() != prev_game && self.mods.find {
+                    self.mods_search(cx);
+                }
             }
             Event::Pid(pid) => self.pid = pid.or_else(|| self.sessions.first().map(|s| s.pid)),
             Event::Second(pid, on) => {

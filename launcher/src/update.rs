@@ -126,7 +126,14 @@ fn stage_program(release: &github::Release, manifest: &Manifest, tx: &Tx, area: 
 }
 
 /// Moves the program waiting in `area`, if one does, into place and notes it in `state`.
+/// Never downgrades an existing present CLI when the player installs an older Mors release.
 fn place_program(home: &Home, state: &mut State, manifest: &Manifest, area: &Area) -> Result<(), String> {
+    let downgrade = state.cli.as_ref().is_some_and(|c| {
+        c.present() && crate::manifest::version_key(&manifest.cli.version) < crate::manifest::version_key(&c.version)
+    });
+    if downgrade {
+        return Ok(());
+    }
     let program = home.cli_root().join(&manifest.cli.version).join(&manifest.cli.program);
     let fresh_cli = area.dir.join("cli");
     if fresh_cli.is_dir() {
@@ -191,6 +198,7 @@ pub fn apply(home: &Home, tx: &Tx, area: &Area) -> Result<String, String> {
     let next = ClientInstalled {
         release,
         version: manifest.version.clone(),
+        game: manifest.game_version().to_owned(),
         horizon: manifest.horizon.clone(),
         base: manifest.base.clone(),
         build: manifest.build.clone(),
@@ -204,10 +212,7 @@ pub fn apply(home: &Home, tx: &Tx, area: &Area) -> Result<String, String> {
     }
     state.kept.retain(|k| k.version != next.version);
     let keep = crate::settings::Settings::load(home).keep_versions.max(1) - 1;
-    let mut dropped = Vec::new();
-    while state.kept.len() > keep {
-        dropped.extend(state.kept.pop());
-    }
+    let dropped = prune_kept(&mut state.kept, next.game_version(), keep);
     state.removed.retain(|v| *v != next.version);
     state.client = Some(next);
     home.save(&state).map_err(|e| e.to_string())?;
@@ -219,6 +224,30 @@ pub fn apply(home: &Home, tx: &Tx, area: &Area) -> Result<String, String> {
     }
     remove_inside(&home.root, &area.dir).map_err(|e| e.to_string())?;
     Ok(manifest.version)
+}
+
+/// Drops the oldest kept versions beyond `keep`, preferring older builds of `active_game` (or
+/// any Minecraft version that already has more than one kept build) so updating one Minecraft
+/// version does not silently evict the last installed build of another Minecraft version.
+fn prune_kept(kept: &mut Vec<ClientInstalled>, active_game: &str, keep: usize) -> Vec<ClientInstalled> {
+    let mut dropped = Vec::new();
+    while kept.len() > keep {
+        // 1) Oldest build of the same Minecraft version as the newly activated client.
+        let idx = kept
+            .iter()
+            .rposition(|k| k.game_version() == active_game)
+            // 2) Else oldest build of any Minecraft version that has at least two kept builds.
+            .or_else(|| {
+                kept.iter().rposition(|k| {
+                    let g = k.game_version();
+                    kept.iter().filter(|other| other.game_version() == g).count() > 1
+                })
+            })
+            // 3) Else the oldest kept build overall.
+            .unwrap_or(kept.len() - 1);
+        dropped.push(kept.remove(idx));
+    }
+    dropped
 }
 
 /// What the launcher knows when it decides about a newer release.
@@ -312,6 +341,7 @@ mod tests {
         let old = ClientInstalled {
             release: String::new(),
             version: "1".into(),
+            game: "26.3".into(),
             horizon: String::new(),
             base: "base".into(),
             build: "old".into(),
@@ -327,6 +357,7 @@ mod tests {
         let manifest = Manifest {
             format: 1,
             version: "2".into(),
+            game: "26.4.1".into(),
             horizon: String::new(),
             platform: String::new(),
             base: "base".into(),
@@ -347,5 +378,25 @@ mod tests {
         assert!(home.versions().join("base/.local/prepared").is_file());
         assert!(home.versions().join("new/.installed").is_file() && !area.dir.exists());
         fs::remove_dir_all(&home.root).unwrap();
+    }
+
+    #[test]
+    fn pruning_kept_versions_protects_other_minecraft_versions() {
+        let make = |version: &str, game: &str| ClientInstalled {
+            release: format!("mors-v{version}"),
+            version: version.into(),
+            game: game.into(),
+            horizon: String::new(),
+            base: format!("base-{game}"),
+            build: format!("build-{version}"),
+            sha256: String::new(),
+            ready: Vec::new(),
+        };
+        // Active is 0.37.2 (26.4.1); kept has two older 26.4.1 builds and one 26.3 build (oldest).
+        let mut kept = vec![make("0.37.1", "26.4.1"), make("0.37.0", "26.4.1"), make("0.36.1", "26.3")];
+        let dropped = prune_kept(&mut kept, "26.4.1", 2);
+        // Should drop 0.37.0 (same MC 26.4.1), keeping 0.37.1 (26.4.1) AND 0.36.1 (26.3)!
+        assert_eq!(dropped.iter().map(|c| c.version.as_str()).collect::<Vec<_>>(), ["0.37.0"]);
+        assert_eq!(kept.iter().map(|c| c.version.as_str()).collect::<Vec<_>>(), ["0.37.1", "0.36.1"]);
     }
 }

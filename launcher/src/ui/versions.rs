@@ -257,22 +257,83 @@ impl Launcher {
     }
 
     fn mors_versions(&mut self, cx: &mut Context<Self>) -> (gpui::AnyElement, gpui::AnyElement) {
-        let releases = self.listed_releases();
-        let selected = self.release_selected.clone().or_else(|| releases.first().map(|r| r.tag_name.clone()));
+        let all_releases = self.listed_releases();
+        // Distinct Minecraft versions present across releases and installed builds (newest first).
+        let mut games: Vec<String> = Vec::new();
+        for r in &all_releases {
+            let g = self.release_game(r);
+            if !games.contains(&g) {
+                games.push(g);
+            }
+        }
+        games.sort_by(|a, b| manifest::version_key(b).cmp(&manifest::version_key(a)));
+        // Drop a stale filter if that game version is no longer present.
+        if self.game_filter.as_ref().is_some_and(|f| !games.contains(f)) {
+            self.game_filter = None;
+        }
+        let newest_tag = (!self.releases.is_empty()).then(|| self.releases[0].tag_name.clone());
+        let releases: Vec<github::Release> = match &self.game_filter {
+            Some(filter) => all_releases.into_iter().filter(|r| self.release_game(r) == *filter).collect(),
+            None => all_releases,
+        };
+        let selected = self
+            .release_selected
+            .clone()
+            .filter(|s| releases.iter().any(|r| r.tag_name == *s))
+            .or_else(|| releases.first().map(|r| r.tag_name.clone()));
+
+        let filter_bar = (games.len() > 1).then(|| {
+            let pill = |id: String, label: SharedString, active: bool| {
+                div()
+                    .id(gpui::ElementId::Name(id.into()))
+                    .h(px(26.))
+                    .px(px(10.))
+                    .rounded(px(7.))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .when(active, |d| d.bg(rgb(S2())).text_color(rgb(INK)).font_weight(FontWeight::MEDIUM))
+                    .when(!active, |d| d.text_color(rgb(DIM)).hover(|s| s.bg(rgb(S1()))))
+                    .child(label)
+            };
+            let mut bar = div().flex().flex_wrap().gap(px(4.)).px(px(4.)).child(
+                pill("mc-filter-all".into(), t("All|versions"), self.game_filter.is_none()).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.game_filter = None;
+                        cx.notify();
+                    },
+                )),
+            );
+            for g in games {
+                let active = self.game_filter.as_deref() == Some(g.as_str());
+                let g_click = g.clone();
+                bar = bar.child(pill(format!("mc-filter-{g}"), SharedString::from(g), active).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.game_filter = Some(g_click.clone());
+                        cx.notify();
+                    },
+                )));
+            }
+            bar
+        });
+
         let mut list =
             div().id("rel-list").flex().flex_col().gap(px(4.)).overflow_y_scroll().flex_1().min_h(px(0.)).pb(px(20.));
-        for (n, r) in releases.iter().enumerate() {
+        for r in &releases {
             let tag = r.tag_name.clone();
             let version = r.version().unwrap_or(&r.tag_name).to_owned();
+            let mc = self.release_game(r);
             let on = selected.as_deref() == Some(&r.tag_name);
-            let is = self.release_state(r, n == 0 && !self.releases.is_empty());
+            let is = self.release_state(r, newest_tag.as_deref() == Some(r.tag_name.as_str()));
             let chip = match is {
                 Is::Active => Some((t("Selected|version"), ACCENT)),
                 Is::Installed => Some((t("Installed"), DIM)),
                 Is::New => Some((t("New"), GOOD)),
                 Is::Older => None,
             };
-            let when = short_date(r.published_at.as_deref());
+            let date = short_date(r.published_at.as_deref());
+            let when = if date.is_empty() { format!("Minecraft {mc}") } else { format!("{date} · {mc}") };
             list =
                 list.child(self.version_row(format!("rel-{tag}"), format!("Mors {version}"), when, on, chip).on_click(
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -282,6 +343,15 @@ impl Launcher {
                     }),
                 ));
         }
+        let side_body = div()
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(filter_bar)
+            .child(list)
+            .into_any_element();
         let main = match selected.as_deref().and_then(|s| releases.iter().position(|r| r.tag_name == s)) {
             None => div()
                 .pt(px(40.))
@@ -292,10 +362,20 @@ impl Launcher {
                 ))
                 .into_any_element(),
             Some(i) => {
-                self.release_view(releases[i].clone(), i == 0 && !self.releases.is_empty(), cx).into_any_element()
+                let is_newest = newest_tag.as_deref() == Some(releases[i].tag_name.as_str());
+                self.release_view(releases[i].clone(), is_newest, cx).into_any_element()
             }
         };
-        (list.into_any_element(), main)
+        (side_body, main)
+    }
+
+    fn release_game(&self, r: &github::Release) -> String {
+        if let Some(v) = r.version() {
+            if let Some(g) = self.version_games.get(v) {
+                return g.clone();
+            }
+        }
+        r.game_version()
     }
 
     /// The line of the update check: when it last looked; while the player's own check runs, the
@@ -405,6 +485,9 @@ impl Launcher {
 
     fn release_view(&mut self, r: github::Release, newest: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let version = r.version().unwrap_or(&r.tag_name).to_owned();
+        let mc = self.release_game(&r);
+        let active_game = self.active_game();
+        let cross_mc = self.installed.is_some() && mc != active_game;
         let is = self.release_state(&r, newest);
         let tag = r.tag_name.clone();
         let size = r.package_size(manifest::platform());
@@ -564,6 +647,11 @@ impl Launcher {
         let hint: Option<SharedString> = match is {
             _ if coming.is_some() || waits => None,
             Is::New | Is::Older if job.is_none() => Some(match &self.installed {
+                Some(_) if cross_mc => trf(
+                    "Minecraft {mc}: your {cur_game} build stays installed, and your worlds, settings and profiles stay.",
+                    &[("mc", &mc), ("cur_game", &active_game)],
+                )
+                .into(),
                 Some(cur) => trf(
                     "The Play button starts it from then on; Mors {cur} stays installed to go back to.",
                     &[("cur", cur)],
@@ -571,6 +659,9 @@ impl Launcher {
                 .into(),
                 None => t("The Play button starts it from then on."),
             }),
+            Is::Installed if job.is_none() && cross_mc => {
+                Some(trf("Installed for Minecraft {mc}: switching needs no download.", &[("mc", &mc)]).into())
+            }
             Is::Installed if job.is_none() => Some(t("Installed: switching to it needs no download.")),
             _ => None,
         };
@@ -609,6 +700,18 @@ impl Launcher {
                             .text_size(px(12.))
                             .text_color(rgb(pill_color))
                             .child(pill_word),
+                    )
+                    .child(
+                        div()
+                            .px(px(9.))
+                            .py(px(3.))
+                            .rounded(px(7.))
+                            .bg(rgb(S2()))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(icon("gamepad-2", 12., DIM))
+                            .child(text(12., DIM).child(format!("Minecraft {mc}"))),
                     ),
             )
             .child(metas)

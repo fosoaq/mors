@@ -34,7 +34,7 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     });
     runtime::with(|rt| rt.modules.dig_body = body.unwrap_or_default());
     if runtime::with(|rt| rt.registry.is_on(no_miss_cooldown::ID)) {
-        game.clicks.miss_time = 0;
+        game.hand_input.clicks.miss_time = 0;
     }
     aura(game);
     pay(game);
@@ -790,6 +790,7 @@ pub(in crate::game) fn fake_player(game: &mut Game<'_>) {
         path: play::PositionPath::Linear(at),
         yaw,
         pitch,
+        head_yaw: yaw,
         on_ground: true,
     }));
     let _ =

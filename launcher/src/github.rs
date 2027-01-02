@@ -55,6 +55,22 @@ impl Release {
     pub fn version(&self) -> Option<&str> {
         self.tag_name.strip_prefix("mors-v")
     }
+
+    /// The Minecraft version this release targets (`"26.4.1"`, `"26.3"`…): read from the hidden
+    /// `<!-- mors-game: X -->` note marker when present, else inferred from the Mors version.
+    pub fn game_version(&self) -> String {
+        if let Some(body) = self.body.as_deref() {
+            if let Some((_, rest)) = body.split_once("<!-- mors-game:") {
+                if let Some((ver, _)) = rest.split_once("-->") {
+                    let ver = ver.trim();
+                    if !ver.is_empty() && ver.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) {
+                        return ver.to_owned();
+                    }
+                }
+            }
+        }
+        crate::manifest::infer_game(self.version().unwrap_or_default()).to_owned()
+    }
 }
 
 impl Release {
@@ -481,5 +497,20 @@ mod tests {
         assert_eq!(fs::read(partial_of(&dest)).unwrap(), b"half", "kept for the next try");
         job.join().unwrap();
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn release_game_version_reads_marker_or_infers_from_version() {
+        let make = |tag: &str, body: Option<&str>| Release {
+            tag_name: tag.into(),
+            assets: Vec::new(),
+            body: body.map(str::to_owned),
+            published_at: None,
+            prerelease: false,
+            draft: false,
+        };
+        assert_eq!(make("mors-v0.36.1", Some("## What's new")).game_version(), "26.3");
+        assert_eq!(make("mors-v0.37.0", Some("## What's new\n<!-- mors-game: 26.4.1 -->")).game_version(), "26.4.1");
+        assert_eq!(make("mors-v0.40.0", Some("<!-- mors-game: 26.5 -->")).game_version(), "26.5");
     }
 }

@@ -1,38 +1,39 @@
-From e896176aad48b573732cd168dfca4a175b797967 Mon Sep 17 00:00:00 2001
+From eb1ba81e1cf69ba50706efda0c27e9e2bd7e291b Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 17:00:00 +0200
-Subject: [PATCH 19/26] net, text: every request of the game's own can go
+Subject: [PATCH 19/29] net, text: every request of the game's own can go
  through a mod's proxy; a mod can turn the GUI's text shadows off
 
 ---
- Cargo.lock                                    |  2 +
- crates/horizon-addresses/src/lib.rs           | 21 ++++++++
- crates/horizon-client-render/Cargo.toml       |  3 +-
- crates/horizon-client-render/src/auth.rs      | 17 +++++-
- crates/horizon-client-render/src/hud.rs       | 11 ++++
- .../horizon-client-render/src/pack_browser.rs |  8 ++-
- crates/horizon-client-render/src/report.rs    | 15 +++---
- crates/horizon-client-render/src/skins.rs     |  2 +-
- crates/horizon-client/src/mod_registry.rs     |  4 +-
- crates/horizon-client/src/realms/client.rs    |  4 +-
- crates/horizon-client/src/realms/download.rs  |  2 +-
- crates/horizon-cosmetics/Cargo.toml           |  2 +-
- crates/horizon-cosmetics/src/fetch.rs         | 52 ++++++++++++++++---
- crates/horizon-perf-share/Cargo.toml          |  2 +-
- crates/horizon-perf-share/src/share.rs        | 14 +++--
- crates/horizon-server-files/Cargo.toml        |  3 +-
- crates/horizon-server-files/src/profiles.rs   | 18 +++++--
- crates/horizon-telemetry/Cargo.toml           |  2 +-
- crates/horizon-telemetry/src/lib.rs           | 13 +++++
- crates/horizon-telemetry/src/live.rs          |  2 +-
- crates/horizon-telemetry/src/upload.rs        |  4 +-
- 21 files changed, 164 insertions(+), 37 deletions(-)
+ Cargo.lock                                   |  2 +
+ crates/horizon-addresses/src/lib.rs          | 21 ++++++++
+ crates/horizon-client-render/Cargo.toml      |  3 +-
+ crates/horizon-client-render/src/auth.rs     | 29 ++++++++---
+ crates/horizon-client-render/src/hud.rs      | 10 ++++
+ crates/horizon-client-render/src/hud/text.rs |  1 +
+ crates/horizon-client-render/src/report.rs   | 15 +++---
+ crates/horizon-client/src/mod_registry.rs    |  4 +-
+ crates/horizon-client/src/realms/client.rs   |  4 +-
+ crates/horizon-client/src/realms/download.rs |  2 +-
+ crates/horizon-cosmetics/Cargo.toml          |  2 +-
+ crates/horizon-cosmetics/src/fetch.rs        | 52 +++++++++++++++++---
+ crates/horizon-pack-browser/Cargo.toml       |  2 +-
+ crates/horizon-pack-browser/src/lib.rs       | 24 +++++++--
+ crates/horizon-perf-share/Cargo.toml         |  2 +-
+ crates/horizon-perf-share/src/share.rs       | 14 ++++--
+ crates/horizon-server-files/Cargo.toml       |  3 +-
+ crates/horizon-server-files/src/profiles.rs  | 18 +++++--
+ crates/horizon-telemetry/Cargo.toml          |  2 +-
+ crates/horizon-telemetry/src/lib.rs          | 13 +++++
+ crates/horizon-telemetry/src/live.rs         |  2 +-
+ crates/horizon-telemetry/src/upload.rs       |  4 +-
+ 22 files changed, 184 insertions(+), 45 deletions(-)
 
 diff --git a/Cargo.lock b/Cargo.lock
-index b1f1751b24..44111a685b 100644
+index 5109c045b2..fa00a3272e 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -2637,6 +2637,7 @@ dependencies = [
+@@ -2702,6 +2702,7 @@ dependencies = [
   "flate2",
   "glam",
   "half",
@@ -40,7 +41,7 @@ index b1f1751b24..44111a685b 100644
   "horizon-assets",
   "horizon-client-core",
   "horizon-client-input",
-@@ -3463,6 +3464,7 @@ dependencies = [
+@@ -3652,6 +3653,7 @@ dependencies = [
   "base64 0.22.1",
   "chrono",
   "getrandom 0.3.4",
@@ -49,10 +50,10 @@ index b1f1751b24..44111a685b 100644
   "horizon-java-properties",
   "horizon-protocol",
 diff --git a/crates/horizon-addresses/src/lib.rs b/crates/horizon-addresses/src/lib.rs
-index 5425c6c4ab..d846606b70 100644
+index 0a0a0c28c6..413a1d4ccd 100644
 --- a/crates/horizon-addresses/src/lib.rs
 +++ b/crates/horizon-addresses/src/lib.rs
-@@ -119,3 +119,24 @@ pub const HORIZON_MIXINS_SOURCE: &str =
+@@ -144,3 +144,24 @@ pub const HORIZON_MIXINS_SOURCE: &str =
  /// whose `sdk.json` names their build; a release's tag and file follow. `HORIZON_SDK_BASE`
  /// overrides it.
  pub const SDK_RELEASES: &str = "https://github.com/horizon-rust/horizon/releases/download";
@@ -78,33 +79,42 @@ index 5425c6c4ab..d846606b70 100644
 +    pub const NOWHERE: &str = "http://127.0.0.1:1";
 +}
 diff --git a/crates/horizon-client-render/Cargo.toml b/crates/horizon-client-render/Cargo.toml
-index 6339d7aadc..5d4e07f802 100644
+index d05bf056e6..4cf2eb136f 100644
 --- a/crates/horizon-client-render/Cargo.toml
 +++ b/crates/horizon-client-render/Cargo.toml
-@@ -21,6 +21,7 @@ horizon-client-core = { path = "../horizon-client-core" }
- horizon-client-input = { path = "../horizon-client-input" }
+@@ -22,6 +22,7 @@ horizon-client-input = { path = "../horizon-client-input" }
+ horizon-controllers = { path = "../horizon-controllers" }
  horizon-splitscreen = { path = "../horizon-splitscreen" }
  horizon-command = { path = "../horizon-command" }
 +horizon-addresses = { path = "../horizon-addresses" }
  horizon-core = { path = "../horizon-core" }
  horizon-hdr = { path = "../horizon-hdr" }
  horizon-items = { path = "../horizon-items" }
-@@ -65,7 +66,7 @@ sha2 = "0.10.9"
+@@ -69,7 +70,7 @@ sha2 = "0.10.9"
  smallvec = { version = "1", features = ["const_new"] }
  symphonia = { version = "0.5", default-features = false, features = ["ogg", "vorbis"] }
  unicode-bidi = "0.3.18"
 -ureq = { version = "2", default-features = false, features = ["tls"] }
 +ureq = { version = "2", default-features = false, features = ["tls", "socks-proxy"] }
  wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "metal", "wgsl", "naga-ir"] }
- winit = "0.30.13"
  zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
+ 
 diff --git a/crates/horizon-client-render/src/auth.rs b/crates/horizon-client-render/src/auth.rs
-index 843022bd7e..884b8a37a4 100644
+index 911a660dce..961aa2698d 100644
 --- a/crates/horizon-client-render/src/auth.rs
 +++ b/crates/horizon-client-render/src/auth.rs
-@@ -312,8 +312,23 @@ pub fn discovery_url() -> String {
-         .unwrap_or_else(|| DEFAULT_DISCOVERY.to_owned())
- }
+@@ -5,7 +5,7 @@
+ //! process's memory: it is never logged, printed or written anywhere.
+ use std::{
+     path::Path,
+-    sync::{Arc, Mutex, OnceLock, TryLockError},
++    sync::{Arc, Mutex, TryLockError},
+     time::{Duration, Instant, SystemTime},
+ };
+ 
+@@ -318,27 +318,44 @@ pub fn discovery_url() -> String {
+ /// so requests to other hosts cannot stretch it.
+ const POOL_LIFE: Duration = Duration::from_secs(60);
  
 +pub use horizon_addresses::outgoing::set_proxy;
 +
@@ -121,19 +131,44 @@ index 843022bd7e..884b8a37a4 100644
 +    }
 +}
 +
- pub(crate) fn agent() -> ureq::Agent {
--    ureq::AgentBuilder::new()
-+    outgoing(ureq::AgentBuilder::new())
-         .timeout(Duration::from_secs(15))
-         .user_agent(&format!("Horizon/{}", horizon_core::release::VERSION))
-         .build()
+ /// An agent every request of one kind goes through, so connections (and their TLS handshakes)
+-/// are reused. A new one takes its place each [`POOL_LIFE`].
+-pub(crate) struct SharedAgent(Mutex<Option<(ureq::Agent, Instant)>>);
++/// are reused. A new one takes its place each [`POOL_LIFE`] or when the outgoing proxy changes.
++pub(crate) struct SharedAgent(Mutex<Option<(ureq::Agent, Instant, Option<String>)>>);
+ impl SharedAgent {
+     pub(crate) const fn new() -> Self {
+         Self(Mutex::new(None))
+     }
+     /// The agent, made with `user_agent` and up to `idle` connections kept for each host.
+     pub(crate) fn get(&self, user_agent: &str, idle: usize) -> ureq::Agent {
++        let proxy = horizon_addresses::outgoing::proxy();
+         let mut shared = self.0.lock().unwrap();
+-        if let Some((agent, made)) = shared.as_ref()
++        if let Some((agent, made, cached_proxy)) = shared.as_ref()
+             && made.elapsed() < POOL_LIFE
++            && *cached_proxy == proxy
+         {
+             return agent.clone();
+         }
+-        let agent = ureq::AgentBuilder::new()
++        let agent = outgoing(ureq::AgentBuilder::new())
+             .timeout(Duration::from_secs(15))
+             .max_idle_connections_per_host(idle)
+             .user_agent(user_agent)
+             .build();
+-        *shared = Some((agent.clone(), Instant::now()));
++        *shared = Some((agent.clone(), Instant::now(), proxy));
+         agent
+     }
+ }
 diff --git a/crates/horizon-client-render/src/hud.rs b/crates/horizon-client-render/src/hud.rs
-index c4fa9bb65d..fac517b0b2 100644
+index e60f175256..4d92496a2d 100644
 --- a/crates/horizon-client-render/src/hud.rs
 +++ b/crates/horizon-client-render/src/hud.rs
-@@ -2529,6 +2529,16 @@ fn clip_quad(q: [HudVertex; 6], [x0, y0, x1, y1]: [f32; 4], out: &mut Vec<HudVer
-     out.extend([0, 1, 2, 0, 2, 3].map(|i| c[i]));
- }
+@@ -50,6 +50,16 @@ mod image_decode;
+ mod renderer;
+ mod text;
  
 +/// Whether the GUI's text has vanilla's shadow (text in the world keeps its own): a native mod
 +/// with a look of its own turns it off for the screens it restyles.
@@ -141,47 +176,25 @@ index c4fa9bb65d..fac517b0b2 100644
 +pub fn set_text_shadows(on: bool) {
 +    TEXT_SHADOWS.store(on, std::sync::atomic::Ordering::Relaxed);
 +}
-+fn text_shadows() -> bool {
++pub(super) fn text_shadows() -> bool {
 +    TEXT_SHADOWS.load(std::sync::atomic::Ordering::Relaxed)
 +}
 +
- impl HudBatch {
-     /// Window.calculateScale: the largest scale keeping >= 320x240 GUI pixels,
-     /// capped by the GUI Scale option (0 = auto).
-@@ -3517,6 +3527,7 @@ impl HudBatch {
+ pub use atlas::{MISSING_SPRITE, dump_atlas};
+ use atlas::{
+     PackedImage, animation_of, bitmap_font_textures, first_frame, gui_sprite_fits_atlas,
+diff --git a/crates/horizon-client-render/src/hud/text.rs b/crates/horizon-client-render/src/hud/text.rs
+index 44c4fb8ba7..6294ac4349 100644
+--- a/crates/horizon-client-render/src/hud/text.rs
++++ b/crates/horizon-client-render/src/hud/text.rs
+@@ -288,6 +288,7 @@ impl HudBatch {
          world: bool,
          outline: Option<(u32, [f32; 2])>,
      ) {
-+        let shadow = shadow && (world || text_shadows());
++        let shadow = shadow && (world || super::text_shadows());
          let font = &atlas.font;
          self.patches.extend(font.take_patches());
          let white = font.white();
-diff --git a/crates/horizon-client-render/src/pack_browser.rs b/crates/horizon-client-render/src/pack_browser.rs
-index 78ee00d32e..05928f6390 100644
---- a/crates/horizon-client-render/src/pack_browser.rs
-+++ b/crates/horizon-client-render/src/pack_browser.rs
-@@ -470,7 +470,9 @@ fn https_only(url: &str) -> Result<(), String> {
- }
- 
- fn get_text(url: &str) -> Result<String, String> {
--    ureq::get(url)
-+    crate::auth::outgoing(ureq::AgentBuilder::new())
-+        .build()
-+        .get(url)
-         .set("User-Agent", AGENT)
-         .call()
-         .map_err(|e| e.to_string())?
-@@ -481,7 +483,9 @@ fn get_text(url: &str) -> Result<String, String> {
- fn get_bytes(url: &str, max: usize) -> Result<Vec<u8>, String> {
-     use std::io::Read;
-     https_only(url)?;
--    let response = ureq::get(url)
-+    let response = crate::auth::outgoing(ureq::AgentBuilder::new())
-+        .build()
-+        .get(url)
-         .set("User-Agent", AGENT)
-         .call()
-         .map_err(|e| e.to_string())?;
 diff --git a/crates/horizon-client-render/src/report.rs b/crates/horizon-client-render/src/report.rs
 index abf53b1f97..43cc472cc7 100644
 --- a/crates/horizon-client-render/src/report.rs
@@ -208,33 +221,20 @@ index abf53b1f97..43cc472cc7 100644
          .post(url)
          .set("Authorization", &format!("Bearer {bearer}"))
          .set("Content-Type", "application/json; charset=utf-8")
-diff --git a/crates/horizon-client-render/src/skins.rs b/crates/horizon-client-render/src/skins.rs
-index 37fec4797f..202dc42f39 100644
---- a/crates/horizon-client-render/src/skins.rs
-+++ b/crates/horizon-client-render/src/skins.rs
-@@ -1877,7 +1877,7 @@ impl SkinSlots {
- /// uses https): the body of a 2xx answer, 16 MiB at most, after redirects.
- fn http_get(url: &str) -> Option<Vec<u8>> {
-     use std::io::Read;
--    let response = ureq::AgentBuilder::new()
-+    let response = crate::auth::outgoing(ureq::AgentBuilder::new())
-         .timeout(std::time::Duration::from_secs(15))
-         .user_agent("Java")
-         .build()
 diff --git a/crates/horizon-client/src/mod_registry.rs b/crates/horizon-client/src/mod_registry.rs
-index ec776c15cc..58586fb944 100644
+index 40ae7cbcf4..27b22232de 100644
 --- a/crates/horizon-client/src/mod_registry.rs
 +++ b/crates/horizon-client/src/mod_registry.rs
-@@ -60,7 +60,7 @@ fn fetch_text(at: &str) -> Result<String, String> {
-     if !at.starts_with("https://") {
-         return fs::read_to_string(at).map_err(|e| format!("{at}: {e}"));
+@@ -61,7 +61,7 @@ fn fetch_text(at: &str) -> Result<String, String> {
+         let file = fs::File::open(at).map_err(|e| format!("{at}: {e}"))?;
+         return index::read_index_text(file).map_err(|e| format!("{at}: {e}"));
      }
 -    let response = ureq::get(at)
 +    let response = horizon_client_render::auth::outgoing(ureq::AgentBuilder::new()).build().get(at)
          .set("User-Agent", AGENT)
          .call()
          .map_err(|e| match e {
-@@ -271,7 +271,7 @@ pub fn download(url: &str, max: u64) -> Result<Vec<u8>, String> {
+@@ -266,7 +266,7 @@ pub fn download(url: &str, max: u64) -> Result<Vec<u8>, String> {
      if !url.starts_with("https://") {
          return Err(format!("{url} is not an https address"));
      }
@@ -244,10 +244,10 @@ index ec776c15cc..58586fb944 100644
          .call()
          .map_err(|e| e.to_string())?;
 diff --git a/crates/horizon-client/src/realms/client.rs b/crates/horizon-client/src/realms/client.rs
-index 462fd342a6..f9029b64fd 100644
+index 17e52a6bfe..16709c3f5f 100644
 --- a/crates/horizon-client/src/realms/client.rs
 +++ b/crates/horizon-client/src/realms/client.rs
-@@ -1223,7 +1223,7 @@ impl RealmsClient {
+@@ -1209,7 +1209,7 @@ impl RealmsClient {
          connect_timeout: Duration,
          read_timeout: Duration,
      ) -> ureq::Request {
@@ -256,7 +256,7 @@ index 462fd342a6..f9029b64fd 100644
              .timeout_connect(connect_timeout)
              .timeout_read(read_timeout)
              .user_agent(&user_agent())
-@@ -1743,7 +1743,7 @@ impl RealmsClient {
+@@ -1733,7 +1733,7 @@ impl RealmsClient {
                  written,
                  cancel,
              };
@@ -266,7 +266,7 @@ index 462fd342a6..f9029b64fd 100644
                  .timeout(Duration::from_secs(600))
                  // A redirect must not carry the upload cookie to another host.
 diff --git a/crates/horizon-client/src/realms/download.rs b/crates/horizon-client/src/realms/download.rs
-index e29d288d6a..73cce59b72 100644
+index 93cfab3f4f..0b01408799 100644
 --- a/crates/horizon-client/src/realms/download.rs
 +++ b/crates/horizon-client/src/realms/download.rs
 @@ -186,7 +186,7 @@ pub fn download_world(
@@ -279,10 +279,10 @@ index e29d288d6a..73cce59b72 100644
          .timeout_read(READ_TIMEOUT)
          .user_agent(&format!("Java/{}", horizon_core::version::JAVA_VERSION))
 diff --git a/crates/horizon-cosmetics/Cargo.toml b/crates/horizon-cosmetics/Cargo.toml
-index 959ea09b61..b47475d65e 100644
+index 6c660d0613..34883a2699 100644
 --- a/crates/horizon-cosmetics/Cargo.toml
 +++ b/crates/horizon-cosmetics/Cargo.toml
-@@ -14,7 +14,7 @@ png = "0.18"
+@@ -15,7 +15,7 @@ png = "0.18"
  sha1 = "0.10"
  serde = { version = "1", features = ["derive"] }
  serde_json = "1.0.151"
@@ -387,24 +387,91 @@ index 5bc06caa63..ba16786b11 100644
 +    }
 +}
 +
+diff --git a/crates/horizon-pack-browser/Cargo.toml b/crates/horizon-pack-browser/Cargo.toml
+index e23c570a01..d0587b4f49 100644
+--- a/crates/horizon-pack-browser/Cargo.toml
++++ b/crates/horizon-pack-browser/Cargo.toml
+@@ -12,7 +12,7 @@ horizon-modrinth = { path = "../horizon-modrinth" }
+ horizon-platform = { path = "../horizon-platform" }
+ serde_json = "1"
+ sha1 = "0.10"
+-ureq = { version = "2", default-features = false, features = ["tls"] }
++ureq = { version = "2", default-features = false, features = ["tls", "socks-proxy"] }
+ 
+ [lints]
+ workspace = true
+diff --git a/crates/horizon-pack-browser/src/lib.rs b/crates/horizon-pack-browser/src/lib.rs
+index 22092e2515..4a9fe4815b 100644
+--- a/crates/horizon-pack-browser/src/lib.rs
++++ b/crates/horizon-pack-browser/src/lib.rs
+@@ -28,14 +28,28 @@ const PACK_TIMEOUT: Duration = Duration::from_secs(900);
+ const MAX_JSON_BYTES: usize = 16 << 20;
+ 
+ /// ureq checks HTTPS on every redirect. The request deadline covers the response body too.
+-static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+-    ureq::AgentBuilder::new()
++fn build_client(builder: ureq::AgentBuilder) -> ureq::Agent {
++    builder
+         .user_agent(AGENT)
+         .https_only(true)
+         .timeout_connect(Duration::from_secs(15))
+         .timeout(LOOKUP_TIMEOUT)
+         .build()
+-});
++}
++
++static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| build_client(ureq::AgentBuilder::new()));
++
++fn client() -> ureq::Agent {
++    use horizon_addresses::outgoing::{NOWHERE, proxy};
++    let Some(address) = proxy() else {
++        return CLIENT.clone();
++    };
++    let builder = match ureq::Proxy::new(address).or_else(|_| ureq::Proxy::new(NOWHERE)) {
++        Ok(proxy) => ureq::AgentBuilder::new().proxy(proxy),
++        Err(_) => ureq::AgentBuilder::new().timeout(Duration::ZERO),
++    };
++    build_client(builder)
++}
+ 
+ /// Hits one search asks for. The list shows them all; Modrinth's own cap is 100.
+ pub const LIMIT: usize = 20;
+@@ -220,7 +234,7 @@ fn get_text(url: &str) -> Result<String, String> {
+ 
+ /// The text at `url`, `None` when there is nothing there (404).
+ fn get_found(url: &str) -> Result<Option<String>, String> {
+-    match CLIENT.get(url).call() {
++    match client().get(url).call() {
+         Ok(response) => read_text(response.into_reader(), url, MAX_JSON_BYTES).map(Some),
+         Err(ureq::Error::Status(404, _)) => Ok(None),
+         Err(e) => Err(e.to_string()),
+@@ -229,7 +243,7 @@ fn get_found(url: &str) -> Result<Option<String>, String> {
+ 
+ fn get_bytes(url: &str, max: usize, timeout: Duration) -> Result<Vec<u8>, String> {
+     https_only(url)?;
+-    let response = CLIENT
++    let response = client()
+         .get(url)
+         .timeout(timeout)
+         .call()
 diff --git a/crates/horizon-perf-share/Cargo.toml b/crates/horizon-perf-share/Cargo.toml
-index 04f59daf3f..36f68e4c8b 100644
+index f7a661588a..842d38e1c4 100644
 --- a/crates/horizon-perf-share/Cargo.toml
 +++ b/crates/horizon-perf-share/Cargo.toml
-@@ -14,7 +14,7 @@ log = "0.4"
- open = "5"
+@@ -14,7 +14,7 @@ open = "5"
  serde = { version = "1", features = ["derive"] }
  serde_json = "1"
+ sha2 = "0.10"
 -ureq = { version = "2", default-features = false, features = ["tls"] }
 +ureq = { version = "2", default-features = false, features = ["tls", "socks-proxy"] }
  url = "2"
  
  [lints]
 diff --git a/crates/horizon-perf-share/src/share.rs b/crates/horizon-perf-share/src/share.rs
-index a1004bf44b..fb7fe1502e 100644
+index ef61104655..18b69addf8 100644
 --- a/crates/horizon-perf-share/src/share.rs
 +++ b/crates/horizon-perf-share/src/share.rs
-@@ -56,11 +56,17 @@ struct ErrorDetail {
+@@ -57,11 +57,17 @@ struct ErrorDetail {
  }
  
  fn agent() -> ureq::Agent {
@@ -427,7 +494,7 @@ index a1004bf44b..fb7fe1502e 100644
  
  /// Why a pin failed: the upload is gone from the server (expired or deleted), or anything else.
 diff --git a/crates/horizon-server-files/Cargo.toml b/crates/horizon-server-files/Cargo.toml
-index 561a6cd667..087014ec02 100644
+index 94db85e4aa..e3d6bc301b 100644
 --- a/crates/horizon-server-files/Cargo.toml
 +++ b/crates/horizon-server-files/Cargo.toml
 @@ -7,6 +7,7 @@ rust-version.workspace = true
@@ -438,7 +505,7 @@ index 561a6cd667..087014ec02 100644
  horizon-core = { path = "../horizon-core" }
  # server.properties and eula.txt are Java-properties files; the parser is shared with horizon-mod-wasm.
  horizon-java-properties = { path = "../horizon-java-properties" }
-@@ -18,7 +19,7 @@ getrandom = "0.3"
+@@ -17,7 +18,7 @@ getrandom = "0.3"
  # Online mode: finding accounts by name (the services' profiles endpoint).
  # Secure chat: the services' public keys arrive base64-encoded.
  base64 = "0.22"
@@ -448,10 +515,10 @@ index 561a6cd667..087014ec02 100644
  chrono = { version = "0.4.42", default-features = false, features = ["clock", "std"] }
  # Whether that zone is UTC itself, which Java names `UTC` rather than `GMT`.
 diff --git a/crates/horizon-server-files/src/profiles.rs b/crates/horizon-server-files/src/profiles.rs
-index fc0fe6e108..a9e782d4cf 100644
+index 2d470a3ddf..8efb4e9d88 100644
 --- a/crates/horizon-server-files/src/profiles.rs
 +++ b/crates/horizon-server-files/src/profiles.rs
-@@ -68,10 +68,22 @@ impl fmt::Display for NoAnswer {
+@@ -68,6 +68,18 @@ impl fmt::Display for NoAnswer {
      }
  }
  
@@ -470,12 +537,16 @@ index fc0fe6e108..a9e782d4cf 100644
  /// find_by_name, telling an account that doesn't exist (`Ok(None)`: the endpoint's 404, or 204)
  /// from services that didn't answer (`Err`).
  pub fn look_up_by_name(discovery: &str, name: &str) -> Result<Option<NameAndId>, NoAnswer> {
--    let agent = ureq::AgentBuilder::new()
-+    let agent = outgoing(ureq::AgentBuilder::new())
-         .timeout(Duration::from_secs(15))
-         .user_agent(&format!("Horizon/{}", horizon_core::release::VERSION))
-         .build();
-@@ -122,7 +134,7 @@ pub fn look_up_by_name_patiently(
+@@ -82,7 +94,7 @@ pub(crate) struct NameLookup {
+ 
+ impl NameLookup {
+     pub(crate) fn discover(discovery: &str) -> Result<Self, NoAnswer> {
+-        let agent = ureq::AgentBuilder::new()
++        let agent = outgoing(ureq::AgentBuilder::new())
+             .timeout(Duration::from_secs(15))
+             .user_agent(&format!("Horizon/{}", horizon_core::release::VERSION))
+             .build();
+@@ -140,7 +152,7 @@ pub fn look_up_by_name_patiently(
  /// Finding a player by id on the session service, as the management protocol does for a player given by
  /// id that the user cache doesn't know: the `session` / `getProfileById` endpoint, or None.
  pub fn find_by_id(discovery: &str, id: u128) -> Option<NameAndId> {
@@ -484,7 +555,7 @@ index fc0fe6e108..a9e782d4cf 100644
          .timeout(Duration::from_secs(15))
          .user_agent(&format!("Horizon/{}", horizon_core::release::VERSION))
          .build();
-@@ -157,7 +169,7 @@ pub struct ServicesKeySets {
+@@ -175,7 +187,7 @@ pub struct ServicesKeySets {
  /// line vanilla logs, after which it has no keys.
  pub fn fetch_services_key_sets(discovery: &str) -> Result<ServicesKeySets, &'static str> {
      const FAILED: &str = "Failed to request Minecraft Services public key";
@@ -507,10 +578,10 @@ index dfb2abda56..a272b28aa0 100644
  [features]
  default = ["upload", "live"]
 diff --git a/crates/horizon-telemetry/src/lib.rs b/crates/horizon-telemetry/src/lib.rs
-index 077fb2b9ca..f468a440b8 100644
+index c303cd55eb..0abf59a61c 100644
 --- a/crates/horizon-telemetry/src/lib.rs
 +++ b/crates/horizon-telemetry/src/lib.rs
-@@ -125,6 +125,19 @@ pub(crate) mod test_home {
+@@ -137,6 +137,19 @@ pub(crate) mod test_home {
      }
  }
  
@@ -544,10 +615,10 @@ index 4ef661ec82..e07588e0fb 100644
          .build()
  }
 diff --git a/crates/horizon-telemetry/src/upload.rs b/crates/horizon-telemetry/src/upload.rs
-index 05c1999cc7..aa666de4e6 100644
+index 982e7c7c95..2126e62645 100644
 --- a/crates/horizon-telemetry/src/upload.rs
 +++ b/crates/horizon-telemetry/src/upload.rs
-@@ -55,7 +55,9 @@ fn save(home: &Path, state: &State) {
+@@ -56,7 +56,9 @@ fn save(home: &Path, state: &State) {
  }
  
  fn agent() -> ureq::Agent {
@@ -557,7 +628,7 @@ index 05c1999cc7..aa666de4e6 100644
 +        .build()
  }
  
- /// Sends what the player allows to `endpoint` (`https://host`, without a trailing slash).
+ /// Keeps batches and "Delete my data" apart, in this process and others, until the file it gives
 -- 
 2.54.0 (Apple Git-157)
 

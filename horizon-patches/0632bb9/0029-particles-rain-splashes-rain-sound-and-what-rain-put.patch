@@ -1,8 +1,8 @@
-From 3e35a524c792e74a17615411471887dadf8fbebb Mon Sep 17 00:00:00 2001
+From 7707470655c2f2f54721359cf875419919f2e861 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 15:47:47 +0200
-Subject: [PATCH] particles: rain splashes, rain sound and what rain puts out
- follow the weather the frame draws
+Subject: [PATCH 29/29] particles: rain splashes, rain sound and what rain puts
+ out follow the weather the frame draws
 
 A client mod's sky_environment answer changed the rain the frame draws, but the splashes, the rain sound and animate_tick's raining_at still read the world's level. Gameplay keeps the world's level.
 ---
@@ -10,10 +10,10 @@ A client mod's sky_environment answer changed the rain the frame draws, but the 
  1 file changed, 3 insertions(+), 1 deletion(-)
 
 diff --git a/crates/horizon-client/src/game/interface/render_tick.rs b/crates/horizon-client/src/game/interface/render_tick.rs
-index ded4d5ee7b..3851188be6 100644
+index 5642c996ec..de184e3ce2 100644
 --- a/crates/horizon-client/src/game/interface/render_tick.rs
 +++ b/crates/horizon-client/src/game/interface/render_tick.rs
-@@ -706,7 +706,9 @@ impl Game<'_> {
+@@ -801,7 +801,9 @@ impl Game<'_> {
          if let Some(e) = eye {
              self.particles.camera = e;
          }

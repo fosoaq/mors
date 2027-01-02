@@ -307,7 +307,7 @@ impl Cli {
         match self.run(&["prepare", "--version", version], log) {
             Ok(_) => Ok(()),
             Err(first) => {
-                log(format!("No installed Minecraft 26.3 to use ({first}); downloading it from Mojang."));
+                log(format!("No installed Minecraft to use ({first}); downloading it from Mojang."));
                 self.run(&["prepare", "--version", version, "--download"], log).map(drop)
             }
         }

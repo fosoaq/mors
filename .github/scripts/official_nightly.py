@@ -76,7 +76,12 @@ IGNORED = [
 ]
 # The fork's patches may touch these watched files: they are the ones compared with an official client on the wire.
 # A patch in any other watched file would change the negotiation, and the label would lie about it.
-PATCHED_AND_VERIFIED = {f"{SRC}/net.rs", f"{SRC}/net/queued_writer.rs"}
+PATCHED_AND_VERIFIED = {
+    f"{SRC}/net.rs",
+    f"{SRC}/net/queued_writer.rs",
+    f"{SRC}/net/play_loop.rs",
+    f"{SRC}/net/reason.rs",
+}
 
 
 # The files a label pull request changes, and nothing else.
@@ -320,7 +325,7 @@ def body(result):
         f"{result['short']}`. Players move to it as the launcher updates them, so the build Mors names to a Horizon "
         f"server moves to it too (`.github/official-build.txt`, now `{result['date']} {result['short']}`).\n\n"
         f"What was checked:\n- {checked}\n"
-        f"- The fork's patches change handshake files only in `net.rs` and `net/queued_writer.rs`, which were "
+        f"- The fork's patches change handshake files only in `net.rs`, `net/queued_writer.rs` and `net/play_loop.rs`, which were "
         f"compared with an official client on the wire.\n\n"
         f"How it is tested: CI builds the game base under the new label (named after the Nightly's commit) on all "
         f"three systems and rehearses the release.\n\n"

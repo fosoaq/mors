@@ -174,6 +174,9 @@ pub struct ClientInstalled {
     pub release: String,
     /// Mors' version.
     pub version: String,
+    /// The Minecraft version this build plays (`"26.4.1"`, `"26.3"`…).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub game: String,
     /// The Horizon commit it was built on.
     pub horizon: String,
     /// The base version folder (`nightly-2026-11-24-ae632ed`).
@@ -191,6 +194,11 @@ impl State {
     /// Every installed version, the one in use first.
     pub fn installed(&self) -> impl Iterator<Item = &ClientInstalled> {
         self.client.iter().chain(&self.kept)
+    }
+
+    /// The Minecraft version of the selected client (or the default when nothing is installed).
+    pub fn active_game(&self) -> &str {
+        self.client.as_ref().map(|c| c.game_version()).unwrap_or(crate::content::DEFAULT_GAME)
     }
 
     /// Notes the ready builds the signed manifest of the release `release` names now, for the installed version made
@@ -227,6 +235,11 @@ impl CliInstalled {
 }
 
 impl ClientInstalled {
+    /// The Minecraft version this build plays (inferred from Mors' version for older state files).
+    pub fn game_version(&self) -> &str {
+        if self.game.is_empty() { crate::manifest::infer_game(&self.version) } else { &self.game }
+    }
+
     /// Whether Minecraft's files the CLI prepares are on the disk. A native build shares its
     /// base's, in `.local/`. Asked of the disk each time: a remembered "prepared" outlived the
     /// files once (a reinstall of the shared base), and the game then never started.
@@ -284,6 +297,7 @@ mod tests {
         let one = |version: &str| ClientInstalled {
             release: String::new(),
             version: version.into(),
+            game: String::new(),
             horizon: String::new(),
             base: format!("base-{version}"),
             build: format!("build-{version}"),
@@ -314,6 +328,7 @@ mod tests {
         let one = |release: &str, build: &str| ClientInstalled {
             release: release.into(),
             version: "0.30.0".into(),
+            game: String::new(),
             horizon: String::new(),
             base: "b".into(),
             build: build.into(),

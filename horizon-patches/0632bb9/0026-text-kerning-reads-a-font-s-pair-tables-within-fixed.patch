@@ -1,7 +1,7 @@
-From a279ba97e5a662078786dade20c8c541fcb8b0ff Mon Sep 17 00:00:00 2001
+From 4b5d50f410c4abf0da8b25919e3f2573017e277f Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 12:00:00 +0200
-Subject: [PATCH 27/27] text: kerning reads a font's pair tables within fixed
+Subject: [PATCH 26/29] text: kerning reads a font's pair tables within fixed
  caps and no longer leaks them
 
 A font file comes from a server's resource pack, and the kerning reader trusted it:
@@ -23,7 +23,7 @@ checked id that stops resolving once the table is gone.
  create mode 100644 crates/horizon-client-render/src/font/kerning/tests.rs
 
 diff --git a/crates/horizon-client-render/src/font.rs b/crates/horizon-client-render/src/font.rs
-index 4b481b304e..9ccea14285 100644
+index dff5bed487..64ae741fc8 100644
 --- a/crates/horizon-client-render/src/font.rs
 +++ b/crates/horizon-client-render/src/font.rs
 @@ -433,7 +433,7 @@ struct TrueType {
@@ -35,7 +35,7 @@ index 4b481b304e..9ccea14285 100644
  }
  enum Provider {
      Space(Filter, HashMap<char, f32>),
-@@ -1191,7 +1191,12 @@ impl TrueType {
+@@ -1251,7 +1251,12 @@ impl TrueType {
          self.kerning.then(|| {
              let os = self.oversample.get();
              let unit = self.font.as_scaled(self.scale.get()).h_scale_factor() / os;

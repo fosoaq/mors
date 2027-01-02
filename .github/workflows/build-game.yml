@@ -116,14 +116,14 @@ jobs:
     env:
       RUST: "1.99.1"
       LAUNCHER: "0.2.108"
-      EXPORTERS_SHA256: "73fecc8b330a93c5efed1b812a9047e6c411dfb26466831747528681b007f016"
+      EXPORTERS_SHA256: "cf0f669d8850cd178c77d3ae24d5e3de71a79d289dc5d6a4f31b77152c7132bd"
       WASM_SHA256: "3c647d91c7c943ffb65a31ec406392de328daa7a6d2779e44e71c3561068b7dc"
       # horizon-mixins at the pin's mixins_tool::REV, kept in `deps`.
       MIXINS_REV: "4b21053b491513f3991272cca1898e39889de06c"
       MIXINS_DATE: "2026-12-12T14:42:41Z"
       MIXINS_SHA256: "14e94b5b4ec398321a6bc45f46a0881578898d58592caea4b7f8a312109bfc37"
       # The date in the base's name (nightly-<date>-<upstream short>): the day of the upstream commit.
-      BASE_DATE: "2026-12-19"
+      BASE_DATE: "2027-01-01"
       # The macOS the README promises: every shipped program is checked against it.
       PROMISED: "13.0"
       PLATFORM: ${{ matrix.platform }}
@@ -191,7 +191,9 @@ jobs:
               sudo mkdir -p "$W" && sudo chown "$USER" "$W"
               sudo apt-get update -q
               # libxkbcommon-x11-0 brings libxkbcommon0 and libxcb1: the launcher's only non-libc libraries.
-              sudo apt-get install -y -q --no-install-recommends libxkbcommon-x11-0 libasound2-dev libudev-dev
+              # cmake and X11 dev headers are needed by sdl3-sys when building the game base.
+              sudo apt-get install -y -q --no-install-recommends libxkbcommon-x11-0 libasound2-dev libudev-dev cmake \
+                libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxtst-dev
               df -h /; nproc; free -g ;;
             macOS)
               mkdir -p "$W"

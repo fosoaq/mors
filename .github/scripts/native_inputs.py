@@ -31,7 +31,7 @@ def prepared_mark(home: Path, base: str) -> None:
     try:
         game = json.loads((version / "research-lock.json").read_text())["minecraft"]["version"]
     except (OSError, ValueError, KeyError):
-        game = "26.3"
+        game = "26.4.1"
     resources = version / ".local" / "horizon-client" / game
     resources.mkdir(parents=True, exist_ok=True)
     manifest = resources / "horizon-resources.json"

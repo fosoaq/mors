@@ -1,30 +1,21 @@
-From 815cd30aecf351060a92e540c5d9969243c64ec1 Mon Sep 17 00:00:00 2001
+From c01987fcb9dd4d55d39a13657b7c12175966b02c Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 01:36:51 +0200
-Subject: [PATCH 16/26] auth: a mod can switch the signed-in account or play
+Subject: [PATCH 16/29] auth: a mod can switch the signed-in account or play
  offline under a name, and read the launcher's accounts
 
 ---
- crates/horizon-client-render/src/auth.rs      | 35 ++++++++++++++++---
+ crates/horizon-client-render/src/auth.rs      | 33 ++++++++++++++++---
  .../src/game/runtime/launch_options.rs        |  6 +++-
  .../src/game/runtime/split/launcher.rs        |  2 +-
  .../src/game/runtime/split/mod.rs             |  2 +-
- 4 files changed, 37 insertions(+), 8 deletions(-)
+ 4 files changed, 36 insertions(+), 7 deletions(-)
 
 diff --git a/crates/horizon-client-render/src/auth.rs b/crates/horizon-client-render/src/auth.rs
-index e515a1a952..843022bd7e 100644
+index d1c1442b05..911a660dce 100644
 --- a/crates/horizon-client-render/src/auth.rs
 +++ b/crates/horizon-client-render/src/auth.rs
-@@ -5,7 +5,7 @@
- //! process's memory: it is never logged, printed or written anywhere.
- use std::{
-     path::Path,
--    sync::{Arc, Mutex, OnceLock},
-+    sync::{Arc, Mutex},
-     time::{Duration, SystemTime},
- };
- 
-@@ -123,14 +123,39 @@ impl AuthSession {
+@@ -124,14 +124,39 @@ impl AuthSession {
      }
  }
  
@@ -69,10 +60,10 @@ index e515a1a952..843022bd7e 100644
  
  /// The longest wait a `Retry-After` header may ask for: enough for the
 diff --git a/crates/horizon-client/src/game/runtime/launch_options.rs b/crates/horizon-client/src/game/runtime/launch_options.rs
-index bdddb72d12..33c1011ab5 100644
+index d320395219..12bcd710f7 100644
 --- a/crates/horizon-client/src/game/runtime/launch_options.rs
 +++ b/crates/horizon-client/src/game/runtime/launch_options.rs
-@@ -105,7 +105,11 @@ impl Options {
+@@ -125,7 +125,11 @@ impl Options {
      /// The name to join servers with: the one given, else the offline name kept
      /// next to options.txt (created on first use).
      pub(super) fn player_name(&self) -> String {
@@ -99,7 +90,7 @@ index 5efac9d1b7..1d83fbf30a 100644
  }
  
 diff --git a/crates/horizon-client/src/game/runtime/split/mod.rs b/crates/horizon-client/src/game/runtime/split/mod.rs
-index 6cb8044a95..e4f530f558 100644
+index b9b7496c74..d443590097 100644
 --- a/crates/horizon-client/src/game/runtime/split/mod.rs
 +++ b/crates/horizon-client/src/game/runtime/split/mod.rs
 @@ -53,7 +53,7 @@ use winit::{

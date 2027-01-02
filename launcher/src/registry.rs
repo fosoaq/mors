@@ -71,24 +71,43 @@ impl Entry {
         self.icon.starts_with("https://").then(|| self.icon.clone())
     }
 
-    /// The newest version made for Horizon's game (of two from one day, the first: the registry's rule).
-    pub fn latest(&self) -> Option<&Version> {
+    /// The newest version made for `game` (of two from one day, the first: the registry's rule).
+    pub fn latest_for(&self, game: &str) -> Option<&Version> {
         self.versions
             .iter()
             .rev()
-            .filter(|v| v.game.is_empty() || v.game == crate::content::GAME)
+            .filter(|v| v.game.is_empty() || v.game == game)
             .max_by(|a, b| a.published.cmp(&b.published))
+    }
+
+    /// The newest version made for the default game version.
+    pub fn latest(&self) -> Option<&Version> {
+        self.latest_for(crate::content::DEFAULT_GAME)
     }
 
     pub fn native(&self) -> bool {
         self.kind == "native-mod"
     }
 
-    /// Whether the registry gives a file and its checksum for this game.
+    /// The download URL for `game`, checked against the registry's release naming rule.
+    pub fn download_url_for(&self, game: &str) -> Option<String> {
+        let v = self.latest_for(game)?;
+        (v.sha256.len() == 64).then(|| file_url(&self.id, &v.version, &v.file)).flatten()
+    }
+
+    /// Whether the registry gives a file and its checksum for `game`.
+    pub fn installable_for(&self, game: &str) -> bool {
+        self.download_url_for(game).is_some()
+    }
+
+    /// Whether the registry gives a file and its checksum for any Minecraft version.
+    pub fn has_any_installable(&self) -> bool {
+        self.versions.iter().any(|v| v.sha256.len() == 64 && file_url(&self.id, &v.version, &v.file).is_some())
+    }
+
+    /// Whether the registry gives a file and its checksum for the default game.
     pub fn installable(&self) -> bool {
-        self.latest().is_some_and(|v| {
-            v.sha256.len() == 64 && file_url(&self.id, &v.version, &v.file).is_some_and(|u| u == self.download)
-        })
+        self.installable_for(crate::content::DEFAULT_GAME)
     }
 }
 
@@ -116,7 +135,7 @@ pub fn cached(home: &Path) -> Option<(Vec<Entry>, bool)> {
     let c: Cached = serde_json::from_slice(&fs::read(home.join("horizon-registry.json")).ok()?).ok()?;
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     // A list an older launcher kept names no file in the registry's releases: read it anew.
-    c.entries.iter().any(Entry::installable).then(|| (c.entries, now.saturating_sub(c.at) < FRESH.as_secs()))
+    c.entries.iter().any(Entry::has_any_installable).then(|| (c.entries, now.saturating_sub(c.at) < FRESH.as_secs()))
 }
 
 /// Reads the registry's index and keeps its entries.
@@ -200,7 +219,7 @@ fn parse(index: impl std::io::Read) -> Result<Vec<Entry>, String> {
             });
         }
         entry.download = entry.latest().and_then(|v| file_url(&entry.id, &v.version, &v.file)).unwrap_or_default();
-        if crate::mods::plain_id(&entry.id) && entry.installable() {
+        if crate::mods::plain_id(&entry.id) && entry.has_any_installable() {
             out.push(entry);
         }
     }
@@ -215,11 +234,11 @@ fn agent() -> Result<ureq::Agent, String> {
     crate::net::agent(ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).user_agent("mors-launcher"))
 }
 
-/// The entries of the kinds a tab lists, matching `text`.
-pub fn search<'a>(all: &'a [Entry], kinds: &[&str], text: &str) -> Vec<&'a Entry> {
+/// The entries of the kinds a tab lists, compatible with `game`, matching `text`.
+pub fn search<'a>(all: &'a [Entry], kinds: &[&str], text: &str, game: &str) -> Vec<&'a Entry> {
     let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
     all.iter()
-        .filter(|e| kinds.contains(&e.kind.as_str()))
+        .filter(|e| kinds.contains(&e.kind.as_str()) && e.installable_for(game))
         .filter(|e| {
             let hay = format!("{} {} {} {} {}", e.name, e.summary, e.id, e.tags.join(" "), e.categories.join(" "))
                 .to_lowercase();
@@ -228,14 +247,17 @@ pub fn search<'a>(all: &'a [Entry], kinds: &[&str], text: &str) -> Vec<&'a Entry
         .collect()
 }
 
-/// Whether `reviewed` names the same file with the same SHA-256 as the newest version of `index`.
-fn agrees(index: &Entry, reviewed: &Entry) -> bool {
+/// Whether `reviewed` names the same file with the same SHA-256 as the newest version of `index` for `game`.
+fn agrees(index: &Entry, reviewed: &Entry, game: &str) -> bool {
     if index.id != reviewed.id {
         return false;
     }
     let (Some(a), Some(b)) = (
-        index.latest(),
-        reviewed.versions.iter().find(|v| v.version == index.latest().map(|m| m.version.clone()).unwrap_or_default()),
+        index.latest_for(game),
+        reviewed
+            .versions
+            .iter()
+            .find(|v| v.version == index.latest_for(game).map(|m| m.version.clone()).unwrap_or_default()),
     ) else {
         return false;
     };
@@ -245,7 +267,7 @@ fn agrees(index: &Entry, reviewed: &Entry) -> bool {
 /// A native mod runs with full access, so its checksum must also be in the entry as reviewed and merged
 /// (`mods/<id>.toml` on the registry's main branch). That catches an index published wrong, not a
 /// takeover of the registry itself: index, files and entries are all Horizon's, and it is trusted here.
-pub fn verify_native(entry: &Entry) -> Result<(), String> {
+pub fn verify_native(entry: &Entry, game: &str) -> Result<(), String> {
     if !crate::mods::plain_id(&entry.id) {
         return Err("Its id is not one the launcher takes.".into());
     }
@@ -256,16 +278,16 @@ pub fn verify_native(entry: &Entry) -> Result<(), String> {
         .into_string()
         .map_err(|e| e.to_string())?;
     let registry: Entry = toml::from_str(&text).map_err(|_| "The registry's entry for it did not read.".to_owned())?;
-    if agrees(entry, &registry) {
+    if agrees(entry, &registry, game) {
         Ok(())
     } else {
         Err("The registry's entry does not confirm this file's checksum, so it is not installed.".into())
     }
 }
 
-/// Downloads an entry's file from the registry's release, checked against the entry's SHA-256: where it now is.
-pub fn download(entry: &Entry, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, String> {
-    let v = entry.latest().ok_or("It has no version for this game.")?;
+/// Downloads an entry's file for `game` from the registry's release, checked against the entry's SHA-256: where it now is.
+pub fn download(entry: &Entry, game: &str, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, String> {
+    let v = entry.latest_for(game).ok_or("It has no version for this game.")?;
     if v.file.is_empty()
         || v.file.contains('/')
         || v.file.contains('\\')
@@ -278,19 +300,16 @@ pub fn download(entry: &Entry, dir: &Path, progress: &mut dyn FnMut(u64, u64)) -
     if v.sha256.len() != 64 {
         return Err("The registry gives no checksum for its file, so the launcher won't install it.".into());
     }
-    if !entry.installable() {
-        return Err("The registry gives no file for it.".into());
-    }
+    let url = entry.download_url_for(game).ok_or("The registry gives no file for it.")?;
     // The list on the page may be old: what was taken down since is not installed.
-    if !read()?.iter().any(|now| agrees(entry, now)) {
+    if !read()?.iter().any(|now| agrees(entry, now, game)) {
         return Err("Horizon's registry no longer offers this version. Open Discover again for the current one.".into());
     }
     let slow = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(60))
         .user_agent("mors-launcher");
-    let r =
-        crate::net::agent(slow)?.get(&entry.download).call().map_err(|_| "The file did not download.".to_owned())?;
+    let r = crate::net::agent(slow)?.get(&url).call().map_err(|_| "The file did not download.".to_owned())?;
     let total: u64 = r.header("Content-Length").and_then(|l| l.parse().ok()).unwrap_or(0);
     let mut reader = std::io::Read::take(r.into_reader(), 512 << 20);
     let mut bytes = Vec::new();
@@ -338,14 +357,19 @@ mod tests {
     fn the_index_reads_into_entries_without_what_was_taken_down() {
         let all = parse(index("").as_bytes()).unwrap();
         assert_eq!(all.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["x"]);
-        assert!(all[0].native() && all[0].installable() && all[0].icon_url().is_some());
+        assert!(
+            all[0].native()
+                && all[0].installable_for("26.3")
+                && !all[0].installable_for("26.4.1")
+                && all[0].icon_url().is_some()
+        );
         // Two versions of one day: the first is the newest.
-        assert_eq!(all[0].latest().unwrap().version, "0.2.1");
-        assert_eq!(all[0].download, format!("{FILES}x-0.2.1/x.hmod"));
+        assert_eq!(all[0].latest_for("26.3").unwrap().version, "0.2.1");
+        assert_eq!(all[0].download_url_for("26.3").as_deref(), Some(format!("{FILES}x-0.2.1/x.hmod").as_str()));
         // One revoked file leaves the version before it.
         let all = parse(index(&format!(r#"{{"id":"x","sha256":"{}"}},"#, "2".repeat(64))).as_bytes()).unwrap();
-        assert_eq!(all[0].latest().unwrap().version, "0.2.0");
-        assert!(all[0].download.ends_with("x-0.2.0/x.hmod"));
+        assert_eq!(all[0].latest_for("26.3").unwrap().version, "0.2.0");
+        assert!(all[0].download_url_for("26.3").unwrap().ends_with("x-0.2.0/x.hmod"));
         assert!(parse("nothing".as_bytes()).is_err());
         for (id, version, file) in [
             ("a/b", "1", "f"),
@@ -374,8 +398,12 @@ mod tests {
         let other = Entry { id: "x".into(), versions: vec![v("x-1.hmod", &"b".repeat(64))], ..Entry::default() };
         let renamed = Entry { id: "x".into(), versions: vec![v("y-1.hmod", &sha)], ..Entry::default() };
         let none = Entry { id: "x".into(), ..Entry::default() };
-        assert!(agrees(&mirror, &same));
-        assert!(!agrees(&mirror, &other) && !agrees(&mirror, &renamed) && !agrees(&mirror, &none));
+        assert!(agrees(&mirror, &same, "26.4.1"));
+        assert!(
+            !agrees(&mirror, &other, "26.4.1")
+                && !agrees(&mirror, &renamed, "26.4.1")
+                && !agrees(&mirror, &none, "26.4.1")
+        );
     }
 
     /// Needs the network: the published index, and its native entries against the reviewed ones.
@@ -387,11 +415,12 @@ mod tests {
         let all = refresh(&home).unwrap();
         assert!(all.len() > 100, "{}", all.len());
         assert!(cached(&home).is_some_and(|(kept, fresh)| fresh && kept.len() == all.len()));
-        let natives: Vec<&Entry> = all.iter().filter(|e| e.native()).take(12).collect();
-        let ok = natives.iter().filter(|e| verify_native(e).is_ok()).count();
+        let game = crate::content::DEFAULT_GAME;
+        let natives: Vec<&Entry> = all.iter().filter(|e| e.native() && e.installable_for(game)).take(12).collect();
+        let ok = natives.iter().filter(|e| verify_native(e, game).is_ok()).count();
         println!("{} entries; {ok} of {} native ones agree", all.len(), natives.len());
         assert!(ok * 2 >= natives.len());
-        let file = download(natives[0], &home, &mut |_, _| ()).unwrap();
+        let file = download(natives[0], game, &home, &mut |_, _| ()).unwrap();
         assert!(file.is_file());
         let _ = fs::remove_dir_all(&home);
     }

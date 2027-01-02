@@ -143,7 +143,7 @@ fn stashes_tick(game: &Game<'_>) {
             sf::STORAGE.iter().copied().filter(|k| r.has(sf::ID, "blocks", k)).collect::<Vec<_>>(),
         )
     });
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let mut chunks: HashMap<(i32, i32), (usize, [i32; 3])> = HashMap::new();
     for (&(x, y, z), _) in game.world.block_entities.iter() {
         let Some(state) = registry.state(game.world.block(x, y, z)) else { continue };
@@ -255,7 +255,7 @@ fn plates_tick(game: &Game<'_>) {
         on && *t % 10 == 1
     });
     let Some(me) = game.player.as_ref().filter(|_| due) else { return };
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let name = |x: i32, y: i32, z: i32| {
         let s = game.world.block(x, y, z);
         if game.res.facts().is_air(s) { None } else { registry.state(s).map(|st| st.name.to_string()) }
@@ -734,7 +734,7 @@ fn storages(game: &Game<'_>) -> Vec<storage_esp::Storage> {
     let Some(p) = game.player.as_ref().filter(|_| on) else { return Vec::new() };
     let me = [p.position.x, p.position.y, p.position.z];
     let near = |c: [f64; 3]| (c[0] - me[0]).powi(2) + (c[1] - me[1]).powi(2) + (c[2] - me[2]).powi(2) <= range * range;
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let mut out = Vec::new();
     runtime::with(|rt| {
         for (&(x, y, z), _) in game.world.block_entities.iter() {
@@ -799,7 +799,7 @@ fn blocks(game: &Game<'_>) -> Vec<block_esp::Found> {
     };
     BLOCKS.with_borrow_mut(|cache| {
         if cache.as_ref().is_none_or(|c| c.list != list) {
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let table = (0..registry.len())
                 .map(|i| {
                     registry

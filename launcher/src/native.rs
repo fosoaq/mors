@@ -1060,6 +1060,7 @@ mod tests {
             client: Some(crate::home::ClientInstalled {
                 release: "mors-v0.31.0".into(),
                 version: "0.31.0".into(),
+                game: "26.3".into(),
                 horizon: "3e35a524c792e74a17615411471887dadf8fbebb".into(),
                 base: "nightly-2026-12-19-aa3b280".into(),
                 build: stock.into(),

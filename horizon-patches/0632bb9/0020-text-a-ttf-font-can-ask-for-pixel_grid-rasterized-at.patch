@@ -1,16 +1,16 @@
-From 89529eda806b1c952b848105f577d0a8c1e7270b Mon Sep 17 00:00:00 2001
+From 7de61eee722f265bbf5aa70f89fec8c74ca50323 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:55:20 +0200
-Subject: [PATCH 20/26] text: a ttf font can ask for pixel_grid, rasterized at
+Subject: [PATCH 20/29] text: a ttf font can ask for pixel_grid, rasterized at
  the screen's pixels per GUI pixel
 
 ---
- crates/horizon-client-render/src/font.rs | 78 +++++++++++++++++++-----
- crates/horizon-client/src/game.rs        |  9 +++
+ crates/horizon-client-render/src/font.rs      | 78 +++++++++++++++----
+ .../src/game/loop_split/game_render_frame.rs  |  9 +++
  2 files changed, 73 insertions(+), 14 deletions(-)
 
 diff --git a/crates/horizon-client-render/src/font.rs b/crates/horizon-client-render/src/font.rs
-index 516de293fe..a5c1a56062 100644
+index 16154791a9..c6522b0de5 100644
 --- a/crates/horizon-client-render/src/font.rs
 +++ b/crates/horizon-client-render/src/font.rs
 @@ -402,10 +402,20 @@ struct TrueType {
@@ -37,7 +37,7 @@ index 516de293fe..a5c1a56062 100644
  }
  enum Provider {
      Space(Filter, HashMap<char, f32>),
-@@ -1083,18 +1093,25 @@ fn load_true_type(source: &ResourceSource, p: &serde_json::Value) -> Option<True
+@@ -1143,18 +1153,25 @@ fn load_true_type(source: &ResourceSource, p: &serde_json::Value) -> Option<True
          .map_or(0, |i| i + 1);
      canonical.truncate(used_len);
      overrides.sort_unstable_by_key(|(c, _)| *c);
@@ -70,7 +70,7 @@ index 516de293fe..a5c1a56062 100644
  }
  /// Result of checking a TrueType glyph's scaled outline against the atlas bounds.
  enum TrueTypeOutline {
-@@ -1106,6 +1123,20 @@ enum TrueTypeOutline {
+@@ -1166,6 +1183,20 @@ enum TrueTypeOutline {
      Oversized,
  }
  impl TrueType {
@@ -91,7 +91,7 @@ index 516de293fe..a5c1a56062 100644
      #[inline]
      fn glyph_id(&self, c: char) -> Option<ab_glyph::GlyphId> {
          if !self.overrides.is_empty()
-@@ -1120,14 +1151,14 @@ impl TrueType {
+@@ -1180,14 +1211,14 @@ impl TrueType {
      /// The advance in GUI pixels: hinted FreeType advances are whole
      /// oversampled pixels.
      fn advance(&self, id: ab_glyph::GlyphId) -> f32 {
@@ -109,7 +109,7 @@ index 516de293fe..a5c1a56062 100644
          let Some(outline) = self.font.outline_glyph(glyph) else {
              return TrueTypeOutline::Empty;
          };
-@@ -1182,7 +1213,7 @@ impl TrueType {
+@@ -1242,7 +1273,7 @@ impl TrueType {
              let i = (y * w + x) as usize * components;
              rgba[i..i + components].fill(v);
          });
@@ -118,7 +118,7 @@ index 516de293fe..a5c1a56062 100644
          // GlyphBitmap: bitmap_left / bitmap_top over the oversampling, and
          // top = 7 - bearingTop.
          let (left, top) = (bounds.min.x / os, 7.0 + bounds.min.y / os);
-@@ -1572,6 +1603,25 @@ impl Font {
+@@ -1645,6 +1676,25 @@ impl Font {
              })
              .collect()
      }
@@ -144,11 +144,11 @@ index 516de293fe..a5c1a56062 100644
      /// Forget rasterized glyphs (after changing font options).
      pub fn reset_cache(&self) {
          self.reset_native_cache();
-diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
-index b966ed0e4e..b4205ffd72 100644
---- a/crates/horizon-client/src/game.rs
-+++ b/crates/horizon-client/src/game.rs
-@@ -8605,6 +8605,15 @@ impl Game<'_> {
+diff --git a/crates/horizon-client/src/game/loop_split/game_render_frame.rs b/crates/horizon-client/src/game/loop_split/game_render_frame.rs
+index 5d89121257..ce7c765a02 100644
+--- a/crates/horizon-client/src/game/loop_split/game_render_frame.rs
++++ b/crates/horizon-client/src/game/loop_split/game_render_frame.rs
+@@ -439,6 +439,15 @@ impl Game<'_> {
              self.gui.atlas.pack_pixels();
              self.pack.render.pixels.pack();
          }

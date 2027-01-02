@@ -857,7 +857,7 @@ fn liquids(game: &mut Game<'_>) {
     }
     let Some(eye) = game.eye_position() else { return };
     let area = nk::Area { cube: false, range, up: 4, down: 4, flatten: false };
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let spots: Vec<[i32; 3]> = nk::around(&area, feet(game), eye)
         .into_iter()
         .map(|(p, _)| p)

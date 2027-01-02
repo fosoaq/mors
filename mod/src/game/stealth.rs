@@ -27,7 +27,7 @@ thread_local! {
 }
 
 fn update_sensor_cache(game: &Game<'_>, center: [i32; 2], chunk_range: i32) {
-    let reg = game.pack.assets.registry;
+    let reg = &game.pack.assets.registry;
     let mut keep = BTreeSet::new();
     let mut to_scan = Vec::new();
     for dcx in -chunk_range..=chunk_range {

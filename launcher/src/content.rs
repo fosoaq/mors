@@ -14,8 +14,10 @@ use std::{
 };
 
 const API: &str = "https://api.modrinth.com/v2";
-/// The Minecraft version Horizon plays (Modrinth's `versions:` facet).
-pub const GAME: &str = "26.3";
+/// The default Minecraft version when no Mors build is installed yet.
+pub const DEFAULT_GAME: &str = "26.4.1";
+/// Backwards-compatible alias for the default Minecraft version.
+pub const GAME: &str = DEFAULT_GAME;
 
 fn agent() -> Result<ureq::Agent, String> {
     crate::net::agent(
@@ -157,18 +159,20 @@ pub struct Page {
 /// A search like Horizon's own browser makes it: made for Horizon's Minecraft (unless
 /// `everything`), mods the server needs too (client-only ones almost never run), the loaders
 /// Horizon ports from.
+#[allow(clippy::too_many_arguments)]
 pub fn search(
     kind: Kind,
     text: &str,
     sort: Sort,
     category: Option<&str>,
     everything: bool,
+    game: &str,
     offset: u64,
     limit: u64,
 ) -> Result<Page, String> {
     let mut facets: Vec<Vec<String>> = vec![vec![format!("project_type:{}", kind.project_type())]];
     if !everything && matches!(kind, Kind::Mod | Kind::Resource | Kind::Datapack) {
-        facets.push(vec![format!("versions:{GAME}")]);
+        facets.push(vec![format!("versions:{game}")]);
         if kind == Kind::Mod {
             facets.push(vec!["server_side:required".into()]);
         }
@@ -611,6 +615,8 @@ mod tests {
                 Block::Item("two".into()),
             ]
         );
+        // Hidden release metadata comments produce no blocks.
+        assert_eq!(blocks("<!-- mors-game: 26.4.1 -->"), Vec::<Block>::new());
     }
 
     #[test]

@@ -1,7 +1,7 @@
-From 3cf9be16e27257c25faa89d940aa041e176e1a3b Mon Sep 17 00:00:00 2001
+From 69f3cd660f9e3e51b52fc98b293fd29eb8dd6004 Mon Sep 17 00:00:00 2001
 From: fosoaq <68387943+fosoaq@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 11:00:03 +0200
-Subject: [PATCH 25/26] reconnect: the plan after a lost connection is asked
+Subject: [PATCH 24/29] reconnect: the plan after a lost connection is asked
  through Game methods
 
 ---
@@ -10,11 +10,11 @@ Subject: [PATCH 25/26] reconnect: the plan after a lost connection is asked
  2 files changed, 21 insertions(+), 4 deletions(-)
 
 diff --git a/crates/horizon-client/src/game/network/remote/connection.rs b/crates/horizon-client/src/game/network/remote/connection.rs
-index b2c5936fe3..ab4dbf5d63 100644
+index df37ce1f97..62c586d76d 100644
 --- a/crates/horizon-client/src/game/network/remote/connection.rs
 +++ b/crates/horizon-client/src/game/network/remote/connection.rs
-@@ -5,6 +5,23 @@ use super::*;
- use horizon_client::text::Text;
+@@ -24,6 +24,23 @@ struct RemoteStart {
+ }
  
  impl Game<'_> {
 +    /// The attempt to plan after a connection ended, as the hooks (`last_server.rs`) answer it.
@@ -37,7 +37,7 @@ index b2c5936fe3..ab4dbf5d63 100644
      /// A `Holder<SoundEvent>` off the wire: an inline event's location, or
      /// the name of a registered one.
      pub(super) fn remote_sound_name_body(
-@@ -888,7 +905,7 @@ impl Game<'_> {
+@@ -850,7 +867,7 @@ impl Game<'_> {
          self.finish_perf();
          if reason.is_none() {
              // Leaving on purpose: nothing for auto-reconnect to retry.
@@ -47,10 +47,10 @@ index b2c5936fe3..ab4dbf5d63 100644
          self.clear_waypoints();
          self.hud_disconnected();
 diff --git a/crates/horizon-client/src/game/network/remote/raw_ingress.rs b/crates/horizon-client/src/game/network/remote/raw_ingress.rs
-index e9c648ca48..45b098969f 100644
+index 19a6e3c8b7..e74d098a0d 100644
 --- a/crates/horizon-client/src/game/network/remote/raw_ingress.rs
 +++ b/crates/horizon-client/src/game/network/remote/raw_ingress.rs
-@@ -104,7 +104,7 @@ impl Game<'_> {
+@@ -146,7 +146,7 @@ impl Game<'_> {
          self.reset_book_view();
          const KEY: &str = "disconnect.packetError";
          let reason = Text::translate(KEY, &[]);
@@ -59,7 +59,7 @@ index e9c648ca48..45b098969f 100644
          self.leave_server(Some(reason))?;
          horizon_client::last_server::offer(self.title.as_mut(), plan);
          Ok(())
-@@ -263,7 +263,7 @@ impl Game<'_> {
+@@ -312,7 +312,7 @@ impl Game<'_> {
                      if let Err(why) = self.set_registries(registries) {
                          return self.packet_error(&why.to_string());
                      }
@@ -68,15 +68,15 @@ index e9c648ca48..45b098969f 100644
                      self.close_dialogs();
                      if let Some(r) = self.remote.as_mut() {
                          r.joined = true;
-@@ -447,7 +447,7 @@ impl Game<'_> {
+@@ -526,7 +526,7 @@ impl Game<'_> {
                      if let Some(exception) = &exception {
                          self.store_disconnection_report(exception);
                      }
 -                    let plan = self.last_server.ended(&reason, key.as_deref(), from_server);
 +                    let plan = self.reconnect_after(&reason, key.as_deref(), from_server);
-                     self.leave_server(Some(Text::literal(reason)))?;
-                     horizon_client::last_server::offer(self.title.as_mut(), plan);
-                     return Ok(());
+                     let shown = component
+                         .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+                         .map_or_else(|| Text::literal(reason), Text::from);
 -- 
 2.54.0 (Apple Git-157)
 
