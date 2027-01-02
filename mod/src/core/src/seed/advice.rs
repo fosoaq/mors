@@ -188,9 +188,8 @@ mod tests {
         assert!(a.next.contains("End"), "{}", a.next);
         assert!(a.hud.starts_with("Seed 0%"), "{}", a.hud);
 
-        let mut w = World::default();
-        w.pillars = [Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), None, None];
-        let mut s = state_with(w);
+        let pillars = [Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), None, None];
+        let mut s = state_with(World { pillars, ..World::default() });
         s.dim = DIM_NETHER;
         assert!(advise(&s).next.contains("fortresses"));
         s.dim = DIM_END;

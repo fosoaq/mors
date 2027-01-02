@@ -175,10 +175,10 @@ mod hardware {
                 let mut abcd = [iv0; WAYS];
                 let mut efgh = [iv1; WAYS];
                 let mut w = [[zero; 4]; WAYS];
-                for l in 0..WAYS {
+                for (l, m) in w.iter_mut().enumerate() {
                     let w1 = base1 | u32::from(((first + l as u32) as u16).swap_bytes());
-                    w[l][0] = vld1q_u32([w0, w1, 0x8000_0000, 0].as_ptr());
-                    w[l][3] = tail;
+                    m[0] = vld1q_u32([w0, w1, 0x8000_0000, 0].as_ptr());
+                    m[3] = tail;
                 }
                 for g in 0..16 {
                     let k = vld1q_u32(K.as_ptr().add(4 * g));
@@ -197,8 +197,8 @@ mod hardware {
                         efgh[l] = vsha256h2q_u32(efgh[l], before, t);
                     }
                 }
-                for l in 0..WAYS {
-                    let sum = vaddq_u32(abcd[l], iv0);
+                for (l, state) in abcd.iter().enumerate() {
+                    let sum = vaddq_u32(*state, iv0);
                     if vgetq_lane_u32::<0>(sum) == target.0 && vgetq_lane_u32::<1>(sum) == target.1 {
                         return Some(first + l as u32);
                     }

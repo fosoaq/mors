@@ -294,10 +294,8 @@ pub(super) fn candidates(env: &Env, probe: &Probe, b: u64, cancel: &AtomicBool, 
                 }
                 while t1 < block_end {
                     let v = ((t2 << env.shift) | low.f[2]) as u32;
-                    if v > rejected || fm.rem(v) == sz {
-                        if !out(low.seed(env, t1)) {
-                            return;
-                        }
+                    if (v > rejected || fm.rem(v) == sz) && !out(low.seed(env, t1)) {
+                        return;
                     }
                     t1 += step;
                     t2 = t2.wrapping_add(add) & env.nmask;
