@@ -5,6 +5,17 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+Seed Cracker finds the seed in a fraction of a second once it has enough clues, and it no longer slows the game down.
+
+### Improved
+- **Seed Cracker**: the search is about a hundred times faster (a typical case takes well under a second instead of tens of seconds), runs on fewer cores at a low priority and stops at once when you change world. It also ends as soon as the server's hash confirms a seed.
+- **Seed Cracker**: the window and the HUD now say what stage you are at, what is still missing (End pillars, structure clues) and where to look next, with a progress bar and a checklist. Everything in the window follows the Language setting.
+- **Seed Cracker**: clues and seeds are kept in the folder shared by all accounts and windows. A seed cracked on one account is known on the others at once, and a second window picks up the first one's clues within a second instead of overwriting them.
+- **Seed Cracker**: looks at loaded chunks more often and in small steps, so clues appear sooner and the game does not stutter while it scans.
+
+### Fixed
+- **Seed Cracker**: on a server that sends no seed hash, clues of every such server were mixed into one world and the result was always "no vanilla seed matches". The window now says the server hides its hash, and such entries left by earlier versions are dropped.
+
 ## 0.35.0
 
 ### Improved

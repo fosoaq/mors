@@ -659,3 +659,37 @@ fn until_the_older_files_are_here_nothing_connects() {
     assert_eq!(s.proxy_in_use().unwrap().unwrap().host, "2.2.2.2", "tried again, and done");
     taken_over(&f, &s);
 }
+
+#[test]
+fn seeds_from_two_windows_meet_in_one_file() {
+    use crate::seed::{Source, World};
+    let dir = Folder::new("seeds");
+    let shared = dir.shared();
+    assert_eq!(shared.seeds().unwrap().len(), 0);
+    let stamp = shared.seeds_stamp();
+
+    let mut first = World::default();
+    first.cities.insert([1, 2]);
+    first.pillars[0] = Some(3);
+    let mut second = World::default();
+    second.cities.insert([5, 6]);
+    second.set_seed(77, Source::Cracked);
+
+    shared.merge_seeds(&[(10, first.clone())].into()).unwrap();
+    let all = shared.merge_seeds(&[(10, second.clone()), (0, first.clone()), (11, first.clone())].into()).unwrap();
+    assert_eq!(all.keys().copied().collect::<Vec<_>>(), vec![10, 11], "a zero hash is not kept");
+    assert_eq!(all[&10].cities.len(), 2);
+    assert_eq!((all[&10].seed, all[&10].pillars[0]), (Some(77), Some(3)));
+    assert_eq!(shared.seeds().unwrap(), all);
+    assert_ne!(shared.seeds_stamp(), stamp);
+
+    // Nothing new: the file is left as it is.
+    let kept = shared.seeds_stamp();
+    shared.merge_seeds(&all).unwrap();
+    assert_eq!(shared.seeds_stamp(), kept);
+
+    // A clear made in one window is obeyed by the one that still holds the old clues.
+    shared.merge_seeds(&[(10, World::cleared(500))].into()).unwrap();
+    let back = shared.merge_seeds(&[(10, first)].into()).unwrap();
+    assert_eq!((back[&10].reset, back[&10].cities.len(), back[&10].seed), (500, 0, None));
+}
