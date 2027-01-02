@@ -5,6 +5,8 @@ launcher's own changes are in `launcher/CHANGES.md`. Releases before 0.19.9: htt
 
 ## Unreleased
 
+## 0.36.0
+
 Seed Cracker finds the seed in a fraction of a second once it has enough clues, and it no longer slows the game down.
 
 ### Improved
