@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 0.10.0
+
 - Choose between Minecraft versions directly from the Play page's version menu or from Versions. The active Minecraft version appears next to Mors on Play, on every release in Versions, and in Discover.
 - Filter releases on the Versions page by Minecraft version, and keep builds for different Minecraft versions side by side when updating.
 - Discover now searches Horizon's registry and Modrinth for the Minecraft version of the selected Mors build.
