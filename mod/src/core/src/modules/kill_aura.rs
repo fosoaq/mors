@@ -41,7 +41,11 @@ pub fn info() -> Info {
         .setting(Setting::bool("passive", "Passive", false).group("Targets").help("Animals, villagers, golems."))
         .setting(Setting::bool("bullets", "Shulker bullets", true).group("Targets"))
         .setting(Setting::bool("ignore_named", "Ignore named", false).group("Targets").help("Mobs with a name tag."))
-        .setting(Setting::bool("ignore_babies", "Ignore babies", true).group("Targets"))
+        .setting(
+            Setting::bool("ignore_babies", "Ignore babies", true)
+                .group("Targets")
+                .help("Young animals and villagers. A baby zombie or any other hostile baby is still hit."),
+        )
         .setting(Setting::bool("ignore_tamed", "Ignore tamed", true).group("Targets"))
         .setting(
             Setting::bool("ignore_shield", "Ignore shields", true)
@@ -378,7 +382,7 @@ pub fn counts(s: &Settings, t: &Target) -> bool {
         && t.distance <= f64::from(reach)
         && (t.visible || s.walls)
         && !(s.ignore_named && t.named && t.kind != Kind::Player)
-        && !(s.ignore_babies && t.baby)
+        && !(s.ignore_babies && t.baby && t.kind != Kind::Hostile)
         && !(s.ignore_tamed && t.tamed)
         && !(s.ignore_shield && t.shielded)
         && (!s.only_look || t.looked_at)
@@ -777,10 +781,12 @@ mod tests {
         assert_eq!(choose(&Settings { priority: Priority::Distance, ..s.clone() }, None, &around, false), Some(1));
         assert_eq!(choose(&Settings { priority: Priority::Health, ..s.clone() }, None, &around, false), Some(1));
         let shielded = Target { shielded: true, ..target(3, Kind::Player, 1.0) };
-        let baby = Target { baby: true, ..target(4, Kind::Hostile, 1.0) };
+        let baby = Target { baby: true, ..target(4, Kind::Passive, 1.0) };
         let named = Target { named: true, ..target(5, Kind::Hostile, 1.0) };
-        let s = Settings { ignore_shield: true, ignore_babies: true, ignore_named: true, ..s };
+        let s = Settings { ignore_shield: true, ignore_babies: true, ignore_named: true, passive: true, ..s };
         assert_eq!(choose(&s, None, &[shielded, baby, named], false), None);
+        let baby_zombie = Target { baby: true, ..target(8, Kind::Hostile, 1.0) };
+        assert_eq!(choose(&s, None, &[baby_zombie], false), Some(8), "a hostile baby is still a threat");
         let s = Settings { max_targets: 2, ..s };
         assert_eq!(others(&s, 2, &[a, b, target(6, Kind::Hostile, 2.0)]), vec![6], "by angle: 6 is straight ahead");
         let behind = Target { visible: false, ..target(7, Kind::Hostile, 3.8) };
