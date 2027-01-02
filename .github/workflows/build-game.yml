@@ -300,8 +300,8 @@ jobs:
             # wgpu-hal turns `unused_qualifications` on in its own source, which outranks a command line `-A`.
             # So no -D warnings here (it isn't in the SDK's recorded rustflags). The script runs from the
             # working tree; the build stages the commit's own files.
-            sed -i 's/ + " -D warnings"//' tools/prebuilt_game.py
-            grep -n '"RUSTFLAGS": flags' tools/prebuilt_game.py
+            sed -i 's/-D warnings //g' tools/prebuilt_game.py
+            grep -n 'SDK_LINTS' tools/prebuilt_game.py
             ! grep -q -- '-D warnings' tools/prebuilt_game.py || { echo "::error::-D warnings still in prebuilt_game.py"; exit 1; }
           fi
 
@@ -361,6 +361,10 @@ jobs:
               ( while sleep 120; do
                   echo "== $(date -u +%T) $(sysctl -n vm.swapusage | sed 's/  */ /g'), disk free $(df -h / | awk 'NR==2{print $4}')"
                 done ) & ;;
+            Windows)
+              # MinGW has no EGL headers, so SDL's own definitions stand in (matching tools/prebuilt_game.py).
+              export CFLAGS_x86_64_pc_windows_gnu="-DSDL_USE_BUILTIN_OPENGL_DEFINITIONS"
+              export CXXFLAGS_x86_64_pc_windows_gnu="-DSDL_USE_BUILTIN_OPENGL_DEFINITIONS" ;;
           esac
           beat=$!
           cargo build --locked --release -p horizon-official --bin horizon-official \
