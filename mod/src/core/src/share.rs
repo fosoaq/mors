@@ -15,6 +15,7 @@
 //! accounts.list  proxies.list  friends.list  profiles.list   `# mors <list> 1`, then a line each
 //! private/       the secrets of the first two, and of the profiles
 //! profiles/      <Name>.mors, .versions/<Name>/ (earlier ones), .mors/ (as they came from Mors)
+//! seeds.list     what Seed Cracker knows of each world (`world <hashed seed> <what it saw>`), for every account
 //! hud.txt        the HUD's layout, for every profile without its own
 //! .lock          held while anything here is written
 //! ```
@@ -24,6 +25,7 @@
 mod files;
 mod migrate;
 mod profiles;
+mod seeds;
 mod sha256;
 #[cfg(test)]
 mod tests;

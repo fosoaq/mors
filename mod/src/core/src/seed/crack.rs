@@ -2,6 +2,10 @@
 //! obfuscated seed hash (`BiomeManager.obfuscateSeed`).
 
 use std::f64::consts::PI;
+use std::sync::atomic::AtomicBool;
+
+mod nice;
+mod search;
 
 const MULTIPLIER: u64 = 0x5_DEEC_E66D;
 const ADDEND: u64 = 0xB;
@@ -336,8 +340,6 @@ pub fn complete_pillars(seen: &[Option<u8>; 10]) -> [Option<u8>; 10] {
     out
 }
 
-pub const PILLARS_NEEDED: usize = 8;
-
 /// All 16-bit pillar keys matching `seen`.
 pub fn pillar_keys(seen: &[Option<u8>; 10]) -> Vec<i64> {
     (0..0x10000)
@@ -348,35 +350,67 @@ pub fn pillar_keys(seen: &[Option<u8>; 10]) -> Vec<i64> {
         .collect()
 }
 
+/// Bits the clues must give, besides the pillars' 16, for one search to end in a handful of candidates.
 pub const PILLAR_BITS_NEEDED: f64 = 22.0;
 pub const LIFT_BITS_NEEDED: u32 = 12;
 pub const LIFT_ALL_BITS_NEEDED: f64 = 35.0;
-const PILLAR_CAP: usize = 1 << 14;
-const LIFT_CAP: usize = 1 << 15;
+/// Pillars the search must have seen, of ten.
+pub const PILLARS_SEEN_MIN: usize = 6;
+/// Structure seeds one search hashes before it gives up and asks for more clues. Each costs 2^16 hashes.
+const CANDIDATE_CAP: usize = 4096;
 
+/// How a search will go, and how far the clues are from it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plan {
     pub ready: bool,
+    /// The End pillars carry the search (else the lifted low bits do).
     pub pillars: bool,
     pub progress: f32,
+    /// Information the clues give, in bits.
     pub bits: f64,
+    /// Pillars known, of ten (the tenth inferred from nine).
+    pub seen: usize,
+    /// Bits the pillar route wants with this many pillars.
+    pub needed: f64,
+    /// Low bits the lifted clues fix, of [`LIFT_BITS_NEEDED`].
+    pub lifted: u32,
+    /// How near each route is, 0 to 1.
+    pub pillar_route: f32,
+    pub lift_route: f32,
+}
+
+/// How many 16-bit pillar keys the seen pillars leave, on average.
+fn keys_expected(seen: usize) -> f64 {
+    let orders: f64 = (1..=(10 - seen.min(10)).max(1)).map(|n| n as f64).product();
+    1.0 + 65536.0 * orders / 3_628_800.0
 }
 
 pub fn plan(pillars: &[Option<u8>; 10], clues: &[Clue]) -> Plan {
     let bits: f64 = clues.iter().map(Clue::bits).sum();
     let lifted: u32 = clues.iter().filter_map(Clue::lift).map(|(_, _, k)| 2 * k).sum();
     let seen = complete_pillars(pillars).iter().flatten().count();
-    let orders: f64 = (1..=(10 - seen).max(1)).map(|n| n as f64).product();
-    let by_pillars = seen >= PILLARS_NEEDED && bits >= PILLAR_BITS_NEEDED + orders.log2();
+    let needed = PILLAR_BITS_NEEDED + keys_expected(seen).log2();
+    let by_pillars = seen >= PILLARS_SEEN_MIN && bits >= needed;
     let by_lifting = lifted >= LIFT_BITS_NEEDED && bits >= LIFT_ALL_BITS_NEEDED;
-    let a = seen as f64 / 10.0 * 0.4 + (bits / PILLAR_BITS_NEEDED).min(1.0) * 0.6;
+    let a = (seen as f64 / 10.0).min(1.0) * 0.4 + (bits / needed).min(1.0) * 0.6;
     let b =
         0.5 * (f64::from(lifted) / f64::from(LIFT_BITS_NEEDED)).min(1.0) + 0.5 * (bits / LIFT_ALL_BITS_NEEDED).min(1.0);
     let ready = by_pillars || by_lifting;
     let progress = if ready { 1.0 } else { a.max(b).min(0.99) as f32 };
-    Plan { ready, pillars: by_pillars, progress, bits }
+    Plan {
+        ready,
+        pillars: by_pillars,
+        progress,
+        bits,
+        seen,
+        needed,
+        lifted,
+        pillar_route: a as f32,
+        lift_route: b as f32,
+    }
 }
 
+/// Whether the low 48 bits of `seed` match the clues, all but `tolerance` of them.
 fn fits(clues: &[Clue], seed: i64, tolerance: u32) -> bool {
     let mut misses = 0;
     for clue in clues {
@@ -390,69 +424,15 @@ fn fits(clues: &[Clue], seed: i64, tolerance: u32) -> bool {
     true
 }
 
+/// The clues cheapest per bit first, so a wrong seed fails early.
 fn ordered(clues: &[Clue]) -> Vec<Clue> {
     let mut out = clues.to_vec();
     out.sort_by(|a, b| (a.cost() / a.bits().max(0.1)).total_cmp(&(b.cost() / b.bits().max(0.1))));
     out
 }
 
-fn search_pillars(
-    keys: &[i64],
-    clues: &[Clue],
-    tolerance: u32,
-    cap: usize,
-    threads: usize,
-    progress: &(dyn Fn(f64) + Sync),
-) -> Vec<i64> {
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-    let found = Mutex::new(Vec::new());
-    let count = AtomicUsize::new(0);
-    let threads = threads.max(1) as u64;
-    let total: u64 = 1 << 32;
-    for (k, &key) in keys.iter().enumerate() {
-        let tried = AtomicU64::new(0);
-        let key_bits = (key as u64 & 0xFFFF) << 16;
-        std::thread::scope(|scope| {
-            for t in 0..threads {
-                let (found, count, tried) = (&found, &count, &tried);
-                scope.spawn(move || {
-                    let (start, end) = (total * t / threads, total * (t + 1) / threads);
-                    let mut i = start;
-                    while i < end {
-                        if count.load(Ordering::Relaxed) >= cap {
-                            return;
-                        }
-                        let batch_end = (i + (1 << 20)).min(end);
-                        for n in i..batch_end {
-                            let state = ((n >> 16) << 32) | key_bits | (n & 0xFFFF);
-                            let seed = ((step_back(step_back(state)) ^ MULTIPLIER) & MASK) as i64;
-                            if fits(clues, seed, tolerance) {
-                                found.lock().unwrap_or_else(|e| e.into_inner()).push(seed);
-                                count.fetch_add(1, Ordering::Relaxed);
-                            }
-                        }
-                        let done = tried.fetch_add(batch_end - i, Ordering::Relaxed) + (batch_end - i);
-                        progress((k as f64 + done as f64 / total as f64) / keys.len().max(1) as f64);
-                        i = batch_end;
-                    }
-                });
-            }
-        });
-    }
-    let mut out = found.into_inner().unwrap_or_else(|e| e.into_inner());
-    out.sort_unstable();
-    out.dedup();
-    out
-}
-
-fn search_lifted(
-    clues: &[Clue],
-    tolerance: u32,
-    cap: usize,
-    threads: usize,
-    progress: &(dyn Fn(f64) + Sync),
-) -> Vec<i64> {
+/// The low 20 bits the lifted clues leave: a start's offsets' low bits come from the seed's low 20 bits alone.
+fn lifted_lows(clues: &[Clue]) -> Vec<u64> {
     const LOW: u64 = 1 << 20;
     let mask20 = LOW - 1;
     let lifts: Vec<(i32, [i32; 2], u64, u64, u64)> = clues
@@ -465,7 +445,7 @@ fn search_lifted(
             (set.salt, g, (ox as u64) & mask, (oz as u64) & mask, mask)
         })
         .collect();
-    let lows: Vec<u64> = (0..LOW)
+    (0..LOW)
         .filter(|&low| {
             lifts.iter().all(|&(salt, g, lx, lz, mask)| {
                 let state = (region_seed(low as i64, g[0], g[1], salt) as u64 ^ MULTIPLIER) & mask20;
@@ -474,48 +454,7 @@ fn search_lifted(
                 (s1 >> 17) & mask == lx && (s2 >> 17) & mask == lz
             })
         })
-        .collect();
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-    let found = Mutex::new(Vec::new());
-    let count = AtomicUsize::new(0);
-    let tried = AtomicU64::new(0);
-    let total = (lows.len() as u64) << 28;
-    let threads = threads.max(1) as u64;
-    for &low in &lows {
-        if count.load(Ordering::Relaxed) >= cap {
-            break;
-        }
-        std::thread::scope(|scope| {
-            for t in 0..threads {
-                let (found, count, tried) = (&found, &count, &tried);
-                scope.spawn(move || {
-                    let (start, end) = ((1u64 << 28) * t / threads, (1u64 << 28) * (t + 1) / threads);
-                    let mut high = start;
-                    while high < end {
-                        if count.load(Ordering::Relaxed) >= cap {
-                            return;
-                        }
-                        let batch = (high + (1 << 18)).min(end);
-                        for h in high..batch {
-                            let seed = ((h << 20) | low) as i64;
-                            if fits(clues, seed, tolerance) {
-                                found.lock().unwrap_or_else(|e| e.into_inner()).push(seed);
-                                count.fetch_add(1, Ordering::Relaxed);
-                            }
-                        }
-                        let done = tried.fetch_add(batch - high, Ordering::Relaxed) + (batch - high);
-                        progress(done as f64 / total.max(1) as f64);
-                        high = batch;
-                    }
-                });
-            }
-        });
-    }
-    let mut out = found.into_inner().unwrap_or_else(|e| e.into_inner());
-    out.sort_unstable();
-    out.dedup();
-    out
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -523,62 +462,123 @@ pub enum Outcome {
     Seed(i64),
     NoSeed,
     TooMany,
+    /// Stopped from outside before it knew.
+    Cancelled,
+}
+
+/// Turns a structure seed (the low 48 bits) into the world seed the server's hash names.
+pub trait SeedHash: Sync {
+    fn resolve(&self, low: i64, hashed: i64) -> Option<i64>;
+}
+
+/// Any `seed -> hash` function, tried on every upper-bit choice (for tests and odd hashes).
+impl<F: Fn(i64) -> i64 + Sync> SeedHash for F {
+    fn resolve(&self, low: i64, hashed: i64) -> Option<i64> {
+        world_seeds(low, hashed, self).into_iter().next()
+    }
+}
+
+/// The server's own hash (`BiomeManager.obfuscateSeed`), on the fastest instructions the processor has.
+pub struct Obfuscated;
+
+impl SeedHash for Obfuscated {
+    fn resolve(&self, low: i64, hashed: i64) -> Option<i64> {
+        super::sha256::find_high(low as u64, hashed)
+    }
 }
 
 /// Recover the full 64-bit world seed from End pillars + clues and `hashed` (`obfuscate_seed`).
+///
+/// The search runs on `threads` threads at a low priority, and stops at once when `cancel` is set. Every
+/// structure seed it finds goes straight to `hash`, and the first one the hash names is the answer.
 pub fn crack(
     pillars: &[Option<u8>; 10],
     clues: &[Clue],
     hashed: i64,
-    hash: &(dyn Fn(i64) -> i64 + Sync),
+    hash: &dyn SeedHash,
     threads: usize,
     progress: &(dyn Fn(f32) + Sync),
+    cancel: &AtomicBool,
 ) -> Outcome {
+    use search::{Probe, Space, Step};
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
     let plan = plan(pillars, clues);
     if !plan.ready {
         return Outcome::TooMany;
     }
     let clues = ordered(clues);
-    let keys = if plan.pillars { pillar_keys(&complete_pillars(pillars)) } else { Vec::new() };
+    let spaces: Vec<Space> = if plan.pillars {
+        pillar_keys(&complete_pillars(pillars)).into_iter().map(|key| Space::Pillars { key: key as u64 }).collect()
+    } else {
+        vec![Space::Lifted { lows: lifted_lows(&clues) }]
+    };
+    let mut probes: Vec<Probe> = clues.iter().filter_map(Probe::of).collect();
+    probes.sort_by(|a, b| a.narrowness().total_cmp(&b.narrowness()));
+    let threads = threads.max(1);
     let passes = if clues.len() >= 3 { 2 } else { 1 };
     for tolerance in 0..passes {
-        let (base, span) = if passes == 1 { (0.0, 1.0) } else { (0.5 * f64::from(tolerance), 0.5) };
-        let part = |f: f64| progress((base + f * span * 0.9) as f32);
-        let (lows, cap) = if plan.pillars {
-            (search_pillars(&keys, &clues, tolerance, PILLAR_CAP, threads, &part), PILLAR_CAP)
-        } else {
-            (search_lifted(&clues, tolerance, LIFT_CAP, threads, &part), LIFT_CAP)
+        // Forgiving a wrong clue needs one more anchor than wrong clues, else the anchor may be the wrong one.
+        let wanted = tolerance as usize + 1;
+        let anchors: Vec<Probe> = match probes.len() {
+            0 if tolerance == 0 => vec![Probe::Any],
+            n if n >= wanted => probes[..wanted].to_vec(),
+            _ => break,
         };
-        if lows.len() >= cap {
-            return if tolerance == 0 { Outcome::TooMany } else { Outcome::NoSeed };
+        let (base, span) =
+            if passes == 1 { (0.0, 1.0) } else { (0.7 * f64::from(tolerance), if tolerance == 0 { 0.7 } else { 0.3 }) };
+        let units: u64 = anchors.len() as u64 * spaces.iter().map(|s| s.len() as u64).sum::<u64>();
+        let finished = AtomicU64::new(0);
+        let (count, over) = (AtomicUsize::new(0), AtomicBool::new(false));
+        let (seen, answer) = (Mutex::new(HashSet::new()), Mutex::new(None));
+        let cap = if tolerance == 0 { CANDIDATE_CAP } else { CANDIDATE_CAP / 4 };
+        let found = |low: i64| {
+            if !seen.lock().unwrap_or_else(|e| e.into_inner()).insert(low) {
+                return Step::Continue;
+            }
+            if count.fetch_add(1, Ordering::Relaxed) >= cap {
+                over.store(true, Ordering::Relaxed);
+                return Step::Stop;
+            }
+            match hash.resolve(low, hashed) {
+                Some(seed) => {
+                    *answer.lock().unwrap_or_else(|e| e.into_inner()) = Some(seed);
+                    Step::Stop
+                }
+                None => Step::Continue,
+            }
+        };
+        'sweeps: for anchor in &anchors {
+            for space in &spaces {
+                let part = |lows: u64| {
+                    let done = finished.fetch_add(lows, Ordering::Relaxed) + lows;
+                    progress((base + span * 0.99 * done as f64 / units.max(1) as f64) as f32);
+                };
+                search::run(space, anchor, &clues, tolerance, threads, cancel, &part, &found);
+                if answer.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+                    || over.load(Ordering::Relaxed)
+                    || cancel.load(Ordering::Relaxed)
+                {
+                    break 'sweeps;
+                }
+            }
         }
-        progress((base + span * 0.9) as f32);
-        match world_seeds_of(&lows, hashed, hash, threads).as_slice() {
-            [seed] => return Outcome::Seed(*seed),
-            [] => {}
-            _ => return Outcome::TooMany,
+        if let Some(seed) = *answer.lock().unwrap_or_else(|e| e.into_inner()) {
+            return Outcome::Seed(seed);
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Outcome::Cancelled;
+        }
+        if over.load(Ordering::Relaxed) {
+            return if tolerance == 0 { Outcome::TooMany } else { Outcome::NoSeed };
         }
     }
     Outcome::NoSeed
 }
 
-pub fn world_seeds_of(lows: &[i64], hashed: i64, hash: &(dyn Fn(i64) -> i64 + Sync), threads: usize) -> Vec<i64> {
-    let threads = threads.max(1);
-    let mut out: Vec<i64> = std::thread::scope(|scope| {
-        let chunks: Vec<_> = lows.chunks(lows.len().div_ceil(threads).max(1)).collect();
-        let handles: Vec<_> = chunks
-            .into_iter()
-            .map(|part| {
-                scope.spawn(move || part.iter().flat_map(|&l| world_seeds(l, hashed, hash)).collect::<Vec<_>>())
-            })
-            .collect();
-        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
-    });
-    out.sort_unstable();
-    out.dedup();
-    out
-}
-
+/// Every world seed whose low 48 bits are `low` and whose hash is `hashed`.
 pub fn world_seeds(low: i64, hashed: i64, hash: impl Fn(i64) -> i64) -> Vec<i64> {
     (0..0x10000i64).map(|high| (high << 48) | (low & MASK as i64)).filter(|&seed| hash(seed) == hashed).collect()
 }
@@ -722,7 +722,10 @@ mod tests {
         let mut pillars = pillars_of(seed);
         pillars[6] = None;
         assert!(plan(&pillars, &clues).ready);
-        assert_eq!(crack(&pillars, &clues, hash(seed), &hash, 8, &|_| {}), Outcome::Seed(seed));
+        assert_eq!(
+            crack(&pillars, &clues, hash(seed), &hash, 8, &|_| {}, &AtomicBool::new(false)),
+            Outcome::Seed(seed)
+        );
     }
 
     #[test]
@@ -740,11 +743,17 @@ mod tests {
         ];
         clues.extend(mineshafts(low, [5, 5], 1));
         assert!(plan(&[None; 10], &clues).ready);
-        assert_eq!(crack(&[None; 10], &clues, hash(seed), &hash, 8, &|_| {}), Outcome::Seed(seed));
+        assert_eq!(
+            crack(&[None; 10], &clues, hash(seed), &hash, 8, &|_| {}, &AtomicBool::new(false)),
+            Outcome::Seed(seed)
+        );
         let wrong = NETHER_COMPLEXES.start(low, [4, 4]);
         clues.push(Clue::Start(NETHER_COMPLEXES, [wrong[0] + 1, wrong[1]]));
         clues.extend(mineshafts(low, [-70, 30], 1));
-        assert_eq!(crack(&[None; 10], &clues, hash(seed), &hash, 8, &|_| {}), Outcome::Seed(seed));
+        assert_eq!(
+            crack(&[None; 10], &clues, hash(seed), &hash, 8, &|_| {}, &AtomicBool::new(false)),
+            Outcome::Seed(seed)
+        );
     }
 
     #[test]
@@ -754,6 +763,53 @@ mod tests {
         let sets = [DESERT_PYRAMIDS, JUNGLE_TEMPLES, SWAMP_HUTS, DESERT_PYRAMIDS, SWAMP_HUTS];
         let sectors = [[0, 0], [-2, 0], [2, -1], [0, -2], [1, 1]];
         let clues: Vec<Clue> = sets.iter().zip(sectors).map(|(&set, s)| Clue::Start(set, set.start(low, s))).collect();
-        assert_eq!(crack(&[None; 10], &clues, hash(seed), &hash, 8, &|_| {}), Outcome::Seed(seed));
+        assert_eq!(
+            crack(&[None; 10], &clues, hash(seed), &hash, 8, &|_| {}, &AtomicBool::new(false)),
+            Outcome::Seed(seed)
+        );
+    }
+
+    /// `cargo test -p mors-core speed_report -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn speed_report() {
+        let time = |name: &str, f: &dyn Fn() -> Outcome| {
+            let t = std::time::Instant::now();
+            let out = f();
+            println!("{name}: {:?} in {:.2?}", out, t.elapsed());
+        };
+        let seed: i64 = 0x7A3C_5E91_0B2D_4F68;
+        let low = seed & MASK as i64;
+        let mut clues = vec![
+            Clue::Start(NETHER_COMPLEXES, NETHER_COMPLEXES.start(low, [1, -2])),
+            Clue::Start(NETHER_COMPLEXES, NETHER_COMPLEXES.start(low, [0, -2])),
+            Clue::Start(END_CITIES, END_CITIES.start(low, [3, 1])),
+        ];
+        clues.extend(mineshafts(low, [-40, 10], 1));
+        let pillars = pillars_of(seed);
+        for threads in [1, 4] {
+            time(&format!("pillars + fortresses, {threads} threads"), &|| {
+                crack(&pillars, &clues, hash(seed), &hash, threads, &|_| {}, &AtomicBool::new(false))
+            });
+        }
+        let tri = [
+            Clue::Start(END_CITIES, END_CITIES.start(low, [3, 1])),
+            Clue::Start(END_CITIES, END_CITIES.start(low, [-4, 2])),
+            Clue::Start(END_CITIES, END_CITIES.start(low, [5, -3])),
+            Clue::Start(END_CITIES, END_CITIES.start(low, [-2, -6])),
+            Clue::Start(END_CITIES, END_CITIES.start(low, [7, 7])),
+        ];
+        time("pillars + five end cities (no non-triangular anchor), 4 threads", &|| {
+            crack(&pillars, &tri, hash(seed), &hash, 4, &|_| {}, &AtomicBool::new(false))
+        });
+        let seed: i64 = -0x3D1F_6A20_58C4_9B07;
+        let low = seed & MASK as i64;
+        let sets = [DESERT_PYRAMIDS, JUNGLE_TEMPLES, SWAMP_HUTS, DESERT_PYRAMIDS, SWAMP_HUTS];
+        let sectors = [[0, 0], [-2, 0], [2, -1], [0, -2], [1, 1]];
+        let temples: Vec<Clue> =
+            sets.iter().zip(sectors).map(|(&set, s)| Clue::Start(set, set.start(low, s))).collect();
+        time("five temples, 4 threads", &|| {
+            crack(&[None; 10], &temples, hash(seed), &hash, 4, &|_| {}, &AtomicBool::new(false))
+        });
     }
 }

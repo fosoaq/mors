@@ -1,5 +1,6 @@
 // Seed Cracker, the game side: captures singleplayer save seed or server hashed_seed, scans
-// End/Overworld/Nether clues, runs the background solver, persists seed_cracker.txt and seeds.txt,
+// End/Overworld/Nether clues, runs the background solver, keeps the worlds in the shared folder's seeds.list
+// (one file for every account and window, merged, not overwritten) and a copy in seeds.txt,
 // exposes cached VanillaTerrain for Seed ESP and Stealth Tunnel, and handles `.seed` commands.
 // Added as `game::remote::mors_seed` so it can read `game.remote.hashed_seed` directly.
 
@@ -13,10 +14,11 @@ use horizon_client::extras_hud::Corners;
 use horizon_client::hud::HudBatch;
 use horizon_client::text::Text;
 use horizon_client::vanillagen::{TerrainResources, VanillaTerrain};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const END: &str = "minecraft:the_end";
 const OVERWORLD: &str = "minecraft:overworld";
@@ -29,7 +31,13 @@ const SCAN_NETHER_BLOCKS: u8 = 3;
 const SCAN_MINESHAFT: u8 = 4;
 const SCAN_OVERWORLD_BLOCKS: u8 = 5;
 const SECTIONS_PER_PASS: usize = 40;
+/// Scans run this often (ticks) and never longer than the budget, nearest chunks first.
+const SCAN_EVERY: u32 = 5;
+const SCAN_BUDGET: Duration = Duration::from_millis(2);
+/// The shared file is looked at this often (ticks); a change of ours is written at once.
+const SYNC_EVERY: u32 = 20;
 
+/// What older versions kept for this game folder alone: read once into the shared worlds.
 const SAVE_FILE: &str = "seed_cracker.txt";
 
 /// Integrated singleplayer seed published by the server thread (`mors_server_tick`).
@@ -45,6 +53,16 @@ enum CrackDone {
 
 static CRACK_PROGRESS: Mutex<Option<(i64, f32)>> = Mutex::new(None);
 static CRACK_DONE: Mutex<Option<CrackDone>> = Mutex::new(None);
+/// Stops the search running now (another world, the module off, a newer search).
+static CRACK_CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+
+fn cancel_crack() {
+    if let Ok(mut guard) = CRACK_CANCEL.lock()
+        && let Some(flag) = guard.take()
+    {
+        flag.store(true, Ordering::Relaxed);
+    }
+}
 
 /// Shared cached `VanillaTerrain` instances keyed by `(seed, dim)` for Seed ESP and Stealth Tunnel.
 static TERRAIN_CACHE: Mutex<Vec<((i64, String), Arc<VanillaTerrain>)>> = Mutex::new(Vec::new());
@@ -54,6 +72,10 @@ thread_local! {
     static TICKS: RefCell<u32> = const { RefCell::new(0) };
     static WRITTEN_SEEDS: RefCell<Option<String>> = const { RefCell::new(None) };
     static ASKED: RefCell<BTreeSet<i64>> = const { RefCell::new(BTreeSet::new()) };
+    /// The shared file as this window last read or wrote it.
+    static SHARED_STAMP: Cell<u64> = const { Cell::new(0) };
+    static SYNC_TICKS: Cell<u32> = const { Cell::new(0) };
+    static SYNC_NOW: Cell<bool> = const { Cell::new(true) };
     static ASK_WINDOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -125,17 +147,6 @@ fn data_file(game: &Game<'_>, name: &str) -> std::path::PathBuf {
     game.native_data_dir(::mors::ID).join(name)
 }
 
-fn save_state(game: &Game<'_>, text: &str) {
-    let path = data_file(game, SAVE_FILE);
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let partial = path.with_extension("partial");
-    if std::fs::write(&partial, text).and_then(|()| std::fs::rename(&partial, &path)).is_err() {
-        log::warn!("Seed Cracker: could not write {}", path.display());
-    }
-}
-
 fn write_seeds_file(game: &Game<'_>, text: String) {
     if WRITTEN_SEEDS.with_borrow(|w| w.as_deref() == Some(text.as_str())) {
         return;
@@ -149,17 +160,87 @@ fn write_seeds_file(game: &Game<'_>, text: String) {
     }
 }
 
+/// Takes in the worlds of the shared file: what they hold is added to ours, and a world cleared in
+/// another window is cleared here too.
+fn adopt(s: &mut SeedState, all: std::collections::BTreeMap<i64, seed::World>) -> bool {
+    let mut restart = false;
+    for (hashed, world) in all {
+        let mine = s.worlds.entry(hashed).or_default();
+        let (reset, had_seed) = (mine.reset, mine.seed.is_some());
+        mine.merge(&world);
+        if s.current != Some(hashed) {
+            continue;
+        }
+        if mine.reset != reset {
+            s.checked.clear();
+            s.eye_lines.clear();
+            s.crack = None;
+            s.crack_key = 0;
+            restart = true;
+        }
+        if !had_seed && let Some(seed) = mine.seed {
+            s.found = Some(seed);
+            s.crack = None;
+        }
+    }
+    restart
+}
+
+/// Puts what this window knows into the shared worlds (`write`) and takes in what the other windows
+/// and accounts found. False when the file is busy: try again soon.
+fn sync(game: &Game<'_>, write: bool) -> bool {
+    let shared = ::mors::shared();
+    if !write && shared.seeds_stamp() == SHARED_STAMP.get() {
+        return true;
+    }
+    let all = if write {
+        let mine = runtime::with(|rt| rt.modules.seed.worlds.clone());
+        shared.merge_seeds(&mine)
+    } else {
+        shared.seeds()
+    };
+    let all = match all {
+        Ok(all) => all,
+        Err(e) => {
+            log::debug!("Seed Cracker: shared worlds not reached: {e}");
+            return false;
+        }
+    };
+    SHARED_STAMP.set(shared.seeds_stamp());
+    let (restart, copy) = runtime::with(|rt| {
+        let restart = adopt(&mut rt.modules.seed, all);
+        (restart, SeedsFile::write(&rt.modules.seed.worlds))
+    });
+    if restart {
+        cancel_crack();
+    }
+    write_seeds_file(game, copy);
+    true
+}
+
+/// Reads what older versions kept beside the game (this folder's own worlds and seeds) into the
+/// state; the first sync puts it in the shared file, where it stays for every account.
 fn ensure_loaded(game: &Game<'_>) {
     let needed = runtime::with(|rt| !rt.modules.seed.loaded);
     if !needed {
         return;
     }
     let text = std::fs::read_to_string(data_file(game, SAVE_FILE)).unwrap_or_default();
+    let seeds = std::fs::read_to_string(data_file(game, SeedsFile::NAME)).unwrap_or_default();
     runtime::with(|rt| {
-        if !rt.modules.seed.loaded {
-            rt.modules.seed.load_text(&text);
-            rt.modules.seed.loaded = true;
+        let s = &mut rt.modules.seed;
+        if s.loaded {
+            return;
         }
+        s.load_text(&text);
+        for (hashed, seed, source) in SeedsFile::read(&seeds).into_iter().filter(|(h, _, _)| *h != 0) {
+            let w = s.worlds.entry(hashed).or_default();
+            if w.seed.is_none() && w.reset == 0 {
+                w.set_seed(seed, source);
+            }
+        }
+        s.loaded = true;
+        s.dirty = true;
     });
 }
 
@@ -180,13 +261,12 @@ fn flush_crack_events() {
     {
         runtime::with(|rt| {
             let s = &mut rt.modules.seed;
-            if s.current
-                != Some(match &ev {
-                    CrackDone::Seed { hashed, .. } | CrackDone::NoSeed { hashed } | CrackDone::TooMany { hashed } => {
-                        *hashed
-                    }
-                })
-            {
+            let hashed = match &ev {
+                CrackDone::Seed { hashed, .. } | CrackDone::NoSeed { hashed } | CrackDone::TooMany { hashed } => {
+                    *hashed
+                }
+            };
+            if s.current != Some(hashed) {
                 return;
             }
             match ev {
@@ -237,15 +317,27 @@ pub(in crate::game) fn apply_acts(game: &mut Game<'_>, acts: Vec<SeedAct>) -> bo
             }
         }
     }
-    if runtime::with(|rt| rt.modules.seed.dirty) {
-        let (saved, seeds) = runtime::with(|rt| {
-            rt.modules.seed.dirty = false;
-            (rt.modules.seed.save_text(), SeedsFile::write(&rt.modules.seed.worlds))
-        });
-        save_state(game, &saved);
-        write_seeds_file(game, seeds);
-    }
+    flush(game, true);
     close
+}
+
+/// Writes a change of ours to the shared worlds (`now`: at once, else at most once a second).
+fn flush(game: &Game<'_>, now: bool) {
+    thread_local! {
+        static LAST: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+    if !runtime::with(|rt| rt.modules.seed.dirty) {
+        return;
+    }
+    if !now && LAST.get().is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+        return;
+    }
+    runtime::with(|rt| rt.modules.seed.dirty = false);
+    if sync(game, true) {
+        LAST.set(Some(Instant::now()));
+    } else {
+        runtime::with(|rt| rt.modules.seed.dirty = true);
+    }
 }
 
 /// Client tick hook called from `mors_bus::tick`.
@@ -263,6 +355,11 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
     });
     if !enabled {
         SAVE_SEED_SET.store(false, Ordering::Relaxed);
+        cancel_crack();
+        runtime::with(|rt| {
+            rt.modules.seed.crack = None;
+            rt.modules.seed.crack_key = 0;
+        });
         return;
     }
 
@@ -275,15 +372,20 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
 
     let save_seed =
         (game.integrated.is_some() && SAVE_SEED_SET.load(Ordering::Relaxed)).then(|| SAVE_SEED.load(Ordering::Relaxed));
-    let hashed = match (save_seed, game.remote.as_ref()) {
-        (Some(seed), _) => Some(horizon_core::biome::obfuscate_seed(seed)),
-        (None, Some(remote)) => Some(remote.hashed_seed),
-        _ => None,
+    // A server that sends a zero hash hides its seed: there is nothing to check a seed against, and every such
+    // server would share one entry. Nothing is collected there.
+    let (hashed, hidden) = match (save_seed, game.remote.as_ref()) {
+        (Some(seed), _) => (Some(horizon_core::biome::obfuscate_seed(seed)), false),
+        (None, Some(remote)) if remote.hashed_seed == 0 => (None, true),
+        (None, Some(remote)) => (Some(remote.hashed_seed), false),
+        _ => (None, false),
     };
+    let dim = game.dim.id();
 
-    runtime::with(|rt| {
+    let changed_world = runtime::with(|rt| {
         let s = &mut rt.modules.seed;
-        if s.current != hashed {
+        let changed = s.current != hashed;
+        if changed {
             s.checked.clear();
             s.eye_lines.clear();
             s.crack = None;
@@ -291,38 +393,54 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
             s.unchecked = None;
         }
         s.current = hashed;
+        s.hidden = hidden;
+        s.dim = if dim == OVERWORLD {
+            seed::DIM_OVERWORLD
+        } else if dim == NETHER {
+            seed::DIM_NETHER
+        } else if dim == END {
+            seed::DIM_END
+        } else {
+            u8::MAX
+        };
         if let (Some(seed), Some(w)) = (save_seed, s.world()) {
             let changed = w.set_seed(seed, Source::Save);
             s.dirty |= changed;
         }
+        changed
     });
+    if changed_world {
+        // Another world: its search is of no use, and the other accounts may know this one already.
+        cancel_crack();
+        SYNC_NOW.set(true);
+    }
 
     if let Some(h) = hashed {
         from_files(game, h, import_scx);
     }
 
     let at = [player.position.x, player.position.y, player.position.z];
-    let dim = game.dim.id();
-    if dim == OVERWORLD {
+    if dim == OVERWORLD && hashed.is_some() {
         track_eyes(game);
     }
 
-    let due = TICKS.with_borrow_mut(|t| {
+    let (scan_due, slow_due) = TICKS.with_borrow_mut(|t| {
         *t = t.wrapping_add(1);
-        *t % 20 == 0
+        (*t % SCAN_EVERY == 0, *t % 20 == 0)
     });
-    if due {
+    if scan_due && hashed.is_some() {
+        let deadline = Instant::now() + SCAN_BUDGET;
         if dim == END {
-            scan_end(game, at);
+            scan_end(game, at, deadline);
         } else if dim == OVERWORLD {
-            scan_temples(game, at);
-            scan_overworld(game, at);
+            scan_temples(game, at, deadline);
+            scan_overworld(game, at, deadline);
         } else if dim == NETHER {
-            scan_nether(game, at);
+            scan_nether(game, at, deadline);
         }
-        if auto_crack {
-            start_crack(hashed);
-        }
+    }
+    if slow_due && auto_crack {
+        start_crack(hashed);
     }
 
     if let Some(seed) = runtime::with(|rt| rt.modules.seed.found.take()) {
@@ -330,51 +448,39 @@ pub(in crate::game) fn tick(game: &mut Game<'_>) {
         game.audio.play("minecraft:entity.player.levelup", None, 0.7, 1.4);
     }
 
-    let flush = runtime::with(|rt| {
-        if rt.modules.seed.dirty {
-            rt.modules.seed.dirty = false;
-            Some((rt.modules.seed.save_text(), SeedsFile::write(&rt.modules.seed.worlds)))
-        } else {
-            None
-        }
+    // Ours goes out when it changes, the others' comes in every second (and when the world changes).
+    let looks = SYNC_TICKS.with(|t| {
+        t.set(t.get().wrapping_add(1));
+        t.get() % SYNC_EVERY == 0
     });
-    if let Some((saved, seeds)) = flush {
-        save_state(game, &saved);
-        write_seeds_file(game, seeds);
-    } else if due {
-        let seeds = runtime::with(|rt| SeedsFile::write(&rt.modules.seed.worlds));
-        write_seeds_file(game, seeds);
+    let seed_known = runtime::with(|rt| rt.modules.seed.current_seed().is_some());
+    flush(game, seed_known);
+    if SYNC_NOW.get() || looks {
+        if sync(game, false) {
+            SYNC_NOW.set(false);
+        }
     }
 }
 
+/// SeedCrackerX's list of seeds it cracked, for a world it has solved already.
 fn from_files(game: &Game<'_>, hashed: i64, import_scx: bool) {
-    if ASKED.with_borrow(|a| a.contains(&hashed)) {
+    if !import_scx || ASKED.with_borrow(|a| a.contains(&hashed)) {
         return;
     }
     ASKED.with_borrow_mut(|a| a.insert(hashed));
     if runtime::with(|rt| rt.modules.seed.current_seed().is_some()) {
         return;
     }
-    let read = |path: std::path::PathBuf| std::fs::read_to_string(path).unwrap_or_default();
-    let shared = SeedsFile::read(&read(data_file(game, SeedsFile::NAME))).into_iter().find(|(h, _, _)| *h == hashed);
-    let found = shared.map(|(_, seed, source)| (seed, source)).or_else(|| {
-        if !import_scx {
-            return None;
-        }
-        let scx = read(game.native_data_dir("seedcrackerx").join("known_seeds.txt"));
-        seed::read_seedcrackerx(&scx)
-            .into_iter()
-            .find(|(h, _)| *h == hashed)
-            .map(|(_, seed)| (seed, Source::SeedCrackerX))
-    });
-    let Some((seed, source)) = found else {
+    let scx = std::fs::read_to_string(game.native_data_dir("seedcrackerx").join("known_seeds.txt")).unwrap_or_default();
+    let found = seed::read_seedcrackerx(&scx).into_iter().find(|(h, _)| *h == hashed).map(|(_, seed)| seed);
+    let Some(seed) = found else {
         return;
     };
     runtime::with(|rt| {
         if let Some(w) = rt.modules.seed.world()
             && w.seed.is_none()
         {
-            w.set_seed(seed, source);
+            w.set_seed(seed, Source::SeedCrackerX);
             rt.modules.seed.found = Some(seed);
             rt.modules.seed.dirty = true;
         }
@@ -434,7 +540,7 @@ fn loaded(game: &Game<'_>, c: [i32; 2]) -> bool {
     game.world.chunks.get_chunk(c[0], c[1]).is_some()
 }
 
-fn scan_end(game: &Game<'_>, at: [f64; 3]) {
+fn scan_end(game: &Game<'_>, at: [f64; 3], deadline: Instant) {
     if runtime::with(|rt| rt.modules.seed.current_seed().is_some()) {
         return;
     }
@@ -445,23 +551,20 @@ fn scan_end(game: &Game<'_>, at: [f64; 3]) {
     for (i, spike) in spikes.iter().enumerate() {
         pillars[i] = seed::read_pillar([spike.center_x, spike.center_z], kind);
     }
-    let (pcx, pcz) = ((at[0].floor() as i32) >> 4, (at[2].floor() as i32) >> 4);
+    let known = runtime::with(|rt| rt.modules.seed.current_world().map(|w| w.cities.clone()).unwrap_or_default());
     let mut found = Vec::new();
     let mut empty = Vec::new();
-    let (known, checked) = runtime::with(|rt| {
-        (rt.modules.seed.current_world().map(|w| w.cities.clone()).unwrap_or_default(), rt.modules.seed.checked.clone())
-    });
-    for dx in -16..=16 {
-        for dz in -16..=16 {
-            let c = [pcx + dx, pcz + dz];
-            if known.contains(&c) || checked.contains(&(SCAN_CITY, c)) || !crack::END_CITIES.possible(c) {
-                continue;
-            }
-            match seed::city_starts_in(c, kind) {
-                Some(true) => found.push(c),
-                Some(false) => empty.push(c),
-                None => {}
-            }
+    for c in unchecked(at, SCAN_CITY, |c| crack::END_CITIES.possible(c)) {
+        if known.contains(&c) {
+            continue;
+        }
+        match seed::city_starts_in(c, kind) {
+            Some(true) => found.push(c),
+            Some(false) => empty.push(c),
+            None => {}
+        }
+        if Instant::now() > deadline {
+            break;
         }
     }
     let gateways = seed::gateway_mask(kind);
@@ -494,31 +597,27 @@ fn scan_end(game: &Game<'_>, at: [f64; 3]) {
     });
 }
 
-fn scan_temples(game: &Game<'_>, at: [f64; 3]) {
+fn scan_temples(game: &Game<'_>, at: [f64; 3], deadline: Instant) {
     if runtime::with(|rt| rt.modules.seed.current_seed().is_some()) {
         return;
     }
     let kinds = kinds(game);
     let kind = |x, y, z| block_kind(game, &kinds, x, y, z);
-    let (pcx, pcz) = ((at[0].floor() as i32) >> 4, (at[2].floor() as i32) >> 4);
-    let (known, checked) = runtime::with(|rt| {
-        let known: BTreeSet<[i32; 2]> =
-            rt.modules.seed.current_world().map(|w| w.temples.iter().map(|t| t.1).collect()).unwrap_or_default();
-        (known, rt.modules.seed.checked.clone())
+    let known: BTreeSet<[i32; 2]> = runtime::with(|rt| {
+        rt.modules.seed.current_world().map(|w| w.temples.iter().map(|t| t.1).collect()).unwrap_or_default()
     });
     let (mut found, mut empty) = (Vec::new(), Vec::new());
-    for dx in -16..=16 {
-        for dz in -16..=16 {
-            let c = [pcx + dx, pcz + dz];
-            let possible = crack::DESERT_PYRAMIDS.possible(c) || crack::MONUMENTS.possible(c);
-            if known.contains(&c) || checked.contains(&(SCAN_TEMPLE, c)) || !possible {
-                continue;
-            }
-            match seed::temple_in(c, kind) {
-                Some(Some(t)) => found.push((t.code(), c)),
-                Some(None) => empty.push(c),
-                None => {}
-            }
+    for c in unchecked(at, SCAN_TEMPLE, |c| crack::DESERT_PYRAMIDS.possible(c) || crack::MONUMENTS.possible(c)) {
+        if known.contains(&c) {
+            continue;
+        }
+        match seed::temple_in(c, kind) {
+            Some(Some(t)) => found.push((t.code(), c)),
+            Some(None) => empty.push(c),
+            None => {}
+        }
+        if Instant::now() > deadline {
+            break;
         }
     }
     runtime::with(|rt| {
@@ -536,11 +635,13 @@ fn scan_temples(game: &Game<'_>, at: [f64; 3]) {
 
 fn unchecked(at: [f64; 3], what: u8, possible: impl Fn([i32; 2]) -> bool) -> Vec<[i32; 2]> {
     let (pcx, pcz) = ((at[0].floor() as i32) >> 4, (at[2].floor() as i32) >> 4);
-    let checked = runtime::with(|rt| rt.modules.seed.checked.clone());
-    let mut out: Vec<[i32; 2]> = (-16..=16)
-        .flat_map(|dx| (-16..=16).map(move |dz| [pcx + dx, pcz + dz]))
-        .filter(|&c| possible(c) && !checked.contains(&(what, c)))
-        .collect();
+    let mut out: Vec<[i32; 2]> = runtime::with(|rt| {
+        let checked = &rt.modules.seed.checked;
+        (-16..=16)
+            .flat_map(|dx| (-16..=16).map(move |dz| [pcx + dx, pcz + dz]))
+            .filter(|&c| possible(c) && !checked.contains(&(what, c)))
+            .collect()
+    });
     out.sort_by_key(|c| (c[0] - pcx).pow(2) + (c[1] - pcz).pow(2));
     out
 }
@@ -579,7 +680,7 @@ fn read_chunk(
     true
 }
 
-fn scan_overworld(game: &Game<'_>, at: [f64; 3]) {
+fn scan_overworld(game: &Game<'_>, at: [f64; 3], deadline: Instant) {
     if runtime::with(|rt| rt.modules.seed.current_seed().is_some()) {
         return;
     }
@@ -596,12 +697,18 @@ fn scan_overworld(game: &Game<'_>, at: [f64; 3]) {
             Some(false) => settled.push((SCAN_MINESHAFT, c)),
             None => {}
         }
+        if Instant::now() > deadline {
+            break;
+        }
     }
     let (mut crying, mut rooms) = (Vec::new(), Vec::new());
     let mut budget = SECTIONS_PER_PASS;
     for c in unchecked(at, SCAN_OVERWORLD_BLOCKS, |_| true) {
         if !loaded(game, c) {
             continue;
+        }
+        if Instant::now() > deadline {
+            break;
         }
         let want = [Kind::CryingObsidian, Kind::EndPortalFrame];
         let done = read_chunk(game, &kinds, c, &want, &mut budget, &mut |k, p| match k {
@@ -635,7 +742,7 @@ fn scan_overworld(game: &Game<'_>, at: [f64; 3]) {
     });
 }
 
-fn scan_nether(game: &Game<'_>, at: [f64; 3]) {
+fn scan_nether(game: &Game<'_>, at: [f64; 3], deadline: Instant) {
     if runtime::with(|rt| rt.modules.seed.current_seed().is_some()) {
         return;
     }
@@ -652,12 +759,18 @@ fn scan_nether(game: &Game<'_>, at: [f64; 3]) {
             Some(false) => settled.push((SCAN_FORTRESS, c)),
             None => {}
         }
+        if Instant::now() > deadline {
+            break;
+        }
     }
     let (mut crying, mut bastions) = (Vec::new(), Vec::new());
     let mut budget = SECTIONS_PER_PASS;
     for c in unchecked(at, SCAN_NETHER_BLOCKS, |_| true) {
         if !loaded(game, c) {
             continue;
+        }
+        if Instant::now() > deadline {
+            break;
         }
         let mut bricks = 0;
         let mut cry = Vec::new();
@@ -736,23 +849,38 @@ fn start_crack(hashed: Option<i64>) {
     let Some((pillars, clues)) = job else {
         return;
     };
-    std::thread::spawn(move || {
-        let threads = std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(1).max(1));
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut guard) = CRACK_CANCEL.lock()
+        && let Some(old) = guard.replace(cancel.clone())
+    {
+        old.store(true, Ordering::Relaxed);
+    }
+    let spawned = std::thread::Builder::new().name("mors-seed-crack".into()).spawn(move || {
+        // Half the cores at most, and at a low priority: the game keeps its frames while this runs.
+        let threads = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 4));
         let progress = |part: f32| {
             if let Ok(mut guard) = CRACK_PROGRESS.lock() {
                 *guard = Some((hashed, part));
             }
         };
-        let outcome = crack::crack(&pillars, &clues, hashed, &horizon_core::biome::obfuscate_seed, threads, &progress);
+        let outcome = crack::crack(&pillars, &clues, hashed, &crack::Obfuscated, threads, &progress, &cancel);
         let done = match outcome {
             crack::Outcome::Seed(seed) => CrackDone::Seed { hashed, seed },
             crack::Outcome::NoSeed => CrackDone::NoSeed { hashed },
             crack::Outcome::TooMany => CrackDone::TooMany { hashed },
+            // Stopped from outside: whoever stopped it has already reset the status.
+            crack::Outcome::Cancelled => return,
         };
         if let Ok(mut guard) = CRACK_DONE.lock() {
             *guard = Some(done);
         }
     });
+    if spawned.is_err() {
+        runtime::with(|rt| {
+            rt.modules.seed.crack = None;
+            rt.modules.seed.crack_key = 0;
+        });
+    }
 }
 
 /// Top-left HUD progress indicator while the world seed is unknown.
@@ -783,6 +911,10 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
     match args.first().map(|s| s.to_ascii_lowercase()).as_deref() {
         None | Some("show" | "status") => runtime::with(|rt| {
             let s = &rt.modules.seed;
+            if s.hidden {
+                let a = seed::advise(s);
+                return vec![a.headline, a.next];
+            }
             if let Some(w) = s.current_world() {
                 if let Some(seed) = w.seed {
                     let src = ::mors::core::lang::tr(w.source.map_or("unknown", |src| src.label()));
@@ -826,6 +958,7 @@ pub(in crate::game) fn command(game: &mut Game<'_>, args: &[&str]) -> Vec<String
                         ),
                     ]
                     .join(" | "),
+                    seed::advise(s).next,
                 ];
             }
             vec![::mors::core::lang::tr("Not in a world.").into_owned()]
